@@ -1,0 +1,38 @@
+name: MossLab native build
+on:
+  pull_request:
+    paths: ['Cargo.*', 'src/**', 'mosslab/**', 'tests/native_smoke.py', '.github/workflows/rust-build.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build release
+        run: cargo build --release
+      - name: Check existing database and local API
+        run: python tests/native_smoke.py
+      - name: Record size and checksum
+        shell: python
+        run: |
+          import hashlib, os, pathlib
+          exe = pathlib.Path("target/release") / ("mosslab.exe" if os.name == "nt" else "mosslab")
+          data = exe.read_bytes()
+          line = f"{exe.name}: {len(data)} bytes ({len(data)/1048576:.2f} MiB), SHA256 {hashlib.sha256(data).hexdigest()}"
+          print(line)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              print(line, file=f)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mosslab-${{ matrix.os }}
+          path: |
+            target/release/mosslab
+            target/release/mosslab.exe
+            Cargo.lock
+          if-no-files-found: error
