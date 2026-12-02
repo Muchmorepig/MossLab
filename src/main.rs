@@ -15,6 +15,7 @@ use tokio::{net::TcpListener, sync::Semaphore};
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
 
 const PAGE: &str = include_str!("../mosslab/index.html");
+const LOGO: &[u8] = include_bytes!("../mosslab/assets/mosslab-logo.webp");
 const PLOT: &str = include_str!("../mosslab/plot_marker.py");
 const SAMPLE: &str = "gene\tcell_type\tfraction\tmean_expression\nGene_A\tCell_A\t0.85\t2.4\nGene_A\tCell_B\t0.12\t0.3\nGene_B\tCell_A\t0.22\t0.5\nGene_B\tCell_B\t0.76\t1.8\n";
 const SCHEMA: &str = "
@@ -170,6 +171,9 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
     if method == Method::GET && path == "/" { return Ok(response(StatusCode::OK,"text/html; charset=utf-8",PAGE)); }
+    if method == Method::GET && path == "/mosslab-logo.webp" {
+        return Ok(response(StatusCode::OK, "image/webp", LOGO));
+    }
     let slot = app.slots.clone().try_acquire_owned().map_err(|_| Problem(StatusCode::SERVICE_UNAVAILABLE, "请稍后重试"))?;
     let data = if method == Method::POST && matches!(path.as_str(), "/api/projects"|"/api/templates") {
         let mime = request.headers().get(header::CONTENT_TYPE).and_then(|h|h.to_str().ok()).unwrap_or("");
