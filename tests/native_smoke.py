@@ -49,7 +49,10 @@ def run():
             proc = launch(EXE, folder)
             try:
                 base = proc.stdout.readline().strip().split()[-1]
-                assert "苔序".encode() in request(base, "/")[1]
+                page = request(base, "/")[1]
+                assert "苔序".encode() in page and b'src="/mosslab-logo.webp"' in page
+                status, image = request(base, "/mosslab-logo.webp")
+                assert status == 200 and image == (ROOT / "mosslab/assets/mosslab-logo.webp").read_bytes()
                 workspace = json.loads(request(base, "/api/workspace")[1])
                 assert any(t["id"] == 9 and t["project"] == 13 for t in workspace["templates"])
                 assert request(base, "/templates/9/image") == (200, PNG)

@@ -1,5 +1,7 @@
 # 苔序 · MossLab
 
+<a href="mosslab/assets/mosslab-logo.png"><img src="mosslab/assets/mosslab-logo.png" width="320" alt="MossLab 标志"></a>
+
 苔序把一个植物研究课题的文献、实验设计和数据分析放在同一个项目中。研究者提供问题或数据，苔序交付能回到原文的证据、可检验的假设，以及能在服务器上复现的分析结果。
 
 ## 运行 Rust 工作台

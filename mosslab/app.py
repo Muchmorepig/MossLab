@@ -102,6 +102,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/":
             return self.send_bytes(200, (ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/mosslab-logo.webp":
+            return self.send_bytes(200, (ROOT / "assets" / "mosslab-logo.webp").read_bytes(), "image/webp")
         with closing(connect()) as db:
             if path == "/api/workspace":
                 projects = db.execute("SELECT * FROM project ORDER BY id").fetchall()
