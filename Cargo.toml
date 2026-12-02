@@ -1,0 +1,19 @@
+[package]
+name = "mosslab"
+version = "0.2.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+base64 = "0.22"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "net", "macros", "time"] }
+zip = { version = "4.6", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

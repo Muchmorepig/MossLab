@@ -1,0 +1,86 @@
+"""Exercise a release binary against a database created by the Python prototype."""
+import base64
+import io
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import tempfile
+import urllib.error
+import urllib.request
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+EXE = ROOT / "target/release" / ("mosslab.exe" if os.name == "nt" else "mosslab")
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6D5cAAAAASUVORK5CYII=")
+
+
+def launch(exe, folder):
+    return subprocess.Popen([str(exe), "--port", "0"], stdout=subprocess.PIPE,
+                            env={**os.environ, "MOSSLAB_DATA_DIR": str(folder)}, text=True, encoding="utf-8")
+
+
+def request(base, path, data=None, headers=None):
+    body = json.dumps(data).encode() if data is not None else None
+    req = urllib.request.Request(base + path, data=body, headers={"Content-Type": "application/json", **(headers or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as reply:
+            return reply.status, reply.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.read()
+
+
+def run():
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "workspace.sqlite3"
+        with sqlite3.connect(path) as db:
+            db.executescript("""
+            CREATE TABLE project(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+            CREATE TABLE template(id INTEGER PRIMARY KEY, project INTEGER NOT NULL REFERENCES project(id),
+              title TEXT NOT NULL, source TEXT NOT NULL, note TEXT NOT NULL, color TEXT NOT NULL,
+              created TEXT NOT NULL, image BLOB, mime TEXT);
+            INSERT INTO project VALUES(13,'旧课题');
+            """)
+            db.execute("INSERT INTO template VALUES (9,13,'图一','Fig 1','备注','#446655','2026-01-01',?,'image/png')", (PNG,))
+        db.close()
+        record = None
+        for attempt in range(2):
+            proc = launch(EXE, folder)
+            try:
+                base = proc.stdout.readline().strip().split()[-1]
+                assert "苔序".encode() in request(base, "/")[1]
+                workspace = json.loads(request(base, "/api/workspace")[1])
+                assert any(t["id"] == 9 and t["project"] == 13 for t in workspace["templates"])
+                assert request(base, "/templates/9/image") == (200, PNG)
+                if attempt:
+                    assert any(t["id"] == record for t in workspace["templates"])
+                    break
+                assert request(base, "/api/projects", {"name": "unsafe"}, {"Origin": "https://example.org"})[0] == 403
+                assert request(base, "/", headers={"Host": "example.org"})[0] == 403
+                status, result = request(base, "/api/projects", {"name": "new"})
+                assert status == 201
+                project = json.loads(result)["id"]
+                assert request(base, "/api/projects", {"name": "new"})[0] == 409
+                template = dict(project=project, title="Demo", source="Fig 2", color="#223344",
+                                note="remark", image="data:image/png;base64," + base64.b64encode(PNG).decode())
+                assert request(base, "/api/templates", dict(template, project=-1))[0] == 400
+                assert request(base, "/api/templates", dict(template, image="not-image"))[0] == 400
+                status, result = request(base, "/api/templates", template)
+                assert status == 201
+                record = json.loads(result)["id"]
+                assert request(base, f"/templates/{record}/image") == (200, PNG)
+                status, archive = request(base, f"/templates/{record}/download")
+                assert status == 200
+                with zipfile.ZipFile(io.BytesIO(archive)) as z:
+                    assert set(z.namelist()) == {"example.tsv","README.md","plot_marker.py","template.json"}
+                    assert json.loads(z.read("template.json"))["note"] == "remark"
+            finally:
+                proc.terminate()
+                proc.wait(timeout=10)
+                proc.stdout.close()
+    print("PASS native API, prior SQLite data, validation, export and restart")
+
+
+if __name__ == "__main__":
+    run()

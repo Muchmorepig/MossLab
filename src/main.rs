@@ -1,0 +1,227 @@
+#![forbid(unsafe_code)]
+
+use axum::{
+    body::{to_bytes, Body}, extract::{Request, State},
+    http::{header, HeaderMap, Method, StatusCode}, response::Response, Router,
+};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Value};
+use std::{
+    env, fs, io::{self, Cursor, Write}, net::Ipv4Addr,
+    path::{Path, PathBuf}, sync::Arc, time::Duration,
+};
+use tokio::{net::TcpListener, sync::Semaphore};
+use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
+
+const PAGE: &str = include_str!("../mosslab/index.html");
+const PLOT: &str = include_str!("../mosslab/plot_marker.py");
+const SAMPLE: &str = "gene\tcell_type\tfraction\tmean_expression\nGene_A\tCell_A\t0.85\t2.4\nGene_A\tCell_B\t0.12\t0.3\nGene_B\tCell_A\t0.22\t0.5\nGene_B\tCell_B\t0.76\t1.8\n";
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS project(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS template(
+ id INTEGER PRIMARY KEY, project INTEGER NOT NULL REFERENCES project(id), title TEXT NOT NULL,
+ source TEXT NOT NULL, note TEXT NOT NULL, color TEXT NOT NULL, created TEXT NOT NULL,
+ image BLOB, mime TEXT
+);
+INSERT OR IGNORE INTO project(name) VALUES ('我的第一个课题');";
+const IMAGE_LIMIT: usize = 3 * 1024 * 1024;
+
+#[derive(Clone)]
+struct App {
+    db: Arc<PathBuf>,
+    port: u16,
+    slots: Arc<Semaphore>,
+}
+
+struct Problem(StatusCode, &'static str);
+type Result<T> = std::result::Result<T, Problem>;
+fn bad(message: &'static str) -> Problem { Problem(StatusCode::BAD_REQUEST, message) }
+fn internal<E: std::fmt::Display>(err: E) -> Problem {
+    eprintln!("MossLab: {err}");
+    Problem(StatusCode::INTERNAL_SERVER_ERROR, "操作失败，请检查终端日志")
+}
+impl From<rusqlite::Error> for Problem {
+    fn from(e: rusqlite::Error) -> Self { internal(e) }
+}
+fn response(status: StatusCode, mime: &str, body: impl Into<Body>) -> Response {
+    Response::builder().status(status)
+        .header(header::CONTENT_TYPE, mime).header(header::CACHE_CONTROL, "no-store")
+        .header("X-Content-Type-Options", "nosniff")
+        .header("X-Frame-Options", "DENY")
+        .header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        .body(body.into()).expect("static response headers")
+}
+fn json_response(status: StatusCode, value: Value) -> Response {
+    response(status, "application/json; charset=utf-8", value.to_string())
+}
+fn connection(path: &Path) -> rusqlite::Result<Connection> {
+    let db = Connection::open(path)?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    db.execute_batch("PRAGMA foreign_keys=ON;")?;
+    Ok(db)
+}
+fn field<'a>(obj: &'a Value, key: &str, limit: usize, optional: bool) -> Result<&'a str> {
+    let text = match obj.get(key) {
+        None if optional => "",
+        value => value.and_then(Value::as_str).ok_or_else(|| bad("文本字段缺失或类型错误"))?,
+    };
+    if text.chars().count() > limit || (!optional && text.trim().is_empty()) {
+        return Err(bad("文本为空或过长"));
+    }
+    Ok(text.trim())
+}
+fn image_data(input: &str) -> Result<(Option<Vec<u8>>, Option<&'static str>)> {
+    if input.is_empty() { return Ok((None, None)); }
+    let (mime, data, signature): (_, _, &[u8]) =
+        if let Some(data) = input.strip_prefix("data:image/png;base64,") {
+            ("image/png", data, b"\x89PNG\r\n\x1a\n")
+        } else if let Some(data) = input.strip_prefix("data:image/jpeg;base64,") {
+            ("image/jpeg", data, b"\xff\xd8\xff")
+        } else { return Err(bad("仅支持 PNG 或 JPEG")); };
+    if data.len() > IMAGE_LIMIT * 4 / 3 { return Err(bad("截图超过 3 MiB")); }
+    let bytes = STANDARD.decode(data).map_err(|_| bad("截图编码无效"))?;
+    if !bytes.starts_with(signature) { return Err(bad("图片格式不匹配")); }
+    Ok((Some(bytes), Some(mime)))
+}
+fn package(meta: &Value) -> Result<Vec<u8>> {
+    let readme = format!("# {}\n\n来源：{}\n\n收藏备注：{}\n\n示例表为模拟数据。安装 matplotlib>=3.7 后运行：\n\n`python plot_marker.py example.tsv preview.pdf`\n\n替换 TSV 即可重画，fraction 为 0–1 的检出比例，mean_expression 为平均表达量。行列按首次出现顺序排列。可修改 template.json 中的 color。支持 PDF 和 PNG。\n",
+                         meta["title"].as_str().unwrap_or(""), meta["source"].as_str().unwrap_or(""), meta["note"].as_str().unwrap_or(""));
+    let config = serde_json::to_string_pretty(meta).map_err(internal)?;
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    for (name, text) in [("plot_marker.py", PLOT), ("example.tsv", SAMPLE),
+                         ("template.json", config.as_str()), ("README.md", readme.as_str())] {
+        writer.start_file(name, options).map_err(internal)?;
+        writer.write_all(text.as_bytes()).map_err(internal)?;
+    }
+    Ok(writer.finish().map_err(internal)?.into_inner())
+}
+fn list_workspace(db: &Connection) -> Result<Value> {
+    let mut project_query = db.prepare("SELECT id,name FROM project ORDER BY id")?;
+    let projects = project_query.query_map([], |r| Ok(json!({
+        "id":r.get::<_,i64>(0)?, "name":r.get::<_,String>(1)?
+    })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut template_query = db.prepare("SELECT id,project,title,source,note,color,created,image IS NOT NULL FROM template ORDER BY id DESC")?;
+    let templates = template_query.query_map([], |r| Ok(json!({
+        "id":r.get::<_,i64>(0)?, "project":r.get::<_,i64>(1)?,
+        "title":r.get::<_,String>(2)?, "source":r.get::<_,String>(3)?,
+        "note":r.get::<_,String>(4)?, "color":r.get::<_,String>(5)?,
+        "created":r.get::<_,String>(6)?, "has_image":r.get::<_,i64>(7)?
+    })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"projects":projects, "templates":templates}))
+}
+fn stored_file(db: &Connection, path: &str) -> Result<Response> {
+    let missing = || Problem(StatusCode::NOT_FOUND, "未找到");
+    let (id, action) = path.strip_prefix("/templates/").and_then(|p| p.split_once('/')).ok_or_else(missing)?;
+    let id: i64 = id.parse().map_err(|_| missing())?;
+    match action {
+        "image" => {
+            let (bytes, mime): (Vec<u8>, String) = db.query_row(
+                "SELECT image,mime FROM template WHERE id=? AND image IS NOT NULL", [id],
+                |r| Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(missing)?;
+            let content_type = match mime.as_str() {
+                "image/png" => "image/png", "image/jpeg" => "image/jpeg", _ => return Err(missing())
+            };
+            Ok(response(StatusCode::OK, content_type, bytes))
+        }
+        "download" => {
+            let meta = db.query_row("SELECT title,source,note,color,created FROM template WHERE id=?", [id],
+                |r| Ok(json!({"title":r.get::<_,String>(0)?, "source":r.get::<_,String>(1)?,
+                              "note":r.get::<_,String>(2)?, "color":r.get::<_,String>(3)?, "created":r.get::<_,String>(4)?})))
+                .optional()?.ok_or_else(missing)?;
+            let mut reply = response(StatusCode::OK, "application/zip", package(&meta)?);
+            reply.headers_mut().insert(header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"mosslab-template-{id}.zip\"").parse().map_err(internal)?);
+            Ok(reply)
+        }
+        _ => Err(missing()),
+    }
+}
+fn store_record(db: &Connection, path: &str, obj: &Value) -> Result<Response> {
+    if path == "/api/projects" {
+        let changed = db.execute("INSERT INTO project(name) VALUES (?) ON CONFLICT(name) DO NOTHING",
+                                 [field(obj,"name",120,false)?])?;
+        if changed == 0 { return Err(Problem(StatusCode::CONFLICT, "已有同名课题")); }
+    } else {
+        let project = obj["project"].as_i64().ok_or_else(|| bad("请选择课题"))?;
+        if !db.query_row("SELECT EXISTS(SELECT 1 FROM project WHERE id=?)",[project],|r| r.get::<_,bool>(0))? {
+            return Err(bad("请选择有效的课题"));
+        }
+        let color = field(obj,"color",7,false)?;
+        if color.len()!=7 || !color.starts_with('#') || !color.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit) {
+            return Err(bad("颜色格式应为 #RRGGBB"));
+        }
+        let (image, mime) = image_data(field(obj,"image",5*1024*1024,true)?)?;
+        db.execute("INSERT INTO template(project,title,source,note,color,created,image,mime) VALUES (?,?,?,?,?,date('now'),?,?)",
+                   params![project,field(obj,"title",160,false)?,field(obj,"source",1000,false)?,
+                           field(obj,"note",4000,true)?,color,image,mime])?;
+    }
+    Ok(json_response(StatusCode::CREATED, json!({"id":db.last_insert_rowid()})))
+}
+
+fn local_request(headers: &HeaderMap, port: u16) -> bool {
+    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
+    (host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}"))
+        && headers.get(header::ORIGIN).map_or(true, |h| h.as_bytes() == format!("http://{host}").as_bytes())
+}
+async fn handle(app: App, request: Request) -> Result<Response> {
+    if !local_request(request.headers(), app.port) { return Err(Problem(StatusCode::FORBIDDEN,"仅限本机访问")); }
+    let method = request.method().clone();
+    let path = request.uri().path().to_owned();
+    if method == Method::GET && path == "/" { return Ok(response(StatusCode::OK,"text/html; charset=utf-8",PAGE)); }
+    let slot = app.slots.clone().try_acquire_owned().map_err(|_| Problem(StatusCode::SERVICE_UNAVAILABLE, "请稍后重试"))?;
+    let data = if method == Method::POST && matches!(path.as_str(), "/api/projects"|"/api/templates") {
+        let mime = request.headers().get(header::CONTENT_TYPE).and_then(|h|h.to_str().ok()).unwrap_or("");
+        if !mime.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json") {
+            return Err(Problem(StatusCode::UNSUPPORTED_MEDIA_TYPE, "需要 JSON"));
+        }
+        let bytes = tokio::time::timeout(Duration::from_secs(30), to_bytes(request.into_body(), 5*1024*1024))
+            .await.map_err(|_| Problem(StatusCode::REQUEST_TIMEOUT,"请求超时"))?
+            .map_err(|_| Problem(StatusCode::PAYLOAD_TOO_LARGE,"请求无效或超过 5 MiB"))?;
+        Some(serde_json::from_slice::<Value>(&bytes).map_err(|_| bad("无效 JSON"))?)
+    } else if method == Method::GET && (path == "/api/workspace" || path.starts_with("/templates/")) {
+        None
+    } else { return Err(Problem(StatusCode::NOT_FOUND, "未找到")); };
+    tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        let db = connection(&app.db)?;
+        match data {
+            Some(obj) => store_record(&db, &path, &obj),
+            None if path == "/api/workspace" => Ok(json_response(StatusCode::OK,list_workspace(&db)?)),
+            None => stored_file(&db,&path),
+        }
+    }).await.map_err(internal)?
+}
+async fn dispatch(State(app): State<App>, request: Request) -> Response {
+    handle(app, request).await.unwrap_or_else(|e| json_response(e.0, json!({"error":e.1})))
+}
+
+#[tokio::main(flavor="current_thread")]
+async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<_> = env::args().skip(1).collect();
+    let port = match args.as_slice() {
+        [] => 8765,
+        [flag, n] if flag == "--port" => n.parse::<u16>()?,
+        [flag] if flag == "--help" || flag == "-h" => { println!("mosslab [--port PORT]"); return Ok(()); }
+        _ => return Err("用法：mosslab [--port PORT]".into()),
+    };
+    let dir = match env::var_os("MOSSLAB_DATA_DIR") {
+        Some(path) => PathBuf::from(path),
+        None => {
+            let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+            PathBuf::from(env::var_os(key).ok_or("请设置 MOSSLAB_DATA_DIR")?).join(".mosslab")
+        }
+    };
+    fs::create_dir_all(&dir)?;
+    let path = dir.join("workspace.sqlite3");
+    connection(&path)?.execute_batch(SCHEMA)?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+    let port = listener.local_addr()?.port();
+    println!("MossLab http://127.0.0.1:{port}");
+    println!("SQLite: {}", path.display());
+    io::stdout().flush()?;
+    let state = App { db:Arc::new(path), port, slots:Arc::new(Semaphore::new(8)) };
+    axum::serve(listener, Router::new().fallback(dispatch).with_state(state)).await?;
+    Ok(())
+}
