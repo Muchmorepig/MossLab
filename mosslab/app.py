@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sqlite3
+import remote_tree
 from contextlib import closing
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -106,7 +107,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_bytes(200, (ROOT / "assets" / "mosslab-logo.webp").read_bytes(), "image/webp")
         with closing(connect()) as db:
             if path == "/api/workspace":
-                projects = db.execute("SELECT * FROM project ORDER BY id").fetchall()
+                projects = db.execute(remote_tree.PROJECTS).fetchall()
                 rows = db.execute("SELECT id,project,title,source,note,color,created,image IS NOT NULL AS has_image FROM template ORDER BY id DESC").fetchall()
                 return self.reply(200, {"projects":list(map(dict, projects)), "templates":list(map(dict, rows))})
             route = re.fullmatch(r"/templates/(\d+)/(image|download)", path)
@@ -134,6 +135,24 @@ class Handler(BaseHTTPRequestHandler):
             with closing(connect()) as db, db:
                 if self.path == "/api/projects":
                     cur = db.execute("INSERT INTO project(name) VALUES (?)", (field(obj,"name",120),))
+                elif self.path in ("/api/directory", "/api/tree"):
+                    project = obj.get("project")
+                    if type(project) is not int or not db.execute("SELECT 1 FROM project WHERE id=?", (project,)).fetchone():
+                        raise ValueError("请选择有效的课题")
+                    if self.path == "/api/directory":
+                        host, root = field(obj, "host", 250), field(obj, "root", 4096)
+                        remote_tree.location(host, root)
+                        result = remote_tree.page(host, root, [], 0)
+                        db.execute("INSERT INTO project_directory(project,host,root) VALUES (?,?,?) "
+                                   "ON CONFLICT(project) DO UPDATE SET host=excluded.host,root=excluded.root",
+                                   (project, host, root))
+                        db.commit()
+                    else:
+                        loc = db.execute("SELECT host,root FROM project_directory WHERE project=?", (project,)).fetchone()
+                        if loc is None:
+                            raise ValueError("请先关联服务器目录")
+                        result = remote_tree.page(*loc, obj.get("parts"), obj.get("offset", 0))
+                    return self.reply(200, result)
                 elif self.path == "/api/templates":
                     project = obj.get("project")
                     if type(project) is not int or not db.execute("SELECT 1 FROM project WHERE id=?", (project,)).fetchone():
@@ -162,6 +181,7 @@ if __name__ == "__main__":
     DATA.mkdir(parents=True, exist_ok=True)
     with closing(connect()) as db:
         db.executescript(SCHEMA)
+        db.execute(remote_tree.SCHEMA)
         db.execute("INSERT OR IGNORE INTO project(name) VALUES ('我的第一个课题')")
         db.commit()
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)

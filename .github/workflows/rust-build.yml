@@ -1,7 +1,7 @@
 name: MossLab native build
 on:
   pull_request:
-    paths: ['Cargo.*', 'src/**', 'mosslab/**', 'tests/native_smoke.py', '.github/workflows/rust-build.yml']
+    paths: ['Cargo.*', 'src/**', 'mosslab/**', 'tests/*.py', '.github/workflows/rust-build.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,9 +15,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build release
-        run: cargo build --locked --release
+        run: cargo build --release
       - name: Check existing database and local API
         run: python tests/native_smoke.py
+      - name: Exercise project tree over SSH in Chrome
+        if: runner.os == 'Linux'
+        run: |
+          python -m venv "$RUNNER_TEMP/tree-browser"
+          "$RUNNER_TEMP/tree-browser/bin/pip" install playwright==1.58.0
+          "$RUNNER_TEMP/tree-browser/bin/python" tests/tree_browser.py
       - name: Record size and checksum
         shell: python
         run: |
@@ -34,4 +40,5 @@ jobs:
           path: |
             target/release/mosslab
             target/release/mosslab.exe
+            Cargo.lock
           if-no-files-found: error

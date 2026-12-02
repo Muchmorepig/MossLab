@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+mod directory;
+
 use axum::{
     body::{to_bytes, Body}, extract::{Request, State},
     http::{header, HeaderMap, Method, StatusCode}, response::Response, Router,
@@ -20,6 +22,9 @@ const PLOT: &str = include_str!("../mosslab/plot_marker.py");
 const SAMPLE: &str = "gene\tcell_type\tfraction\tmean_expression\nGene_A\tCell_A\t0.85\t2.4\nGene_A\tCell_B\t0.12\t0.3\nGene_B\tCell_A\t0.22\t0.5\nGene_B\tCell_B\t0.76\t1.8\n";
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS project(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS project_directory(
+ project INTEGER PRIMARY KEY REFERENCES project(id), host TEXT NOT NULL, root TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS template(
  id INTEGER PRIMARY KEY, project INTEGER NOT NULL REFERENCES project(id), title TEXT NOT NULL,
  source TEXT NOT NULL, note TEXT NOT NULL, color TEXT NOT NULL, created TEXT NOT NULL,
@@ -99,9 +104,10 @@ fn package(meta: &Value) -> Result<Vec<u8>> {
     Ok(writer.finish().map_err(internal)?.into_inner())
 }
 fn list_workspace(db: &Connection) -> Result<Value> {
-    let mut project_query = db.prepare("SELECT id,name FROM project ORDER BY id")?;
+    let mut project_query = db.prepare("SELECT p.id,p.name,d.host,d.root FROM project p LEFT JOIN project_directory d ON d.project=p.id ORDER BY p.id")?;
     let projects = project_query.query_map([], |r| Ok(json!({
-        "id":r.get::<_,i64>(0)?, "name":r.get::<_,String>(1)?
+        "id":r.get::<_,i64>(0)?, "name":r.get::<_,String>(1)?,
+        "host":r.get::<_,Option<String>>(2)?, "root":r.get::<_,Option<String>>(3)?
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut template_query = db.prepare("SELECT id,project,title,source,note,color,created,image IS NOT NULL FROM template ORDER BY id DESC")?;
     let templates = template_query.query_map([], |r| Ok(json!({
@@ -175,7 +181,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
         return Ok(response(StatusCode::OK, "image/webp", LOGO));
     }
     let slot = app.slots.clone().try_acquire_owned().map_err(|_| Problem(StatusCode::SERVICE_UNAVAILABLE, "请稍后重试"))?;
-    let data = if method == Method::POST && matches!(path.as_str(), "/api/projects"|"/api/templates") {
+    let data = if method == Method::POST && matches!(path.as_str(), "/api/projects"|"/api/templates"|"/api/directory"|"/api/tree") {
         let mime = request.headers().get(header::CONTENT_TYPE).and_then(|h|h.to_str().ok()).unwrap_or("");
         if !mime.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json") {
             return Err(Problem(StatusCode::UNSUPPORTED_MEDIA_TYPE, "需要 JSON"));
@@ -191,6 +197,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
         let _slot = slot;
         let db = connection(&app.db)?;
         match data {
+            Some(obj) if path == "/api/directory" || path == "/api/tree" => directory::handle(&db, &path, &obj),
             Some(obj) => store_record(&db, &path, &obj),
             None if path == "/api/workspace" => Ok(json_response(StatusCode::OK,list_workspace(&db)?)),
             None => stored_file(&db,&path),

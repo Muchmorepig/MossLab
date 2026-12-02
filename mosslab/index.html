@@ -4,10 +4,30 @@
 <title>苔序 MossLab · 模板工作台</title>
 <style>
 :root{font-family:"DM Sans","Microsoft YaHei",system-ui,sans-serif;color:#223c2e;background:#f5f6f0;font-size:15px}*{box-sizing:border-box}body{margin:0}header{background:#fffefa;color:#223e32;border-bottom:1px solid #cdd5c8;padding:8px max(5vw,20px);display:flex;align-items:center;gap:14px}header img{display:block;width:150px;height:auto}header span{font-size:14px;border-left:1px solid #779184;padding-left:14px}main{max-width:1130px;margin:auto;padding:35px 24px 64px}.project,.topline,.actions,.palette{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.project{padding-bottom:18px;border-bottom:1px solid #c8d1c4}.project select{width:auto;max-width:100%;flex:0 1 280px}h1{font-family:Georgia,"Songti SC",serif;font-weight:500;font-size:clamp(32px,4.6vw,51px);margin:28px 0 20px;letter-spacing:-.04em}h2{font-size:19px;margin:0 0 15px}button,.download{font:inherit;border:1px solid #9bada0;border-radius:6px;padding:8px 14px;color:#254734;background:white;cursor:pointer;text-decoration:none}button:hover,.download:hover{background:#edf3e9}.primary{color:white;background:#305b43;border-color:#305b43;padding:10px 17px}.primary:hover{background:#204530}.sheet{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,.82fr);border:1px solid #cdd5c8;border-radius:12px;background:#fffefa;overflow:hidden}.editor,.preview{padding:clamp(18px,3vw,32px)}.preview{background:#edf1e8}.hint,small{color:#506456;font-size:13px;line-height:1.6}label{display:block;font-weight:600;font-size:14px;margin:14px 0 5px}input,textarea,select{width:100%;border:1px solid #b6c3b6;border-radius:5px;padding:8px 10px;background:white;font:inherit;color:inherit}textarea{resize:vertical}.palette input{width:56px;height:31px;padding:2px}.actions{margin-top:18px}.chart{background:#fffefa;border-radius:8px;padding:24px 14px;border:1px solid #d2ddcf}.dots{display:grid;grid-template-columns:auto 1fr 1fr;align-items:center;justify-items:center;gap:12px 8px;margin:15px auto;max-width:310px}.dot{border-radius:50%}.fig{display:block;max-width:100%;max-height:170px;margin:12px 0}.fig[hidden], [hidden]{display:none}.topline{justify-content:space-between;margin-top:34px}.topline h2{margin:0}.card{border-bottom:1px solid #cad3c7;padding:16px 0;display:flex;justify-content:space-between;align-items:center;gap:15px}.card strong,.card small{display:block;overflow-wrap:anywhere}.card a{white-space:nowrap}dialog{max-width:min(420px,95vw);border:1px solid #ccd3c7;border-radius:12px;padding:25px}dialog::backdrop{background:#142c2180}#message{color:#174e32;font-weight:600}#message.error{color:#a33624}:focus-visible{outline:3px solid #db9b32;outline-offset:2px}@media(max-width:720px){.sheet{grid-template-columns:1fr}.card{align-items:flex-start}.project select{flex:1}.download{font-size:13px}}
+
+.files{margin:22px 0 30px;padding:20px 24px;background:#fffefa;border:1px solid #cdd5c8;border-radius:12px}.files-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.files-head h2{margin:0}.files button{font-size:14px}.location{font:13px/1.5 "DM Sans",monospace;color:#51675b;overflow-wrap:anywhere;margin:12px 0}.branches{margin-left:9px;padding-left:16px;border-left:1px solid #d6ded3}.files summary,.leaf{padding:5px 7px;overflow-wrap:anywhere}.files summary{cursor:pointer;font-weight:600;color:#305b43}.files summary:hover{background:#eff4eb}.leaf{font-family:ui-monospace,monospace;font-size:13px}.tree-note{display:block;color:#586958;font-size:13px}#tree{max-height:55vh;overflow:auto}#directoryDialog{width:410px}
 </style>
 <header><img src="/mosslab-logo.webp" width="576" height="240" alt="苔序 MossLab"><span>科研工作台</span></header>
 <main>
 <div class="project"><label for="project" style="margin:0">当前课题</label><select id="project"></select><button id="newProject">新建课题</button></div>
+<section class="files" aria-labelledby="filesTitle">
+  <div class="files-head">
+    <h2 id="filesTitle">项目文件树</h2>
+    <div><button id="refreshTree" hidden>刷新目录</button> <button id="linkDirectory">关联服务器目录</button></div>
+  </div>
+  <p id="treeLocation" class="location"></p>
+  <div id="tree" aria-label="项目目录"></div>
+</section>
+<dialog id="directoryDialog">
+  <form id="directoryForm">
+    <h2>关联服务器目录</h2><p id="directoryProject" class="hint"></p>
+    <label for="serverHost">SSH 主机</label><input id="serverHost" placeholder="lab 或 user@server" required maxlength="250" spellcheck="false">
+    <p class="hint">使用本机已配置的 SSH 密钥或 agent。首次连接请先在终端确认主机指纹。</p>
+    <label for="serverRoot">项目根目录</label><input id="serverRoot" placeholder="/data/projects/Mp_scIsoSeq" required maxlength="4096" spellcheck="false">
+    <p id="directoryStatus" role="status"></p>
+    <div class="actions"><button class="primary" id="bind">连接并保存</button><button type="button" id="closeDirectory">关闭</button></div>
+  </form>
+</dialog>
 <h1>文献图表模板</h1>
 <div class="sheet"><form class="editor" id="editor">
 <h2>从参考图生成模板</h2>
@@ -58,10 +78,10 @@ function cards(){
 async function refresh(id){
   workspace=await request('/api/workspace');$('project').replaceChildren();
   for(const p of workspace.projects)$('project').add(new Option(p.name,p.id));
-  if(id)$('project').value=id;cards();
+  if(id)$('project').value=id;cards();renderTree();
 }
 function readImage(file){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('无法读取截图'));r.readAsDataURL(file)})}
-$('color').oninput=draw;$('project').onchange=()=>{cards();message('')};
+$('color').oninput=draw;$('project').onchange=()=>{cards();renderTree();message('')};
 $('newProject').onclick=()=>{$('projectError').textContent='';$('dialog').showModal()};
 $('cancel').onclick=()=>$('dialog').close();
 $('projectForm').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;try{const p=await request('/api/projects',{name:$('name').value});await refresh(p.id);$('dialog').close();e.target.reset();message('课题已创建')}catch(err){$('projectError').textContent=err.message}finally{b.disabled=false}};
@@ -73,5 +93,94 @@ $('editor').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled
     await request('/api/templates',{project,title:$('title').value,source:$('source').value,note:$('note').value,color:$('color').value,image:file?await readImage(file):''});
     await refresh(project);e.target.reset();$('file').onchange();draw();message('模板已保存，可以下载脚本和示例表。')
   }catch(err){message(err.message,true)}finally{b.disabled=false}};
+function currentProject(){
+  return workspace.projects.find(p=>p.id===Number($('project').value));
+}
+function locationText(project, names){
+  const root=project.root.replace(/\/+$/, '');
+  $('treeLocation').textContent=project.host+' · '+([root,...names].join('/') || '/');
+}
+function folderNode(project, label, parts, names, initial){
+  const node=document.createElement('details'), summary=textNode('summary',label);
+  const children=document.createElement('div');
+  children.className='branches';
+  node.append(summary,children);
+  let started=false;
+  async function loadPage(offset, page){
+    const pending=textNode('span','正在读取…');
+    pending.className='tree-note';pending.setAttribute('role','status');children.append(pending);
+    try{
+      const data=page || await request('/api/tree',{project:project.id,parts,offset});
+      if(!node.isConnected)return;
+      pending.remove();
+      for(const entry of data.entries){
+        if(entry.kind==='dir'){
+          children.append(folderNode(project,entry.name,[...parts,entry.key],[...names,entry.name]));
+        }else{
+          const leaf=textNode('div',entry.name);
+          leaf.className='leaf';
+          if(entry.kind==='link')leaf.append(textNode('small','  ↗ 链接'));
+          children.append(leaf);
+        }
+      }
+      if(!data.entries.length && !offset)children.append(textNode('small','空目录'));
+      if(data.next!==null){
+        const more=textNode('button','显示更多');
+        more.onclick=()=>{more.remove();loadPage(data.next)};
+        children.append(more);
+      }
+    }catch(err){
+      pending.textContent=err.message+' ';
+      const retry=textNode('button','重试');
+      retry.onclick=()=>{pending.remove();loadPage(offset)};
+      pending.append(retry);
+    }
+  }
+  node.ontoggle=()=>{
+    if(!node.isConnected || !node.open)return;
+    locationText(project,names);
+    if(!started){started=true;loadPage(0,initial)}
+  };
+  summary.onclick=()=>{
+    if(node.open)locationText(project,names.slice(0,-1));
+  };
+  return node;
+}
+function renderTree(initial){
+  const project=currentProject(), tree=$('tree');
+  tree.replaceChildren();
+  $('refreshTree').hidden=!project?.root;
+  $('linkDirectory').textContent=project?.root?'更改目录':'关联服务器目录';
+  if(!project?.root){
+    $('treeLocation').textContent='关联课题在服务器上的根目录，即可浏览文件。';
+    return;
+  }
+  locationText(project,[]);
+  const root=folderNode(project,project.root.split('/').filter(Boolean).pop() || '/',[],[],initial);
+  tree.append(root);root.open=true;
+}
+$('refreshTree').onclick=()=>renderTree();
+$('linkDirectory').onclick=()=>{
+  const project=currentProject();
+  if(!project)return;
+  $('serverHost').value=project.host || '';$('serverRoot').value=project.root || '';
+  $('directoryProject').textContent=project.name;$('directoryStatus').textContent='';
+  $('directoryDialog').showModal();
+};
+$('closeDirectory').onclick=()=>$('directoryDialog').close();
+$('directoryDialog').oncancel=e=>{if($('bind').disabled)e.preventDefault()};
+$('directoryForm').onsubmit=async e=>{
+  e.preventDefault();
+  const project=currentProject(), host=$('serverHost').value.trim(), root=$('serverRoot').value.trim();
+  $('bind').disabled=$('closeDirectory').disabled=true;
+  $('directoryStatus').textContent='正在连接并读取项目目录…';
+  try{
+    const page=await request('/api/directory',{project:project.id,host,root});
+    Object.assign(project,{host,root});
+    $('directoryDialog').close();renderTree(page);
+  }catch(err){$('directoryStatus').textContent=err.message}
+  finally{$('bind').disabled=$('closeDirectory').disabled=false}
+};
+
 draw();refresh().catch(err=>message(err.message,true));
 </script></html>
