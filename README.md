@@ -8,17 +8,27 @@
 
 苔序的本地服务编译为一个可执行文件，内嵌网页、SQLite 和用于导出的绘图脚本。使用系统浏览器操作，可新建课题、保存参考图与偏好、选择主色并下载 marker 点图模板。
 
-使用带 Cargo 的稳定版 Rust，在仓库根目录运行：
+**Windows 快速启动**　下载 Windows 构建包，解压后双击 `mosslab.exe`。工作台会在默认浏览器中打开。使用期间保留 MossLab 的终端窗口，结束时关闭窗口。默认端口 8765 已被占用时，双击启动会自动选择空闲端口。
+
+如需从源码构建，在仓库根目录使用 Cargo 运行
 
 ```bash
 cargo build --locked --release
 ```
 
-Windows 在 PowerShell 中运行 `.\target\release\mosslab.exe`，Linux 运行 `./target/release/mosslab`，然后打开终端显示的本机地址，默认是 `http://127.0.0.1:8765`。编译 SQLite 需要 C 编译工具。已经取得对应平台二进制时可直接启动，无需安装 Rust 或 Python。仅在运行导出的点图脚本时需要 Python 和 Matplotlib 3.7+。
+从源码构建后，Windows 可在 PowerShell 中运行 `.\target\release\mosslab.exe`，Linux 运行 `./target/release/mosslab`，然后打开终端显示的本机地址，默认是 `http://127.0.0.1:8765`。编译 SQLite 需要 C 编译工具。已经取得对应平台二进制时可直接启动，无需安装 Rust 或 Python。仅在运行导出的点图脚本时需要 Python 和 Matplotlib 3.7+。
 
 课题和参考图继续使用用户目录的 `.mosslab/workspace.sqlite3`，支持通过 `MOSSLAB_DATA_DIR` 指定原有数据库目录。可用 `--port 8766` 更换端口。应用只监听 IPv4 回环地址，校验 Host 和浏览器请求来源，限制请求体和图片大小。应用源码禁用 unsafe；SQLite 和第三方依赖具有各自的实现和安全边界。当前参考图与备注供研究者解读，自动读图、推理、文献检索和服务器任务提交仍在研发计划中。
 
 Release 使用 LTO、体积优化和符号剥离。仓库的原生构建任务在 Ubuntu 与 Windows 上编译、运行旧数据库兼容性测试，记录实际字节数与 SHA-256，并将单个可执行文件打包供下载。仓库中的 Cargo.lock 锁定构建依赖。
+
+## 浏览服务器上的课题文件
+
+在工作台选择课题，点击 **关联服务器目录**。填写本机 OpenSSH 配置中的主机别名（例如 `lab`）或 `用户名@主机`，以及该课题在 Linux 服务器上的绝对路径。自定义端口、跳板机和密钥位置可沿用本机 SSH 配置。先在终端用 `ssh lab` 确认主机指纹和登录，再用 `ssh -o BatchMode=yes lab "python3 --version"` 检查非交互登录和远端 Python 3。
+
+Windows 版优先使用系统的 OpenSSH 客户端。主机别名可写在 `%USERPROFILE%\.ssh\config` 中。如果平时用单独的配置文件，可在 PowerShell 中设置 `$env:MOSSLAB_SSH_CONFIG = 'D:\科研配置\ssh config'`，再从同一窗口启动 MossLab。项目根目录填写服务器上的 Linux 路径，例如 `/data/projects/Mp_scIsoSeq`。
+
+点击 **连接并保存** 后，根目录会显示第一层文件。点击文件夹可展开或收起，切换课题会读取对应的目录。目录按需列出，每页最多 200 项，可用 **显示更多** 继续查看。**刷新目录** 会重新读取根目录。符号链接标记为链接，文件浏览只读取目录项。主机和根路径保存在当前课题的本机数据库中。
 
 ## 研发计划
 

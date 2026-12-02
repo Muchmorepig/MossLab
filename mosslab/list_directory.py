@@ -1,0 +1,46 @@
+"""Executed on the Linux research server via SSH and Python's standard input."""
+import base64
+import json
+import os
+from contextlib import ExitStack
+
+
+def listing(request):
+    root = request["root"]
+    if not root.startswith("/") or "\0" in root:
+        raise ValueError("请填写服务器上的绝对目录")
+    flags = os.O_RDONLY | os.O_DIRECTORY
+    with ExitStack() as stack:
+        fd = os.open(root, flags)
+        stack.callback(os.close, fd)
+        for token in request["parts"]:
+            name = base64.b64decode(token, validate=True)
+            if name in (b"", b".", b"..") or b"/" in name or b"\0" in name:
+                raise ValueError("无效的目录名")
+            fd = os.open(name, flags | os.O_NOFOLLOW, dir_fd=fd)
+            stack.callback(os.close, fd)
+        with os.scandir(fd) as directory:
+            entries = []
+            for item in directory:
+                kind = "link" if item.is_symlink() else (
+                    "dir" if item.is_dir(follow_symlinks=False) else "file")
+                entries.append((kind, os.fsencode(item.name)))
+    entries.sort(key=lambda item: (item[0] != "dir", item[1].lower(), item[1]))
+    start = request["offset"]
+    page = entries[start:start + 200]
+    return {"entries": [
+        {"name": raw.decode("utf-8", errors="replace"), "kind": kind,
+         "key": base64.b64encode(raw).decode("ascii")} for kind, raw in page
+    ], "next": start + len(page) if start + len(page) < len(entries) else None}
+
+
+def run(encoded):
+    try:
+        result = listing(json.loads(base64.b64decode(encoded)))
+    except PermissionError:
+        result = {"error": "没有读取该目录的权限"}
+    except (FileNotFoundError, NotADirectoryError):
+        result = {"error": "目录不存在、已移动或是符号链接"}
+    except (OSError, ValueError, TypeError, KeyError):
+        result = {"error": "无法读取指定目录，请检查路径"}
+    print(json.dumps(result, ensure_ascii=True))
