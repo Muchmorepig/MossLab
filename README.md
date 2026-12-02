@@ -9,14 +9,14 @@
 使用带 Cargo 的稳定版 Rust，在仓库根目录运行：
 
 ```bash
-cargo build --release
+cargo build --locked --release
 ```
 
 Windows 在 PowerShell 中运行 `.\target\release\mosslab.exe`，Linux 运行 `./target/release/mosslab`，然后打开终端显示的本机地址，默认是 `http://127.0.0.1:8765`。编译 SQLite 需要 C 编译工具。已经取得对应平台二进制时可直接启动，无需安装 Rust 或 Python。仅在运行导出的点图脚本时需要 Python 和 Matplotlib 3.7+。
 
 课题和参考图继续使用用户目录的 `.mosslab/workspace.sqlite3`，支持通过 `MOSSLAB_DATA_DIR` 指定原有数据库目录。可用 `--port 8766` 更换端口。应用只监听 IPv4 回环地址，校验 Host 和浏览器请求来源，限制请求体和图片大小。应用源码禁用 unsafe；SQLite 和第三方依赖具有各自的实现和安全边界。当前参考图与备注供研究者解读，自动读图、推理、文献检索和服务器任务提交仍在研发计划中。
 
-Release 使用 LTO、体积优化和符号剥离。仓库的原生构建任务在 Ubuntu 与 Windows 上编译、运行旧数据库兼容性测试，记录实际字节数与 SHA-256，并保存二进制与该次构建的 Cargo.lock。
+Release 使用 LTO、体积优化和符号剥离。仓库的原生构建任务在 Ubuntu 与 Windows 上编译、运行旧数据库兼容性测试，记录实际字节数与 SHA-256，并将单个可执行文件打包供下载。仓库中的 Cargo.lock 锁定构建依赖。
 
 ## 研发计划
 

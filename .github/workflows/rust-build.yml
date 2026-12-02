@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build release
-        run: cargo build --release
+        run: cargo build --locked --release
       - name: Check existing database and local API
         run: python tests/native_smoke.py
       - name: Record size and checksum
@@ -34,5 +34,4 @@ jobs:
           path: |
             target/release/mosslab
             target/release/mosslab.exe
-            Cargo.lock
           if-no-files-found: error
