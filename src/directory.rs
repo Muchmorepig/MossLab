@@ -47,7 +47,7 @@ fn read_page(host: &str, root: &str, parts: &Value, offset: u64) -> Result<Value
     let mut child = ssh
         .args(["-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oClearAllForwardings=yes",
                "-oForwardAgent=no", "-oConnectTimeout=8", host, "python3 -I -"])
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit())
         .spawn().map_err(|_| bad("无法启动本机 OpenSSH 客户端"))?;
 
     let mut input = child.stdin.take().expect("piped stdin");

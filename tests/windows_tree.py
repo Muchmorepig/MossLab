@@ -3,6 +3,7 @@ import asyncio
 import base64
 from contextlib import contextmanager
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -48,6 +49,7 @@ async def serve(tmp):
         process.stdout.write(json.dumps(dict(entries=entries, next=None)) + "\n")
         process.exit(0)
 
+    logging.basicConfig(level=logging.INFO)
     client = asyncssh.read_public_key(tmp / "client.pub")
     listener = await asyncssh.create_server(lambda: KeyLogin(client), "127.0.0.1", 0,
                                             server_host_keys=[str(tmp / "host")], process_factory=directory)
@@ -77,6 +79,12 @@ def check(tmp):
         config.write_text(f'Host test-lab\n HostName 127.0.0.1\n Port {port}\n User research\n'
                           f' IdentityFile "{(tmp / "client").as_posix()}"\n IdentitiesOnly yes\n'
                           f' UserKnownHostsFile "{known.as_posix()}"\n', encoding="utf-8")
+        ssh = Path(os.environ["SystemRoot"]) / "System32/OpenSSH/ssh.exe"
+        payload = base64.b64encode(json.dumps(dict(root="/data/地钱 课题", parts=[], offset=0)).encode()).decode()
+        probe = subprocess.run([ssh, "-T", "-F", config, "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
+                                "test-lab", "python3 -I -"], input=f"\nrun('{payload}')\n".encode(),
+                               stdout=subprocess.PIPE, timeout=15)
+        assert probe.returncode == 0, "The system OpenSSH client could not connect to the test endpoint"
         env = dict(os.environ, MOSSLAB_DATA_DIR=str(tmp / "研究 数据"), MOSSLAB_SSH_CONFIG=str(config))
         # Occupy the default port to exercise the normal Windows launch fallback.
         import socket

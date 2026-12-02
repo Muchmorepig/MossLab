@@ -25,7 +25,9 @@ def check_browser(url, project_path):
         page.get_by_role("button", name="关联服务器目录").click()
         page.get_by_label("SSH 主机").fill("test-lab")
         page.get_by_label("项目根目录").fill(project_path)
-        page.get_by_role("button", name="连接并保存").click()
+        with page.expect_response(lambda r: r.url.endswith("/api/directory"), timeout=45000) as bind:
+            page.get_by_role("button", name="连接并保存").click()
+        assert bind.value.ok, (bind.value.status, bind.value.text().encode("unicode_escape"))
         sqanti = page.locator("summary", has_text="SQANTI3")
         sqanti.click()
         page.locator("summary", has_text="filter").click()
