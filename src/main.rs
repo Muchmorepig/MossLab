@@ -227,11 +227,26 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     fs::create_dir_all(&dir)?;
     let path = dir.join("workspace.sqlite3");
     connection(&path)?.execute_batch(SCHEMA)?;
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+    let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
+        Ok(listener) => listener,
+        Err(err) if cfg!(windows) && args.is_empty() && err.kind() == io::ErrorKind::AddrInUse => {
+            TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?
+        }
+        Err(err) => return Err(err.into()),
+    };
     let port = listener.local_addr()?.port();
     println!("MossLab http://127.0.0.1:{port}");
     println!("SQLite: {}", path.display());
     io::stdout().flush()?;
+    #[cfg(windows)]
+    if args.is_empty() && std::io::IsTerminal::is_terminal(&io::stdout()) {
+        let explorer = env::var_os("SystemRoot").map(PathBuf::from)
+            .map(|p| p.join("explorer.exe")).ok_or("无法定位 Windows 目录");
+        if explorer.ok().and_then(|exe| std::process::Command::new(exe)
+            .arg(format!("http://127.0.0.1:{port}")).spawn().ok()).is_none() {
+            eprintln!("请在浏览器打开上方的本机地址。");
+        }
+    }
     let state = App { db:Arc::new(path), port, slots:Arc::new(Semaphore::new(8)) };
     axum::serve(listener, Router::new().fallback(dispatch).with_state(state)).await?;
     Ok(())

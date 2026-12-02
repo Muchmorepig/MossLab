@@ -1,6 +1,7 @@
 """List a single project directory through a configured OpenSSH connection."""
 import base64
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -30,7 +31,14 @@ def page(host, root, parts, offset):
     payload = json.dumps(dict(root=root, parts=parts, offset=offset)).encode()
     script = SOURCE + b"\nrun('" + base64.b64encode(payload) + b"')\n"
     try:
-        result = subprocess.run(["ssh", *SSH_OPTIONS, host, "python3 -I -"],
+        ssh = "ssh"
+        if os.name == "nt" and "SystemRoot" in os.environ:
+            system_ssh = Path(os.environ["SystemRoot"]) / "System32/OpenSSH/ssh.exe"
+            if system_ssh.is_file():
+                ssh = str(system_ssh)
+        config = ["-F", os.environ["MOSSLAB_SSH_CONFIG"]] if "MOSSLAB_SSH_CONFIG" in os.environ else []
+        result = subprocess.run([ssh, *config, *SSH_OPTIONS, host, "python3 -I -"],
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                                 input=script, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, timeout=35)
     except FileNotFoundError:

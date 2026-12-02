@@ -17,6 +17,35 @@ def available_port():
         return sock.getsockname()[1]
 
 
+def check_browser(url, project_path):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="chrome", args=["--no-sandbox"])
+        page = browser.new_page()
+        page.goto(url)
+        page.get_by_role("button", name="关联服务器目录").click()
+        page.get_by_label("SSH 主机").fill("test-lab")
+        page.get_by_label("项目根目录").fill(project_path)
+        page.get_by_role("button", name="连接并保存").click()
+        sqanti = page.locator("summary", has_text="SQANTI3")
+        sqanti.click()
+        page.locator("summary", has_text="filter").click()
+        leaf = page.get_by_text("tama.filtered.gtf", exact=True)
+        expect(leaf).to_be_visible()
+        sqanti.click()
+        expect(leaf).to_be_hidden()
+        page.locator("summary", has_text="empty").click()
+        expect(page.get_by_text("空目录", exact=True)).to_be_visible()
+        page.get_by_role("button", name="新建课题").click()
+        page.get_by_label("课题名称").fill("另一个课题")
+        page.get_by_role("button", name="创建", exact=True).click()
+        expect(page.locator("#tree summary")).to_have_count(0)
+        page.locator("#project").select_option(label="我的第一个课题")
+        expect(sqanti).to_be_visible()
+        page.reload()
+        expect(sqanti).to_be_visible()
+        browser.close()
+
+
 def check(tmp):
     host, client = tmp / "host", tmp / "client"
     for key in (host, client):
@@ -44,32 +73,7 @@ def check(tmp):
                                   stdout=subprocess.PIPE, text=True) as app:
                 try:
                     url = app.stdout.readline().strip().split()[-1]
-                    with sync_playwright() as playwright:
-                        browser = playwright.chromium.launch(channel="chrome", args=["--no-sandbox"])
-                        page = browser.new_page()
-                        page.goto(url)
-                        page.get_by_role("button", name="关联服务器目录").click()
-                        page.get_by_label("SSH 主机").fill("test-lab")
-                        page.get_by_label("项目根目录").fill(str(project))
-                        page.get_by_role("button", name="连接并保存").click()
-                        sqanti = page.locator("summary", has_text="SQANTI3")
-                        sqanti.click()
-                        page.locator("summary", has_text="filter").click()
-                        leaf = page.get_by_text("tama.filtered.gtf", exact=True)
-                        expect(leaf).to_be_visible()
-                        sqanti.click()
-                        expect(leaf).to_be_hidden()
-                        page.locator("summary", has_text="empty").click()
-                        expect(page.get_by_text("空目录", exact=True)).to_be_visible()
-                        page.get_by_role("button", name="新建课题").click()
-                        page.get_by_label("课题名称").fill("另一个课题")
-                        page.get_by_role("button", name="创建", exact=True).click()
-                        expect(page.locator("#tree summary")).to_have_count(0)
-                        page.locator("#project").select_option(label="我的第一个课题")
-                        expect(sqanti).to_be_visible()
-                        page.reload()
-                        expect(sqanti).to_be_visible()
-                        browser.close()
+                    check_browser(url, str(project))
                 finally:
                     app.terminate()
         finally:

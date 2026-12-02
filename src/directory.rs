@@ -17,6 +17,21 @@ fn valid_host_part(part: &str) -> bool {
         && part.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
 }
 
+fn ssh_client() -> Command {
+    #[cfg(windows)]
+    {
+        use std::{env, os::windows::process::CommandExt, path::PathBuf};
+        let system_ssh = env::var_os("SystemRoot").map(PathBuf::from)
+            .map(|p| p.join("System32").join("OpenSSH").join("ssh.exe"));
+        let mut cmd = Command::new(system_ssh.filter(|p| p.is_file()).unwrap_or_else(|| "ssh.exe".into()));
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd
+    }
+    #[cfg(not(windows))]
+    { Command::new("ssh") }
+}
+
 fn read_page(host: &str, root: &str, parts: &Value, offset: u64) -> Result<Value> {
     let parts = parts.as_array().ok_or_else(|| bad("无效的目录层级"))?;
     if parts.len() > 256 || parts.iter().any(|k| !k.as_str().is_some_and(|s| s.len() <= 400))
@@ -25,7 +40,11 @@ fn read_page(host: &str, root: &str, parts: &Value, offset: u64) -> Result<Value
     }
     let payload = STANDARD.encode(json!({"root":root,"parts":parts,"offset":offset}).to_string());
     let script = format!("{SCRIPT}\nrun('{payload}')\n");
-    let mut child = Command::new("ssh")
+    let mut ssh = ssh_client();
+    if let Some(config) = std::env::var_os("MOSSLAB_SSH_CONFIG") {
+        ssh.arg("-F").arg(config);
+    }
+    let mut child = ssh
         .args(["-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oClearAllForwardings=yes",
                "-oForwardAgent=no", "-oConnectTimeout=8", host, "python3 -I -"])
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())

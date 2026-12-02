@@ -1,5 +1,8 @@
 name: MossLab native build
 on:
+  push:
+    branches: [main]
+    paths: ['Cargo.*', 'src/**', 'mosslab/**', 'tests/*.py', '.github/workflows/rust-build.yml']
   pull_request:
     paths: ['Cargo.*', 'src/**', 'mosslab/**', 'tests/*.py', '.github/workflows/rust-build.yml']
   workflow_dispatch:
@@ -10,12 +13,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022]
+        os: [windows-2022, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Build release
-        run: cargo build --release
+        run: cargo build --locked --release
       - name: Check existing database and local API
         run: python tests/native_smoke.py
       - name: Exercise project tree over SSH in Chrome
@@ -24,6 +27,14 @@ jobs:
           python -m venv "$RUNNER_TEMP/tree-browser"
           "$RUNNER_TEMP/tree-browser/bin/pip" install playwright==1.58.0
           "$RUNNER_TEMP/tree-browser/bin/python" tests/tree_browser.py
+      - name: Exercise Windows startup, SSH and file tree in Chrome
+        if: runner.os == 'Windows'
+        run: |
+          python -m venv "$env:RUNNER_TEMP/tree-browser"
+          $python = "$env:RUNNER_TEMP/tree-browser/Scripts/python.exe"
+          & $python -m pip install playwright==1.58.0 asyncssh==2.22.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $python tests/windows_tree.py
       - name: Record size and checksum
         shell: python
         run: |
@@ -37,8 +48,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: mosslab-${{ matrix.os }}
-          path: |
-            target/release/mosslab
-            target/release/mosslab.exe
-            Cargo.lock
+          path: target/release/${{ runner.os == 'Windows' && 'mosslab.exe' || 'mosslab' }}
           if-no-files-found: error
