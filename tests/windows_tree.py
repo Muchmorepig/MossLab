@@ -71,6 +71,12 @@ def check(tmp):
         key = asyncssh.generate_private_key("ssh-ed25519")
         key.write_private_key(tmp / name)
         key.write_public_key(tmp / (name + ".pub"))
+    # The runner's temp directory grants OWNER RIGHTS through inheritance.
+    # Scope the disposable client key to this test account, like an SSH key in .ssh.
+    account = subprocess.check_output(["whoami"], text=True).strip()
+    client = tmp / "client"
+    subprocess.run(["icacls", client, "/inheritance:r", "/grant:r", f"{account}:F"], check=True)
+    subprocess.run(["icacls", client, "/remove:g", "*S-1-3-4"], check=True)
     with running([sys.executable, __file__, "--serve", str(tmp)]) as server:
         port = int(server.stdout.readline())
         known = tmp / "known"
