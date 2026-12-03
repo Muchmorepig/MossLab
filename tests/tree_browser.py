@@ -6,6 +6,7 @@ import socket
 import subprocess
 import tempfile
 
+from research_browser import check_research
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,12 +23,15 @@ def check_browser(url, project_path):
         browser = playwright.chromium.launch(channel="chrome", args=["--no-sandbox"])
         page = browser.new_page()
         page.goto(url)
-        page.get_by_role("button", name="关联服务器目录").click()
-        page.get_by_label("SSH 主机").fill("test-lab")
-        page.get_by_label("项目根目录").fill(project_path)
-        with page.expect_response(lambda r: r.url.endswith("/api/directory"), timeout=45000) as bind:
-            page.get_by_role("button", name="连接并保存").click()
+        assert page.locator("button:visible").all_text_contents() == ["新建课题", "添加已有课题"]
+        page.get_by_role("button", name="添加已有课题").click()
+        page.get_by_label("课题名称", exact=True).filter(visible=True).fill("我的目录")
+        page.get_by_label("SSH 主机", exact=True).filter(visible=True).fill("test-lab")
+        page.get_by_label("项目根目录", exact=True).filter(visible=True).fill(project_path)
+        with page.expect_response(lambda r: r.url.endswith("/api/projects"), timeout=45000) as bind:
+            page.get_by_role("button", name="连接并添加").click()
         assert bind.value.ok, (bind.value.status, bind.value.text().encode("unicode_escape"))
+        page.get_by_role("button", name="服务器文件").click()
         sqanti = page.locator("summary", has_text="SQANTI3")
         sqanti.click()
         page.locator("summary", has_text="filter").click()
@@ -37,13 +41,17 @@ def check_browser(url, project_path):
         expect(leaf).to_be_hidden()
         page.locator("summary", has_text="empty").click()
         expect(page.get_by_text("空目录", exact=True)).to_be_visible()
+        page.get_by_role("button", name="返回开始页").click()
         page.get_by_role("button", name="新建课题").click()
-        page.get_by_label("课题名称").fill("另一个课题")
+        page.locator("#name").fill("另一个课题")
         page.get_by_role("button", name="创建", exact=True).click()
-        expect(page.locator("#tree summary")).to_have_count(0)
-        page.locator("#project").select_option(label="我的第一个课题")
-        expect(sqanti).to_be_visible()
+        check_research(page)
         page.reload()
+        page.get_by_role("button", name="添加已有课题").click()
+        page.get_by_role("button", name="我的目录", exact=True).click()
+        page.get_by_role("button", name="知识库", exact=True).click()
+        expect(page.get_by_text("还没有导入文献。")).to_be_visible()
+        page.get_by_role("button", name="服务器文件").click()
         expect(sqanti).to_be_visible()
         browser.close()
 
