@@ -11,17 +11,19 @@ body{background:#f6f6ef}
   background: radial-gradient(ellipse at center, #fffef9, #f5f6ee 75%);
 }
 .start {
-  width: min(100%, 530px);
+  width: min(100%, 660px);
   text-align: center;
 }
 .start img {
   display: block;
-  width: min(280px, 70%);
+  width: 100%;
   height: auto;
-  margin: 0 auto clamp(26px, 4vh, 42px);
+  margin: 0 auto clamp(8px, 1.6vh, 16px);
   mix-blend-mode: multiply;
 }
 .start-actions {
+  width: min(82%, 530px);
+  margin-inline: auto;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: clamp(12px, 2vw, 20px);

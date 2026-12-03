@@ -23,11 +23,31 @@ def check_browser(url, project_path):
         browser = playwright.chromium.launch(channel="chrome", args=["--no-sandbox"])
         page = browser.new_page()
         page.goto(url)
+        # Measure the artwork rather than the transparent padding in the asset.
+        left_ink, right_ink = page.locator(".start img").evaluate("""async img => {
+            await img.decode();
+            const c = document.createElement('canvas');
+            c.width = img.naturalWidth; c.height = img.naturalHeight;
+            const ctx = c.getContext('2d');
+            ctx.drawImage(img, 0, 0);
+            const rgba = ctx.getImageData(0, 0, c.width, c.height).data;
+            let left = c.width, right = 0;
+            for (let i = 3; i < rgba.length; i += 4) {
+                if (rgba[i] < 128) continue;
+                const x = (i >> 2) % c.width;
+                left = Math.min(left, x); right = Math.max(right, x + 1);
+            }
+            return [left / c.width, right / c.width];
+        }""")
         for width, height in [(1280, 800), (375, 667), (320, 568)]:
             page.set_viewport_size({"width": width, "height": height})
             group = page.locator(".start").bounding_box()
             assert abs(group["x"] + group["width"]/2 - width/2) <= 1
             assert abs(group["y"] + group["height"]/2 - height/2) <= 1
+            logo = page.locator(".start img").bounding_box()
+            actions = page.locator(".start-actions").bounding_box()
+            assert logo["x"] + logo["width"] * left_ink < actions["x"]
+            assert logo["x"] + logo["width"] * right_ink > actions["x"] + actions["width"]
             assert page.evaluate("document.documentElement.scrollWidth") == width
             expect(page.get_by_role("button", name="新建课题", exact=True)).to_be_visible()
             expect(page.get_by_role("button", name="添加已有课题", exact=True)).to_be_visible()
