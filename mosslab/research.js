@@ -37,7 +37,7 @@ function renderEvidence(){
   for(const d of documents){
     const check=document.createElement('input');check.type='checkbox';check.checked=picked.has(d.id);
     check.onchange=()=>{if(check.checked)picked.add(d.id);else picked.delete(d.id)};
-    const label=textNode('label','');label.className='pick';label.append(check,document.createTextNode(d.title));area.append(label);
+    const label=textNode('label','');label.className='pick';label.append(check,document.createTextNode(d.title),textNode('small',d.scope));area.append(label);
   }
 }
 function listDocs(rows){
@@ -46,19 +46,26 @@ function listDocs(rows){
   for(const d of rows){
     const el=textNode('article','');el.className='record';
     el.append(textNode('h3',d.title),textNode('small',d.scope+' · '+d.source),document.createElement('br'),
-      btn('阅读已存文本',()=>readDoc(d.id).catch(err=>stat('importStatus',err.message))));box.append(el);
+      btn('阅读已存文本',()=>readDoc(d.id,$('kbQuery').value.trim()).catch(err=>stat('importStatus',err.message))));box.append(el);
   }
 }
 function webSource(value){
   try{const u=new URL(value);return ['https:','http:'].includes(u.protocol)?u:null}catch{return null}
 }
-async function readDoc(id){
+async function readDoc(id, phrase=''){
   const gen=epoch, doc=await api('document',{id});if(gen!==epoch)return;
   $('readTitle').textContent=doc.title;$('readSource').replaceChildren(textNode('small',doc.scope+' · '));
   if(webSource(doc.source)){const a=textNode('a',doc.source);a.href=doc.source;a.target='_blank';a.rel='noreferrer noopener';$('readSource').append(a)}
   else $('readSource').append(document.createTextNode(doc.source));
-  $('readBody').textContent=doc.body;
-  $('reader').showModal();
+  const body=$('readBody');body.replaceChildren();
+  const offset=phrase?doc.body.toLowerCase().indexOf(phrase.toLowerCase()):-1;
+  let match;
+  if(offset>=0){
+    match=textNode('mark',doc.body.slice(offset,offset+phrase.length));
+    body.append(document.createTextNode(doc.body.slice(0,offset)),match,document.createTextNode(doc.body.slice(offset+phrase.length)));
+  }else body.textContent=doc.body;
+  $('reader').showModal();body.scrollTop=0;
+  if(match)match.scrollIntoView({block:'center'});
 }
 async function reloadLibrary(project=active){
   const gen=epoch, result=await api('index',{},project);if(gen!==epoch || project!==active)return;
@@ -236,7 +243,7 @@ submit($('excerptForm'),'onlineStatus',async()=>{
   if(gen!==epoch)return;await reloadLibrary();$('excerptForm').reset();stat('onlineStatus',saved.added?'摘录已加入知识库':'此摘录已在知识库中');
 });
 
-const stop=new Set(('using between with from were have these their there this that into data analysis gene genes study studies results based methods research about and the are for across showed novel reveals reveals 的 研究 方案 数据 是否 已有 分析 我们 以及 通过 可以 进行 结果 一个 中的 不同 相关').split(' '));
+const stop=new Set(('using between with from were have these their there this that into data analysis gene genes study studies results based methods research pdf docx txt markdown author figure results conclusion introduction about and the are for across showed novel reveals reveals 的 研究 方案 数据 是否 已有 分析 我们 以及 通过 可以 进行 结果 一个 中的 不同 相关').split(' '));
 const synonyms=new Map(Object.entries({'地钱':'Marchantia polymorpha','单细胞':'single cell','转录组':'transcriptome','染色质':'chromatin','拟南芥':'Arabidopsis','孢子体':'sporophyte','配子体':'gametophyte','剪接':'splicing'}));
 function terms(raw){
   let s=raw.toLowerCase();const words=[];
@@ -256,9 +263,10 @@ function contextGuard(){
   if(!chosen().length)throw Error('请选择至少一篇参考文献。');
   if(chosen().length>8)throw Error('每次可对照 1–8 篇文献，请缩小本次范围。');
 }
-function queryFromContext(){
-  contextGuard();
-  const topic=terms(brief.direction+' '+brief.plan), refs=terms(chosen().map(d=>d.title).join(' '));
+async function queryFromContext(){
+  const gen=epoch, records=await evidence();if(gen!==epoch)return '';
+  const topic=terms(brief.direction+' '+brief.plan);
+  const refs=terms(records.map(d=>d.title+' '+d.title+' '+d.excerpts.map(e=>e.text).join(' ')).join(' '));
   const select=xs=>{const en=xs.filter(x=>/[a-z]/.test(x));return (en.length?en:xs).slice(0,3)};
   const group=xs=>xs.length?'('+xs.map(w=>'"'+w.replaceAll('"','')+'"').join(' OR ')+')':'';
   const left=select(topic),right=select(refs.filter(t=>!left.includes(t)));
@@ -266,8 +274,11 @@ function queryFromContext(){
   if(!q)throw Error('没有提取到检索词，请自行填写检索式。');
   $('expandQuery').value=q;return q;
 }
-runButton($('suggestQuery'),'expandStatus',()=>{queryFromContext();stat('expandStatus','检索词已提取，可按物种、组织或方法调整。')});
-runButton($('expandSearch'),'expandStatus',()=>searchPapers($('expandQuery').value.trim()||queryFromContext(),$('expandResults'),'expandStatus'));
+runButton($('suggestQuery'),'expandStatus',async gen=>{await queryFromContext();if(epoch===gen)stat('expandStatus','检索词已提取，可按物种、组织或方法调整。')});
+runButton($('expandSearch'),'expandStatus',async gen=>{
+  const q=$('expandQuery').value.trim()||await queryFromContext();
+  if(epoch===gen)await searchPapers(q,$('expandResults'),'expandStatus');
+});
 async function evidence(){
   contextGuard();
   const selected=chosen(),kw=terms(brief.direction+' '+brief.plan+' '+brief.datasets).slice(0,90);
@@ -298,7 +309,7 @@ function showIdea(parent,idea,allowSave){
   }
   for(const ref of idea.sources){
     el.append(textNode('blockquote',ref.quote));
-    el.append(btn('查看 '+(ref.page?ref.page+' ':'')+ref.title,()=>readDoc(ref.id).catch(e=>stat('ideaStatus',e.message))));
+    el.append(btn('查看 '+(ref.page?ref.page+' ':'')+ref.title,()=>readDoc(ref.id,ref.quote).catch(e=>stat('ideaStatus',e.message))));
   }
   el.append(textNode('small',idea.method));
   if(allowSave){
@@ -355,7 +366,7 @@ runButton($('infer'),'ideaStatus',async gen=>{
   const raw=JSON.parse((await res.json()).message.content);if(gen!==epoch)return;
   const box=startIdeas();let count=0;
   for(const entry of (Array.isArray(raw.ideas)?raw.ideas:[]).slice(0,3)){
-    if(!['question','reason','test','counter'].every(k=>typeof entry[k]==='string'&&entry[k].trim())||!Array.isArray(entry.sources)||!entry.sources.length)continue;
+    if(!entry||!['question','reason','test','counter'].every(k=>typeof entry[k]==='string'&&entry[k].trim())||!Array.isArray(entry.sources)||!entry.sources.length)continue;
     const sources=entry.sources.map(s=>{
       const ref=refs.find(d=>d.id===s?.id),quote=typeof s?.quote==='string'?s.quote.trim():'';
       const ex=quote.length>=8&&ref?.excerpts.find(e=>e.text.includes(quote));

@@ -95,10 +95,10 @@ pub(super) fn verified_root(obj: &Value) -> Result<(&str,&str,Value)> {
 pub(super) fn handle(db: &Connection, path: &str, obj: &Value) -> Result<Response> {
     let id = obj["project"].as_i64().ok_or_else(|| bad("请选择课题"))?;
     let result = if path == "/api/directory" {
-        let (host,root,result) = verified_root(obj)?;
         if !db.query_row("SELECT EXISTS(SELECT 1 FROM project WHERE id=?)", [id], |r| r.get::<_, bool>(0))? {
             return Err(bad("请选择有效的课题"));
         }
+        let (host,root,result) = verified_root(obj)?;
         db.execute("INSERT INTO project_directory(project,host,root) VALUES (?,?,?)
                     ON CONFLICT(project) DO UPDATE SET host=excluded.host,root=excluded.root",
                    params![id, host, root])?;
