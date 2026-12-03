@@ -56,7 +56,7 @@ fn response(status: StatusCode, mime: &str, body: impl Into<Body>) -> Response {
         .header(header::CONTENT_TYPE, mime).header(header::CACHE_CONTROL, "no-store")
         .header("X-Content-Type-Options", "nosniff")
         .header("X-Frame-Options", "DENY")
-        .header("Content-Security-Policy", "default-src 'none'; script-src 'self' 'unsafe-inline'; worker-src 'self'; style-src 'unsafe-inline'; img-src 'self' blob:; connect-src 'self' https://www.ebi.ac.uk http://127.0.0.1:11434; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        .header("Content-Security-Policy", "default-src 'none'; script-src 'self' 'unsafe-inline'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'self' https://www.ebi.ac.uk http://127.0.0.1:11434; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         .body(body.into()).expect("static response headers")
 }
 fn json_response(status: StatusCode, value: Value) -> Response {
