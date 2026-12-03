@@ -11,7 +11,24 @@
 <main id="landing" class="landing">
   <div class="start">
     <img src="/mosslab-logo.webp" width="576" height="240" alt="苔序 MossLab">
-    <div class="start-actions"><button class="primary" id="createStart">新建课题</button><button id="addStart">添加已有课题</button></div>
+    <div class="start-actions">
+      <button type="button" class="start-card primary" id="createStart">
+        <svg class="folder-icon" viewBox="0 0 72 56" aria-hidden="true" focusable="false">
+          <path class="folder-back" d="M5 14a5 5 0 0 1 5-5h16l6 6h28a5 5 0 0 1 5 5v24H5z"/>
+          <path class="folder-front" d="M5 23a3 3 0 0 1 3-3h54a3 3 0 0 1 3 3v21a5 5 0 0 1-5 5H10a5 5 0 0 1-5-5z"/>
+          <path class="folder-mark" d="M35 27.5v14m-7-7h14"/>
+        </svg>
+        <span>新建课题</span>
+      </button>
+      <button type="button" class="start-card" id="addStart">
+        <svg class="folder-icon" viewBox="0 0 72 56" aria-hidden="true" focusable="false">
+          <path class="folder-back" d="M4 14a5 5 0 0 1 5-5h16l6 6h26a5 5 0 0 1 5 5v24H4z"/>
+          <path class="folder-paper" d="M12 22a2 2 0 0 1 2-2h40a2 2 0 0 1 2 2v15H12z"/>
+          <path class="folder-front" d="M5 46l7-18a4 4 0 0 1 4-3h49a3 3 0 0 1 3 4l-6 16a6 6 0 0 1-6 4H9a4 4 0 0 1-4-3z"/>
+        </svg>
+        <span>添加已有课题</span>
+      </button>
+    </div>
     <p id="startStatus" role="status" hidden></p>
   </div>
 </main>

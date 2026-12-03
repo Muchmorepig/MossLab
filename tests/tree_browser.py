@@ -23,7 +23,16 @@ def check_browser(url, project_path):
         browser = playwright.chromium.launch(channel="chrome", args=["--no-sandbox"])
         page = browser.new_page()
         page.goto(url)
-        assert page.locator("button:visible").all_text_contents() == ["新建课题", "添加已有课题"]
+        for width, height in [(1280, 800), (375, 667), (320, 568)]:
+            page.set_viewport_size({"width": width, "height": height})
+            group = page.locator(".start").bounding_box()
+            assert abs(group["x"] + group["width"]/2 - width/2) <= 1
+            assert abs(group["y"] + group["height"]/2 - height/2) <= 1
+            assert page.evaluate("document.documentElement.scrollWidth") == width
+            expect(page.get_by_role("button", name="新建课题", exact=True)).to_be_visible()
+            expect(page.get_by_role("button", name="添加已有课题", exact=True)).to_be_visible()
+            assert page.locator(".start-card:visible .folder-icon:visible").count() == 2
+        page.set_viewport_size({"width": 1280, "height": 800})
         page.get_by_role("button", name="添加已有课题").click()
         page.get_by_label("课题名称", exact=True).filter(visible=True).fill("我的目录")
         page.get_by_label("SSH 主机", exact=True).filter(visible=True).fill("test-lab")
