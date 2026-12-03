@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod directory;
+mod research;
 
 use axum::{
     body::{to_bytes, Body}, extract::{Request, State},
@@ -30,7 +31,7 @@ CREATE TABLE IF NOT EXISTS template(
  source TEXT NOT NULL, note TEXT NOT NULL, color TEXT NOT NULL, created TEXT NOT NULL,
  image BLOB, mime TEXT
 );
-INSERT OR IGNORE INTO project(name) VALUES ('我的第一个课题');";
+";
 const IMAGE_LIMIT: usize = 3 * 1024 * 1024;
 
 #[derive(Clone)]
@@ -55,7 +56,7 @@ fn response(status: StatusCode, mime: &str, body: impl Into<Body>) -> Response {
         .header(header::CONTENT_TYPE, mime).header(header::CACHE_CONTROL, "no-store")
         .header("X-Content-Type-Options", "nosniff")
         .header("X-Frame-Options", "DENY")
-        .header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        .header("Content-Security-Policy", "default-src 'none'; script-src 'self' 'unsafe-inline'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'self' https://www.ebi.ac.uk http://127.0.0.1:11434; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         .body(body.into()).expect("static response headers")
 }
 fn json_response(status: StatusCode, value: Value) -> Response {
@@ -147,9 +148,20 @@ fn stored_file(db: &Connection, path: &str) -> Result<Response> {
 }
 fn store_record(db: &Connection, path: &str, obj: &Value) -> Result<Response> {
     if path == "/api/projects" {
-        let changed = db.execute("INSERT INTO project(name) VALUES (?) ON CONFLICT(name) DO NOTHING",
-                                 [field(obj,"name",120,false)?])?;
+        let name = field(obj,"name",120,false)?;
+        let location = if obj.get("host").is_some() || obj.get("root").is_some() {
+            Some(directory::verified_root(obj)?)
+        } else { None };
+        let tx = db.unchecked_transaction()?;
+        let changed = tx.execute("INSERT INTO project(name) VALUES (?) ON CONFLICT(name) DO NOTHING",
+                                 [name])?;
         if changed == 0 { return Err(Problem(StatusCode::CONFLICT, "已有同名课题")); }
+        let id = tx.last_insert_rowid();
+        if let Some((host,root,_)) = location {
+            tx.execute("INSERT INTO project_directory VALUES(?,?,?)",params![id,host,root])?;
+        }
+        tx.commit()?;
+        return Ok(json_response(StatusCode::CREATED,json!({"id":id})));
     } else {
         let project = obj["project"].as_i64().ok_or_else(|| bad("请选择课题"))?;
         if !db.query_row("SELECT EXISTS(SELECT 1 FROM project WHERE id=?)",[project],|r| r.get::<_,bool>(0))? {
@@ -180,8 +192,21 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     if method == Method::GET && path == "/mosslab-logo.webp" {
         return Ok(response(StatusCode::OK, "image/webp", LOGO));
     }
+    if method == Method::GET {
+        let asset: Option<(&str, &'static [u8])> = match path.as_str() {
+            "/research.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/research.js"))),
+            "/workbench.css" => Some(("text/css",include_bytes!("../mosslab/workbench.css"))),
+            "/pdf.mjs" => Some(("text/javascript",include_bytes!("../target/mosslab-web/pdf.mjs"))),
+            "/pdf.worker.mjs" => Some(("text/javascript",include_bytes!("../target/mosslab-web/pdf.worker.mjs"))),
+            "/jszip.js" => Some(("text/javascript",include_bytes!("../target/mosslab-web/jszip.js"))),
+            "/pdfjs-LICENSE.txt" => Some(("text/plain",include_bytes!("../target/mosslab-web/pdfjs-LICENSE.txt"))),
+            "/jszip-LICENSE.txt" => Some(("text/plain",include_bytes!("../target/mosslab-web/jszip-LICENSE.txt"))),
+            _ => None,
+        };
+        if let Some((mime,bytes)) = asset { return Ok(response(StatusCode::OK,mime,bytes)); }
+    }
     let slot = app.slots.clone().try_acquire_owned().map_err(|_| Problem(StatusCode::SERVICE_UNAVAILABLE, "请稍后重试"))?;
-    let data = if method == Method::POST && matches!(path.as_str(), "/api/projects"|"/api/templates"|"/api/directory"|"/api/tree") {
+    let data = if method == Method::POST && (path.starts_with("/api/research/") || matches!(path.as_str(), "/api/projects"|"/api/templates"|"/api/directory"|"/api/tree")) {
         let mime = request.headers().get(header::CONTENT_TYPE).and_then(|h|h.to_str().ok()).unwrap_or("");
         if !mime.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json") {
             return Err(Problem(StatusCode::UNSUPPORTED_MEDIA_TYPE, "需要 JSON"));
@@ -198,6 +223,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
         let db = connection(&app.db)?;
         match data {
             Some(obj) if path == "/api/directory" || path == "/api/tree" => directory::handle(&db, &path, &obj),
+            Some(obj) if path.starts_with("/api/research/") => research::handle(&db,&path,&obj),
             Some(obj) => store_record(&db, &path, &obj),
             None if path == "/api/workspace" => Ok(json_response(StatusCode::OK,list_workspace(&db)?)),
             None => stored_file(&db,&path),
@@ -226,7 +252,10 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     };
     fs::create_dir_all(&dir)?;
     let path = dir.join("workspace.sqlite3");
-    connection(&path)?.execute_batch(SCHEMA)?;
+    let db = connection(&path)?;
+    db.execute_batch(SCHEMA)?;
+    db.execute_batch(include_str!("../mosslab/research.sql"))?;
+    drop(db);
     let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
         Ok(listener) => listener,
         Err(err) if cfg!(windows) && args.is_empty() && err.kind() == io::ErrorKind::AddrInUse => {

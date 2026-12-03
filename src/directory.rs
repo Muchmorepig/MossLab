@@ -81,19 +81,24 @@ fn read_page(host: &str, root: &str, parts: &Value, offset: u64) -> Result<Value
     }))
 }
 
+pub(super) fn verified_root(obj: &Value) -> Result<(&str,&str,Value)> {
+    let host = field(obj, "host", 250, false)?;
+    let root = field(obj, "root", 4096, false)?;
+    if host.split('@').count() > 2 || !host.split('@').all(valid_host_part) {
+        return Err(bad("请填写 SSH 别名或 用户名@主机"));
+    }
+    if !root.starts_with('/') || root.contains('\0') { return Err(bad("请填写服务器上的绝对目录")); }
+    let page = read_page(host,root,&json!([]),0)?;
+    Ok((host,root,page))
+}
+
 pub(super) fn handle(db: &Connection, path: &str, obj: &Value) -> Result<Response> {
     let id = obj["project"].as_i64().ok_or_else(|| bad("请选择课题"))?;
     let result = if path == "/api/directory" {
-        let host = field(obj, "host", 250, false)?;
-        let root = field(obj, "root", 4096, false)?;
-        if host.split('@').count() > 2 || !host.split('@').all(valid_host_part) {
-            return Err(bad("请填写 SSH 别名或 用户名@主机"));
-        }
-        if !root.starts_with('/') || root.contains('\0') { return Err(bad("请填写服务器上的绝对目录")); }
         if !db.query_row("SELECT EXISTS(SELECT 1 FROM project WHERE id=?)", [id], |r| r.get::<_, bool>(0))? {
             return Err(bad("请选择有效的课题"));
         }
-        let result = read_page(host, root, &json!([]), 0)?;
+        let (host,root,result) = verified_root(obj)?;
         db.execute("INSERT INTO project_directory(project,host,root) VALUES (?,?,?)
                     ON CONFLICT(project) DO UPDATE SET host=excluded.host,root=excluded.root",
                    params![id, host, root])?;

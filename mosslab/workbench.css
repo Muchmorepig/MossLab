@@ -1,0 +1,77 @@
+body{background:#f6f6ef}
+[hidden] { display: none !important; }
+
+.landing {
+  max-width: none;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: radial-gradient(ellipse at center, #fffef9, #f5f6ee 75%);
+}
+.start {
+  width: min(100%, 660px);
+  text-align: center;
+}
+.start img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 0 auto clamp(8px, 1.6vh, 16px);
+  mix-blend-mode: multiply;
+}
+.start-actions {
+  width: min(82%, 530px);
+  margin-inline: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(12px, 2vw, 20px);
+}
+.start-card {
+  --folder-back: #779574;
+  --folder-front: #bad0ac;
+  --folder-edge: #47684c;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 13px;
+  min-height: 158px;
+  padding: 22px 12px;
+  border: 1px solid #b8c6ae;
+  border-radius: 17px;
+  background: #fffef9;
+  color: #254634;
+  font-size: clamp(19px, 2.1vw, 24px);
+  font-weight: 600;
+  line-height: 1.35;
+  box-shadow: 0 3px 8px #24452c09;
+}
+.start-card.primary {
+  --folder-back: #83a48a;
+  --folder-front: #d6e7bb;
+  --folder-edge: #244d38;
+  background: #284f3b;
+  border-color: #284f3b;
+  color: #fffef6;
+}
+.folder-icon { width: 64px; height: auto; flex: none; }
+.folder-back { fill: var(--folder-back); }
+.folder-front { fill: var(--folder-front); stroke: var(--folder-edge); stroke-width: 1.4; }
+.folder-mark { fill: none; stroke: var(--folder-edge); stroke-width: 3; stroke-linecap: round; }
+.folder-paper { fill: #fffef6; }
+.start-card:hover { background: #f0f4e8; border-color: #71916f; }
+.start-card.primary:hover { background: #214631; border-color: #214631; }
+.start-card:focus-visible { outline: 3px solid #ad7824; outline-offset: 4px; }
+@media (max-width: 450px) {
+  .landing { padding: 18px; }
+  .start-card { min-height: 132px; padding: 16px 6px; gap: 9px; }
+  .folder-icon { width: 52px; }
+}
+@media (max-width: 330px) {
+  .start-actions { grid-template-columns: 1fr; }
+  .start-card { flex-direction: row; min-height: 70px; gap: 12px; }
+  .folder-icon { width: 38px; }
+}
+.desk-header{justify-content:flex-start}.desk-header strong{font:600 19px/1.4 "Microsoft YaHei",system-ui;overflow-wrap:anywhere}.desk-header button{border:none;background:none}.desk-header{padding-block:16px}.panel h1{font-size:clamp(29px,4vw,41px);letter-spacing:-.03em}#tabs{display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid #cfd9c9;padding-bottom:10px}#tabs button{background:none;border:0;padding:8px 13px}#tabs [aria-current=page]{background:#e1ebdd;font-weight:650}.paper{background:#fffefa;border:1px solid #cdd5c8;border-radius:12px;padding:clamp(18px,3vw,30px);max-width:900px;margin:16px 0}.paper>label:first-child{margin-top:0}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.toolbar select{width:auto}.records{margin-top:14px}.record,.idea{border-bottom:1px solid #cfdbce;padding:14px 0}.record h3,.idea h3{margin:0 0 7px;font-size:16px}.record p,.idea p{margin:6px 0;overflow-wrap:anywhere;white-space:pre-wrap}.record button,.record a,.idea button{margin:5px 8px 0 0}button:disabled{opacity:.55;cursor:wait}dialog{width:min(620px,94vw);max-width:94vw;max-height:86vh;overflow:auto}dialog summary{cursor:pointer;color:#315740;font-weight:600;padding:10px 0}dialog form>button,.closeDialog,#closeExisting{margin-top:14px}.project-item{display:block;text-align:left;width:100%;margin:6px 0;overflow-wrap:anywhere}#reader{width:800px}#readBody{white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.8 system-ui;max-height:55vh;overflow:auto}.pick{display:flex;align-items:baseline;gap:8px;font-weight:400}.pick input{width:auto}.paper .hint{margin-top:6px}.idea blockquote{border-left:3px solid #9bb598;padding:5px 12px;margin:10px 0;white-space:pre-wrap}.error{color:#903420}a{color:#285e42}[role=status]{white-space:pre-line;overflow-wrap:anywhere}#savedProjects{margin-bottom:15px}@media(max-width:600px){#tabs{gap:2px}#tabs button{font-size:14px;padding:6px 8px}}

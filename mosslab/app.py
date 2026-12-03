@@ -8,6 +8,7 @@ import os
 import re
 import sqlite3
 import remote_tree
+import research_store
 from contextlib import closing
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -103,6 +104,14 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/":
             return self.send_bytes(200, (ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
+        if path in {"/research.js", "/workbench.css", "/pdf.mjs", "/pdf.worker.mjs", "/jszip.js",
+                    "/pdfjs-LICENSE.txt", "/jszip-LICENSE.txt"}:
+            base = ROOT if path in {"/research.js","/workbench.css"} else ROOT.parent / "target/mosslab-web"
+            file = base / path[1:]
+            if not file.is_file():
+                return self.reply(404, {"error":"运行 python tools/prepare_web.py 准备解析组件"})
+            mime = {".js":"text/javascript",".mjs":"text/javascript",".css":"text/css",".txt":"text/plain"}[file.suffix]
+            return self.send_bytes(200,file.read_bytes(),mime+"; charset=utf-8")
         if path == "/mosslab-logo.webp":
             return self.send_bytes(200, (ROOT / "assets" / "mosslab-logo.webp").read_bytes(), "image/webp")
         with closing(connect()) as db:
@@ -133,8 +142,19 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(obj, dict):
                 raise ValueError("请求应为对象")
             with closing(connect()) as db, db:
+                if self.path.startswith("/api/research/"):
+                    result = research_store.run(db, self.path, obj, field)
+                    db.commit()
+                    return self.reply(200,result)
                 if self.path == "/api/projects":
+                    attach = "host" in obj or "root" in obj
+                    if attach:
+                        host,root = field(obj,"host",250),field(obj,"root",4096)
+                        remote_tree.location(host,root)
+                        remote_tree.page(host,root,[],0)
                     cur = db.execute("INSERT INTO project(name) VALUES (?)", (field(obj,"name",120),))
+                    if attach:
+                        db.execute("INSERT INTO project_directory VALUES(?,?,?)", (cur.lastrowid,host,root))
                 elif self.path in ("/api/directory", "/api/tree"):
                     project = obj.get("project")
                     if type(project) is not int or not db.execute("SELECT 1 FROM project WHERE id=?", (project,)).fetchone():
@@ -182,7 +202,7 @@ if __name__ == "__main__":
     with closing(connect()) as db:
         db.executescript(SCHEMA)
         db.execute(remote_tree.SCHEMA)
-        db.execute("INSERT OR IGNORE INTO project(name) VALUES ('我的第一个课题')")
+        db.executescript((ROOT / "research.sql").read_text(encoding="utf-8"))
         db.commit()
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print(f"苔序已启动：http://127.0.0.1:{server.server_port}\n项目数据库：{DATA / 'workspace.sqlite3'}", flush=True)

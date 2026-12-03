@@ -1,0 +1,45 @@
+"""Prepare version-pinned, local browser parsers for the single-binary distribution."""
+import base64
+import hashlib
+import io
+import json
+from pathlib import Path
+import tarfile
+from urllib.request import urlopen
+
+ROOT = Path(__file__).resolve().parents[1]
+ASSETS = ROOT / "target" / "mosslab-web"
+PACKAGES = {
+    ("pdfjs-dist", "5.6.205"): {"build/pdf.min.mjs": "pdf.mjs", "build/pdf.worker.min.mjs": "pdf.worker.mjs",
+                                 "LICENSE": "pdfjs-LICENSE.txt"},
+    ("jszip", "3.10.1"): {"dist/jszip.min.js": "jszip.js", "LICENSE.markdown": "jszip-LICENSE.txt"},
+}
+
+
+def prepare():
+    ASSETS.mkdir(exist_ok=True, parents=True)
+    for (name, version), members in PACKAGES.items():
+        marker = ASSETS / (name + "-" + version + ".json")
+        if marker.is_file():
+            hashes = json.loads(marker.read_text())
+            if all((ASSETS / n).is_file() and hashlib.sha256((ASSETS / n).read_bytes()).hexdigest() == hashes.get(n)
+                   for n in members.values()):
+                continue
+        url = f"https://registry.npmjs.org/{name}"
+        with urlopen(f"{url}/{version}", timeout=45) as response:
+            integrity = json.load(response)["dist"]["integrity"]
+        with urlopen(f"{url}/-/{name}-{version}.tgz", timeout=90) as response:
+            archive = response.read()
+        if "sha512-" + base64.b64encode(hashlib.sha512(archive).digest()).decode() != integrity:
+            raise RuntimeError(f"Invalid integrity for {name}@{version}")
+        hashes = {}
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
+            for member, filename in members.items():
+                data = tar.extractfile("package/" + member).read()
+                (ASSETS / filename).write_bytes(data)
+                hashes[filename] = hashlib.sha256(data).hexdigest()
+        marker.write_text(json.dumps(hashes))
+
+
+if __name__ == "__main__":
+    prepare()

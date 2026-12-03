@@ -2,9 +2,9 @@ name: MossLab native build
 on:
   push:
     branches: [main]
-    paths: ['Cargo.*', 'src/**', 'mosslab/**', 'tests/*.py', '.github/workflows/rust-build.yml']
+    paths: ['Cargo.*', 'build.rs', 'tools/prepare_web.py', 'src/**', 'mosslab/**', 'tests/*.py', '.github/workflows/rust-build.yml']
   pull_request:
-    paths: ['Cargo.*', 'src/**', 'mosslab/**', 'tests/*.py', '.github/workflows/rust-build.yml']
+    paths: ['Cargo.*', 'build.rs', 'tools/prepare_web.py', 'src/**', 'mosslab/**', 'tests/*.py', '.github/workflows/rust-build.yml']
   workflow_dispatch:
 permissions:
   contents: read
