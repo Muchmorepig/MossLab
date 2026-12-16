@@ -100,7 +100,9 @@ const projectChat = (() => {
     try{
       const data=await store(s,'history');
       if(!same(s))return;
-      Object.assign(s,data);
+      s.config=data.settings;
+      s.turns=data.turns;
+      s.more=data.more;
       log.append(...s.turns.map(turnElement));
     }catch(e){
       if(!same(s))return;
