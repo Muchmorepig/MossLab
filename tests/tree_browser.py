@@ -23,6 +23,10 @@ def check_browser(url, project_path):
         browser = playwright.chromium.launch(channel="chrome", args=["--no-sandbox"])
         page = browser.new_page()
         page.goto(url)
+        saved = page.locator("#savedProjects")
+        expect(saved).to_be_hidden()
+        expect(page.locator("#landing").get_by_role("button")).to_have_count(1)
+        expect(page.get_by_role("button", name="添加已有课题")).to_have_count(0)
         # Measure the artwork rather than the transparent padding in the asset.
         left_ink, right_ink = page.locator(".start img").evaluate("""async img => {
             await img.decode();
@@ -45,20 +49,20 @@ def check_browser(url, project_path):
             assert abs(group["x"] + group["width"]/2 - width/2) <= 1
             assert abs(group["y"] + group["height"]/2 - height/2) <= 1
             logo = page.locator(".start img").bounding_box()
-            actions = page.locator(".start-actions").bounding_box()
+            actions = page.locator("#createStart").bounding_box()
             assert logo["x"] + logo["width"] * left_ink < actions["x"]
             assert logo["x"] + logo["width"] * right_ink > actions["x"] + actions["width"]
             assert page.evaluate("document.documentElement.scrollWidth") == width
             expect(page.get_by_role("button", name="新建课题", exact=True)).to_be_visible()
-            expect(page.get_by_role("button", name="添加已有课题", exact=True)).to_be_visible()
-            assert page.locator(".start-card:visible .folder-icon:visible").count() == 2
+            expect(page.locator("#createStart .folder-icon")).to_be_visible()
         page.set_viewport_size({"width": 1280, "height": 800})
-        page.get_by_role("button", name="添加已有课题").click()
-        page.get_by_label("课题名称", exact=True).filter(visible=True).fill("我的目录")
-        page.get_by_label("SSH 主机", exact=True).filter(visible=True).fill("test-lab")
-        page.get_by_label("项目根目录", exact=True).filter(visible=True).fill(project_path)
+        page.locator("#createStart").click()
+        page.locator("#name").fill("我的目录")
+        page.locator("#registerServer summary").click()
+        page.locator("#attachHost").fill("test-lab")
+        page.locator("#attachRoot").fill(project_path)
         with page.expect_response(lambda r: r.url.endswith("/api/projects"), timeout=45000) as bind:
-            page.get_by_role("button", name="连接并添加").click()
+            page.get_by_role("button", name="创建", exact=True).click()
         assert bind.value.ok, (bind.value.status, bind.value.text().encode("unicode_escape"))
         page.get_by_role("button", name="服务器文件").click()
         sqanti = page.locator("summary", has_text="SQANTI3")
@@ -66,18 +70,26 @@ def check_browser(url, project_path):
         page.locator("summary", has_text="filter").click()
         leaf = page.get_by_text("tama.filtered.gtf", exact=True)
         expect(leaf).to_be_visible()
+        tree = page.locator("#tree")
+        for hidden in (".vscode", ".env", ".cache", ".index"):
+            expect(tree.get_by_text(hidden, exact=True)).to_have_count(0)
+        expect(tree.get_by_role("button", name="显示更多")).to_have_count(0)
         sqanti.click()
         expect(leaf).to_be_hidden()
         page.locator("summary", has_text="empty").click()
         expect(page.get_by_text("空目录", exact=True)).to_be_visible()
         page.get_by_role("button", name="返回开始页").click()
+        existing = saved.get_by_role("button", name="我的目录", exact=True)
+        expect(existing).to_be_visible()
+        create = page.locator("#createStart").bounding_box()
+        assert existing.bounding_box()["y"] >= create["y"] + create["height"]
         page.get_by_role("button", name="新建课题").click()
         page.locator("#name").fill("另一个课题")
         page.get_by_role("button", name="创建", exact=True).click()
         check_research(page)
         page.reload()
-        page.get_by_role("button", name="添加已有课题").click()
-        page.get_by_role("button", name="我的目录", exact=True).click()
+        expect(saved.get_by_role("button")).to_have_count(2)
+        existing.click()
         page.get_by_role("button", name="知识库", exact=True).click()
         expect(page.get_by_text("还没有导入文献。")).to_be_visible()
         page.get_by_role("button", name="服务器文件").click()
@@ -103,8 +115,16 @@ def check(tmp):
     project = tmp / "课题"
     nested = project / "SQANTI3" / "filter"
     nested.mkdir(parents=True)
+    (project / ".vscode").mkdir()
+    (project / ".env").touch()
+    (project / "SQANTI3" / ".cache").mkdir()
+    (nested / ".index").touch()
+    # Hidden entries must not consume the first page or create a second page.
+    for index in range(200):
+        (nested / f".temp-{index}").touch()
     (nested / "tama.filtered.gtf").touch()
     (project / "empty").mkdir()
+    (project / "empty" / ".keep").touch()
     with subprocess.Popen(["/usr/sbin/sshd", "-D", "-e", "-f", config]) as sshd:
         try:
             env = dict(os.environ, PATH=str(tmp) + ":" + os.environ["PATH"], MOSSLAB_DATA_DIR=str(tmp / "db"))

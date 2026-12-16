@@ -85,13 +85,45 @@ async function openProject(id){
     if('value' in $(key))$(key).value='';else stat(key);
   }
   for(const key of ['expandResults','ideaResults','onlineResults','tree'])$(key).replaceChildren();
-  $('model').hidden=$('infer').hidden=true;$('excerptForm').reset();$('paperSearch').reset();$('registerForm').reset();$('editor').reset();$('file').onchange();draw();message('');
+  $('model').hidden=$('infer').hidden=true;$('excerptForm').reset();$('paperSearch').reset();$('editor').reset();$('file').onchange();draw();message('');
   listDocs(documents);renderEvidence();renderSaved();choosePanel('overview');
   document.querySelectorAll('dialog[open]').forEach(d=>d.close());$('landing').hidden=true;$('desk').hidden=false;
 }
+function renderProjects(projects){
+  const list=$('projectList');
+  list.replaceChildren();
+  for(const p of [...projects].reverse()){
+    const item=$('projectEntry').content.firstElementChild.cloneNode(true);
+    item.querySelector('.project-name').textContent=p.name;
+    item.title=p.root?p.name+' · '+p.host+' · '+p.root:p.name;
+    item.onclick=async()=>{
+      $('landing').inert=true;
+      stat('startStatus');
+      try{await openProject(p.id)}
+      catch(err){stat('startStatus',err.message)}
+      finally{$('landing').inert=false}
+    };
+    list.append(item);
+  }
+  $('savedProjects').hidden=!projects.length;
+}
+async function loadProjects(){
+  const gen=epoch;
+  stat('startStatus');
+  try{
+    const data=await request('/api/workspace');
+    if(gen===epoch)renderProjects(data.projects);
+  }catch(err){
+    if(gen!==epoch)return;
+    stat('startStatus','课题列表读取失败。');
+    $('startStatus').append(btn('重试',loadProjects));
+  }
+}
+loadProjects();
 $('backHome').onclick=()=>{
   if(dirty&&!confirm('课题概况还有未保存的修改。返回首页并放弃这些修改？'))return;
-  epoch++;active=0;dirty=false;$('desk').hidden=true;$('landing').hidden=false;$('createStart').focus();
+  epoch++;active=0;dirty=false;$('desk').hidden=true;$('landing').hidden=false;
+  stat('startStatus');renderProjects(workspace.projects);$('createStart').focus();
 };
 function confirmDesktopClose(){
   if(!dirty)return true;
@@ -101,22 +133,25 @@ function confirmDesktopClose(){
 $('keepEditing').onclick=()=>$('desktopClose').close();
 $('discardAndClose').onclick=()=>window.ipc.postMessage('discard-and-close');
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
-$('createStart').onclick=()=>{$('projectForm').reset();stat('projectError');$('dialog').showModal()};
-$('addStart').onclick=async()=>{
-  $('existingDialog').showModal();stat('existingStatus','正在读取课题…');$('savedProjects').replaceChildren();
-  try{
-    await refresh();stat('existingStatus');$('registerServer').open=!workspace.projects.length;
-    for(const p of workspace.projects){
-      const b=btn(p.name,()=>openProject(p.id).catch(err=>stat('existingStatus',err.message)));b.className='project-item';$('savedProjects').append(b);
-    }
-  }catch(err){stat('existingStatus',err.message)}
+$('createStart').onclick=()=>{
+  $('projectForm').reset();$('registerServer').open=false;stat('projectError');$('dialog').showModal();
 };
-$('closeExisting').onclick=()=>$('existingDialog').close();
+$('dialog').oncancel=e=>{if($('cancel').disabled)e.preventDefault()};
 document.querySelectorAll('.closeDialog').forEach(b=>b.onclick=()=>b.closest('dialog').close());
-submit($('projectForm'),'projectError',async()=>{const p=await request('/api/projects',{name:$('name').value});await openProject(p.id)});
-submit($('registerForm'),'existingStatus',async()=>{
-  stat('existingStatus','正在验证服务器目录…');
-  const p=await request('/api/projects',{name:$('attachName').value,host:$('attachHost').value,root:$('attachRoot').value});await openProject(p.id);
+submit($('projectForm'),'projectError',async()=>{
+  const fields={name:$('name').value.trim()};
+  if(!fields.name)throw Error('请填写课题名称');
+  const host=$('attachHost').value.trim(),root=$('attachRoot').value.trim();
+  if($('registerServer').open&&(host||root)){
+    if(!host||!root)throw Error('请同时填写 SSH 主机和项目根目录');
+    Object.assign(fields,{host,root});
+  }
+  $('cancel').disabled=true;
+  stat('projectError',fields.host?'正在验证服务器目录…':'');
+  try{
+    const p=await request('/api/projects',fields);
+    await openProject(p.id);
+  }finally{$('cancel').disabled=false}
 });
 $('briefForm').oninput=()=>{dirty=true;stat('briefStatus','尚未保存')};
 submit($('briefForm'),'briefStatus',async()=>{

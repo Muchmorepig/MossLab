@@ -20,18 +20,24 @@
         </svg>
         <span>新建课题</span>
       </button>
-      <button type="button" class="start-card" id="addStart">
-        <svg class="folder-icon" viewBox="0 0 72 56" aria-hidden="true" focusable="false">
-          <path class="folder-back" d="M4 14a5 5 0 0 1 5-5h16l6 6h26a5 5 0 0 1 5 5v24H4z"/>
-          <path class="folder-paper" d="M12 22a2 2 0 0 1 2-2h40a2 2 0 0 1 2 2v15H12z"/>
-          <path class="folder-front" d="M5 46l7-18a4 4 0 0 1 4-3h49a3 3 0 0 1 3 4l-6 16a6 6 0 0 1-6 4H9a4 4 0 0 1-4-3z"/>
-        </svg>
-        <span>添加已有课题</span>
-      </button>
+      <section id="savedProjects" aria-labelledby="savedHeading" hidden>
+        <h2 id="savedHeading">已有课题</h2>
+        <div id="projectList"></div>
+      </section>
+      <p id="startStatus" role="status"></p>
     </div>
-    <p id="startStatus" role="status" hidden></p>
   </div>
 </main>
+<template id="projectEntry">
+  <button type="button" class="project-item">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="M2 7V5.5A1.5 1.5 0 0 1 3.5 4h5l2.5 2.5h9.5A1.5 1.5 0 0 1 22 8v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/>
+      <path d="M2 9.5h20"/>
+    </svg>
+    <span class="project-name"></span>
+    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg>
+  </button>
+</template>
 <dialog id="desktopClose" aria-labelledby="closeHeading">
   <h2 id="closeHeading">课题概况尚未保存</h2>
   <p>退出后会丢失本次修改。可以返回课题保存后再退出。</p>
@@ -39,15 +45,6 @@
     <button class="primary" id="keepEditing" autofocus>继续编辑</button>
     <button id="discardAndClose">放弃修改并退出</button>
   </div>
-</dialog>
-<dialog id="existingDialog"><h2>添加已有课题</h2>
-  <div id="savedProjects" aria-label="已登记的课题"></div>
-  <details id="registerServer"><summary>从服务器目录添加</summary><form id="registerForm">
-    <label for="attachName">课题名称</label><input required maxlength="120" id="attachName">
-    <label for="attachHost">SSH 主机</label><input required id="attachHost" placeholder="lab 或 user@server">
-    <label for="attachRoot">项目根目录</label><input required id="attachRoot" placeholder="/data/projects/my-project">
-    <button class="primary">连接并添加</button></form></details>
-  <p id="existingStatus" role="status"></p><button type="button" id="closeExisting">关闭</button>
 </dialog>
 <div id="desk" hidden>
 <header class="desk-header"><button id="backHome" aria-label="返回开始页">‹ 课题首页</button><strong id="deskName"></strong></header>
@@ -123,7 +120,19 @@
 <label for="webText">正文或摘录</label><textarea id="webText" rows="5" required></textarea><button>保存摘录</button></form></details>
 <button class="closeDialog" type="button">关闭</button></dialog>
 <dialog id="reader"><h2 id="readTitle"></h2><div id="readSource"></div><pre id="readBody"></pre><button class="closeDialog" type="button">关闭</button></dialog>
-<dialog id="dialog"><form id="projectForm"><h2>新建课题</h2><label for="name">课题名称</label><input id="name" maxlength="120" required><p id="projectError" role="alert"></p><div class="actions"><button class="primary">创建</button><button type="button" id="cancel">取消</button></div></form></dialog>
+<dialog id="dialog" aria-labelledby="newProjectTitle">
+  <form id="projectForm">
+    <h2 id="newProjectTitle">新建课题</h2>
+    <label for="name">课题名称</label><input id="name" maxlength="120" required autofocus>
+    <details id="registerServer">
+      <summary>关联服务器目录（可选）</summary>
+      <label for="attachHost">SSH 主机</label><input id="attachHost" placeholder="lab 或 user@server">
+      <label for="attachRoot">项目根目录</label><input id="attachRoot" placeholder="/data/projects/my-project">
+    </details>
+    <p id="projectError" role="alert"></p>
+    <div class="actions"><button class="primary">创建</button><button type="button" id="cancel">取消</button></div>
+  </form>
+</dialog>
 <script>
 const $ = id => document.getElementById(id);
 let workspace = {projects:[], templates:[]};
