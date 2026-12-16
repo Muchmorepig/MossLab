@@ -71,7 +71,10 @@ def check_chat(page):
             page.locator("#applyChatContext").click()
         before = len(calls)
         page.locator("#chatInput").fill(question)
-        page.locator("#chatSend").click()
+        if count == 1:
+            page.locator("#chatInput").press("Enter")
+        else:
+            page.locator("#chatSend").click()
         expect(answers.filter(has_text=answer)).to_have_count(count, timeout=15000)
         assert len(calls) == before + 1
         path, auth, body = calls[-1]

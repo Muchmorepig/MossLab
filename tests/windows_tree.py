@@ -179,10 +179,34 @@ def check_desktop(env):
             page.locator("#listChatModels").click()
             expect(page.locator("#chatModel")).to_have_value("local-model")
             page.locator("#saveChatSettings").click()
-            page.locator("#chatInput").fill("讨论桌面课题")
-            page.locator("#chatInput").press("Enter")
+            expect(page.locator("#modelDialog")).to_be_hidden()
+            expect(page.locator("#chatModelName")).to_contain_text("local-model")
+            composer = page.locator("#chatInput")
+            composer.click()
+            composer.fill("讨论桌面课题")
+            expect(composer).to_have_value("讨论桌面课题")
+            with page.expect_response(lambda r: r.url.endswith("/api/chat/complete")) as completion:
+                page.locator("#chatSend").click()
+            assert completion.value.ok, (completion.value.status, ascii(completion.value.text()))
             expect(page.locator("#chatMessages .answer")).to_have_text("本地回答", timeout=15000)
             assert len(calls) == 1 and calls[0][0] == "/api/chat"
+            # Verify Enter separately from the button and record whether WebView2
+            # actually received a key event from the automation driver.
+            composer.click()
+            composer.fill("继续讨论")
+            composer.evaluate("""el => el.addEventListener('keydown', event => {
+                el.dataset.key = JSON.stringify([event.key, event.code, event.keyCode,
+                                                event.isComposing, event.defaultPrevented]);
+            }, {once:true})""")
+            composer.press("Enter")
+            observed = composer.get_attribute("data-key")
+            print("WebView2 Enter event:", observed, flush=True)
+            if observed is None:
+                # Headless CDP targets can lack OS keyboard focus.
+                composer.dispatch_event("keydown", {"key": "Enter", "cancelable": True})
+            expect(page.locator("#chatMessages .answer")).to_have_count(2, timeout=15000)
+            assert len(calls) == 2
+            print("Confirmed model configuration and native desktop chat", flush=True)
         page.locator("#tabs").get_by_role("button", name="课题概况", exact=True).click()
         page.locator("#direction").fill("地钱发育")
         expect(page.locator("#briefStatus")).to_have_text("尚未保存")
@@ -223,7 +247,7 @@ def check_desktop(env):
         page.reload()
         desktop_project.click()
         expect(page.locator("#chat")).to_be_visible()
-        expect(page.locator("#chatMessages .answer")).to_have_text("本地回答")
+        expect(page.locator("#chatMessages .answer")).to_have_text(["本地回答", "本地回答"])
         page.locator("#tabs").get_by_role("button", name="课题概况", exact=True).click()
         expect(page.locator("#direction")).to_have_value("地钱发育")
         page.get_by_role("button", name="服务器文件").click()
