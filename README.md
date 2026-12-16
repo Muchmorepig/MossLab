@@ -19,11 +19,15 @@
 
 背景检索将可编辑的检索式发给 Europe PMC。模型推演由用户主动触发，需要本机 11434 端口运行 Ollama 并已安装文本模型。模型仅接收本次选择的文献片段和课题概况；输出中的引文逐字核对，通过后可保存和回读。这项核对验证引文出处，推论和实验可行性仍需研究者判断。所有模型输出均作为待验证假设。可在没有模型时使用入库、知识库检索和规则整理。
 
-## 运行 Rust 工作台
+## Windows 桌面版
 
-苔序的本地服务编译为一个可执行文件，内嵌网页、SQLite 和用于导出的绘图脚本。使用系统浏览器操作，可新建课题、保存参考图与偏好、选择主色并下载 marker 点图模板。
+下载 Windows 构建包并解压，直接双击 **`mosslab.exe`**。MossLab 会在自己的窗口里显示课题首页，任务栏上有独立图标。无需打开浏览器、输入地址或保留终端。可将程序固定到任务栏，方便下次启动。
 
-**Windows 快速启动**　下载 Windows 构建包，解压后双击 `mosslab.exe`。工作台会在默认浏览器中打开。使用期间保留 MossLab 的终端窗口，结束时关闭窗口。默认端口 8765 已被占用时，双击启动会自动选择空闲端口。
+导入文献后，可直接在课题中阅读已存文本。点击文献原文链接或参考图会打开独立的阅读窗口。导出模板时选择 ZIP 的保存位置。关闭主窗口时，若课题概况还有未保存的修改，可选择继续编辑或放弃修改。退出后阅读窗口和本机服务一同关闭。
+
+桌面界面使用 Windows 的 WebView2 运行时。如启动时提示缺少运行时，请安装 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 后重新打开。切换到桌面版无需迁移数据，仍可从“添加已有课题”选择原来的课题。
+
+## 源码构建和兼容模式
 
 首次源码构建需要 Python 3 和网络，用于取得指定版本的 PDF.js 与 JSZip。解析组件随可执行文件分发，日常导入本地文献可以离线完成。使用 Python 入口时先运行 `python tools/prepare_web.py`。在仓库根目录构建原生版本
 
@@ -31,9 +35,9 @@
 cargo build --locked --release
 ```
 
-从源码构建后，Windows 可在 PowerShell 中运行 `.\target\release\mosslab.exe`，Linux 运行 `./target/release/mosslab`，然后打开终端显示的本机地址，默认是 `http://127.0.0.1:8765`。编译 SQLite 需要 C 编译工具。已经取得对应平台二进制时可直接启动，无需安装 Rust 或 Python。仅在运行导出的点图脚本时需要 Python 和 Matplotlib 3.7+。
+从源码构建后，Windows 双击 `target\release\mosslab.exe` 即可。Linux 运行 `./target/release/mosslab`，然后打开终端显示的本机地址，默认是 `http://127.0.0.1:8765`。编译 SQLite 需要 C 编译工具。已经取得对应平台二进制时可直接启动，无需安装 Rust 或 Python。仅在运行导出的点图脚本时需要 Python 和 Matplotlib 3.7+。
 
-课题和参考图继续使用用户目录的 `.mosslab/workspace.sqlite3`，支持通过 `MOSSLAB_DATA_DIR` 指定原有数据库目录。可用 `--port 8766` 更换端口。应用只监听 IPv4 回环地址，校验 Host 和浏览器请求来源，限制请求体和图片大小。应用源码禁用 unsafe；SQLite 和第三方依赖具有各自的实现和安全边界。当前参考图与备注供研究者解读；自动读图和服务器任务提交仍在研发计划中。
+课题和参考图继续使用用户目录的 `.mosslab/workspace.sqlite3`，支持通过 `MOSSLAB_DATA_DIR` 指定原有数据库目录。Windows 桌面版自动选择空闲端口。需要通过 HTTP 接入时，可显式传入 `--port 8766`，仅启动本机服务，地址为 `http://127.0.0.1:8766`。应用只监听 IPv4 回环地址，校验 Host 和请求来源，限制请求体和图片大小。应用源码禁用 unsafe。SQLite 和第三方依赖具有各自的实现和安全边界。当前参考图与备注供研究者解读，自动读图和服务器任务提交仍在研发计划中。
 
 Release 使用 LTO、体积优化和符号剥离。仓库的原生构建任务在 Ubuntu 与 Windows 上编译、运行旧数据库兼容性测试，记录实际字节数与 SHA-256，并将单个可执行文件打包供下载。仓库中的 Cargo.lock 锁定构建依赖。
 

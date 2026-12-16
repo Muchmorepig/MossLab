@@ -27,9 +27,24 @@ jobs:
           python -m venv "$RUNNER_TEMP/tree-browser"
           "$RUNNER_TEMP/tree-browser/bin/pip" install playwright==1.58.0
           "$RUNNER_TEMP/tree-browser/bin/python" tests/tree_browser.py
-      - name: Exercise Windows startup, SSH and file tree in Chrome
+      - name: Exercise Windows desktop, SSH and HTTP compatibility mode
         if: runner.os == 'Windows'
         run: |
+          $runtime = @(
+            "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe"
+            "$env:ProgramFiles\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe"
+            "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe"
+          )
+          if (!(Get-Item $runtime -ErrorAction SilentlyContinue)) {
+            $installer = "$env:RUNNER_TEMP\MicrosoftEdgeWebview2Setup.exe"
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $installer
+            $signature = Get-AuthenticodeSignature $installer
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation,') {
+              throw 'Unexpected signature on WebView2 installer'
+            }
+            $setup = Start-Process $installer -ArgumentList '/silent','/install' -PassThru -Wait
+            if ($setup.ExitCode) { throw "WebView2 setup failed with exit code $($setup.ExitCode)" }
+          }
           python -m venv "$env:RUNNER_TEMP/tree-browser"
           $python = "$env:RUNNER_TEMP/tree-browser/Scripts/python.exe"
           & $python -m pip install playwright==1.58.0 asyncssh==2.22.0

@@ -1,4 +1,8 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(windows)]
+mod desktop;
 
 mod directory;
 mod research;
@@ -46,7 +50,7 @@ type Result<T> = std::result::Result<T, Problem>;
 fn bad(message: &'static str) -> Problem { Problem(StatusCode::BAD_REQUEST, message) }
 fn internal<E: std::fmt::Display>(err: E) -> Problem {
     eprintln!("MossLab: {err}");
-    Problem(StatusCode::INTERNAL_SERVER_ERROR, "操作失败，请检查终端日志")
+    Problem(StatusCode::INTERNAL_SERVER_ERROR, "操作失败，请检查数据目录的读写权限和可用空间后重试")
 }
 impl From<rusqlite::Error> for Problem {
     fn from(e: rusqlite::Error) -> Self { internal(e) }
@@ -119,6 +123,13 @@ fn list_workspace(db: &Connection) -> Result<Value> {
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(json!({"projects":projects, "templates":templates}))
 }
+fn template_archive(db: &Connection, id: i64) -> Result<Vec<u8>> {
+    let meta = db.query_row("SELECT title,source,note,color,created FROM template WHERE id=?", [id],
+        |r| Ok(json!({"title":r.get::<_,String>(0)?, "source":r.get::<_,String>(1)?,
+                      "note":r.get::<_,String>(2)?, "color":r.get::<_,String>(3)?, "created":r.get::<_,String>(4)?})))
+        .optional()?.ok_or(Problem(StatusCode::NOT_FOUND, "未找到图表模板"))?;
+    package(&meta)
+}
 fn stored_file(db: &Connection, path: &str) -> Result<Response> {
     let missing = || Problem(StatusCode::NOT_FOUND, "未找到");
     let (id, action) = path.strip_prefix("/templates/").and_then(|p| p.split_once('/')).ok_or_else(missing)?;
@@ -134,11 +145,7 @@ fn stored_file(db: &Connection, path: &str) -> Result<Response> {
             Ok(response(StatusCode::OK, content_type, bytes))
         }
         "download" => {
-            let meta = db.query_row("SELECT title,source,note,color,created FROM template WHERE id=?", [id],
-                |r| Ok(json!({"title":r.get::<_,String>(0)?, "source":r.get::<_,String>(1)?,
-                              "note":r.get::<_,String>(2)?, "color":r.get::<_,String>(3)?, "created":r.get::<_,String>(4)?})))
-                .optional()?.ok_or_else(missing)?;
-            let mut reply = response(StatusCode::OK, "application/zip", package(&meta)?);
+            let mut reply = response(StatusCode::OK, "application/zip", template_archive(db, id)?);
             reply.headers_mut().insert(header::CONTENT_DISPOSITION,
                 format!("attachment; filename=\"mosslab-template-{id}.zip\"").parse().map_err(internal)?);
             Ok(reply)
@@ -234,10 +241,21 @@ async fn dispatch(State(app): State<App>, request: Request) -> Response {
     handle(app, request).await.unwrap_or_else(|e| json_response(e.0, json!({"error":e.1})))
 }
 
-#[tokio::main(flavor="current_thread")]
-async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("MossLab: {error}");
+        #[cfg(windows)]
+        if env::args_os().len() == 1 {
+            desktop::report_error(error.as_ref());
+        }
+        std::process::exit(1);
+    }
+}
+
+fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
     let port = match args.as_slice() {
+        [] if cfg!(windows) => 0,
         [] => 8765,
         [flag, n] if flag == "--port" => n.parse::<u16>()?,
         [flag] if flag == "--help" || flag == "-h" => { println!("mosslab [--port PORT]"); return Ok(()); }
@@ -256,27 +274,27 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     db.execute_batch(SCHEMA)?;
     db.execute_batch(include_str!("../mosslab/research.sql"))?;
     drop(db);
-    let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
-        Ok(listener) => listener,
-        Err(err) if cfg!(windows) && args.is_empty() && err.kind() == io::ErrorKind::AddrInUse => {
-            TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?
-        }
-        Err(err) => return Err(err.into()),
-    };
+    #[cfg(windows)]
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+    #[cfg(not(windows))]
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let listener = runtime.block_on(TcpListener::bind((Ipv4Addr::LOCALHOST, port)))?;
     let port = listener.local_addr()?.port();
+    let state = App { db:Arc::new(path.clone()), port, slots:Arc::new(Semaphore::new(8)) };
+    let service = async move {
+        axum::serve(listener, Router::new().fallback(dispatch).with_state(state)).await
+    };
+    #[cfg(windows)]
+    if args.is_empty() {
+        let server = runtime.spawn(service);
+        let result = desktop::run(port, &dir);
+        server.abort();
+        runtime.shutdown_background();
+        return result;
+    }
     println!("MossLab http://127.0.0.1:{port}");
     println!("SQLite: {}", path.display());
     io::stdout().flush()?;
-    #[cfg(windows)]
-    if args.is_empty() && std::io::IsTerminal::is_terminal(&io::stdout()) {
-        let explorer = env::var_os("SystemRoot").map(PathBuf::from)
-            .map(|p| p.join("explorer.exe")).ok_or("无法定位 Windows 目录");
-        if explorer.ok().and_then(|exe| std::process::Command::new(exe)
-            .arg(format!("http://127.0.0.1:{port}")).spawn().ok()).is_none() {
-            eprintln!("请在浏览器打开上方的本机地址。");
-        }
-    }
-    let state = App { db:Arc::new(path), port, slots:Arc::new(Semaphore::new(8)) };
-    axum::serve(listener, Router::new().fallback(dispatch).with_state(state)).await?;
+    runtime.block_on(service)?;
     Ok(())
 }

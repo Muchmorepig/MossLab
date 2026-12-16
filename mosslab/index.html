@@ -32,6 +32,14 @@
     <p id="startStatus" role="status" hidden></p>
   </div>
 </main>
+<dialog id="desktopClose" aria-labelledby="closeHeading">
+  <h2 id="closeHeading">课题概况尚未保存</h2>
+  <p>退出后会丢失本次修改。可以返回课题保存后再退出。</p>
+  <div class="actions">
+    <button class="primary" id="keepEditing" autofocus>继续编辑</button>
+    <button id="discardAndClose">放弃修改并退出</button>
+  </div>
+</dialog>
 <dialog id="existingDialog"><h2>添加已有课题</h2>
   <div id="savedProjects" aria-label="已登记的课题"></div>
   <details id="registerServer"><summary>从服务器目录添加</summary><form id="registerForm">

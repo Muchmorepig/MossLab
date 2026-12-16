@@ -1,0 +1,209 @@
+//! Native Windows host. The event loop owns the workbench and any paper readers.
+use rfd::{FileDialog, MessageDialog, MessageLevel};
+use std::{collections::HashMap, error::Error, path::Path, rc::Rc};
+use tao::{
+    dpi::{LogicalSize, PhysicalSize},
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget},
+    platform::{
+        run_return::EventLoopExtRunReturn,
+        windows::{IconExtWindows, WindowBuilderExtWindows},
+    },
+    window::{Icon, Window, WindowBuilder, WindowId},
+};
+use url::Url;
+use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows};
+
+const TITLE: &str = "苔序 · MossLab";
+type DesktopResult<T> = Result<T, Box<dyn Error>>;
+
+enum Action {
+    Read(Url),
+    Follow(WindowId, Url),
+    Export(i64),
+    Exit,
+}
+
+pub fn report_error(error: &dyn Error) {
+    MessageDialog::new()
+        .set_title(TITLE)
+        .set_level(MessageLevel::Error)
+        .set_description(error.to_string())
+        .show();
+}
+
+fn new_window(
+    target: &EventLoopWindowTarget<Action>,
+    title: &str,
+) -> DesktopResult<Rc<Window>> {
+    let mut size = LogicalSize::new(1180.0_f64, 820.0_f64);
+    if let Some(screen) = target.primary_monitor() {
+        let bounds = screen.size().to_logical::<f64>(screen.scale_factor());
+        size.width = size.width.min(bounds.width * 0.92);
+        size.height = size.height.min(bounds.height * 0.86);
+    }
+    let window = WindowBuilder::new()
+        .with_title(title)
+        .with_inner_size(size)
+        .with_min_inner_size(LogicalSize::new(360, 320))
+        .with_window_icon(Icon::from_resource(1, Some(PhysicalSize::new(32, 32))).ok())
+        .with_taskbar_icon(Icon::from_resource(1, Some(PhysicalSize::new(64, 64))).ok())
+        .with_visible(false)
+        .build(target)?;
+    Ok(Rc::new(window))
+}
+
+// A paper or figure gets a separate native window, without the workbench IPC bridge.
+struct Reader {
+    view: WebView,
+    window: Rc<Window>,
+}
+
+fn reader_title(url: &Url) -> String {
+    match url.host_str() {
+        Some("127.0.0.1") if url.path().starts_with("/templates/") => "MossLab · 参考图".to_owned(),
+        host => format!("MossLab · {}", host.unwrap_or("文献")),
+    }
+}
+
+fn open_reader(
+    target: &EventLoopWindowTarget<Action>,
+    context: &mut WebContext,
+    proxy: EventLoopProxy<Action>,
+    url: Url,
+) -> DesktopResult<Reader> {
+    let window = new_window(target, &reader_title(&url))?;
+    let id = window.id();
+    let title_bar = window.clone();
+    let view = WebViewBuilder::new_with_web_context(context)
+        .with_url(url.as_str())
+        .with_navigation_handler(move |uri| {
+            let Ok(url) = Url::parse(&uri) else { return false };
+            if !is_web_link(&url) { return false; }
+            title_bar.set_title(&reader_title(&url));
+            true
+        })
+        .with_new_window_req_handler(move |uri, _| {
+            // Follow publisher PDF links in this reader without spawning browser windows.
+            if let Ok(url) = Url::parse(&uri) {
+                if is_web_link(&url) {
+                    let _ = proxy.send_event(Action::Follow(id, url));
+                }
+            }
+            NewWindowResponse::Deny
+        })
+        .with_devtools(false)
+        .build(window.as_ref())?;
+    window.set_visible(true);
+    Ok(Reader { view, window })
+}
+
+fn is_web_link(url: &Url) -> bool {
+    matches!(url.scheme(), "https" | "http") && url.host().is_some()
+}
+
+fn save_template(window: &Window, data_dir: &Path, id: i64) -> DesktopResult<()> {
+    let destination = FileDialog::new()
+        .set_parent(window)
+        .set_title("保存图表模板")
+        .set_file_name(format!("mosslab-template-{id}.zip"))
+        .add_filter("ZIP", &["zip"])
+        .save_file();
+    if let Some(path) = destination {
+        let db = super::connection(&data_dir.join("workspace.sqlite3"))?;
+        let bytes = super::template_archive(&db, id).map_err(|problem| problem.1)?;
+        std::fs::write(path, bytes).map_err(|e| format!("无法保存图表模板。{e}"))?;
+    }
+    Ok(())
+}
+
+pub fn run(port: u16, data_dir: &Path) -> DesktopResult<()> {
+    wry::webview_version().map_err(|_| {
+        "启动 MossLab 需要 Microsoft Edge WebView2 Runtime。请安装或修复该运行时，再重新打开工作台。"
+    })?;
+    let mut events = EventLoopBuilder::<Action>::with_user_event().build();
+    let mut context = WebContext::new(Some(data_dir.join("WebView2")));
+    let window = new_window(&events, TITLE)?;
+    let origin = format!("http://127.0.0.1:{port}/");
+    let read = events.create_proxy();
+    let close = events.create_proxy();
+    let export = events.create_proxy();
+    let allowed = origin.clone();
+    let workbench = WebViewBuilder::new_with_web_context(&mut context)
+        .with_url(&origin)
+        .with_devtools(false)
+        .with_default_context_menus(false)
+        .with_browser_accelerator_keys(false)
+        .with_background_color((246, 246, 239, 255))
+        .with_navigation_handler(move |uri| {
+            let Some(path) = uri.strip_prefix(&allowed) else { return false };
+            if let Some(id) = path.strip_prefix("templates/")
+                .and_then(|p| p.strip_suffix("/download"))
+                .and_then(|n| n.parse::<i64>().ok())
+            {
+                // Open the modal dialog from the event loop, outside WebView2's callback.
+                let _ = export.send_event(Action::Export(id));
+                return false;
+            }
+            true
+        })
+        .with_new_window_req_handler(move |uri, _| {
+            if let Ok(url) = Url::parse(&uri) {
+                if is_web_link(&url) {
+                    let _ = read.send_event(Action::Read(url));
+                }
+            }
+            NewWindowResponse::Deny
+        })
+        .with_ipc_handler(move |request| {
+            if request.body() == "discard-and-close" && request.uri().to_string() == origin {
+                let _ = close.send_event(Action::Exit);
+            }
+        })
+        .build(window.as_ref())?;
+    window.set_visible(true);
+    let mut readers = HashMap::new();
+    let actions = events.create_proxy();
+    events.run_return(|event, target, flow| {
+        *flow = ControlFlow::Wait;
+        match event {
+            Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } => {
+                if window_id != window.id() {
+                    readers.remove(&window_id);
+                    return;
+                }
+                let proxy = actions.clone();
+                let check = workbench.evaluate_script_with_callback(
+                    "typeof confirmDesktopClose === 'function' ? confirmDesktopClose() : true",
+                    move |answer| {
+                        if answer == "true" {
+                            let _ = proxy.send_event(Action::Exit);
+                        }
+                    },
+                );
+                if check.is_err() { *flow = ControlFlow::Exit; }
+            }
+            Event::UserEvent(Action::Read(url)) => {
+                match open_reader(target, &mut context, actions.clone(), url) {
+                    Ok(reader) => { readers.insert(reader.window.id(), reader); }
+                    Err(error) => report_error(error.as_ref()),
+                }
+            }
+            Event::UserEvent(Action::Follow(id, url)) => {
+                if let Some(reader) = readers.get(&id) {
+                    if let Err(error) = reader.view.load_url(url.as_str()) {
+                        report_error(&error);
+                    }
+                }
+            }
+            Event::UserEvent(Action::Export(id)) => {
+                if let Err(error) = save_template(&window, data_dir, id) {
+                    report_error(error.as_ref());
+                }
+            }
+            Event::UserEvent(Action::Exit) => *flow = ControlFlow::Exit,
+            _ => {}
+        }
+    });
+    Ok(())
+}
