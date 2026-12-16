@@ -1,18 +1,32 @@
-"""Run the Windows binary, system SSH client and browser against a keyed test SSH endpoint."""
+"""Exercise the Windows desktop window and the explicit HTTP compatibility mode."""
 import asyncio
 import base64
 from contextlib import contextmanager
+import ctypes
+from ctypes import wintypes
 import json
 import logging
 import os
 from pathlib import Path
+import queue
 import re
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+from urllib.parse import urlsplit
+from urllib.request import ProxyHandler, build_opener
 
 import asyncssh
-from tree_browser import ROOT, check_browser
+from playwright.sync_api import expect, sync_playwright
+from native_smoke import PNG
+from research_browser import tiny_pdf
+from tree_browser import ROOT, available_port, check_browser
+
+EXE = ROOT / "target/release/mosslab.exe"
+REMOTE_ROOT = "/data/地钱 课题"
 
 
 class KeyLogin(asyncssh.SSHServer):
@@ -39,7 +53,7 @@ async def serve(tmp):
             process.exit(1)
             return
         query = json.loads(base64.b64decode(match[1]))
-        assert query["root"] == "/data/地钱 课题" and query["offset"] == 0
+        assert query["root"] == REMOTE_ROOT and query["offset"] == 0
         parts = tuple(base64.b64decode(k).decode() for k in query["parts"])
         tree = {(): [("SQANTI3", "dir"), ("empty", "dir")],
                 ("SQANTI3",): [("filter", "dir")], ("empty",): [],
@@ -58,12 +72,130 @@ async def serve(tmp):
 
 
 @contextmanager
-def running(command, **kwargs):
-    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True, encoding="utf-8", **kwargs) as proc:
+def running(command, stdout=subprocess.PIPE, **kwargs):
+    with subprocess.Popen(command, stdout=stdout, text=True, encoding="utf-8", **kwargs) as proc:
         try:
             yield proc
         finally:
-            proc.terminate()
+            if proc.poll() is None:
+                proc.terminate()
+
+
+def startup_line(proc):
+    lines = queue.Queue()
+    threading.Thread(target=lambda: lines.put(proc.stdout.readline()), daemon=True).start()
+    try:
+        line = lines.get(timeout=30).strip()
+    except queue.Empty:
+        raise AssertionError(f"Startup timed out for {proc.args[0]}") from None
+    assert line, f"No startup response from {proc.args[0]}, exit={proc.poll()}"
+    return line
+
+
+def desktop_page(playwright, app, debug_port):
+    # Connect to the application's own WebView2 target. No browser is launched.
+    endpoint = f"http://127.0.0.1:{debug_port}"
+    opener = build_opener(ProxyHandler({}))
+    deadline = time.monotonic() + 45
+    target = re.compile(r"^http://127[.]0[.]0[.]1:[0-9]+/")
+    diagnostic = "waiting for WebView2"
+    while time.monotonic() < deadline:
+        assert app.poll() is None, f"MossLab exited during startup, exit={app.returncode}"
+        try:
+            with opener.open(endpoint + "/json/list", timeout=2) as response:
+                urls = [t["url"] for t in json.load(response) if t["type"] == "page"]
+            if any(target.match(url) for url in urls):
+                break
+            diagnostic = f"available page targets: {urls}"
+        except (OSError, ValueError) as error:
+            diagnostic = str(error)
+        time.sleep(0.25)
+    else:
+        raise AssertionError(f"WebView2 startup timed out: {diagnostic}")
+    browser = playwright.chromium.connect_over_cdp(endpoint, timeout=15000)
+    pages = [page for context in browser.contexts for page in context.pages if target.match(page.url)]
+    assert len(pages) == 1, f"Expected one desktop workbench, found {len(pages)}"
+    page = pages[0]
+    page.set_default_timeout(15000)
+    expect(page.locator("#createStart")).to_be_visible(timeout=15000)
+    return page
+
+
+def close_window(app, title="苔序 · MossLab"):
+    # Deliver the same close event as the title bar's X to the verified host PID.
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user32.FindWindowW.restype = wintypes.HWND
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    for _ in range(100):
+        hwnd = user32.FindWindowW(None, title)
+        if hwnd and user32.IsWindowVisible(hwnd):
+            break
+        time.sleep(0.1)
+    assert hwnd and user32.IsWindowVisible(hwnd), "MossLab desktop window is missing or hidden"
+    owner = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+    assert owner.value == app.pid, "Wrong owner for MossLab native window"
+    wm_close = 0x0010
+    assert user32.PostMessageW(hwnd, wm_close, 0, 0), ctypes.WinError(ctypes.get_last_error())
+
+
+def check_desktop(env):
+    debug_port = available_port()
+    desktop_env = dict(env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=(
+        f"--remote-debugging-port={debug_port} --remote-debugging-address=127.0.0.1"))
+    with sync_playwright() as playwright, running([EXE], env=desktop_env, stdout=subprocess.DEVNULL) as app:
+        print("Checking the no-argument MossLab desktop window", flush=True)
+        page = desktop_page(playwright, app, debug_port)
+        service_port = urlsplit(page.url).port
+        page.locator("#createStart").click()
+        page.locator("#name").fill("桌面课题")
+        page.get_by_role("button", name="创建", exact=True).click()
+        page.locator("#direction").fill("地钱发育")
+        expect(page.locator("#briefStatus")).to_have_text("尚未保存")
+        close_window(app)
+        expect(page.locator("#desktopClose")).to_be_visible()
+        page.locator("#keepEditing").click()
+        expect(page.locator("#direction")).to_have_value("地钱发育")
+        page.get_by_role("button", name="保存课题概况").click()
+        expect(page.locator("#briefStatus")).to_have_text("已保存")
+        page.get_by_role("button", name="知识库", exact=True).click()
+        page.locator("#localDocs").set_input_files(
+            dict(name="桌面导入.pdf", mimeType="application/pdf", buffer=tiny_pdf()))
+        page.get_by_role("button", name="阅读已存文本").click(timeout=25000)
+        expect(page.locator("#readBody")).to_contain_text("Marchantia meristem")
+        page.locator("#reader .closeDialog").click()
+        page.get_by_role("button", name="图表模板").click()
+        page.locator("#title").fill("桌面参考图")
+        page.locator("#source").fill("Fig. 1")
+        page.locator("#file").set_input_files(dict(name="参考.png", mimeType="image/png", buffer=PNG))
+        page.get_by_role("button", name="生成并保存点图模板").click()
+        page.get_by_role("link", name="查看参考图").click()
+        close_window(app, "MossLab · 参考图")
+        print("Confirmed desktop PDF import and separate native reference window", flush=True)
+        page.get_by_role("button", name="服务器文件").click()
+        page.locator("#linkDirectory").click()
+        page.locator("#serverHost").fill("test-lab")
+        page.locator("#serverRoot").fill(REMOTE_ROOT)
+        with page.expect_response(lambda r: r.url.endswith("/api/directory"), timeout=45000) as bind:
+            page.locator("#bind").click()
+        assert bind.value.ok, (bind.value.status, bind.value.text().encode("unicode_escape"))
+        page.locator("#backHome").click()
+        page.locator("#addStart").click()
+        page.get_by_role("button", name="桌面课题", exact=True).click()
+        expect(page.locator("#direction")).to_have_value("地钱发育")
+        page.get_by_role("button", name="服务器文件").click()
+        page.locator("summary", has_text="SQANTI3").click()
+        page.locator("summary", has_text="filter").click()
+        expect(page.get_by_text("tama.filtered.gtf", exact=True)).to_be_visible()
+        print("Confirmed WebView2 project persistence, unsaved-close cancellation and SSH", flush=True)
+        close_window(app)
+        assert app.wait(timeout=15) == 0, "Closing MossLab failed"
+        with socket.socket() as probe:
+            probe.settimeout(2)
+            assert probe.connect_ex(("127.0.0.1", service_port)) != 0, "Backend survived desktop exit"
 
 
 def check(tmp):
@@ -78,7 +210,7 @@ def check(tmp):
     subprocess.run(["icacls", client, "/inheritance:r", "/grant:r", f"{account}:F"], check=True)
     subprocess.run(["icacls", client, "/remove:g", "*S-1-3-4"], check=True)
     with running([sys.executable, __file__, "--serve", str(tmp)]) as server:
-        port = int(server.stdout.readline())
+        port = int(startup_line(server))
         known = tmp / "known"
         known.write_bytes(f"[127.0.0.1]:{port} ".encode() + (tmp / "host.pub").read_bytes())
         config = tmp / "课题 SSH 配置"
@@ -86,30 +218,21 @@ def check(tmp):
                           f' IdentityFile "{(tmp / "client").as_posix()}"\n IdentitiesOnly yes\n'
                           f' UserKnownHostsFile "{known.as_posix()}"\n', encoding="utf-8")
         ssh = Path(os.environ["SystemRoot"]) / "System32/OpenSSH/ssh.exe"
-        payload = base64.b64encode(json.dumps(dict(root="/data/地钱 课题", parts=[], offset=0)).encode()).decode()
+        payload = base64.b64encode(json.dumps(dict(root=REMOTE_ROOT, parts=[], offset=0)).encode()).decode()
         probe = subprocess.run([ssh, "-T", "-F", config, "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
                                 "test-lab", "python3 -I -"], input=f"\nrun('{payload}')\n".encode(),
                                stdout=subprocess.PIPE, timeout=15)
         assert probe.returncode == 0, "The system OpenSSH client could not connect to the test endpoint"
         env = dict(os.environ, MOSSLAB_DATA_DIR=str(tmp / "研究 数据"), MOSSLAB_SSH_CONFIG=str(config))
-        # Occupy the default port to exercise the normal Windows launch fallback.
-        import socket
-        with socket.socket() as occupied:
-            try:
-                occupied.bind(("127.0.0.1", 8765))
-                occupied.listen()
-            except OSError:
-                pass  # Another service already occupies the port.
-            with running([ROOT / "target/release/mosslab.exe"], env=env) as app:
-                url = app.stdout.readline().strip().split()[-1]
-                assert url != "http://127.0.0.1:8765"
-                check_browser(url, "/data/地钱 课题")
+        with running([EXE, "--port", "0"], env=env) as app:
+            check_browser(startup_line(app).split()[-1], REMOTE_ROOT)
+        check_desktop(env)
 
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--serve":
         asyncio.run(serve(Path(sys.argv[2])))
     else:
-        with tempfile.TemporaryDirectory(prefix="mosslab test ") as tmp:
+        with tempfile.TemporaryDirectory(prefix="mosslab test ", ignore_cleanup_errors=True) as tmp:
             check(Path(tmp))
-        print("PASS Windows startup, native SSH client, project switching and file tree in Chrome")
+        print("PASS Windows desktop startup, SSH, project switching, clean exit and HTTP mode")

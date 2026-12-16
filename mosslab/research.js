@@ -93,6 +93,13 @@ $('backHome').onclick=()=>{
   if(dirty&&!confirm('课题概况还有未保存的修改。返回首页并放弃这些修改？'))return;
   epoch++;active=0;dirty=false;$('desk').hidden=true;$('landing').hidden=false;$('createStart').focus();
 };
+function confirmDesktopClose(){
+  if(!dirty)return true;
+  if(!$('desktopClose').open)$('desktopClose').showModal();
+  return false;
+}
+$('keepEditing').onclick=()=>$('desktopClose').close();
+$('discardAndClose').onclick=()=>window.ipc.postMessage('discard-and-close');
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
 $('createStart').onclick=()=>{$('projectForm').reset();stat('projectError');$('dialog').showModal()};
 $('addStart').onclick=async()=>{

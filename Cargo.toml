@@ -17,3 +17,14 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 strip = true
+
+[target.'cfg(windows)'.dependencies]
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread"] }
+tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
+wry = { version = "0.58.2", default-features = false, features = ["os-webview"] }
+rfd = { version = "0.18", default-features = false }
+url = "2.5"
+
+[target.'cfg(windows)'.build-dependencies]
+image = { version = "0.25", default-features = false, features = ["webp", "ico"] }
+winresource = "0.1"
