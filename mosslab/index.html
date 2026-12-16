@@ -8,6 +8,7 @@
 .files{margin:22px 0 30px;padding:20px 24px;background:#fffefa;border:1px solid #cdd5c8;border-radius:12px}.files-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.files-head h2{margin:0}.files button{font-size:14px}.location{font:13px/1.5 "DM Sans",monospace;color:#51675b;overflow-wrap:anywhere;margin:12px 0}.branches{margin-left:9px;padding-left:16px;border-left:1px solid #d6ded3}.files summary,.leaf{padding:5px 7px;overflow-wrap:anywhere}.files summary{cursor:pointer;font-weight:600;color:#305b43}.files summary:hover{background:#eff4eb}.leaf{font-family:ui-monospace,monospace;font-size:13px}.tree-note{display:block;color:#586958;font-size:13px}#tree{max-height:55vh;overflow:auto}#directoryDialog{width:410px}
 </style>
 <link rel="stylesheet" href="/workbench.css">
+<link rel="stylesheet" href="/chat.css">
 <main id="landing" class="landing">
   <div class="start">
     <img src="/mosslab-logo.webp" width="576" height="240" alt="苔序 MossLab">
@@ -50,10 +51,55 @@
 <header class="desk-header"><button id="backHome" aria-label="返回开始页">‹ 课题首页</button><strong id="deskName"></strong></header>
 <main>
 <nav id="tabs" aria-label="课题工作区">
-  <button data-panel="overview" aria-current="page">课题概况</button><button data-panel="library">知识库</button><button data-panel="explore">研究探索</button><button data-panel="server">服务器文件</button><button data-panel="templates">图表模板</button>
+  <button data-panel="chat" aria-current="page">课题对话</button><button data-panel="overview">课题概况</button><button data-panel="library">知识库</button><button data-panel="explore">研究探索</button><button data-panel="server">服务器文件</button><button data-panel="templates">图表模板</button>
 </nav>
 <select id="project" hidden aria-label="当前课题"></select>
-<section id="overview" class="panel">
+<section id="chat" class="panel" aria-label="课题对话">
+  <div class="chat-bar">
+    <button id="chatSettings" aria-label="模型设置" title="模型设置">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 12h11m4 0h3M3 18h5m4 0h9"/><circle cx="9" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></svg>
+      <span id="chatModelName">设置模型</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+    </button>
+    <button id="clearChat" hidden>清空对话</button>
+  </div>
+  <div id="chatScroll">
+    <div id="chatWelcome">
+      <svg class="sprout" viewBox="0 0 64 64" aria-hidden="true">
+        <circle cx="32" cy="32" r="32" fill="#e4edde"/>
+        <path d="M32 41c-14 1-18-8-18-18 12 0 20 5 18 18Z" fill="#8bad75"/>
+        <path d="M32 34C30 20 40 15 51 15c0 12-5 20-19 19Z" fill="#34634a"/>
+        <path d="M32 49V35m0 6L21 30m11 5 12-13" fill="none" stroke="#28553b" stroke-width="2.4" stroke-linecap="round"/>
+      </svg>
+      <h1>想先讨论课题的哪一部分？</h1>
+      <p id="chatGuide"></p>
+      <div class="questions">
+        <button type="button" data-prompt="请帮我把研究方向拆成几个可以验证的科学问题，并列出各自需要的证据。">梳理研究问题</button>
+        <button type="button" data-prompt="请审阅我的研究方案，指出关键假设、缺少的对照和可能的替代解释。">审阅研究方案</button>
+        <button type="button" data-prompt="请结合我的数据，按优先级建议下一步分析，并说明每一步可以回答什么问题。">规划数据分析</button>
+      </div>
+    </div>
+    <button id="olderChat" hidden>查看更早的对话</button>
+    <div id="chatMessages" role="log" aria-live="polite" aria-label="对话记录"></div>
+  </div>
+  <div class="chat-bottom">
+    <div id="chatStatus" role="status"></div>
+    <form id="chatForm">
+      <textarea id="chatInput" rows="2" maxlength="12000" aria-label="向模型提问" placeholder="输入课题问题，Shift + Enter 换行"></textarea>
+      <div class="chat-controls">
+        <button type="button" id="chatContext">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 13 7-7a3 3 0 1 1 4 4L10 20A5 5 0 0 1 3 13L14 2"/></svg>
+          <span>引用资料</span>
+        </button>
+        <span id="chatIncluded"></span>
+        <button class="primary" id="chatSend" type="submit">发送<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
+        <button id="chatStop" type="button" hidden>停止</button>
+      </div>
+    </form>
+    <small id="chatDestination"></small>
+  </div>
+</section>
+<section id="overview" class="panel" hidden>
   <h1>课题概况</h1>
   <form id="briefForm" class="paper">
     <label for="direction">研究方向</label><textarea id="direction" rows="2" maxlength="12000" placeholder="研究对象是什么？你最想回答哪个问题？"></textarea>
@@ -120,6 +166,50 @@
 <label for="webText">正文或摘录</label><textarea id="webText" rows="5" required></textarea><button>保存摘录</button></form></details>
 <button class="closeDialog" type="button">关闭</button></dialog>
 <dialog id="reader"><h2 id="readTitle"></h2><div id="readSource"></div><pre id="readBody"></pre><button class="closeDialog" type="button">关闭</button></dialog>
+<dialog id="modelDialog" aria-labelledby="modelTitle">
+  <form id="modelForm" autocomplete="off">
+    <h2 id="modelTitle">模型设置</h2>
+    <p class="hint">仅用于当前课题的对话。获取模型列表时只发送连接信息，不发送课题内容。</p>
+    <label for="chatProvider">接口类型</label>
+    <select id="chatProvider">
+      <option value="ollama">Ollama</option>
+      <option value="openai">OpenAI 兼容 API</option>
+    </select>
+    <label for="chatBase">服务基础地址</label>
+    <input id="chatBase" type="url" spellcheck="false" maxlength="2000" required>
+    <small id="chatBaseHint"></small>
+    <label for="chatKey">API 密钥（按需填写）</label>
+    <input id="chatKey" type="password" autocomplete="new-password" maxlength="4096" placeholder="仅本次运行有效，不写入课题数据库">
+    <div class="model-row">
+      <label for="chatModel">模型名称</label>
+      <button id="listChatModels" type="button">获取模型列表</button>
+    </div>
+    <input id="chatModel" maxlength="256" list="modelChoices" autocomplete="off" spellcheck="false" required placeholder="可直接填写服务提供的模型 ID">
+    <datalist id="modelChoices"></datalist>
+    <p id="modelStatus" role="status"></p>
+    <div class="actions">
+      <button id="saveChatSettings" class="primary">保存设置</button>
+      <button type="button" class="closeDialog">取消</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="contextDialog" aria-labelledby="contextTitle">
+  <h2 id="contextTitle">引用课题资料</h2>
+  <p class="hint">选择要随问题发送的资料。仅在本次打开的课题内有效，切换模型后重置。</p>
+  <label class="pick"><input id="includeHistory" type="checkbox">附带当前模型最近的对话（最多 6 轮）</label>
+  <label class="pick"><input id="includeBrief" type="checkbox"><span id="briefLabel">已保存的课题概况</span></label>
+  <h3>知识库文献 <small>最多 4 篇</small></h3>
+  <div id="chatDocList"></div>
+  <details id="contextDetails">
+    <summary>预览将发送的资料和对话</summary>
+    <pre id="contextPreview"></pre>
+  </details>
+  <p id="contextStatus" role="status"></p>
+  <div class="actions">
+    <button type="button" id="applyChatContext" class="primary">确认引用</button>
+    <button type="button" class="closeDialog">取消</button>
+  </div>
+</dialog>
 <dialog id="dialog" aria-labelledby="newProjectTitle">
   <form id="projectForm">
     <h2 id="newProjectTitle">新建课题</h2>
@@ -272,4 +362,4 @@ $('directoryForm').onsubmit=async e=>{
 };
 
 draw();
-</script><script src="/research.js"></script></html>
+</script><script src="/chat.js"></script><script src="/research.js"></script></html>

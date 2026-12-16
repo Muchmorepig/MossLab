@@ -2,6 +2,7 @@
 import argparse
 import base64
 import binascii
+import chat
 import io
 import json
 import os
@@ -104,9 +105,9 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/":
             return self.send_bytes(200, (ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
-        if path in {"/research.js", "/workbench.css", "/pdf.mjs", "/pdf.worker.mjs", "/jszip.js",
+        if path in {"/research.js", "/workbench.css", "/chat.js", "/chat.css", "/pdf.mjs", "/pdf.worker.mjs", "/jszip.js",
                     "/pdfjs-LICENSE.txt", "/jszip-LICENSE.txt"}:
-            base = ROOT if path in {"/research.js","/workbench.css"} else ROOT.parent / "target/mosslab-web"
+            base = ROOT if path in {"/research.js","/workbench.css","/chat.js","/chat.css"} else ROOT.parent / "target/mosslab-web"
             file = base / path[1:]
             if not file.is_file():
                 return self.reply(404, {"error":"运行 python tools/prepare_web.py 准备解析组件"})
@@ -141,6 +142,8 @@ class Handler(BaseHTTPRequestHandler):
             obj = json.loads(self.rfile.read(length))
             if not isinstance(obj, dict):
                 raise ValueError("请求应为对象")
+            if self.path in ("/api/chat/models", "/api/chat/complete"):
+                return self.reply(200, chat.handle(self.path, obj, field))
             with closing(connect()) as db, db:
                 if self.path.startswith("/api/research/"):
                     result = research_store.run(db, self.path, obj, field)
@@ -188,6 +191,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(404, {"error":"未找到"})
                 record_id = cur.lastrowid
             self.reply(201, {"id":record_id})
+        except chat.ModelError as error:
+            self.reply(error.status, {"error": str(error)})
         except sqlite3.IntegrityError:
             self.reply(409, {"error":"已有同名项目"})
         except (ValueError, binascii.Error) as error:

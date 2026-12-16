@@ -6,6 +6,7 @@ import socket
 import subprocess
 import tempfile
 
+from chat_browser import check_chat
 from research_browser import check_research
 from playwright.sync_api import expect, sync_playwright
 
@@ -64,6 +65,7 @@ def check_browser(url, project_path):
         with page.expect_response(lambda r: r.url.endswith("/api/projects"), timeout=45000) as bind:
             page.get_by_role("button", name="创建", exact=True).click()
         assert bind.value.ok, (bind.value.status, bind.value.text().encode("unicode_escape"))
+        expect(page.locator("#chat")).to_be_visible()
         page.get_by_role("button", name="服务器文件").click()
         sqanti = page.locator("summary", has_text="SQANTI3")
         sqanti.click()
@@ -87,9 +89,12 @@ def check_browser(url, project_path):
         page.locator("#name").fill("另一个课题")
         page.get_by_role("button", name="创建", exact=True).click()
         check_research(page)
-        page.reload()
+        check_chat(page)
+        page.locator("#backHome").click()
         expect(saved.get_by_role("button")).to_have_count(2)
         existing.click()
+        expect(page.locator("#chat")).to_be_visible()
+        expect(page.locator("#chatMessages .answer")).to_have_count(0)
         page.get_by_role("button", name="知识库", exact=True).click()
         expect(page.get_by_text("还没有导入文献。")).to_be_visible()
         page.get_by_role("button", name="服务器文件").click()

@@ -21,6 +21,7 @@ from urllib.request import ProxyHandler, build_opener
 
 import asyncssh
 from playwright.sync_api import expect, sync_playwright
+from chat_browser import model_server
 from native_smoke import PNG
 from research_browser import tiny_pdf
 from tree_browser import ROOT, available_port, check_browser
@@ -171,6 +172,18 @@ def check_desktop(env):
         page.locator("#createStart").click()
         page.locator("#name").fill("桌面课题")
         page.get_by_role("button", name="创建", exact=True).click()
+        expect(page.locator("#chat")).to_be_visible()
+        with model_server() as (url, calls):
+            page.locator("#chatSettings").click()
+            page.locator("#chatBase").fill(url)
+            page.locator("#listChatModels").click()
+            expect(page.locator("#chatModel")).to_have_value("local-model")
+            page.locator("#saveChatSettings").click()
+            page.locator("#chatInput").fill("讨论桌面课题")
+            page.locator("#chatInput").press("Enter")
+            expect(page.locator("#chatMessages .answer")).to_have_text("本地回答", timeout=15000)
+            assert len(calls) == 1 and calls[0][0] == "/api/chat"
+        page.locator("#tabs").get_by_role("button", name="课题概况", exact=True).click()
         page.locator("#direction").fill("地钱发育")
         expect(page.locator("#briefStatus")).to_have_text("尚未保存")
         close_window(app)
@@ -209,6 +222,9 @@ def check_desktop(env):
         expect(desktop_project).to_be_visible()
         page.reload()
         desktop_project.click()
+        expect(page.locator("#chat")).to_be_visible()
+        expect(page.locator("#chatMessages .answer")).to_have_text("本地回答")
+        page.locator("#tabs").get_by_role("button", name="课题概况", exact=True).click()
         expect(page.locator("#direction")).to_have_value("地钱发育")
         page.get_by_role("button", name="服务器文件").click()
         page.locator("summary", has_text="SQANTI3").click()

@@ -1,5 +1,5 @@
 'use strict';
-let active = 0, epoch = 0, tab = 'overview', brief = {}, documents = [], hypotheses = [];
+let active = 0, epoch = 0, tab = 'chat', brief = {}, documents = [], hypotheses = [];
 let picked = new Set(), dirty = false, querySerial = 0;
 const panels = [...document.querySelectorAll('#tabs button')];
 const blankBrief = {direction:'', plan:'', datasets:'', revision:0};
@@ -29,6 +29,7 @@ function choosePanel(section){
   }
   if(section==='server')renderTree();
   if(section==='templates')cards();
+  if(section==='chat')projectChat.scrollToLatest();
 }
 panels.forEach(b=>b.onclick=()=>choosePanel(b.dataset.panel));
 function renderEvidence(){
@@ -86,8 +87,9 @@ async function openProject(id){
   }
   for(const key of ['expandResults','ideaResults','onlineResults','tree'])$(key).replaceChildren();
   $('model').hidden=$('infer').hidden=true;$('excerptForm').reset();$('paperSearch').reset();$('editor').reset();$('file').onchange();draw();message('');
-  listDocs(documents);renderEvidence();renderSaved();choosePanel('overview');
+  listDocs(documents);renderEvidence();renderSaved();choosePanel('chat');
   document.querySelectorAll('dialog[open]').forEach(d=>d.close());$('landing').hidden=true;$('desk').hidden=false;
+  projectChat.open(id);
 }
 function renderProjects(projects){
   const list=$('projectList');
@@ -122,6 +124,7 @@ async function loadProjects(){
 loadProjects();
 $('backHome').onclick=()=>{
   if(dirty&&!confirm('课题概况还有未保存的修改。返回首页并放弃这些修改？'))return;
+  projectChat.leave();
   epoch++;active=0;dirty=false;$('desk').hidden=true;$('landing').hidden=false;
   stat('startStatus');renderProjects(workspace.projects);$('createStart').focus();
 };
@@ -158,6 +161,7 @@ submit($('briefForm'),'briefStatus',async()=>{
   const gen=epoch, fields=Object.fromEntries(['direction','plan','datasets'].map(k=>[k,$(k).value]));
   const result=await api('brief',{...fields,revision:brief.revision});if(gen!==epoch)return;
   brief={...fields,revision:result.revision};dirty=Object.keys(fields).some(k=>$(k).value!==fields[k]);
+  projectChat.briefSaved();
   stat('briefStatus',dirty?'仍有未保存的修改':'已保存');
 });
 $('kbQuery').oninput=async()=>{
@@ -323,7 +327,9 @@ runButton($('expandSearch'),'expandStatus',async gen=>{
 });
 async function evidence(){
   contextGuard();
-  const selected=chosen(),kw=terms(brief.direction+' '+brief.plan+' '+brief.datasets).slice(0,90);
+  return excerptsFor(chosen(),terms(brief.direction+' '+brief.plan+' '+brief.datasets).slice(0,90));
+}
+async function excerptsFor(selected,kw){
   return Promise.all(selected.map(async d=>{
     const doc=await api('document',{id:d.id}),blocks=[];let page='';
     for(const line of doc.body.split(/\n+/)){
