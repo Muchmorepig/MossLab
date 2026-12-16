@@ -96,25 +96,36 @@ def desktop_page(playwright, app, debug_port):
     # Connect to the application's own WebView2 target. No browser is launched.
     endpoint = f"http://127.0.0.1:{debug_port}"
     opener = build_opener(ProxyHandler({}))
-    deadline = time.monotonic() + 45
+    deadline = time.monotonic() + 60
     target = re.compile(r"^http://127[.]0[.]0[.]1:[0-9]+/")
     diagnostic = "waiting for WebView2"
     while time.monotonic() < deadline:
         assert app.poll() is None, f"MossLab exited during startup, exit={app.returncode}"
         try:
             with opener.open(endpoint + "/json/list", timeout=2) as response:
-                urls = [t["url"] for t in json.load(response) if t["type"] == "page"]
-            if any(target.match(url) for url in urls):
+                targets = [(t["url"], t.get("title", "")) for t in json.load(response) if t["type"] == "page"]
+            if any(target.match(url) and "MossLab" in title for url, title in targets):
                 break
-            diagnostic = f"available page targets: {urls}"
+            diagnostic = f"available page targets: {ascii(targets)}"
         except (OSError, ValueError) as error:
             diagnostic = str(error)
         time.sleep(0.25)
     else:
         raise AssertionError(f"WebView2 startup timed out: {diagnostic}")
     browser = playwright.chromium.connect_over_cdp(endpoint, timeout=15000)
-    pages = [page for context in browser.contexts for page in context.pages if target.match(page.url)]
-    assert len(pages) == 1, f"Expected one desktop workbench, found {len(pages)}"
+    # A WebView can already appear in /json/list while Playwright still sees
+    # about:blank. Pump CDP events until the actual workbench has attached.
+    cdp = browser.new_browser_cdp_session()
+    deadline = time.monotonic() + 20
+    while True:
+        cdp.send("Target.getTargets")
+        urls = [page.url for context in browser.contexts for page in context.pages]
+        pages = [page for context in browser.contexts for page in context.pages if target.match(page.url)]
+        if pages or time.monotonic() >= deadline:
+            break
+        time.sleep(0.2)
+    cdp.detach()
+    assert len(pages) == 1, f"Expected one desktop workbench, got {ascii(urls)}"
     page = pages[0]
     page.set_default_timeout(15000)
     print("WebView2 runtime:", page.evaluate("navigator.userAgent"), flush=True)
@@ -138,7 +149,7 @@ def close_window(app, title="苔序 · MossLab"):
         if hwnd and user32.IsWindowVisible(hwnd):
             break
         time.sleep(0.1)
-    assert hwnd and user32.IsWindowVisible(hwnd), "MossLab desktop window is missing or hidden"
+    assert hwnd and user32.IsWindowVisible(hwnd), f"Missing native window {ascii(title)}"
     owner = wintypes.DWORD()
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
     assert owner.value == app.pid, "Wrong owner for MossLab native window"
