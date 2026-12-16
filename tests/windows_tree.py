@@ -117,6 +117,10 @@ def desktop_page(playwright, app, debug_port):
     assert len(pages) == 1, f"Expected one desktop workbench, found {len(pages)}"
     page = pages[0]
     page.set_default_timeout(15000)
+    print("WebView2 runtime:", page.evaluate("navigator.userAgent"), flush=True)
+    page.on("pageerror", lambda e: print("WebView2 page error:", ascii(str(e)), flush=True))
+    page.on("console", lambda m: print("WebView2 console:", ascii(m.text), flush=True)
+            if m.type == "error" else None)
     expect(page.locator("#createStart")).to_be_visible(timeout=15000)
     return page
 
@@ -164,7 +168,9 @@ def check_desktop(env):
         page.get_by_role("button", name="知识库", exact=True).click()
         page.locator("#localDocs").set_input_files(
             dict(name="桌面导入.pdf", mimeType="application/pdf", buffer=tiny_pdf()))
-        page.get_by_role("button", name="阅读已存文本").click(timeout=25000)
+        expect(page.locator("#localImport")).to_be_enabled(timeout=25000)
+        print("Desktop import:", ascii(page.locator("#importStatus").inner_text()), flush=True)
+        page.get_by_role("button", name="阅读已存文本").click()
         expect(page.locator("#readBody")).to_contain_text("Marchantia meristem")
         page.locator("#reader .closeDialog").click()
         page.get_by_role("button", name="图表模板").click()
@@ -174,7 +180,9 @@ def check_desktop(env):
         page.get_by_role("button", name="生成并保存点图模板").click()
         page.get_by_role("link", name="查看参考图").click()
         close_window(app, "MossLab · 参考图")
-        print("Confirmed desktop PDF import and separate native reference window", flush=True)
+        page.get_by_role("link", name="下载模板 ZIP").click(no_wait_after=True)
+        close_window(app, "保存图表模板")
+        print("Confirmed desktop PDF import, reference window and native Save As dialog", flush=True)
         page.get_by_role("button", name="服务器文件").click()
         page.locator("#linkDirectory").click()
         page.locator("#serverHost").fill("test-lab")

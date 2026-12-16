@@ -123,6 +123,13 @@ fn list_workspace(db: &Connection) -> Result<Value> {
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(json!({"projects":projects, "templates":templates}))
 }
+fn template_archive(db: &Connection, id: i64) -> Result<Vec<u8>> {
+    let meta = db.query_row("SELECT title,source,note,color,created FROM template WHERE id=?", [id],
+        |r| Ok(json!({"title":r.get::<_,String>(0)?, "source":r.get::<_,String>(1)?,
+                      "note":r.get::<_,String>(2)?, "color":r.get::<_,String>(3)?, "created":r.get::<_,String>(4)?})))
+        .optional()?.ok_or(Problem(StatusCode::NOT_FOUND, "未找到图表模板"))?;
+    package(&meta)
+}
 fn stored_file(db: &Connection, path: &str) -> Result<Response> {
     let missing = || Problem(StatusCode::NOT_FOUND, "未找到");
     let (id, action) = path.strip_prefix("/templates/").and_then(|p| p.split_once('/')).ok_or_else(missing)?;
@@ -138,11 +145,7 @@ fn stored_file(db: &Connection, path: &str) -> Result<Response> {
             Ok(response(StatusCode::OK, content_type, bytes))
         }
         "download" => {
-            let meta = db.query_row("SELECT title,source,note,color,created FROM template WHERE id=?", [id],
-                |r| Ok(json!({"title":r.get::<_,String>(0)?, "source":r.get::<_,String>(1)?,
-                              "note":r.get::<_,String>(2)?, "color":r.get::<_,String>(3)?, "created":r.get::<_,String>(4)?})))
-                .optional()?.ok_or_else(missing)?;
-            let mut reply = response(StatusCode::OK, "application/zip", package(&meta)?);
+            let mut reply = response(StatusCode::OK, "application/zip", template_archive(db, id)?);
             reply.headers_mut().insert(header::CONTENT_DISPOSITION,
                 format!("attachment; filename=\"mosslab-template-{id}.zip\"").parse().map_err(internal)?);
             Ok(reply)

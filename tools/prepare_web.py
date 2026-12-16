@@ -10,7 +10,9 @@ from urllib.request import urlopen
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "target" / "mosslab-web"
 PACKAGES = {
-    ("pdfjs-dist", "5.6.205"): {"build/pdf.min.mjs": "pdf.mjs", "build/pdf.worker.min.mjs": "pdf.worker.mjs",
+    # The desktop runtime can lag behind Chrome. Bundle PDF.js's own compatibility
+    # build, including its JavaScript polyfills, in both the UI and the worker.
+    ("pdfjs-dist", "5.6.205"): {"legacy/build/pdf.min.mjs": "pdf.mjs", "legacy/build/pdf.worker.min.mjs": "pdf.worker.mjs",
                                  "LICENSE": "pdfjs-LICENSE.txt"},
     ("jszip", "3.10.1"): {"dist/jszip.min.js": "jszip.js", "LICENSE.markdown": "jszip-LICENSE.txt"},
 }
@@ -19,7 +21,8 @@ PACKAGES = {
 def prepare():
     ASSETS.mkdir(exist_ok=True, parents=True)
     for (name, version), members in PACKAGES.items():
-        marker = ASSETS / (name + "-" + version + ".json")
+        variant = "-legacy" if name == "pdfjs-dist" else ""
+        marker = ASSETS / (name + "-" + version + variant + ".json")
         if marker.is_file():
             hashes = json.loads(marker.read_text())
             if all((ASSETS / n).is_file() and hashlib.sha256((ASSETS / n).read_bytes()).hexdigest() == hashes.get(n)
