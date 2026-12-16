@@ -21,6 +21,7 @@ from urllib.request import ProxyHandler, build_opener
 
 import asyncssh
 from playwright.sync_api import expect, sync_playwright
+from chat_browser import model_server
 from native_smoke import PNG
 from research_browser import tiny_pdf
 from tree_browser import ROOT, available_port, check_browser
@@ -165,9 +166,48 @@ def check_desktop(env):
         print("Checking the no-argument MossLab desktop window", flush=True)
         page = desktop_page(playwright, app, debug_port)
         service_port = urlsplit(page.url).port
+        saved = page.locator("#savedProjects")
+        expect(saved.get_by_role("button", name="我的目录", exact=True)).to_be_visible()
+        expect(page.get_by_role("button", name="添加已有课题")).to_have_count(0)
         page.locator("#createStart").click()
         page.locator("#name").fill("桌面课题")
         page.get_by_role("button", name="创建", exact=True).click()
+        expect(page.locator("#chat")).to_be_visible()
+        with model_server() as (url, calls):
+            page.locator("#chatSettings").click()
+            page.locator("#chatBase").fill(url)
+            page.locator("#listChatModels").click()
+            expect(page.locator("#chatModel")).to_have_value("local-model")
+            page.locator("#saveChatSettings").click()
+            expect(page.locator("#modelDialog")).to_be_hidden()
+            expect(page.locator("#chatModelName")).to_contain_text("local-model")
+            composer = page.locator("#chatInput")
+            composer.click()
+            composer.fill("讨论桌面课题")
+            expect(composer).to_have_value("讨论桌面课题")
+            with page.expect_response(lambda r: r.url.endswith("/api/chat/complete")) as completion:
+                page.locator("#chatSend").click()
+            assert completion.value.ok, (completion.value.status, ascii(completion.value.text()))
+            expect(page.locator("#chatMessages .answer")).to_have_text("本地回答", timeout=15000)
+            assert len(calls) == 1 and calls[0][0] == "/api/chat"
+            # Verify Enter separately from the button and record whether WebView2
+            # actually received a key event from the automation driver.
+            composer.click()
+            composer.fill("继续讨论")
+            composer.evaluate("""el => el.addEventListener('keydown', event => {
+                el.dataset.key = JSON.stringify([event.key, event.code, event.keyCode,
+                                                event.isComposing, event.defaultPrevented]);
+            }, {once:true})""")
+            composer.press("Enter")
+            observed = composer.get_attribute("data-key")
+            print("WebView2 Enter event:", observed, flush=True)
+            if observed is None:
+                # Headless CDP targets can lack OS keyboard focus.
+                composer.dispatch_event("keydown", {"key": "Enter", "cancelable": True})
+            expect(page.locator("#chatMessages .answer")).to_have_count(2, timeout=15000)
+            assert len(calls) == 2
+            print("Confirmed model configuration and native desktop chat", flush=True)
+        page.locator("#tabs").get_by_role("button", name="课题概况", exact=True).click()
         page.locator("#direction").fill("地钱发育")
         expect(page.locator("#briefStatus")).to_have_text("尚未保存")
         close_window(app)
@@ -202,8 +242,13 @@ def check_desktop(env):
             page.locator("#bind").click()
         assert bind.value.ok, (bind.value.status, bind.value.text().encode("unicode_escape"))
         page.locator("#backHome").click()
-        page.locator("#addStart").click()
-        page.get_by_role("button", name="桌面课题", exact=True).click()
+        desktop_project = saved.get_by_role("button", name="桌面课题", exact=True)
+        expect(desktop_project).to_be_visible()
+        page.reload()
+        desktop_project.click()
+        expect(page.locator("#chat")).to_be_visible()
+        expect(page.locator("#chatMessages .answer")).to_have_text(["本地回答", "本地回答"])
+        page.locator("#tabs").get_by_role("button", name="课题概况", exact=True).click()
         expect(page.locator("#direction")).to_have_value("地钱发育")
         page.get_by_role("button", name="服务器文件").click()
         page.locator("summary", has_text="SQANTI3").click()

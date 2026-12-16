@@ -2,12 +2,68 @@ use super::{bad, field, json_response, Connection, Problem, Result, Response, St
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 
+// Keep credentials out of SQLite by selecting only the public configuration fields.
+fn chat_settings(obj: &Value) -> Result<(&str, &str, &str)> {
+    let provider = field(obj, "provider", 16, false)?;
+    if !matches!(provider, "ollama" | "openai") {
+        return Err(bad("不支持的模型服务"));
+    }
+    let base_url = field(obj, "base_url", 2000, false)?;
+    super::chat::validate_url(base_url)?;
+    let model = field(obj, "model", 256, false)?;
+    if model.chars().any(char::is_control) {
+        return Err(bad("无效的模型名称"));
+    }
+    Ok((provider, base_url, model))
+}
+
+fn chat_history(db: &Connection, project: i64, obj: &Value) -> Result<Value> {
+    let last = match obj.get("before") {
+        None => i64::MAX,
+        Some(value) => value.as_i64().filter(|&id| id > 0).ok_or_else(|| bad("无效的对话位置"))? - 1,
+    };
+    let settings = db.query_row(
+        "SELECT provider,base_url,model FROM project_chat_settings WHERE project=?", [project],
+        |r| Ok(json!({"provider":r.get::<_, String>(0)?, "base_url":r.get::<_, String>(1)?,
+                      "model":r.get::<_, String>(2)?})),
+    ).optional()?;
+    let mut stmt = db.prepare("SELECT id,provider,base_url,model,question,reply FROM project_chat_turn
+        WHERE project=? AND id<=? ORDER BY id DESC LIMIT 51")?;
+    let mut turns = stmt.query_map(params![project, last], |r| Ok(json!({
+        "id":r.get::<_, i64>(0)?, "provider":r.get::<_, String>(1)?, "base_url":r.get::<_, String>(2)?,
+        "model":r.get::<_, String>(3)?, "question":r.get::<_, String>(4)?, "reply":r.get::<_, String>(5)?
+    })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let more = turns.len() > 50;
+    turns.truncate(50);
+    turns.reverse();
+    Ok(json!({"settings":settings, "turns":turns, "more":more}))
+}
+
 pub(super) fn handle(db: &Connection, path: &str, obj: &Value) -> Result<Response> {
     let project = obj["project"].as_i64().ok_or_else(|| bad("请选择课题"))?;
     if !db.query_row("SELECT EXISTS(SELECT 1 FROM project WHERE id=?)", [project], |r| r.get::<_,bool>(0))? {
         return Err(bad("课题不存在"));
     }
     let result = match path {
+        "/api/research/chat-history" => chat_history(db, project, obj)?,
+        "/api/research/chat-settings" => {
+            let (provider, base_url, model) = chat_settings(obj)?;
+            db.execute("INSERT INTO project_chat_settings(project,provider,base_url,model) VALUES(?,?,?,?)
+                ON CONFLICT(project) DO UPDATE SET provider=excluded.provider,base_url=excluded.base_url,model=excluded.model",
+                params![project, provider, base_url, model])?;
+            json!({"saved":true})
+        }
+        "/api/research/chat-turn" => {
+            let (provider, base_url, model) = chat_settings(obj)?;
+            db.execute("INSERT INTO project_chat_turn(project,provider,base_url,model,question,reply) VALUES(?,?,?,?,?,?)",
+                params![project, provider, base_url, model, field(obj, "question", 12000, false)?,
+                        field(obj, "reply", 100000, false)?])?;
+            json!({"id":db.last_insert_rowid()})
+        }
+        "/api/research/chat-clear" => {
+            db.execute("DELETE FROM project_chat_turn WHERE project=?", [project])?;
+            json!({"cleared":true})
+        }
         "/api/research/brief" => {
             let rev = obj["revision"].as_i64().ok_or_else(|| bad("缺少课题版本"))?;
             let direction = field(obj,"direction",12000,true)?;

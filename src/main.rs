@@ -4,6 +4,7 @@
 #[cfg(windows)]
 mod desktop;
 
+mod chat;
 mod directory;
 mod research;
 
@@ -203,6 +204,8 @@ async fn handle(app: App, request: Request) -> Result<Response> {
         let asset: Option<(&str, &'static [u8])> = match path.as_str() {
             "/research.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/research.js"))),
             "/workbench.css" => Some(("text/css",include_bytes!("../mosslab/workbench.css"))),
+            "/chat.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/chat.js"))),
+            "/chat.css" => Some(("text/css",include_bytes!("../mosslab/chat.css"))),
             "/pdf.mjs" => Some(("text/javascript",include_bytes!("../target/mosslab-web/pdf.mjs"))),
             "/pdf.worker.mjs" => Some(("text/javascript",include_bytes!("../target/mosslab-web/pdf.worker.mjs"))),
             "/jszip.js" => Some(("text/javascript",include_bytes!("../target/mosslab-web/jszip.js"))),
@@ -213,7 +216,8 @@ async fn handle(app: App, request: Request) -> Result<Response> {
         if let Some((mime,bytes)) = asset { return Ok(response(StatusCode::OK,mime,bytes)); }
     }
     let slot = app.slots.clone().try_acquire_owned().map_err(|_| Problem(StatusCode::SERVICE_UNAVAILABLE, "请稍后重试"))?;
-    let data = if method == Method::POST && (path.starts_with("/api/research/") || matches!(path.as_str(), "/api/projects"|"/api/templates"|"/api/directory"|"/api/tree")) {
+    let chat_request = matches!(path.as_str(), "/api/chat/models" | "/api/chat/complete");
+    let data = if method == Method::POST && (chat_request || path.starts_with("/api/research/") || matches!(path.as_str(), "/api/projects"|"/api/templates"|"/api/directory"|"/api/tree")) {
         let mime = request.headers().get(header::CONTENT_TYPE).and_then(|h|h.to_str().ok()).unwrap_or("");
         if !mime.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json") {
             return Err(Problem(StatusCode::UNSUPPORTED_MEDIA_TYPE, "需要 JSON"));
@@ -227,6 +231,9 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     } else { return Err(Problem(StatusCode::NOT_FOUND, "未找到")); };
     tokio::task::spawn_blocking(move || {
         let _slot = slot;
+        if let Some(obj) = data.as_ref().filter(|_| chat_request) {
+            return chat::handle(&path, obj);
+        }
         let db = connection(&app.db)?;
         match data {
             Some(obj) if path == "/api/directory" || path == "/api/tree" => directory::handle(&db, &path, &obj),

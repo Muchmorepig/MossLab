@@ -22,6 +22,9 @@ def listing(request):
         with os.scandir(fd) as directory:
             entries = []
             for item in directory:
+                # Filter at every level before sorting and computing page offsets.
+                if item.name.startswith("."):
+                    continue
                 kind = "link" if item.is_symlink() else (
                     "dir" if item.is_dir(follow_symlinks=False) else "file")
                 entries.append((kind, os.fsencode(item.name)))
