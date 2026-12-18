@@ -1,9 +1,14 @@
 'use strict';
 let active = 0, epoch = 0, tab = 'chat', brief = {}, documents = [], hypotheses = [];
+let projectFolder='', projectMemory='', memoryRevision=0, memoryDirty=false;
 let picked = new Set(), dirty = false, querySerial = 0;
 const panels = [...document.querySelectorAll('#tabs button')];
 const blankBrief = {direction:'', plan:'', datasets:'', revision:0};
-const api = (action, fields={}, project=active) => request('/api/research/'+action,{...fields,project});
+async function api(action, fields={}, project=active){
+  const gen=epoch, data=await request('/api/research/'+action,{...fields,project});
+  if(gen===epoch&&project===active&&data.storage_warning)showStorageWarning(data.storage_warning);
+  return data;
+}
 const btn = (name, fn) => { const b=textNode('button',name); b.type='button'; b.onclick=fn; return b };
 const stat = (id, message='') => { $(id).textContent=message };
 function runButton(button, status, task){
@@ -32,6 +37,98 @@ function choosePanel(section){
   if(section==='chat')projectChat.scrollToLatest();
 }
 panels.forEach(b=>b.onclick=()=>choosePanel(b.dataset.panel));
+// File locations are independent of the SSH tree. The desktop bridge accepts a
+// project number when opening Explorer, never an arbitrary path from the page.
+function showStorageWarning(message=''){
+  $('storageWarning').hidden=!message;
+  stat('storageWarning',message);
+  if(message)$('storageWarning').append(btn('查看文件夹设置',()=>$('storageButton').click()));
+}
+function folderParent(path){
+  const end=Math.max(path.lastIndexOf('/'),path.lastIndexOf('\\'));
+  return path.slice(0, end===0||path[end-1]===':' ? end+1 : end);
+}
+function renderStorage(data){
+  projectFolder=data.folder;
+  workspace.default_location=data.default_location;
+  stat('folderPath',projectFolder||'未能创建课题文件夹');
+  stat('defaultPath','当前默认位置　'+data.default_location);
+  $('storageButton').title=projectFolder||'设置本地保存位置';
+  $('openFolder').disabled=!projectFolder;
+  showStorageWarning(data.storage_warning);
+}
+let pickerId=0,picker=null;
+window.mossFolderPicked=(id,path)=>{
+  if(!picker||picker.id!==id)return;
+  const {button,input,generation}=picker;
+  picker=null;button.disabled=false;
+  if(path && generation===epoch && input.closest('dialog').open){
+    input.value=path;input.focus();
+  }
+};
+if(window.ipc?.postMessage){
+  for(const [key,target] of [['chooseNewLocation','newLocation'],['chooseLocation','locationInput']]){
+    const button=$(key);
+    button.hidden=false;
+    button.onclick=()=>{
+      if(picker)return;
+      button.disabled=true;
+      picker={id:++pickerId,button,input:$(target),generation:epoch};
+      window.ipc.postMessage(JSON.stringify({action:'pick-folder',id:picker.id}));
+    };
+  }
+  $('openFolder').hidden=false;
+  $('openFolder').onclick=()=>window.ipc.postMessage(JSON.stringify({action:'open-folder',project:active}));
+}
+$('storageButton').onclick=()=>{
+  $('locationInput').value=projectFolder?folderParent(projectFolder):workspace.default_location;
+  stat('folderStatus',$('storageWarning').hidden?'':$('storageWarning').firstChild.textContent);
+  $('storageDialog').showModal();
+};
+async function changeFolder(action,done){
+  const gen=epoch,form=$('locationForm'),location=$('locationInput').value.trim();
+  if(form.inert)return;
+  if(action!=='sync'&&(!form.reportValidity()||!location)){
+    stat('folderStatus','请填写本地文件夹的完整路径。');return;
+  }
+  form.inert=true;$('syncFolder').disabled=true;
+  stat('folderStatus',action==='default-location'?'正在检查位置…':'正在同步归档，请稍候…');
+  try{
+    const data=await api(action,action==='sync'?{}:{location});
+    if(gen!==epoch)return;
+    renderStorage(data);
+    stat('folderStatus',data.storage_warning||done);
+  }catch(e){if(gen===epoch)stat('folderStatus',e.message)}
+  finally{form.inert=false;$('syncFolder').disabled=false}
+}
+$('locationForm').onsubmit=e=>{e.preventDefault();changeFolder('location','归档已同步，原文件夹保留。')};
+$('saveDefault').onclick=()=>changeFolder('default-location','已设置默认位置，当前课题位置不变。');
+$('syncFolder').onclick=()=>changeFolder('sync','已同步全部文献和记忆。');
+
+function editMemory(){
+  memoryDirty=$('memoryText').value!==projectMemory;
+  stat('memoryStatus',memoryDirty?'尚未保存':'');
+}
+function rememberReply(reply){
+  const input=$('memoryText'),draft=[input.value,reply].filter(Boolean).join('\n\n');
+  if(draft.length>input.maxLength){
+    stat('chatStatus','加入整段回复会超过记忆的 24,000 字符上限，请复制需要的部分。');return;
+  }
+  input.value=draft;editMemory();choosePanel('memory');
+  stat('memoryStatus','已加入草稿，请核对后保存。');
+  input.focus();input.setSelectionRange(draft.length,draft.length);
+}
+$('memoryText').oninput=editMemory;
+submit($('memoryForm'),'memoryStatus',async()=>{
+  const gen=epoch,draft=$('memoryText').value;
+  const saved=await api('memory',{memory:draft,revision:memoryRevision});
+  if(gen!==epoch)return;
+  projectMemory=draft.trim();memoryRevision=saved.revision;
+  if($('memoryText').value===draft)$('memoryText').value=projectMemory;
+  editMemory();projectChat.sourceSaved('memory');
+  stat('memoryStatus',memoryDirty?'仍有未保存的修改':saved.storage_warning?'已存入工作台，文件夹待同步':'已保存');
+});
+
 function renderEvidence(){
   const area=$('evidenceList');area.replaceChildren();
   if(!documents.length)area.append(textNode('p','请先向知识库导入至少一篇文献。'));
@@ -77,7 +174,11 @@ async function reloadLibrary(project=active){
 }
 async function openProject(id){
   await refresh(id);const gen=++epoch;active=id;
-  const result=await api('index',{},id);if(epoch!==gen)return;
+  const [result,storage]=await Promise.all([api('index',{},id),api('storage',{},id)]);
+  if(epoch!==gen)return;
+  renderStorage(storage);
+  projectMemory=storage.memory;memoryRevision=storage.revision;memoryDirty=false;
+  $('memoryText').value=projectMemory;stat('memoryStatus');
   brief=result.brief||{...blankBrief};dirty=false;
   for(const k of ['direction','plan','datasets'])$(k).value=brief[k];
   documents=result.documents;hypotheses=result.hypotheses;picked=new Set(documents.slice(0,3).map(d=>d.id));
@@ -114,7 +215,10 @@ async function loadProjects(){
   stat('startStatus');
   try{
     const data=await request('/api/workspace');
-    if(gen===epoch)renderProjects(data.projects);
+    if(gen===epoch){
+      workspace=data;renderProjects(data.projects);
+      if($('dialog').open&&!$('newLocation').value)$('newLocation').value=data.default_location;
+    }
   }catch(err){
     if(gen!==epoch)return;
     stat('startStatus','课题列表读取失败。');
@@ -123,26 +227,26 @@ async function loadProjects(){
 }
 loadProjects();
 $('backHome').onclick=()=>{
-  if(dirty&&!confirm('课题概况还有未保存的修改。返回首页并放弃这些修改？'))return;
+  if((dirty||memoryDirty)&&!confirm('课题还有未保存的修改。返回首页并放弃这些修改？'))return;
   projectChat.leave();
-  epoch++;active=0;dirty=false;$('desk').hidden=true;$('landing').hidden=false;
+  epoch++;active=0;dirty=memoryDirty=false;projectMemory='';$('memoryText').value='';$('desk').hidden=true;$('landing').hidden=false;
   stat('startStatus');renderProjects(workspace.projects);$('createStart').focus();
 };
 function confirmDesktopClose(){
-  if(!dirty)return true;
+  if(!dirty&&!memoryDirty)return true;
   if(!$('desktopClose').open)$('desktopClose').showModal();
   return false;
 }
 $('keepEditing').onclick=()=>$('desktopClose').close();
 $('discardAndClose').onclick=()=>window.ipc.postMessage('discard-and-close');
-window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
+window.addEventListener('beforeunload',e=>{if(dirty||memoryDirty){e.preventDefault();e.returnValue=''}});
 $('createStart').onclick=()=>{
-  $('projectForm').reset();$('registerServer').open=false;stat('projectError');$('dialog').showModal();
+  $('projectForm').reset();$('newLocation').value=workspace.default_location||'';$('registerServer').open=false;stat('projectError');$('dialog').showModal();
 };
 $('dialog').oncancel=e=>{if($('cancel').disabled)e.preventDefault()};
 document.querySelectorAll('.closeDialog').forEach(b=>b.onclick=()=>b.closest('dialog').close());
 submit($('projectForm'),'projectError',async()=>{
-  const fields={name:$('name').value.trim()};
+  const fields={name:$('name').value.trim(),location:$('newLocation').value.trim(),make_default:$('newDefault').checked};
   if(!fields.name)throw Error('请填写课题名称');
   const host=$('attachHost').value.trim(),root=$('attachRoot').value.trim();
   if($('registerServer').open&&(host||root)){
@@ -161,7 +265,7 @@ submit($('briefForm'),'briefStatus',async()=>{
   const gen=epoch, fields=Object.fromEntries(['direction','plan','datasets'].map(k=>[k,$(k).value]));
   const result=await api('brief',{...fields,revision:brief.revision});if(gen!==epoch)return;
   brief={...fields,revision:result.revision};dirty=Object.keys(fields).some(k=>$(k).value!==fields[k]);
-  projectChat.briefSaved();
+  projectChat.sourceSaved('brief');
   stat('briefStatus',dirty?'仍有未保存的修改':'已保存');
 });
 $('kbQuery').oninput=async()=>{
@@ -173,11 +277,11 @@ async function hash(value){
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
   return [...new Uint8Array(bytes)].map(n=>n.toString(16).padStart(2,'0')).join('');
 }
-async function saveDoc(project,title,source,scope,body,identity){
+async function saveDoc(project,title,source,scope,body,identity,archive={kind:'online'}){
   body=body.trim();
   if(!body)throw Error('没有可检索的文本。扫描版 PDF 请先做 OCR，或通过在线摘录导入。');
   if(body.length>1000000)throw Error('正文超过 100 万字，请拆分文档后导入。');
-  return api('import',{title,source,scope,body,fingerprint:await hash(identity||body)},project);
+  return api('import',{title,source,scope,body,...archive,fingerprint:await hash(identity||body)},project);
 }
 let zipReady;
 async function localText(file){
@@ -220,7 +324,13 @@ $('localDocs').onchange=async e=>{
       if(gen!==epoch)break;
       stat('importStatus','正在处理 '+file.name);
       try{
-        const {text,scope}=await localText(file),res=await saveDoc(project,file.name,file.name,scope,text);
+        const {text,scope}=await localText(file);
+        if(gen!==epoch)break;
+        const original=(await readFileData(file)).split(',')[1];
+        if(gen!==epoch)break;
+        const res=await saveDoc(project,file.name,file.name,scope,text,null,{
+          kind:'local',extension:file.name.split('.').pop().toLowerCase(),original
+        });
         reports.push(file.name+(res.added?' · 已导入':' · 已在知识库中'));
       }catch(err){reports.push(file.name+' · '+err.message)}
     }
@@ -270,7 +380,9 @@ async function searchPapers(raw,area,status){
             if(!body)throw Error('未取得开放正文，可选择导入摘要');
             scope='开放正文';
           }
-          const saved=await saveDoc(project,title,source,scope,body,source.toLowerCase()+'|'+scope);
+          if(epoch!==gen)return;
+          const kind=area===$('expandResults')?'expanded':'online';
+          const saved=await saveDoc(project,title,source,scope,body,source.toLowerCase()+'|'+scope,{kind});
           if(epoch!==gen)return;b.textContent=saved.added?'已加入知识库':'知识库中已有';await reloadLibrary(project);
         }catch(err){if(epoch===gen){stat(status,err.message);b.disabled=false}}
       });el.append(b);

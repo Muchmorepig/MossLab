@@ -19,7 +19,18 @@ def available_port():
         return sock.getsockname()[1]
 
 
-def check_browser(url, project_path):
+def project_folder(page):
+    page.locator("#storageButton").click()
+    dialog = page.locator("#storageDialog")
+    expect(dialog).to_be_visible()
+    expect(dialog.locator("#folderPath")).not_to_have_text("")
+    folder = Path(dialog.locator("#folderPath").inner_text().strip())
+    dialog.locator(".closeDialog").click()
+    assert folder.is_absolute() and folder.is_dir()
+    return folder
+
+
+def check_browser(url, project_path, tmp):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", args=["--no-sandbox"])
         page = browser.new_page()
@@ -59,6 +70,9 @@ def check_browser(url, project_path):
         page.set_viewport_size({"width": 1280, "height": 800})
         page.locator("#createStart").click()
         page.locator("#name").fill("我的目录")
+        local = tmp / "课题 资料"
+        page.locator("#newLocation").fill(str(local))
+        page.locator("#newDefault").check()
         page.locator("#registerServer summary").click()
         page.locator("#attachHost").fill("test-lab")
         page.locator("#attachRoot").fill(project_path)
@@ -66,6 +80,8 @@ def check_browser(url, project_path):
             page.get_by_role("button", name="创建", exact=True).click()
         assert bind.value.ok, (bind.value.status, bind.value.text().encode("unicode_escape"))
         expect(page.locator("#chat")).to_be_visible()
+        first = project_folder(page)
+        assert first.parent.samefile(local)
         page.get_by_role("button", name="服务器文件").click()
         sqanti = page.locator("summary", has_text="SQANTI3")
         sqanti.click()
@@ -86,15 +102,37 @@ def check_browser(url, project_path):
         create = page.locator("#createStart").bounding_box()
         assert existing.bounding_box()["y"] >= create["y"] + create["height"]
         page.get_by_role("button", name="新建课题").click()
+        expect(page.locator("#newLocation")).to_have_value(str(local))
         page.locator("#name").fill("另一个课题")
         page.get_by_role("button", name="创建", exact=True).click()
-        check_research(page)
-        check_chat(page)
+        expect(page.locator("#chat")).to_be_visible()
+        second = project_folder(page)
+        assert second.parent.samefile(local) and not first.samefile(second)
+        check_research(page, second)
+        check_chat(page, second)
+        # Moving one project preserves the old snapshot and the shared default.
+        relocated = tmp / "新位置"
+        page.locator("#storageButton").click()
+        page.locator("#locationInput").fill(str(relocated))
+        page.locator("#changeLocation").click()
+        expect(page.locator("#folderPath")).to_contain_text(str(relocated))
+        moved = Path(page.locator("#folderPath").inner_text().strip())
+        assert moved.parent.samefile(relocated)
+        for marker in ("memory/MEMORY.md", "memory/对话记录.md"):
+            assert (moved / marker).read_bytes() == (second / marker).read_bytes()
+        page.locator("#storageDialog .closeDialog").click()
         page.locator("#backHome").click()
         expect(saved.get_by_role("button")).to_have_count(2)
         existing.click()
         expect(page.locator("#chat")).to_be_visible()
+        assert first.samefile(project_folder(page))
         expect(page.locator("#chatMessages .answer")).to_have_count(0)
+        page.locator("#chatContext").click()
+        expect(page.locator("#includeMemory")).to_be_disabled()
+        page.locator("#contextDialog .closeDialog").click()
+        page.locator('#tabs [data-panel="memory"]').click()
+        expect(page.locator("#memoryText")).to_have_value("")
+        assert not (first / "memory/MEMORY.md").read_bytes()
         page.get_by_role("button", name="知识库", exact=True).click()
         expect(page.get_by_text("还没有导入文献。")).to_be_visible()
         page.get_by_role("button", name="服务器文件").click()
@@ -137,7 +175,7 @@ def check(tmp):
                                   stdout=subprocess.PIPE, text=True) as app:
                 try:
                     url = app.stdout.readline().strip().split()[-1]
-                    check_browser(url, str(project))
+                    check_browser(url, str(project), tmp)
                 finally:
                     app.terminate()
         finally:

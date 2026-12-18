@@ -40,7 +40,7 @@
   </button>
 </template>
 <dialog id="desktopClose" aria-labelledby="closeHeading">
-  <h2 id="closeHeading">课题概况尚未保存</h2>
+  <h2 id="closeHeading">课题有未保存的修改</h2>
   <p>退出后会丢失本次修改。可以返回课题保存后再退出。</p>
   <div class="actions">
     <button class="primary" id="keepEditing" autofocus>继续编辑</button>
@@ -48,10 +48,17 @@
   </div>
 </dialog>
 <div id="desk" hidden>
-<header class="desk-header"><button id="backHome" aria-label="返回开始页">‹ 课题首页</button><strong id="deskName"></strong></header>
+<header class="desk-header">
+  <button id="backHome" aria-label="返回开始页">‹ 课题首页</button><strong id="deskName"></strong>
+  <button id="storageButton" aria-label="课题文件夹">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/></svg>
+    课题文件夹
+  </button>
+</header>
+<div id="storageWarning" role="alert" hidden></div>
 <main>
 <nav id="tabs" aria-label="课题工作区">
-  <button data-panel="chat" aria-current="page">课题对话</button><button data-panel="overview">课题概况</button><button data-panel="library">知识库</button><button data-panel="explore">研究探索</button><button data-panel="server">服务器文件</button><button data-panel="templates">图表模板</button>
+  <button data-panel="chat" aria-current="page">课题对话</button><button data-panel="overview">课题概况</button><button data-panel="library">知识库</button><button data-panel="memory">课题记忆</button><button data-panel="explore">研究探索</button><button data-panel="server">服务器文件</button><button data-panel="templates">图表模板</button>
 </nav>
 <select id="project" hidden aria-label="当前课题"></select>
 <section id="chat" class="panel" aria-label="课题对话">
@@ -108,10 +115,20 @@
     <div class="actions"><button class="primary">保存课题概况</button><span id="briefStatus" role="status"></span></div>
   </form>
 </section>
+<section id="memory" class="panel" hidden>
+  <h1>课题记忆</h1>
+  <form id="memoryForm" class="paper">
+    <label for="memoryText">长期记忆</label>
+    <p class="hint">写下需要沿用的术语、已确认的结论和下一步计划。只有在对话中勾选「引用资料 → 课题记忆」后，模型才会收到这些内容。</p>
+    <textarea id="memoryText" rows="12" maxlength="24000" placeholder="例如，后续图表统一使用样品编号，待核对的结论单独列出。"></textarea>
+    <div class="actions"><button class="primary" id="saveMemory">保存记忆</button><span id="memoryStatus" role="status"></span></div>
+    <p class="hint">保存时同步到课题文件夹中的 memory/MEMORY.md。对话记录单独归档，清空对话会保留长期记忆。</p>
+  </form>
+</section>
 <section id="library" class="panel" hidden><h1>课题知识库</h1>
   <div class="toolbar"><button id="localImport">导入本地文献</button><button id="onlineImport">导入在线文献</button>
   <input id="localDocs" type="file" accept=".pdf,.docx,.md,.txt" multiple hidden></div>
-  <p class="hint">PDF、Word、Markdown 或 TXT。知识库保存可检索文本、页码或段落及来源。</p>
+  <p class="hint">支持 PDF、DOCX、Markdown 和 TXT。课题文件夹保留本地原件，在线和扩展文献按实际收录的摘要、正文或摘录归档。</p>
   <p id="importStatus" role="status"></p>
   <label for="kbQuery">检索当前课题的文献</label><input type="search" maxlength="300" id="kbQuery" placeholder="题名、来源或正文关键词">
   <div id="docList" class="records"></div>
@@ -198,6 +215,7 @@
   <p class="hint">选择要随问题发送的资料。仅在本次打开的课题内有效，切换模型后重置。</p>
   <label class="pick"><input id="includeHistory" type="checkbox">附带当前模型最近的对话（最多 6 轮）</label>
   <label class="pick"><input id="includeBrief" type="checkbox"><span id="briefLabel">已保存的课题概况</span></label>
+  <label class="pick"><input id="includeMemory" type="checkbox"><span id="memoryLabel">课题记忆</span></label>
   <h3>知识库文献 <small>最多 4 篇</small></h3>
   <div id="chatDocList"></div>
   <details id="contextDetails">
@@ -214,6 +232,13 @@
   <form id="projectForm">
     <h2 id="newProjectTitle">新建课题</h2>
     <label for="name">课题名称</label><input id="name" maxlength="120" required autofocus>
+    <label for="newLocation">本地保存位置</label>
+    <div class="folder-row">
+      <input id="newLocation" maxlength="4096" spellcheck="false" placeholder="留空使用默认位置">
+      <button type="button" id="chooseNewLocation" hidden>选择文件夹</button>
+    </div>
+    <small>将在此位置新建独立的课题文件夹，用于保存文献和记忆。</small>
+    <label class="pick"><input type="checkbox" id="newDefault">设为新课题的默认位置</label>
     <details id="registerServer">
       <summary>关联服务器目录（可选）</summary>
       <label for="attachHost">SSH 主机</label><input id="attachHost" placeholder="lab 或 user@server">
@@ -222,6 +247,35 @@
     <p id="projectError" role="alert"></p>
     <div class="actions"><button class="primary">创建</button><button type="button" id="cancel">取消</button></div>
   </form>
+</dialog>
+<dialog id="storageDialog" aria-labelledby="storageTitle">
+  <div class="files-head">
+    <h2 id="storageTitle">课题文件夹</h2>
+    <button type="button" class="closeDialog" aria-label="关闭">×</button>
+  </div>
+  <div class="folder-card">
+    <strong id="folderPath"></strong>
+    <p class="hint">「文献」保存本地原件、提取文本和收录的在线与扩展文献。<br>「memory」保存长期记忆、课题概况、研究方向和对话记录。</p>
+    <div class="toolbar">
+      <button id="openFolder" type="button" class="primary" hidden>打开文件夹</button>
+      <button id="syncFolder" type="button">重新同步</button>
+    </div>
+  </div>
+  <p class="hint">文件由 MossLab 生成，请在应用中编辑。重新同步会用已保存的内容更新同名归档文件。</p>
+  <form id="locationForm">
+    <label for="locationInput">保存位置</label>
+    <div class="folder-row">
+      <input id="locationInput" required maxlength="4096" spellcheck="false">
+      <button type="button" id="chooseLocation" hidden>选择文件夹</button>
+    </div>
+    <small id="defaultPath"></small>
+    <p class="hint">更换位置会在新目录重新生成本课题的归档，原文件夹保留。自行放入的其他文件需另行复制。设置默认位置只影响之后创建或首次分配位置的课题。</p>
+    <div class="actions">
+      <button class="primary" id="changeLocation">更换本课题位置</button>
+      <button type="button" id="saveDefault">设为默认位置</button>
+    </div>
+  </form>
+  <p id="folderStatus" role="status"></p>
 </dialog>
 <script>
 const $ = id => document.getElementById(id);
@@ -261,7 +315,7 @@ async function refresh(id){
   for(const p of workspace.projects)$('project').add(new Option(p.name,p.id));
   if(id)$('project').value=id;
 }
-function readImage(file){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('无法读取截图'));r.readAsDataURL(file)})}
+function readFileData(file){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('无法读取文件'));r.readAsDataURL(file)})}
 $('color').oninput=draw;
 $('cancel').onclick=()=>$('dialog').close();
 $('file').onchange=()=>{if(imageUrl){URL.revokeObjectURL(imageUrl);imageUrl=null}const file=$('file').files[0];$('reference').hidden=true;if(!file)return;
@@ -269,7 +323,7 @@ $('file').onchange=()=>{if(imageUrl){URL.revokeObjectURL(imageUrl);imageUrl=null
   imageUrl=URL.createObjectURL(file);$('reference').src=imageUrl;$('reference').hidden=false};
 $('editor').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;
   try{const file=$('file').files[0],project=Number($('project').value);
-    await request('/api/templates',{project,title:$('title').value,source:$('source').value,note:$('note').value,color:$('color').value,image:file?await readImage(file):''});
+    await request('/api/templates',{project,title:$('title').value,source:$('source').value,note:$('note').value,color:$('color').value,image:file?await readFileData(file):''});
     await refresh(project);cards();e.target.reset();$('file').onchange();draw();message('模板已保存，可以下载脚本和示例表。')
   }catch(err){message(err.message,true)}finally{b.disabled=false}};
 function currentProject(){

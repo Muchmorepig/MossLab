@@ -21,6 +21,10 @@ jobs:
         run: cargo build --locked --release
       - name: Check existing database and local API
         run: python tests/native_smoke.py
+      - name: Check local project folders, memory and recovery
+        run: python tests/storage_smoke.py
+      - name: Check Python compatibility for project archives
+        run: python tests/storage_smoke.py --python
       - name: Exercise project tree over SSH in Chrome
         if: runner.os == 'Linux'
         run: |

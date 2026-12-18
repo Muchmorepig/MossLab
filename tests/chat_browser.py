@@ -48,7 +48,13 @@ def model_server():
             thread.join()
 
 
-def check_chat(page):
+def check_chat(page, folder):
+    memory = "约定图中始终使用样品编号 ML-42"
+    page.locator('#tabs [data-panel="memory"]').click()
+    page.locator("#memoryText").fill(memory)
+    page.locator("#saveMemory").click()
+    expect(page.locator("#memoryStatus")).to_have_text("已保存")
+    assert (folder / "memory/MEMORY.md").read_text("utf-8") == memory
     page.locator("#tabs").get_by_role("button", name="课题对话", exact=True).click()
     answers = page.locator("#chatMessages .answer")
     brief = "地钱 Marchantia meristem development"
@@ -64,10 +70,15 @@ def check_chat(page):
         page.locator("#saveChatSettings").click()
         expect(page.locator("#saveChatSettings")).to_be_hidden()
 
-    def send(question, answer, count, include_brief=False):
-        if include_brief:
+    def send(question, answer, count, include_brief=False, include_memory=False):
+        if include_brief or include_memory:
             page.locator("#chatContext").click()
-            page.locator("#includeBrief").check()
+            expect(page.locator("#includeMemory")).not_to_be_checked()
+            page.locator("#includeBrief").set_checked(include_brief)
+            if include_memory:
+                page.locator("#includeMemory").check()
+                page.locator("#contextDetails summary").click()
+                expect(page.locator("#contextPreview")).to_contain_text(memory)
             page.locator("#applyChatContext").click()
         before = len(calls)
         page.locator("#chatInput").fill(question)
@@ -84,13 +95,14 @@ def check_chat(page):
             assert (path, auth, body["model"]) == ("/v1/chat/completions", "Bearer fixture-key", "api-model")
         messages = json.dumps(body["messages"], ensure_ascii=False)
         assert question in messages and (brief in messages) == include_brief
+        assert (memory in messages) == include_memory
         assert "Atlas of Marchantia" not in messages
         return messages
 
     with model_server() as (url, calls):
         configure("ollama", url, "local-model")
         send("本地首问", "本地回答", 1)
-        follow_up = send("本地追问", "本地回答", 2, include_brief=True)
+        follow_up = send("本地追问", "本地回答", 2, include_brief=True, include_memory=True)
         assert "本地首问" in follow_up and "本地回答" in follow_up
         configure("openai", url + "/v1", "api-model")
         first = send("外部首问", "外部回答", 1)
@@ -106,6 +118,9 @@ def check_chat(page):
         selected = send("仅讨论选定的文献", "外部回答", 3)
         assert "Marchantia meristem marker expression." in selected and "外部首问" not in selected
         assert "RNA 样本记录" not in selected and "fixture-key" not in selected
+        transcript = (folder / "memory/对话记录.md").read_text("utf-8")
+        assert all(text in transcript for text in ("本地首问", "本地回答", "仅讨论选定的文献", "外部回答"))
+        assert "fixture-key" not in transcript and memory not in transcript
 
     page.reload()
     page.locator("#savedProjects").get_by_role("button", name="另一个课题", exact=True).click()
@@ -118,3 +133,11 @@ def check_chat(page):
     expect(page.locator("#chatModel")).to_have_value("api-model")
     expect(page.locator("#chatKey")).to_have_value("")
     page.locator("#modelDialog .closeDialog").click()
+    page.locator('#tabs [data-panel="memory"]').click()
+    expect(page.locator("#memoryText")).to_have_value(memory)
+    page.locator('#tabs [data-panel="chat"]').click()
+    page.get_by_role("button", name="加入记忆", exact=True).last.click()
+    expect(page.locator("#memoryText")).to_have_value(memory + "\n\n" + answers.last.inner_text())
+    assert (folder / "memory/MEMORY.md").read_text("utf-8") == memory
+    page.locator("#memoryText").fill(memory)
+    expect(page.locator("#memoryStatus")).to_be_empty()

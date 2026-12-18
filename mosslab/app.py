@@ -10,6 +10,7 @@ import re
 import sqlite3
 import remote_tree
 import research_store
+import storage
 from contextlib import closing
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -119,7 +120,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/workspace":
                 projects = db.execute(remote_tree.PROJECTS).fetchall()
                 rows = db.execute("SELECT id,project,title,source,note,color,created,image IS NOT NULL AS has_image FROM template ORDER BY id DESC").fetchall()
-                return self.reply(200, {"projects":list(map(dict, projects)), "templates":list(map(dict, rows))})
+                return self.reply(200, {"projects":list(map(dict, projects)), "templates":list(map(dict, rows)),
+                                        "default_location":storage.default_location(db)})
             route = re.fullmatch(r"/templates/(\d+)/(image|download)", path)
             if route:
                 row = db.execute("SELECT * FROM template WHERE id=?", (route[1],)).fetchone()
@@ -137,7 +139,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(415, {"error":"需要 JSON"})
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= 5*1024**2:
+            limit = 64 if self.path == "/api/research/import" else 5
+            if not 0 < length <= limit*1024**2:
                 return self.reply(413, {"error":"输入内容过大或为空"})
             obj = json.loads(self.rfile.read(length))
             if not isinstance(obj, dict):
@@ -158,6 +161,7 @@ class Handler(BaseHTTPRequestHandler):
                     cur = db.execute("INSERT INTO project(name) VALUES (?)", (field(obj,"name",120),))
                     if attach:
                         db.execute("INSERT INTO project_directory VALUES(?,?,?)", (cur.lastrowid,host,root))
+                    storage.assign(db, cur.lastrowid, obj, field, new=True)
                 elif self.path in ("/api/directory", "/api/tree"):
                     project = obj.get("project")
                     if type(project) is not int or not db.execute("SELECT 1 FROM project WHERE id=?", (project,)).fetchone():
@@ -195,8 +199,12 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(error.status, {"error": str(error)})
         except sqlite3.IntegrityError:
             self.reply(409, {"error":"已有同名项目"})
+        except research_store.RevisionConflict as error:
+            self.reply(409, {"error":str(error)})
         except (ValueError, binascii.Error) as error:
             self.reply(400, {"error":str(error)})
+        except (OSError, sqlite3.Error):
+            self.reply(500, {"error":"操作失败，请检查本地文件夹、读写权限和可用空间后重试"})
 
 
 if __name__ == "__main__":

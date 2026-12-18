@@ -4,7 +4,7 @@ const projectChat = (() => {
   const keys = new Map(), drafts = new Map();
   const input = $('chatInput'), log = $('chatMessages'), scroller = $('chatScroll');
   const defaults = {ollama:'http://127.0.0.1:11434', openai:''};
-  const emptySelection = () => ({history:true, brief:false, docs:[], text:''});
+  const emptySelection = () => ({history:true, brief:false, memory:false, docs:[], text:''});
   let session, listRequest, previewSerial = 0;
   const channel = s => JSON.stringify([s.provider,s.base_url,s.model]);
   const credential = (id,s) => JSON.stringify([id,s.provider,s.base_url]);
@@ -57,6 +57,7 @@ const projectChat = (() => {
     $('chatGuide').textContent=c?'输入问题，或从下方选择一个起点。':'先在左上角设置模型，再输入问题或选择下方的提示。';
     const info=[];
     if(sel.brief)info.push('课题概况');
+    if(sel.memory)info.push('课题记忆');
     if(sel.docs.length)info.push(sel.docs.length+' 篇文献');
     const count=history(s,sel.history).length/2;
     if(count)info.push('最近 '+count+' 轮');
@@ -76,7 +77,9 @@ const projectChat = (() => {
       setTimeout(()=>copy.textContent='复制',1800);
     });
     copy.className='copy-chat';
-    info.append(textNode('strong',modelName(t)),copy);
+    const remember=btn('加入记忆',()=>rememberReply(t.reply));
+    remember.className='copy-chat';
+    info.append(textNode('strong',modelName(t)),copy,remember);
     const answer=textNode('div','');answer.className='answer';
     // Render model output as text. Only style fenced code and paired emphasis.
     t.reply.split('```').forEach((part,i)=>{
@@ -221,7 +224,7 @@ const projectChat = (() => {
     const s=session, serial=++previewSerial;
     proposed=null;
     const docs=[...$('chatDocList').querySelectorAll('input:checked')].map(el=>Number(el.value));
-    const withBrief=$('includeBrief').checked, withHistory=$('includeHistory').checked;
+    const withMemory=$('includeMemory').checked, withBrief=$('includeBrief').checked, withHistory=$('includeHistory').checked;
     $('applyChatContext').disabled=true;stat('contextStatus');stat('contextPreview','正在整理资料…');
     try{
       if(docs.length>4)throw Error('请最多选择 4 篇文献。');
@@ -230,8 +233,9 @@ const projectChat = (() => {
         blocks.push(['课题名称　'+currentProject().name,'研究方向　'+brief.direction,
           '已有方案　'+brief.plan,'已有数据　'+brief.datasets].join('\n'));
       }
+      if(withMemory)blocks.push('课题记忆\n'+projectMemory);
       const saved=s.selection;
-      const unchanged=!refresh && saved.brief===withBrief && saved.docs.join()===docs.join();
+      const unchanged=!refresh && saved.brief===withBrief && saved.memory===withMemory && saved.docs.join()===docs.join();
       if(docs.length&&!unchanged){
         const chosen=documents.filter(d=>docs.includes(d.id));
         const records=await excerptsFor(chosen,terms(input.value+' '+(withBrief?brief.direction:'')).slice(0,30));
@@ -244,7 +248,7 @@ const projectChat = (() => {
       if(text.length>30000)throw Error('所选资料超过 3 万字符，请减少引用或精简概况。');
       const prior=history(s,withHistory).map(m=>(m.role==='user'?'我　':'模型　')+m.content);
       stat('contextPreview',[...prior,text].filter(Boolean).join('\n\n')||'没有附带资料，仅发送问题。');
-      proposed={history:withHistory,brief:withBrief,docs,text};
+      proposed={history:withHistory,brief:withBrief,memory:withMemory,docs,text};
       $('applyChatContext').disabled=false;
     }catch(e){
       if(same(s)&&serial===previewSerial){stat('contextStatus',e.message);stat('contextPreview')}
@@ -256,6 +260,9 @@ const projectChat = (() => {
     $('includeBrief').disabled=!(brief.direction||brief.plan||brief.datasets);
     $('includeBrief').checked=sel.brief&&!$('includeBrief').disabled;
     stat('briefLabel',$('includeBrief').disabled?'课题概况（请先填写并保存）':dirty?'已保存的课题概况（不含未保存的修改）':'已保存的课题概况');
+    $('includeMemory').disabled=!projectMemory;
+    $('includeMemory').checked=sel.memory&&!!projectMemory;
+    stat('memoryLabel',!projectMemory?'课题记忆（请先填写并保存）':memoryDirty?'课题记忆（不含未保存的修改）':'课题记忆');
     const list=$('chatDocList');list.replaceChildren();
     if(!documents.length)list.append(textNode('small','可在“知识库”中导入文献。'));
     else list.append(textNode('small','每篇提取最多两段原文。先输入问题，有助于选取相关段落。'));
@@ -273,10 +280,10 @@ const projectChat = (() => {
     if(!proposed)return;
     session.selection=proposed;update(session);$('contextDialog').close();input.focus();
   };
-  function briefSaved(){
-    if(session?.selection.brief){
+  function sourceSaved(kind){
+    if(session?.selection[kind]){
       session.selection={...emptySelection(),history:session.selection.history};update(session);
-      status('课题概况已更新，如需使用最新内容，请重新选择引用资料。');
+      status((kind==='memory'?'课题记忆':'课题概况')+'已更新，如需使用最新内容，请重新选择引用资料。');
     }
   }
   document.querySelectorAll('.questions button').forEach(b=>b.onclick=()=>{
@@ -330,5 +337,5 @@ const projectChat = (() => {
       }
     }
   };
-  return {open,leave,briefSaved,scrollToLatest};
+  return {open,leave,sourceSaved,scrollToLatest};
 })();

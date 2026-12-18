@@ -1,8 +1,13 @@
 """Persistence shared with the native research workbench schema."""
 if __package__:
-    from . import chat
+    from . import chat, storage
 else:
     import chat
+    import storage
+
+
+class RevisionConflict(ValueError):
+    pass
 
 
 def chat_settings(obj, field):
@@ -36,6 +41,21 @@ def run(db, path, obj, field):
     pid = obj.get("project")
     if type(pid) is not int or not 0 < pid < 2**63 or not db.execute("SELECT 1 FROM project WHERE id=?", (pid,)).fetchone():
         raise ValueError("请选择有效课题")
+    if path in ("/api/research/storage", "/api/research/location", "/api/research/sync", "/api/research/default-location"):
+        return storage.settings(db, pid, path.rsplit("/", 1)[1], obj, field)
+    if path == "/api/research/memory":
+        rev = obj.get("revision")
+        if type(rev) is not int or not 0 <= rev < 2**63-1:
+            raise ValueError("请检查记忆版本")
+        if "memory" not in obj:
+            raise ValueError("缺少记忆字段")
+        memory = field(obj, "memory", 24000, True)
+        cur = (db.execute("INSERT OR IGNORE INTO project_memory VALUES(?,?,1)", (pid, memory)) if rev == 0 else
+               db.execute("UPDATE project_memory SET memory=?,revision=revision+1 WHERE project=? AND revision=?",
+                          (memory, pid, rev)))
+        if not cur.rowcount:
+            raise RevisionConflict("记忆已在其他窗口更新，请保留当前草稿并重新打开课题")
+        return storage.changed(db, pid, "memory", {"revision": rev + 1})
     if path == "/api/research/chat-history":
         return chat_history(db, pid, obj)
     if path == "/api/research/chat-settings":
@@ -46,10 +66,10 @@ def run(db, path, obj, field):
     if path == "/api/research/chat-turn":
         cur = db.execute("""INSERT INTO project_chat_turn(project,provider,base_url,model,question,reply)
             VALUES(?,?,?,?,?,?)""", (pid, *chat_settings(obj, field), field(obj, "question", 12000), field(obj, "reply", 100000)))
-        return {"id": cur.lastrowid}
+        return storage.changed(db, pid, "chat-turn", {"id": cur.lastrowid})
     if path == "/api/research/chat-clear":
         db.execute("DELETE FROM project_chat_turn WHERE project=?", (pid,))
-        return {"cleared": True}
+        return storage.changed(db, pid, "chat-clear", {"cleared": True})
     if path.endswith("/index"):
         q = field(obj, "query", 300, True)
         brief = db.execute("SELECT direction,plan,datasets,revision FROM project_brief WHERE project=?", (pid,)).fetchone()
@@ -66,11 +86,9 @@ def run(db, path, obj, field):
                db.execute("UPDATE project_brief SET direction=?,plan=?,datasets=?,revision=revision+1 WHERE project=? AND revision=?", [*fields,pid,rev]))
         if not cur.rowcount:
             raise ValueError("课题已在其他窗口更新，请保留当前草稿并重新打开课题")
-        return {"revision":rev + 1}
-    if path.endswith("/import"):
-        fields = [field(obj, k, lim) for k,lim in (("fingerprint",128),("title",1000),("source",3000),("scope",80),("body",1000000))]
-        cur = db.execute("INSERT INTO research_document(project,fingerprint,title,source,scope,body) VALUES(?,?,?,?,?,?) ON CONFLICT(project,fingerprint) DO NOTHING",[pid,*fields])
-        return {"added":bool(cur.rowcount)}
+        return storage.changed(db, pid, "brief", {"revision":rev + 1})
+    if path == "/api/research/import":
+        return storage.archive(db, pid, obj, field)
     if path.endswith("/document"):
         row = db.execute("SELECT id,title,source,scope,body FROM research_document WHERE project=? AND id=?", (pid,obj.get("id"))).fetchone()
         if not row:
@@ -78,5 +96,5 @@ def run(db, path, obj, field):
         return dict(row)
     if path.endswith("/save-hypothesis"):
         db.execute("INSERT OR IGNORE INTO project_hypothesis(project,content) VALUES(?,?)", (pid,field(obj,"content",24000)))
-        return {"saved":True}
+        return storage.changed(db, pid, "save-hypothesis", {"saved":True})
     raise ValueError("未知操作")
