@@ -1,5 +1,6 @@
-use super::{bad, field, json_response, Connection, Problem, Result, Response, StatusCode};
-use rusqlite::{params, OptionalExtension};
+use super::{bad, field, json_response, storage, Connection, Problem, Result, Response, StatusCode};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::{json, Value};
 
 // Keep credentials out of SQLite by selecting only the public configuration fields.
@@ -39,12 +40,74 @@ fn chat_history(db: &Connection, project: i64, obj: &Value) -> Result<Value> {
     Ok(json!({"settings":settings, "turns":turns, "more":more}))
 }
 
+fn import_document(db: &Connection, project: i64, obj: &Value) -> Result<(i64, bool)> {
+    const LIMIT: usize = 40 * 1024 * 1024;
+    let key = field(obj, "fingerprint", 128, false)?;
+    let title = field(obj, "title", 1000, false)?;
+    let source = field(obj, "source", 3000, false)?;
+    let scope = field(obj, "scope", 80, false)?;
+    let body = field(obj, "body", 1_000_000, false)?;
+    let (ext, original) = if let Some(encoded) = obj.get("original") {
+        let ext = field(obj, "extension", 5, false)?;
+        if !matches!(ext, "pdf" | "docx" | "md" | "txt") {
+            return Err(bad("原件仅支持 PDF、DOCX、Markdown 和 TXT"));
+        }
+        let encoded = encoded.as_str().filter(|s| !s.is_empty() && s.len() <= LIMIT.div_ceil(3)*4)
+            .ok_or_else(|| bad("文献原件为空或超过 40 MiB"))?;
+        let bytes = STANDARD.decode(encoded).map_err(|_| bad("文献原件编码无效"))?;
+        if bytes.len() > LIMIT { return Err(bad("文献原件超过 40 MiB")); }
+        (Some(ext), Some(bytes))
+    } else {
+        (None, None)
+    };
+    let kind = match field(obj, "kind", 16, true)? {
+        "" if original.is_some() || source.starts_with("本地") || scope.contains("本地")
+            || matches!(scope, "PDF 可提取文本" | "Word 正文") => "local",
+        "" => "online",
+        k @ ("local" | "online" | "expanded") => k,
+        _ => return Err(bad("文献来源类型无效")),
+    };
+    let inserted = db.execute("INSERT INTO research_document(project,fingerprint,title,source,scope,body)
+        VALUES(?,?,?,?,?,?) ON CONFLICT(project,fingerprint) DO NOTHING",
+        params![project,key,title,source,scope,body])?;
+    let id = db.query_row("SELECT id FROM research_document WHERE project=? AND fingerprint=?",
+        params![project,key], |r| r.get::<_,i64>(0))?;
+    // A repeat import can supply a missing pre-upgrade original, never replace one.
+    db.execute("INSERT INTO document_archive(document,kind,extension,original) VALUES(?,?,?,?)
+        ON CONFLICT(document) DO UPDATE SET extension=excluded.extension,original=excluded.original
+        WHERE document_archive.original IS NULL AND excluded.original IS NOT NULL",
+        params![id,kind,ext,original])?;
+    Ok((id, inserted == 1))
+}
+
 pub(super) fn handle(db: &Connection, path: &str, obj: &Value) -> Result<Response> {
     let project = obj["project"].as_i64().ok_or_else(|| bad("请选择课题"))?;
     if !db.query_row("SELECT EXISTS(SELECT 1 FROM project WHERE id=?)", [project], |r| r.get::<_,bool>(0))? {
         return Err(bad("课题不存在"));
     }
-    let result = match path {
+    // Serialize each change with its on-disk snapshot, including across app windows.
+    let write = !matches!(path,"/api/research/index"|"/api/research/chat-history"|"/api/research/document");
+    let tx = write.then(|| Transaction::new_unchecked(db, TransactionBehavior::Immediate)).transpose()?;
+    let mut document = None;
+    let mut result = match path {
+        "/api/research/storage" | "/api/research/location" | "/api/research/sync"
+            | "/api/research/default-location" => storage::manage(db, project, path, obj)?,
+        "/api/research/memory" => {
+            let revision = obj["revision"].as_i64().filter(|&n| (0..i64::MAX).contains(&n))
+                .ok_or_else(|| bad("缺少记忆版本"))?;
+            if obj.get("memory").is_none() { return Err(bad("缺少课题记忆")); }
+            let memory = field(obj, "memory", 24000, true)?;
+            let changed = if revision == 0 {
+                db.execute("INSERT OR IGNORE INTO project_memory VALUES(?,?,1)",params![project,memory])?
+            } else {
+                db.execute("UPDATE project_memory SET memory=?, revision=revision+1 WHERE project=? AND revision=?",
+                    params![memory,project,revision])?
+            };
+            if changed == 0 {
+                return Err(Problem(StatusCode::CONFLICT,"记忆已在其他窗口更新，请复制草稿并重新打开课题"));
+            }
+            json!({"revision":revision+1})
+        }
         "/api/research/chat-history" => chat_history(db, project, obj)?,
         "/api/research/chat-settings" => {
             let (provider, base_url, model) = chat_settings(obj)?;
@@ -79,12 +142,9 @@ pub(super) fn handle(db: &Connection, path: &str, obj: &Value) -> Result<Respons
             json!({"revision":rev+1})
         }
         "/api/research/import" => {
-            let key = field(obj,"fingerprint",128,false)?;
-            let inserted = db.execute("INSERT INTO research_document(project,fingerprint,title,source,scope,body)
-                                       VALUES(?,?,?,?,?,?) ON CONFLICT(project,fingerprint) DO NOTHING",
-                params![project,key,field(obj,"title",1000,false)?,field(obj,"source",3000,false)?,
-                        field(obj,"scope",80,false)?,field(obj,"body",1_000_000,false)?])?;
-            json!({"added":inserted==1})
+            let (id, added) = import_document(db, project, obj)?;
+            document = Some(id);
+            json!({"added":added})
         }
         "/api/research/document" => {
             let id = obj["id"].as_i64().ok_or_else(|| bad("缺少文献编号"))?;
@@ -113,5 +173,10 @@ pub(super) fn handle(db: &Connection, path: &str, obj: &Value) -> Result<Respons
         }
         _ => return Err(Problem(StatusCode::NOT_FOUND,"未找到")),
     };
+    if matches!(path, "/api/research/memory" | "/api/research/brief" | "/api/research/import"
+        | "/api/research/chat-turn" | "/api/research/chat-clear" | "/api/research/save-hypothesis") {
+        storage::export_change(db, project, path, document, &mut result)?;
+    }
+    if let Some(tx) = tx { tx.commit()?; }
     Ok(json_response(StatusCode::OK,result))
 }

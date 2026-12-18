@@ -1,6 +1,9 @@
 //! Native Windows host. The event loop owns the workbench and any paper readers.
 use rfd::{FileDialog, MessageDialog, MessageLevel};
-use std::{collections::HashMap, error::Error, path::Path, rc::Rc};
+use std::{
+    collections::HashMap, error::Error, path::{Component, Path, PathBuf, Prefix},
+    process::Command, rc::Rc,
+};
 use tao::{
     dpi::{LogicalSize, PhysicalSize},
     event::{Event, WindowEvent},
@@ -21,6 +24,8 @@ enum Action {
     Read(Url),
     Follow(WindowId, Url),
     Export(i64),
+    PickFolder(i64),
+    OpenFolder(i64),
     Exit,
 }
 
@@ -117,6 +122,32 @@ fn save_template(window: &Window, data_dir: &Path, id: i64) -> DesktopResult<()>
     Ok(())
 }
 
+fn pick_folder(window: &Window, view: &WebView, id: i64) -> DesktopResult<()> {
+    let folder = FileDialog::new()
+        .set_parent(window)
+        .set_title("选择课题的本地保存位置")
+        .pick_folder();
+    let path = serde_json::to_string(&folder.as_deref().and_then(Path::to_str))?;
+    view.evaluate_script(&format!("window.mossFolderPicked({id}, {path})"))?;
+    Ok(())
+}
+
+fn open_folder(data_dir: &Path, project: i64) -> DesktopResult<()> {
+    // Only the database may supply the Explorer target. Never take a path from IPC.
+    let db = super::connection(&data_dir.join("workspace.sqlite3"))?;
+    let folder = super::storage::project_folder(&db, project).map_err(|problem| problem.1)?;
+    let path = folder.to_str().ok_or("课题文件夹路径无效")?;
+    let path = Path::new(path.strip_prefix(r"\\?\").unwrap_or(path));
+    if !matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
+        || !path.is_absolute() || !path.is_dir()
+    {
+        return Err("本地课题文件夹不可用，请检查保存位置。".into());
+    }
+    let windows = std::env::var_os("SystemRoot").ok_or("找不到 Windows 系统目录")?;
+    Command::new(PathBuf::from(windows).join("explorer.exe")).arg(path).spawn()?;
+    Ok(())
+}
+
 pub fn run(port: u16, data_dir: &Path) -> DesktopResult<()> {
     wry::webview_version().map_err(|_| {
         "启动 MossLab 需要 Microsoft Edge WebView2 Runtime。请安装或修复该运行时，再重新打开工作台。"
@@ -126,7 +157,7 @@ pub fn run(port: u16, data_dir: &Path) -> DesktopResult<()> {
     let window = new_window(&events, TITLE)?;
     let origin = format!("http://127.0.0.1:{port}/");
     let read = events.create_proxy();
-    let close = events.create_proxy();
+    let ipc = events.create_proxy();
     let export = events.create_proxy();
     let allowed = origin.clone();
     let workbench = WebViewBuilder::new_with_web_context(&mut context)
@@ -156,9 +187,19 @@ pub fn run(port: u16, data_dir: &Path) -> DesktopResult<()> {
             NewWindowResponse::Deny
         })
         .with_ipc_handler(move |request| {
-            if request.body() == "discard-and-close" && request.uri().to_string() == origin {
-                let _ = close.send_event(Action::Exit);
+            if request.uri().to_string() != origin { return; }
+            if request.body() == "discard-and-close" {
+                let _ = ipc.send_event(Action::Exit);
+                return;
             }
+            let Ok(message) = serde_json::from_str::<serde_json::Value>(request.body()) else { return };
+            let positive = |key: &str| message[key].as_i64().filter(|&n| n > 0);
+            let action = match message["action"].as_str() {
+                Some("pick-folder") => positive("id").map(Action::PickFolder),
+                Some("open-folder") => positive("project").map(Action::OpenFolder),
+                _ => None,
+            };
+            if let Some(action) = action { let _ = ipc.send_event(action); }
         })
         .build(window.as_ref())?;
     window.set_visible(true);
@@ -198,6 +239,16 @@ pub fn run(port: u16, data_dir: &Path) -> DesktopResult<()> {
             }
             Event::UserEvent(Action::Export(id)) => {
                 if let Err(error) = save_template(&window, data_dir, id) {
+                    report_error(error.as_ref());
+                }
+            }
+            Event::UserEvent(Action::PickFolder(id)) => {
+                if let Err(error) = pick_folder(&window, &workbench, id) {
+                    report_error(error.as_ref());
+                }
+            }
+            Event::UserEvent(Action::OpenFolder(project)) => {
+                if let Err(error) = open_folder(data_dir, project) {
                     report_error(error.as_ref());
                 }
             }

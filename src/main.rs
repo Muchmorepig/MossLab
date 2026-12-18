@@ -7,6 +7,7 @@ mod desktop;
 mod chat;
 mod directory;
 mod research;
+mod storage;
 
 use axum::{
     body::{to_bytes, Body}, extract::{Request, State},
@@ -122,7 +123,7 @@ fn list_workspace(db: &Connection) -> Result<Value> {
         "note":r.get::<_,String>(4)?, "color":r.get::<_,String>(5)?,
         "created":r.get::<_,String>(6)?, "has_image":r.get::<_,i64>(7)?
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(json!({"projects":projects, "templates":templates}))
+    Ok(json!({"projects":projects, "templates":templates, "default_location":storage::default_location(db)?}))
 }
 fn template_archive(db: &Connection, id: i64) -> Result<Vec<u8>> {
     let meta = db.query_row("SELECT title,source,note,color,created FROM template WHERE id=?", [id],
@@ -168,6 +169,7 @@ fn store_record(db: &Connection, path: &str, obj: &Value) -> Result<Response> {
         if let Some((host,root,_)) = location {
             tx.execute("INSERT INTO project_directory VALUES(?,?,?)",params![id,host,root])?;
         }
+        storage::create(&tx, id, obj)?;
         tx.commit()?;
         return Ok(json_response(StatusCode::CREATED,json!({"id":id})));
     } else {
@@ -222,15 +224,19 @@ async fn handle(app: App, request: Request) -> Result<Response> {
         if !mime.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json") {
             return Err(Problem(StatusCode::UNSUPPORTED_MEDIA_TYPE, "需要 JSON"));
         }
-        let bytes = tokio::time::timeout(Duration::from_secs(30), to_bytes(request.into_body(), 5*1024*1024))
+        // Only document imports can include an original (40 MiB, base64) plus extracted text.
+        let limit = if path == "/api/research/import" { 64 } else { 5 } * 1024 * 1024;
+        let bytes = tokio::time::timeout(Duration::from_secs(30), to_bytes(request.into_body(), limit))
             .await.map_err(|_| Problem(StatusCode::REQUEST_TIMEOUT,"请求超时"))?
-            .map_err(|_| Problem(StatusCode::PAYLOAD_TOO_LARGE,"请求无效或超过 5 MiB"))?;
-        Some(serde_json::from_slice::<Value>(&bytes).map_err(|_| bad("无效 JSON"))?)
+            .map_err(|_| Problem(StatusCode::PAYLOAD_TOO_LARGE,"请求无效或超过大小限制"))?;
+        Some(bytes)
     } else if method == Method::GET && (path == "/api/workspace" || path.starts_with("/templates/")) {
         None
     } else { return Err(Problem(StatusCode::NOT_FOUND, "未找到")); };
     tokio::task::spawn_blocking(move || {
         let _slot = slot;
+        let data = data.map(|bytes| serde_json::from_slice::<Value>(&bytes))
+            .transpose().map_err(|_| bad("无效 JSON"))?;
         if let Some(obj) = data.as_ref().filter(|_| chat_request) {
             return chat::handle(&path, obj);
         }

@@ -171,8 +171,20 @@ def check_desktop(env):
         expect(page.get_by_role("button", name="添加已有课题")).to_have_count(0)
         page.locator("#createStart").click()
         page.locator("#name").fill("桌面课题")
+        expected = Path(env["MOSSLAB_DATA_DIR"]).parent / "课题 资料"
+        expect(page.locator("#newLocation")).to_have_value(str(expected))
+        page.locator("#chooseNewLocation").click(no_wait_after=True)
+        close_window(app, "选择课题的本地保存位置")
+        expect(page.locator("#chooseNewLocation")).to_be_enabled()
+        expect(page.locator("#newLocation")).to_have_value(str(expected))
         page.get_by_role("button", name="创建", exact=True).click()
         expect(page.locator("#chat")).to_be_visible()
+        page.locator("#storageButton").click()
+        expect(page.locator("#openFolder")).to_be_visible()
+        folder = Path(page.locator("#folderPath").inner_text().strip())
+        assert folder.is_dir() and folder.parent.samefile(expected)
+        page.locator("#storageDialog .closeDialog").click()
+        print("Confirmed native folder picker cancellation and persisted project location", flush=True)
         with model_server() as (url, calls):
             page.locator("#chatSettings").click()
             page.locator("#chatBase").fill(url)
@@ -223,6 +235,8 @@ def check_desktop(env):
         print("Desktop import:", ascii(page.locator("#importStatus").inner_text()), flush=True)
         page.get_by_role("button", name="阅读已存文本").click()
         expect(page.locator("#readBody")).to_contain_text("Marchantia meristem")
+        original, = (folder / "文献/原件").glob("*.pdf")
+        assert original.read_bytes() == tiny_pdf()
         page.locator("#reader .closeDialog").click()
         page.get_by_role("button", name="图表模板").click()
         page.locator("#title").fill("桌面参考图")
@@ -289,7 +303,7 @@ def check(tmp):
         assert probe.returncode == 0, "The system OpenSSH client could not connect to the test endpoint"
         env = dict(os.environ, MOSSLAB_DATA_DIR=str(tmp / "研究 数据"), MOSSLAB_SSH_CONFIG=str(config))
         with running([EXE, "--port", "0"], env=env) as app:
-            check_browser(startup_line(app).split()[-1], REMOTE_ROOT)
+            check_browser(startup_line(app).split()[-1], REMOTE_ROOT, tmp)
         check_desktop(env)
 
 

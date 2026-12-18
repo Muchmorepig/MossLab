@@ -25,8 +25,9 @@ def tiny_pdf():
     return bytes(out)
 
 
-def check_research(page):
+def check_research(page, folder):
     errors = []
+    literature = folder / "文献"
     page.on("pageerror", lambda error: errors.append(str(error)))
     expect(page.locator("#deskName")).to_have_text("另一个课题")
     expect(page.locator("#chat")).to_be_visible()
@@ -36,6 +37,7 @@ def check_research(page):
     page.get_by_label("已有数据", exact=True).fill("单细胞转录组，另有独立 bulk 重复")
     page.get_by_role("button", name="保存课题概况").click()
     expect(page.locator("#briefStatus")).to_have_text("已保存")
+    assert "地钱 Marchantia" in (folder / "memory/课题概况.md").read_text("utf-8")
     page.get_by_role("button", name="知识库", exact=True).click()
     word = io.BytesIO()
     with zipfile.ZipFile(word, "w", zipfile.ZIP_DEFLATED) as z:
@@ -43,6 +45,9 @@ def check_research(page):
     pdf = dict(name="中文 marker.pdf",mimeType="application/pdf",buffer=tiny_pdf())
     page.locator("#localDocs").set_input_files([pdf,dict(name="实验记录.docx",mimeType="application/octet-stream",buffer=word.getvalue())])
     expect(page.locator("#docList .record")).to_have_count(2, timeout=25000)
+    originals = {p.suffix:p.read_bytes() for p in (literature / "原件").iterdir()}
+    assert originals == {".pdf":pdf["buffer"], ".docx":word.getvalue()}
+    assert len(list((literature / "本地").glob("*.md"))) == 2
     page.locator("#kbQuery").fill("meristem")
     expect(page.locator("#docList .record")).to_have_count(1)
     page.get_by_role("button", name="阅读已存文本").click()
@@ -63,14 +68,27 @@ def check_research(page):
     expect(page.get_by_role("button", name="已加入知识库")).to_be_visible()
     page.get_by_role("button", name="导入开放正文").click()
     expect(page.locator("#onlineResults button",has_text="已加入知识库")).to_have_count(2)
+    online = [p.read_text("utf-8") for p in (literature / "在线").glob("*.md")]
+    assert len(online) == 2 and all("https://doi.org/10.1234/test" in text for text in online)
+    assert any(abstract in text for text in online)
+    assert any("Open access tissue observations." in text for text in online)
     page.locator("#onlineDialog .closeDialog").click()
     page.get_by_role("button", name="研究探索").click()
     page.get_by_label("Atlas of Marchantia").first.check()
     page.get_by_role("button", name="从课题与文献提取词项").click()
     expect(page.locator("#expandQuery")).not_to_have_value("")
     assert "marchantia" in page.locator("#expandQuery").input_value().lower()
+    hit.update(title="Atlas of Marchantia II", doi="10.1234/related")
     page.get_by_role("button", name="检索背景文献").click()
-    expect(page.locator("#expandResults")).to_contain_text("Atlas of Marchantia")
+    expanded = page.locator("#expandResults")
+    expect(expanded).to_contain_text("Atlas of Marchantia II")
+    assert not list((literature / "扩展").glob("*.md"))
+    expanded.get_by_role("button", name="导入摘要").click()
+    expect(expanded.get_by_role("button", name="已加入知识库")).to_be_visible()
+    expect(page.locator("#evidenceList")).to_contain_text("Atlas of Marchantia II")
+    paper, = (literature / "扩展").glob("*.md")
+    text = paper.read_text("utf-8")
+    assert "10.1234/related" in text and abstract in text
     page.get_by_role("button", name="整理验证问题").click()
     expect(page.locator("#ideaResults blockquote").first).to_be_visible()
     page.route("http://127.0.0.1:11434/api/tags",lambda route:route.fulfill(json={"models":[{"name":"test-model"}]}))
@@ -90,6 +108,7 @@ def check_research(page):
     page.locator("#reader .closeDialog").click()
     page.locator("#ideaResults").get_by_role("button", name="保存到此课题").click()
     expect(page.locator("#savedIdeas")).to_contain_text("复核细胞群标记")
+    assert "复核细胞群标记" in (folder / "memory/研究方向.md").read_text("utf-8")
     page.reload()
     page.locator("#savedProjects").get_by_role("button", name="另一个课题", exact=True).click()
     expect(page.locator("#chat")).to_be_visible()
