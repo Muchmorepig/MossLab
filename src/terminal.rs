@@ -1,0 +1,265 @@
+//! A dedicated, authenticated WebSocket owns one SSH process and one remote PTY.
+//! No terminal commands, output, or session credentials go to the project store.
+use super::{connection, directory, local_request, App};
+use axum::{
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        State,
+    },
+    http::{header, HeaderMap, StatusCode},
+    response::Response,
+};
+use serde_json::{json, Value};
+use std::{path::Path, process::Stdio, time::Duration};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::{ChildStdin, ChildStdout, Command},
+    time::timeout,
+};
+
+const PTY: &[u8] = include_bytes!("../mosslab/remote_pty.py");
+const WINDOW: usize = 256 * 1024;
+const WAIT: Duration = Duration::from_secs(20);
+const CONNECTION: &str = "SSH 连接失败。请核对主机指纹、密钥或 agent，并检查远端 Python 3。";
+const LOST: &str = "SSH 连接已中断，请检查网络后重新连接。";
+const INVALID: &str = "终端请求无效。";
+type Result<T> = std::result::Result<T, &'static str>;
+
+pub(super) fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
+    let js = "text/javascript; charset=utf-8";
+    let css = "text/css; charset=utf-8";
+    Some(match path {
+        "/terminal.js" => (js, include_bytes!("../mosslab/terminal.js")),
+        "/terminal.css" => (css, include_bytes!("../mosslab/terminal.css")),
+        "/xterm.js" => (js, include_bytes!("../target/mosslab-web/xterm.js")),
+        "/xterm.css" => (css, include_bytes!("../target/mosslab-web/xterm.css")),
+        "/addon-fit.js" => (js, include_bytes!("../target/mosslab-web/addon-fit.js")),
+        "/addon-search.js" => (js, include_bytes!("../target/mosslab-web/addon-search.js")),
+        "/xterm-LICENSE.txt" => (
+            "text/plain",
+            include_bytes!("../target/mosslab-web/xterm-LICENSE.txt"),
+        ),
+        "/fit-LICENSE.txt" => (
+            "text/plain",
+            include_bytes!("../target/mosslab-web/fit-LICENSE.txt"),
+        ),
+        "/search-LICENSE.txt" => (
+            "text/plain",
+            include_bytes!("../target/mosslab-web/search-LICENSE.txt"),
+        ),
+        _ => return None,
+    })
+}
+
+pub(super) async fn upgrade(
+    State(app): State<App>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> std::result::Result<Response, StatusCode> {
+    let ws = ws.protocols([format!("mosslab.{}", app.terminal_key)]);
+    if !headers.contains_key(header::ORIGIN)
+        || !local_request(&headers, app.port)
+        || ws.selected_protocol().is_none()
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let permit = app
+        .terminals
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    Ok(ws
+        .max_frame_size(65536)
+        .max_message_size(65536)
+        .on_upgrade(move |mut socket| async move {
+            let _permit = permit;
+            let result = session(&mut socket, app).await;
+            let status = match result {
+                Ok(code) => json!({"exit":code}),
+                Err(reason) => json!({"error":reason}),
+            };
+            // A final parse ACK may still be in flight. Dropping a TCP socket
+            // with unread data can reset it before the exit status is delivered.
+            let _ = timeout(Duration::from_secs(3), async {
+                socket
+                    .send(Message::Text(status.to_string().into()))
+                    .await?;
+                socket.send(Message::Close(None)).await?;
+                while let Some(Ok(message)) = socket.recv().await {
+                    if matches!(message, Message::Close(_)) {
+                        break;
+                    }
+                }
+                Ok::<_, axum::Error>(())
+            })
+            .await;
+        }))
+}
+
+fn dimensions(v: &Value) -> Result<(u16, u16)> {
+    let rows = v["rows"]
+        .as_u64()
+        .filter(|n| (2..=300).contains(n))
+        .ok_or(INVALID)?;
+    let cols = v["cols"]
+        .as_u64()
+        .filter(|n| (2..=500).contains(n))
+        .ok_or(INVALID)?;
+    Ok((rows as u16, cols as u16))
+}
+
+fn target(db: &Path, request: &Value) -> Result<(String, String)> {
+    let project = request["project"]
+        .as_i64()
+        .filter(|n| *n > 0)
+        .ok_or(INVALID)?;
+    let db = connection(db).map_err(|_| "无法读取课题设置。")?;
+    let (host, root): (String, String) = db
+        .query_row(
+            "SELECT host,root FROM project_directory WHERE project=?",
+            [project],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|_| "请先关联服务器目录。")?;
+    // Only a verified, saved binding may supply the destination. Reject stale
+    // views if another window has since bound the project to a different host.
+    if !directory::valid_host(&host)
+        || !root.starts_with('/')
+        || root.contains('\0')
+        || root.chars().count() > 4096
+        || request["host"] != host
+        || request["root"] != root
+    {
+        return Err("课题目录已更改或无效，请重新打开课题并检查服务器设置。");
+    }
+    Ok((host, root))
+}
+
+async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
+    let Some(Ok(Message::Text(hello))) = timeout(WAIT, socket.recv()).await.map_err(|_| INVALID)?
+    else {
+        return Err(INVALID);
+    };
+    let v: Value = serde_json::from_str(&hello).map_err(|_| INVALID)?;
+    let (rows, cols) = dimensions(&v)?;
+    let mode = match v["mode"].as_str() {
+        Some("shell") => "shell",
+        Some("codex") => "codex",
+        Some("resume") => "resume",
+        _ => return Err(INVALID),
+    };
+    let (host, root) = tokio::task::spawn_blocking(move || target(&app.db, &v))
+        .await
+        .map_err(|_| INVALID)??;
+    // The remote command contains only a compile-time byte count. Paths and
+    // other parameters are separate JSON on stdin, never shell arguments.
+    let mut child = Command::from(directory::ssh_connection(&host))
+        .arg(format!(
+            "python3 -I -u -c 'import sys;exec(sys.stdin.buffer.read({}))'",
+            PTY.len()
+        ))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| "无法启动本机 OpenSSH 客户端。")?;
+    let mut tx = child.stdin.take().ok_or(CONNECTION)?;
+    let mut rx = child.stdout.take().ok_or(CONNECTION)?;
+    let config = json!({"mode":mode,"root":root,"rows":rows,"cols":cols});
+    let init = async {
+        tx.write_all(PTY).await?;
+        tx.write_all(format!("{config}\n").as_bytes()).await?;
+        let mut banner = [0u8; 7];
+        rx.read_exact(&mut banner).await?;
+        Ok::<_, std::io::Error>(banner)
+    };
+    let banner = tokio::select! {
+        bytes = timeout(WAIT, init) => bytes.map_err(|_| "SSH 启动超时。")?.map_err(|_| CONNECTION)?,
+        _ = socket.recv() => return Err(LOST),
+    };
+    match &banner {
+        b"MLPTY1\n" => (),
+        b"NO_DIR\n" => return Err("远程目录不存在或无法进入，请检查课题目录。"),
+        _ => return Err("服务器启动信息干扰了终端，请检查非交互式 Shell 的输出。"),
+    }
+    socket
+        .send(Message::Text(r#"{"ready":true}"#.into()))
+        .await
+        .map_err(|_| LOST)?;
+    pump(socket, &mut tx, &mut rx).await?;
+    drop(tx);
+    let code = timeout(WAIT, child.wait())
+        .await
+        .map_err(|_| LOST)?
+        .map_err(|_| LOST)?
+        .code()
+        .unwrap_or(255);
+    match code {
+        255 => Err(LOST),
+        127 if mode != "shell" => {
+            Err("找不到 Codex CLI，请在 SSH Shell 中检查 codex --version 和 PATH。")
+        }
+        _ => Ok(code),
+    }
+}
+
+async fn pump(socket: &mut WebSocket, tx: &mut ChildStdin, rx: &mut ChildStdout) -> Result<()> {
+    // xterm acknowledges bytes on parse completion, not when the browser
+    // receives them. Stop draining SSH at the high-water mark, but continue
+    // accepting keystrokes, resizes and disconnects.
+    let mut pending = 0;
+    let mut buf = [0u8; 32768];
+    loop {
+        let limit = buf.len().min(WINDOW - pending);
+        tokio::select! {
+            part = rx.read(&mut buf[..limit]), if limit > 0 => {
+                let n = part.map_err(|_| LOST)?;
+                if n == 0 { return Ok(()) }
+                let data = Message::Binary(buf[..n].to_vec().into());
+                timeout(WAIT, socket.send(data)).await.map_err(|_| LOST)?.map_err(|_| LOST)?;
+                pending += n;
+            }
+            msg = socket.recv() => {
+                let frame = match msg {
+                    Some(Ok(Message::Text(text))) => {
+                        let v: Value = serde_json::from_str(&text).map_err(|_| INVALID)?;
+                        if let Some(ack) = v.get("ack") {
+                            let n = ack.as_u64().filter(|&n| n > 0 && n <= pending as u64).ok_or(INVALID)?;
+                            pending -= n as usize;
+                            continue;
+                        }
+                        let (rows, cols) = dimensions(&v)?;
+                        let mut size = vec![0u8; 4];
+                        size.extend(rows.to_be_bytes());
+                        size.extend(cols.to_be_bytes());
+                        size
+                    }
+                    Some(Ok(Message::Binary(data))) if !data.is_empty() => {
+                        let mut frame = (data.len() as u32).to_be_bytes().to_vec();
+                        frame.extend_from_slice(&data);
+                        frame
+                    }
+                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                    _ => return Err(LOST),
+                };
+                timeout(WAIT, tx.write_all(&frame)).await.map_err(|_| LOST)?.map_err(|_| LOST)?;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reject_invalid_size_and_ssh_options() {
+        assert!(dimensions(&json!({"cols":0,"rows":24})).is_err());
+        assert!(dimensions(&json!({"cols":100,"rows":65537})).is_err());
+        assert_eq!(dimensions(&json!({"cols":132,"rows":40})), Ok((40, 132)));
+        assert!(directory::valid_host("me@lab.cluster-1"));
+        for host in ["-p22", "me@-x", "host;ls", "lab\n", "x@@lab", "a b"] {
+            assert!(!directory::valid_host(host));
+        }
+    }
+}

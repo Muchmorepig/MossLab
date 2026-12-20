@@ -41,7 +41,7 @@
 </template>
 <dialog id="desktopClose" aria-labelledby="closeHeading">
   <h2 id="closeHeading">课题有未保存的修改</h2>
-  <p>退出后会丢失本次修改。可以返回课题保存后再退出。</p>
+  <p id="closeDetails">退出后会丢失本次修改。可以返回课题保存后再退出。</p>
   <div class="actions">
     <button class="primary" id="keepEditing" autofocus>继续编辑</button>
     <button id="discardAndClose">放弃修改并退出</button>
@@ -58,7 +58,7 @@
 <div id="storageWarning" role="alert" hidden></div>
 <main>
 <nav id="tabs" aria-label="课题工作区">
-  <button data-panel="chat" aria-current="page">课题对话</button><button data-panel="overview">课题概况</button><button data-panel="library">知识库</button><button data-panel="memory">课题记忆</button><button data-panel="explore">研究探索</button><button data-panel="server">服务器文件</button><button data-panel="templates">图表模板</button>
+  <button data-panel="chat" aria-current="page">课题对话</button><button data-panel="overview">课题概况</button><button data-panel="library">知识库</button><button data-panel="memory">课题记忆</button><button data-panel="explore">研究探索</button><button data-panel="server">服务器文件</button><button id="terminalTab" data-panel="terminal" hidden>SSH 终端</button><button data-panel="templates">图表模板</button>
 </nav>
 <select id="project" hidden aria-label="当前课题"></select>
 <section id="chat" class="panel" aria-label="课题对话">
@@ -143,6 +143,56 @@
   <div class="toolbar"><button id="evidenceQuestions">整理验证问题</button><button id="loadModels">连接 Ollama</button><select id="model" hidden aria-label="推演模型"></select><button hidden id="infer" class="primary">推演研究假设</button></div>
   <p id="ideaStatus" role="status"></p><div id="ideaResults"></div><div id="savedIdeas"></div></div>
 </section>
+<section id="terminal" class="panel" aria-label="SSH 终端" hidden>
+  <div id="termStart">
+    <svg class="term-symbol" viewBox="0 0 56 56" aria-hidden="true">
+      <rect x="1" y="1" width="54" height="54" rx="15" fill="#254b3c"/>
+      <path d="m15 19 9 9-9 9m14-1h12" fill="none" stroke="#dcf6c7" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <h1>SSH 终端</h1>
+    <p id="termIntro"></p>
+    <div id="termDestination" hidden>
+      <strong id="termHost"></strong><code id="termPath"></code>
+    </div>
+    <div class="term-launch">
+      <button class="primary" id="termCodex">启动 Codex</button>
+      <button id="termResume" title="从远端 Codex 的会话列表中选择">继续会话</button>
+      <button id="termShell">打开 Shell</button>
+      <button id="termBind" class="primary" hidden>关联服务器目录</button>
+    </div>
+    <small id="termTip"></small>
+    <div id="termError" class="error" role="alert"></div>
+  </div>
+  <div id="termLive" hidden>
+    <div class="term-bar">
+      <div class="term-identity"><strong id="termLabel"></strong><span id="termRoot"></span></div>
+      <button id="termFind" title="查找输出 (Ctrl+Shift+F)" aria-label="查找终端输出">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
+      </button>
+      <button id="termFocus" title="专注模式" aria-label="专注模式" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg>
+      </button>
+      <button id="termStop">断开</button>
+      <button id="termRestart" hidden>新连接</button>
+    </div>
+    <div class="term-stage">
+      <div id="termScreen"></div>
+      <div id="termSearch" role="search" hidden>
+        <input id="termQuery" type="search" aria-label="查找终端输出" maxlength="512" placeholder="输入关键词，按 Enter 查找" autocomplete="off" spellcheck="false">
+        <small id="termResults" role="status"></small>
+        <button id="termPrev" aria-label="上一个匹配" title="上一个 (Shift+Enter)">↑</button>
+        <button id="termNext" aria-label="下一个匹配" title="下一个 (Enter)">↓</button>
+        <button id="termCloseSearch" aria-label="关闭查找" title="关闭 (Esc)">×</button>
+      </div>
+      <button id="termLatest" hidden>↓ 回到最新</button>
+    </div>
+    <div class="term-status">
+      <span id="termState" role="status"></span>
+      <span id="termShortcuts">Ctrl+Shift+F 查找　·　Ctrl+Shift+C 复制</span>
+      <span id="termSize"></span>
+    </div>
+  </div>
+</section>
 <section id="server" class="panel" hidden>
 <section class="files" aria-labelledby="filesTitle">
   <div class="files-head">
@@ -151,6 +201,7 @@
   </div>
   <p id="treeLocation" class="location"></p>
   <div id="tree" aria-label="项目目录"></div>
+</section>
 </section>
 <dialog id="directoryDialog">
   <form id="directoryForm">
@@ -162,7 +213,7 @@
     <div class="actions"><button class="primary" id="bind">连接并保存</button><button type="button" id="closeDirectory">关闭</button></div>
   </form>
 </dialog>
-</section><section id="templates" class="panel" hidden><h1>文献图表模板</h1>
+<section id="templates" class="panel" hidden><h1>文献图表模板</h1>
 <div class="sheet"><form class="editor" id="editor">
 <h2>从参考图生成模板</h2>
 <label for="title">模板名称</label><input id="title" required maxlength="160" placeholder="例如：地钱细胞群 marker 点图">
@@ -405,15 +456,19 @@ $('directoryDialog').oncancel=e=>{if($('bind').disabled)e.preventDefault()};
 $('directoryForm').onsubmit=async e=>{
   e.preventDefault();
   const project=currentProject(), host=$('serverHost').value.trim(), root=$('serverRoot').value.trim();
+  const change=host!==project.host || root!==project.root;
+  if(change && window.projectTerminal?.connected() && !confirm('更改服务器目录将断开当前 SSH 会话。继续？'))return;
   $('bind').disabled=$('closeDirectory').disabled=true;
   $('directoryStatus').textContent='正在连接并读取项目目录…';
   try{
     const page=await request('/api/directory',{project:project.id,host,root});
+    if(change)window.projectTerminal?.leave();
     Object.assign(project,{host,root});
+    if(!$('terminal').hidden)window.projectTerminal?.show();
     $('directoryDialog').close();renderTree(page);
   }catch(err){$('directoryStatus').textContent=err.message}
   finally{$('bind').disabled=$('closeDirectory').disabled=false}
 };
 
 draw();
-</script><script src="/chat.js"></script><script src="/research.js"></script></html>
+</script><script src="/chat.js"></script><!--native-terminal--><script src="/research.js"></script></html>

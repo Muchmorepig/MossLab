@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 
 from chat_browser import check_chat
+from terminal_browser import check_access, check_scrollback
 from research_browser import check_research
 from playwright.sync_api import expect, sync_playwright
 
@@ -96,7 +97,10 @@ def check_browser(url, project_path, tmp):
         expect(leaf).to_be_hidden()
         page.locator("summary", has_text="empty").click()
         expect(page.get_by_text("空目录", exact=True)).to_be_visible()
+        if os.name != "nt":
+            check_scrollback(page, project_path)
         page.get_by_role("button", name="返回开始页").click()
+        expect(page.locator("#termScreen .xterm")).to_have_count(0)
         existing = saved.get_by_role("button", name="我的目录", exact=True)
         expect(existing).to_be_visible()
         create = page.locator("#createStart").bounding_box()
@@ -155,7 +159,7 @@ def check(tmp):
     wrapper = tmp / "ssh"
     wrapper.write_text(f'#!/bin/sh\nexec /usr/bin/ssh -F "{tmp}/ssh_config" "$@"\n')
     wrapper.chmod(0o700)
-    project = tmp / "课题"
+    project = tmp / "地钱 课题'目录"
     nested = project / "SQANTI3" / "filter"
     nested.mkdir(parents=True)
     (project / ".vscode").mkdir()
@@ -174,7 +178,9 @@ def check(tmp):
             with subprocess.Popen([ROOT / "target/release/mosslab", "--port", "0"], env=env,
                                   stdout=subprocess.PIPE, text=True) as app:
                 try:
+                    app.stdout.readline()  # The ordinary URL has no terminal capability.
                     url = app.stdout.readline().strip().split()[-1]
+                    check_access(url)
                     check_browser(url, str(project), tmp)
                 finally:
                     app.terminate()

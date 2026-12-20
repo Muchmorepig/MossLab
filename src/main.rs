@@ -8,6 +8,7 @@ mod chat;
 mod directory;
 mod research;
 mod storage;
+mod terminal;
 
 use axum::{
     body::{to_bytes, Body}, extract::{Request, State},
@@ -45,6 +46,8 @@ struct App {
     db: Arc<PathBuf>,
     port: u16,
     slots: Arc<Semaphore>,
+    terminals: Arc<Semaphore>,
+    terminal_key: Arc<str>,
 }
 
 struct Problem(StatusCode, &'static str);
@@ -192,13 +195,20 @@ fn store_record(db: &Connection, path: &str, obj: &Value) -> Result<Response> {
 fn local_request(headers: &HeaderMap, port: u16) -> bool {
     let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
     (host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}"))
-        && headers.get(header::ORIGIN).map_or(true, |h| h.as_bytes() == format!("http://{host}").as_bytes())
+        && headers.get(header::ORIGIN).is_none_or(|h| h.as_bytes() == format!("http://{host}").as_bytes())
 }
 async fn handle(app: App, request: Request) -> Result<Response> {
     if !local_request(request.headers(), app.port) { return Err(Problem(StatusCode::FORBIDDEN,"仅限本机访问")); }
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
-    if method == Method::GET && path == "/" { return Ok(response(StatusCode::OK,"text/html; charset=utf-8",PAGE)); }
+    if method == Method::GET && path == "/" {
+        let mut page = response(StatusCode::OK, "text/html; charset=utf-8", PAGE.replace(
+            "<!--native-terminal-->", r#"<script src="/terminal.js"></script>"#));
+        let csp = page.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap()
+            .replace("connect-src 'self'", &format!("connect-src 'self' ws://127.0.0.1:{0} ws://localhost:{0}", app.port));
+        page.headers_mut().insert(header::CONTENT_SECURITY_POLICY, csp.parse().unwrap());
+        return Ok(page);
+    }
     if method == Method::GET && path == "/mosslab-logo.webp" {
         return Ok(response(StatusCode::OK, "image/webp", LOGO));
     }
@@ -213,7 +223,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
             "/jszip.js" => Some(("text/javascript",include_bytes!("../target/mosslab-web/jszip.js"))),
             "/pdfjs-LICENSE.txt" => Some(("text/plain",include_bytes!("../target/mosslab-web/pdfjs-LICENSE.txt"))),
             "/jszip-LICENSE.txt" => Some(("text/plain",include_bytes!("../target/mosslab-web/jszip-LICENSE.txt"))),
-            _ => None,
+            _ => terminal::asset(&path),
         };
         if let Some((mime,bytes)) = asset { return Ok(response(StatusCode::OK,mime,bytes)); }
     }
@@ -293,19 +303,28 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let listener = runtime.block_on(TcpListener::bind((Ipv4Addr::LOCALHOST, port)))?;
     let port = listener.local_addr()?.port();
-    let state = App { db:Arc::new(path.clone()), port, slots:Arc::new(Semaphore::new(8)) };
+    // Only the desktop WebView or a browser opened with this launch's private
+    // fragment can start an SSH session. Never return the key from a local API.
+    let mut random = [0u8; 32];
+    getrandom::fill(&mut random)?;
+    let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random);
+    let state = App {
+        db:Arc::new(path.clone()), port, slots:Arc::new(Semaphore::new(8)),
+        terminals:Arc::new(Semaphore::new(4)), terminal_key:Arc::from(key.as_str()),
+    };
     let service = async move {
-        axum::serve(listener, Router::new().fallback(dispatch).with_state(state)).await
+        axum::serve(listener, Router::new().route("/api/terminal", axum::routing::get(terminal::upgrade)).fallback(dispatch).with_state(state)).await
     };
     #[cfg(windows)]
     if args.is_empty() {
         let server = runtime.spawn(service);
-        let result = desktop::run(port, &dir);
+        let result = desktop::run(port, &dir, &key);
         server.abort();
         runtime.shutdown_background();
         return result;
     }
     println!("MossLab http://127.0.0.1:{port}");
+    println!("SSH http://127.0.0.1:{port}/#terminal={key}");
     println!("SQLite: {}", path.display());
     io::stdout().flush()?;
     runtime.block_on(service)?;

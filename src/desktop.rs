@@ -148,7 +148,7 @@ fn open_folder(data_dir: &Path, project: i64) -> DesktopResult<()> {
     Ok(())
 }
 
-pub fn run(port: u16, data_dir: &Path) -> DesktopResult<()> {
+pub fn run(port: u16, data_dir: &Path, terminal_key: &str) -> DesktopResult<()> {
     wry::webview_version().map_err(|_| {
         "启动 MossLab 需要 Microsoft Edge WebView2 Runtime。请安装或修复该运行时，再重新打开工作台。"
     })?;
@@ -161,6 +161,9 @@ pub fn run(port: u16, data_dir: &Path) -> DesktopResult<()> {
     let export = events.create_proxy();
     let allowed = origin.clone();
     let workbench = WebViewBuilder::new_with_web_context(&mut context)
+        .with_initialization_script(format!(
+            "if (location.href === '{origin}' && window === top) window.mossTerminalKey = '{terminal_key}';"
+        ))
         .with_url(&origin)
         .with_devtools(false)
         .with_default_context_menus(false)
