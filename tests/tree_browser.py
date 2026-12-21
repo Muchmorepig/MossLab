@@ -88,7 +88,7 @@ def check_browser(url, project_path, tmp):
             page.get_by_role("button", name="创建", exact=True).click()
         assert bind.value.ok, (bind.value.status, bind.value.text().encode("unicode_escape"))
         expect(page.locator("#chat")).to_be_visible()
-        check_navigation(page)
+        check_navigation(page, has_settings="#terminal=" in url)
         first = project_folder(page)
         assert first.parent.samefile(local)
         page.get_by_role("button", name="服务器文件").click()

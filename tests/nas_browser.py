@@ -4,7 +4,13 @@ from playwright.sync_api import expect
 from remote_files_browser import workbook, tiny_pdf
 
 
-def check_navigation(page):
+def check_navigation(page, has_settings):
+    # The plain HTTP compatibility page intentionally has no settings capability.
+    settings = page.locator("#deskSettings")
+    if has_settings:
+        expect(settings).to_be_visible()
+    else:
+        expect(settings).to_be_hidden()
     original = page.viewport_size
     labels = ("对话", "概况", "知识库", "记忆", "探索", "服务器文件", "终端", "图表模板")
     tabs = page.locator("#tabs button[data-panel]")
@@ -20,9 +26,9 @@ def check_navigation(page):
     try:
         for width in (1390, 1150, 990, 961, 947, 881, 880, 760, 736, 720, 680, 679, 565, 540, 539, 480, 375, 320):
             page.set_viewport_size(dict(width=width, height=720))
-            report = page.locator('.desk-top').evaluate("""top => {
+            report = page.locator('.desk-top').evaluate("""(top,hasSettings) => {
                 const tabs = [...top.querySelectorAll('#tabs button[data-panel]')];
-                const fixed = ['#backHome','#storageButton','#deskSettings','#terminalTab']
+                const fixed = ['#backHome','#storageButton','#terminalTab',...(hasSettings?['#deskSettings']:[])]
                     .map(selector => top.querySelector(selector));
                 const center = top.querySelector('#backHome').getBoundingClientRect();
                 const y = center.top+center.height/2;
@@ -43,7 +49,7 @@ def check_navigation(page):
                     longName: innerWidth<947 || (onRow(heading) && heading.scrollWidth>heading.clientWidth),
                     oneCurrent: top.querySelectorAll('#tabs [aria-current=page]').length===1
                 };
-            }""")
+            }""", has_settings)
             assert all(report.values()), (width, report)
     finally:
         title.evaluate("(n,name)=>n.textContent=name",previous)
