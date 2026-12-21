@@ -9,9 +9,6 @@ window.remoteFiles = (() => {
   const libraries = new Map();
   const native = !!window.ipc?.postMessage;
   let current, transferJob, noticeTimer;
-  $('fileHelp').textContent = key
-    ? '点击文件名预览，点击路径图标查看并复制绝对路径或相对路径。'
-    : '预览和下载需要从桌面版或本次启动时显示的 SSH 专用地址进入。';
 
   function node(tag, text='', cls='') {
     const el = textNode(tag, text);
@@ -87,6 +84,7 @@ window.remoteFiles = (() => {
     ++copyRequest;
     $('pathSource').textContent = $('pathAbsolute').textContent = $('pathRelative').textContent = pathStatus.textContent = '';
   };
+  $('treeLocation').append(pathIcon());
   $('filePath').prepend(pathIcon());
   $('filePath').onclick = () => { if (current) showPaths(current.file.paths); };
   function formatSize(size) {
@@ -505,5 +503,5 @@ window.remoteFiles = (() => {
   async function nasRequest(body) {
     return (await fetchFile({body},'nas')).json();
   }
-  return {row,pathButton,transfer,closePreview,previewing:()=>!!current,busy:()=>!!transferJob,nasRequest,authorized:!!key};
+  return {row,pathButton,showPaths,transfer,closePreview,previewing:()=>!!current,busy:()=>!!transferJob,nasRequest,authorized:!!key};
 })();

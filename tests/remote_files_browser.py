@@ -56,6 +56,39 @@ def fixtures(folder):
         f.truncate(65*1024*1024)
 
 
+def check_file_toolbar(page, *, nas):
+    toolbar = page.locator("#server .files-head")
+    expect(toolbar.get_by_text("项目文件树", exact=True)).to_be_hidden()
+    expect(page.locator("#fileHelp")).to_be_hidden()
+    expect(toolbar.locator("#fileSource button")).to_have_text(["SSH", "NAS"])
+    expect(toolbar.locator("#useNas")).to_have_attribute("aria-pressed", str(nas).lower())
+    expect(toolbar.locator("#useServer")).to_have_attribute("aria-pressed", str(not nas).lower())
+    actions = ["refreshTree", "linkNas", "unlinkNas"] if nas else ["refreshTree", "linkDirectory"]
+    for action in actions:
+        assert toolbar.locator("#"+action).get_attribute("title"), action
+    original = page.viewport_size
+    try:
+        for width in (320, 540, 760, 947, 1280):
+            page.set_viewport_size(dict(width=width, height=720))
+            toolbar.scroll_into_view_if_needed()
+            report = toolbar.evaluate("""(bar,actions) => {
+                const buttons = ['useServer','useNas','treeLocation',...actions].map(id=>bar.querySelector('#'+id));
+                const row = bar.getBoundingClientRect();
+                const center = row.top + row.height/2;
+                return {
+                    fits: row.left>=0 && row.right<=innerWidth+1 && bar.scrollWidth<=bar.clientWidth+1,
+                    sameRow: buttons.every(b=>{
+                        const box = b.getBoundingClientRect();
+                        return box.width>0 && box.top<center && box.bottom>center &&
+                            b.contains(document.elementFromPoint(box.left+box.width/2,center));
+                    })
+                };
+            }""", actions)
+            assert all(report.values()), (nas, width, report)
+    finally:
+        page.set_viewport_size(original)
+
+
 def check_files(page, url, folder):
     errors = []
     page.on("pageerror",lambda e: errors.append(str(e)))
@@ -106,12 +139,16 @@ def check_files(page, url, folder):
     page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=url.split("/#")[0])
     page.on("request", record_transfer)
     try:
+        check_file_toolbar(page, nas=False)
         check_paths(path_button(folder.name), ".")
         expect(tree.locator(":scope > details")).to_have_js_property("open", True)
         directory = tree.locator("summary", has_text=NESTED_DIR)
         check_paths(path_button(NESTED_DIR), NESTED_DIR)
         expect(directory.locator("..")).to_have_js_property("open", False)
         directory.click()
+        location = page.locator("#treeLocation")
+        expect(location).to_contain_text(str(folder/NESTED_DIR))
+        check_paths(location, NESTED_DIR)
         relative = f"{NESTED_DIR}/{NESTED_FILE}"
         check_paths(path_button(NESTED_FILE), relative)
         expect(modal).to_be_hidden()
@@ -128,6 +165,9 @@ def check_files(page, url, folder):
         expect(view).to_have_js_property("scrollTop", 360)
         assert transfers == ["/api/remote/preview"], transfers
         close()
+        directory.click()
+        expect(location).not_to_contain_text(NESTED_DIR)
+        check_paths(location, ".")
     finally:
         page.remove_listener("request", record_transfer)
         page.context.clear_permissions()

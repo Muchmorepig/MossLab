@@ -33,9 +33,9 @@
   }
   & :is(#deskName,#chatWelcome h1,.answer,.remote-text,.remote-md,#termDestination strong,
          #server .remote-open,#server .remote-save,#server .files summary) { color:var(--ml-ink); }
-  & :is(.hint,small,.location,.tree-note,.reply-info),
+  & :is(.hint,small,.tree-note,.reply-info),
   & :is(#savedHeading,#chatGuide,#chatIncluded,#chatDestination,#folderStatus,#memoryStatus,
-         #modelStatus,#contextStatus,#readSource,#fileHelp,
+         #modelStatus,#contextStatus,#readSource,
          #filePath,#fileFoot,.file-empty,.remote-md blockquote,#termIntro,#termPreference,#termPath,
          #termSettingsDialog small,#termSettingsDialog dd) { color:var(--ml-muted); }
   & :is(a,dialog summary), & #message { color:var(--ml-accent); }
@@ -66,8 +66,8 @@
   }
   & #tabs button:not([aria-current]):hover { background:var(--ml-soft); }
   & #tabs button[aria-current=page] { box-shadow:inset 0 -2px var(--ml-accent); }
-  & :is(.primary,#linkNas,#chatSend) { background:#306548; border-color:#467e5b; color:#f2faf2; }
-  & :is(.primary,#linkNas,#chatSend):hover { background:#3b7956; }
+  & :is(.primary,#chatSend) { background:#306548; border-color:#467e5b; color:#f2faf2; }
+  & :is(.primary,#chatSend):hover { background:#3b7956; }
 
   & #fileView { background:var(--ml-base); scrollbar-color:var(--ml-line) var(--ml-base); }
   & #fileTools :is(input,select,button) { border-color:var(--ml-line); }

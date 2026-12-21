@@ -1,7 +1,4 @@
-#fileHelp{margin:4px 0 13px;color:#68796b;font-size:13px}
-#server .files{padding:clamp(14px,2.5vw,28px);margin-top:18px}
-#server .location{margin-bottom:5px}
-#server #tree{border-top:1px solid #e2e8de;max-height:60dvh;padding:12px 0 3px}
+#server #tree{border-top:1px solid #e2e8de;max-height:60dvh;padding:6px 0 3px}
 #server summary{position:relative;padding:8px 42px 8px 4px;border-radius:6px}
 #server .branches{padding-left:clamp(7px,1.4vw,18px)}
 .remote-row{display:grid;grid-template-columns:46px minmax(0,1fr) auto auto;gap:10px;align-items:center;padding:3px 8px;border-radius:7px}
@@ -62,15 +59,10 @@
 }
 #server.previewing { display:flex; gap:14px; flex:1; min-width:0; min-height:190px; }
 #server.previewing .files {
-  width:clamp(245px,23vw,310px); margin:0; padding:14px 10px; display:flex;
+  width:clamp(245px,23vw,310px); margin:0; padding:0 10px 10px; display:flex;
   flex-direction:column; min-height:0; overflow:hidden;
 }
-#server.previewing :is(.file-actions,#fileHelp,.file-type,.remote-save) { display:none; }
-#server.previewing .files-head { gap:10px; padding-inline:5px; }
-#server.previewing #filesTitle { font-size:15px; }
-#server.previewing #fileSource { margin:0; }
-#server.previewing #fileSource button { padding:5px 10px; }
-#server.previewing .location { margin:8px 6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:none; }
+#server.previewing :is(.file-actions,.file-type,.remote-save) { display:none; }
 #server.previewing #tree { max-height:none; min-height:0; flex:1; padding-top:6px; }
 #server.previewing .branches { margin-left:5px; padding-left:7px; }
 #server.previewing .remote-row { grid-template-columns:minmax(0,1fr) auto; gap:2px; padding:0; }
@@ -155,19 +147,6 @@ body:has(#terminal:not([hidden])) #fileTransfer { bottom:auto; top:110px; }
   .file-count{margin-left:0}
 }
 
-/* SSH and NAS are independent sources for the same project file browser. */
-#server .files-head { gap:14px; }
-#fileSource,.file-actions { display:flex; align-items:center; }
-#fileSource { border:1px solid #dde6d9; gap:3px; padding:3px; background:#f1f4ed; border-radius:9px; }
-#fileSource button { border:0; min-width:65px; padding:6px 13px; font-size:13px; color:#54685b; background:none; }
-#fileSource button:hover { background:#e6ede1; }
-#fileSource button[aria-pressed=true] { color:#215c3b; font-weight:600; background:white; box-shadow:0 1px 3px #24453324; }
-.file-actions { gap:8px; margin-left:auto; flex-wrap:wrap; }
-.file-actions button { border-color:#c1d1bf; border-radius:8px; padding:8px 12px; }
-#linkNas { color:white; background:#305b43; border-color:#305b43; }
-#linkNas:hover { background:#234831; }
-#unlinkNas { border-color:transparent; background:none; color:#6c6456; }
-#unlinkNas:hover { background:#faede6; color:#803f25; }
 #nasDialog { width:min(515px,94vw); color:#203d2b; background:#fffefa; }
 #nasHeading { margin-bottom:4px; font-size:21px; }
 #nasProject { margin-top:0; overflow-wrap:anywhere; }
@@ -176,10 +155,6 @@ body:has(#terminal:not([hidden])) #fileTransfer { bottom:auto; top:110px; }
 #nasStatus { font-size:14px; }
 #nasStatus:empty { display:none; }
 @media(max-width:690px) {
-  #server .files-head { gap:10px; }
-  #fileSource { margin-left:auto; }
-  .file-actions { width:100%; margin:0; gap:6px; }
-  .file-actions button,#fileSource button { padding-inline:8px; font-size:13px; }
   #nasDialog { padding:18px; }
   #nasDialog .folder-row { flex-wrap:wrap; }
 }

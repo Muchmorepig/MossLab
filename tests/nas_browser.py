@@ -1,7 +1,7 @@
 """Project navigation and NAS source switching on Chrome and native WebView2."""
 from playwright.sync_api import expect
 
-from remote_files_browser import workbook, tiny_pdf
+from remote_files_browser import check_file_toolbar, workbook, tiny_pdf
 
 
 def check_navigation(page, has_settings):
@@ -101,7 +101,14 @@ def check_nas(page, tmp, desktop_dialog=None):
     page.locator('#nasRoot').fill(str(root))
     page.locator('#nasBind').click()
     expect(page.locator('#nasDialog')).to_be_hidden(timeout=15000)
-    expect(page.locator('#treeLocation')).to_contain_text(str(root))
+    location = page.locator('#treeLocation')
+    expect(location).to_contain_text(str(root))
+    if not desktop_dialog:
+        check_file_toolbar(page, nas=True)
+    location.click()
+    expect(page.locator('#pathAbsolute')).to_have_text(str(root))
+    expect(page.locator('#pathRelative')).to_have_text('.')
+    page.locator('#pathClose').click()
     expect(tree.get_by_text('@eaDir',exact=True)).to_have_count(0)
     expect(tree.get_by_text('.env',exact=True)).to_have_count(0)
 
@@ -119,7 +126,11 @@ def check_nas(page, tmp, desktop_dialog=None):
     preview('报告.pdf','canvas',None)
     tree.locator('summary',has_text=directory.name).click()
     preview(data.name,'table','合格')
-    expect(page.locator('#treeLocation')).to_contain_text(str(directory))
+    expect(location).to_contain_text(str(directory))
+    location.click()
+    expect(page.locator('#pathAbsolute')).to_have_text(str(directory))
+    expect(page.locator('#pathRelative')).to_have_text(directory.name)
+    page.locator('#pathClose').click()
     button = tree.get_by_role('button',name='下载 数据.csv',exact=True)
     if desktop_dialog:
         button.click(no_wait_after=True)
@@ -151,11 +162,13 @@ def check_nas(page, tmp, desktop_dialog=None):
         page.locator('#nasRoot').fill(str(directory))
         page.locator('#nasBind').click()
         expect(page.locator('#nasDialog')).to_be_hidden(timeout=15000)
-        expect(page.locator('#treeLocation')).to_contain_text('NAS · test-lab')
+        expect(location).to_contain_text('NAS · test-lab')
         preview(data.name,'table','合格')
     page.once('dialog',lambda dialog:dialog.accept())
     page.locator('#unlinkNas').click()
     expect(page.locator('#linkNas')).to_have_text('连接 NAS')
+    expect(location).to_be_hidden()
+    expect(page.locator('#pathDialog')).to_be_hidden()
     assert data.read_bytes() == '样品,质控\nTak-2,合格\n'.encode()
     page.locator('#useServer').click()
     expect(tree.locator('summary',has_text='SQANTI3')).to_be_visible(timeout=15000)

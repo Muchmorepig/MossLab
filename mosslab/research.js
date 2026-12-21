@@ -47,12 +47,13 @@ panels.forEach((button,index)=>{
   button.title=name+' · '+key;
   button.setAttribute('aria-label',name);
   button.setAttribute('aria-keyshortcuts',key);
-  button.querySelector('.nav-symbol').dataset.key=digit;
+  const symbol=button.querySelector('.nav-symbol');
+  symbol.dataset.key=digit;
   button.onclick=()=>choosePanel(button.dataset.panel);
   const shortcuts=$('navShortcuts');
   if(shortcuts){
     const row=document.createElement('div');
-    row.append(textNode('span',name),textNode('kbd',key));
+    row.append(symbol.querySelector('svg').cloneNode(true),textNode('span',name),textNode('kbd',key));
     shortcuts.append(row);
   }
 });

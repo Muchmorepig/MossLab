@@ -5,7 +5,7 @@
 <style>
 :root{font-family:"DM Sans","Microsoft YaHei",system-ui,sans-serif;color:#223c2e;background:#f5f6f0;font-size:15px}*{box-sizing:border-box}body{margin:0}header{background:#fffefa;color:#223e32;border-bottom:1px solid #cdd5c8;padding:8px max(5vw,20px);display:flex;align-items:center;gap:14px}header img{display:block;width:150px;height:auto}header span{font-size:14px;border-left:1px solid #779184;padding-left:14px}main{max-width:1130px;margin:auto;padding:35px 24px 64px}.project,.topline,.actions,.palette{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.project{padding-bottom:18px;border-bottom:1px solid #c8d1c4}.project select{width:auto;max-width:100%;flex:0 1 280px}h1{font-family:Georgia,"Songti SC",serif;font-weight:500;font-size:clamp(32px,4.6vw,51px);margin:28px 0 20px;letter-spacing:-.04em}h2{font-size:19px;margin:0 0 15px}button,.download{font:inherit;border:1px solid #9bada0;border-radius:6px;padding:8px 14px;color:#254734;background:white;cursor:pointer;text-decoration:none}button:hover,.download:hover{background:#edf3e9}.primary{color:white;background:#305b43;border-color:#305b43;padding:10px 17px}.primary:hover{background:#204530}.sheet{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,.82fr);border:1px solid #cdd5c8;border-radius:12px;background:#fffefa;overflow:hidden}.editor,.preview{padding:clamp(18px,3vw,32px)}.preview{background:#edf1e8}.hint,small{color:#506456;font-size:13px;line-height:1.6}label{display:block;font-weight:600;font-size:14px;margin:14px 0 5px}input,textarea,select{width:100%;border:1px solid #b6c3b6;border-radius:5px;padding:8px 10px;background:white;font:inherit;color:inherit}textarea{resize:vertical}.palette input{width:56px;height:31px;padding:2px}.actions{margin-top:18px}.chart{background:#fffefa;border-radius:8px;padding:24px 14px;border:1px solid #d2ddcf}.dots{display:grid;grid-template-columns:auto 1fr 1fr;align-items:center;justify-items:center;gap:12px 8px;margin:15px auto;max-width:310px}.dot{border-radius:50%}.fig{display:block;max-width:100%;max-height:170px;margin:12px 0}.fig[hidden], [hidden]{display:none}.topline{justify-content:space-between;margin-top:34px}.topline h2{margin:0}.card{border-bottom:1px solid #cad3c7;padding:16px 0;display:flex;justify-content:space-between;align-items:center;gap:15px}.card strong,.card small{display:block;overflow-wrap:anywhere}.card a{white-space:nowrap}dialog{max-width:min(420px,95vw);border:1px solid #ccd3c7;border-radius:12px;padding:25px}dialog::backdrop{background:#142c2180}#message{color:#174e32;font-weight:600}#message.error{color:#a33624}:focus-visible{outline:3px solid #db9b32;outline-offset:2px}@media(max-width:720px){.sheet{grid-template-columns:1fr}.card{align-items:flex-start}.project select{flex:1}.download{font-size:13px}}
 
-.files{margin:22px 0 30px;padding:20px 24px;background:#fffefa;border:1px solid #cdd5c8;border-radius:12px}.files-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.files-head h2{margin:0}.files button{font-size:14px}.location{font:13px/1.5 "DM Sans",monospace;color:#51675b;overflow-wrap:anywhere;margin:12px 0}.branches{margin-left:9px;padding-left:16px;border-left:1px solid #d6ded3}.files summary,.leaf{padding:5px 7px;overflow-wrap:anywhere}.files summary{cursor:pointer;font-weight:600;color:#305b43}.files summary:hover{background:#eff4eb}.leaf{font-family:ui-monospace,monospace;font-size:13px}.tree-note{display:block;color:#586958;font-size:13px}#tree{max-height:55vh;overflow:auto}#directoryDialog{width:410px}
+.files{margin:22px 0 30px;padding:20px 24px;background:#fffefa;border:1px solid #cdd5c8;border-radius:12px}.files button{font-size:14px}.branches{margin-left:9px;padding-left:16px;border-left:1px solid #d6ded3}.files summary,.leaf{padding:5px 7px;overflow-wrap:anywhere}.files summary{cursor:pointer;font-weight:600;color:#305b43}.files summary:hover{background:#eff4eb}.leaf{font-family:ui-monospace,monospace;font-size:13px}.tree-note{display:block;color:#586958;font-size:13px}#tree{max-height:55vh;overflow:auto}#directoryDialog{width:410px}
 </style>
 <link rel="stylesheet" href="/workbench.css">
 <link rel="stylesheet" href="/chat.css">
@@ -189,22 +189,38 @@
   <p id="ideaStatus" role="status"></p><div id="ideaResults"></div><div id="savedIdeas"></div></div>
 </section>
 <section id="server" class="panel" hidden>
-<section class="files" aria-labelledby="filesTitle">
+<section class="files" aria-label="项目文件">
   <div class="files-head">
-    <h2 id="filesTitle">项目文件树</h2>
     <div id="fileSource" role="group" aria-label="文件来源" hidden>
-      <button id="useServer" aria-pressed="true">SSH 服务器</button>
-      <button id="useNas" aria-pressed="false">NAS</button>
+      <button id="useServer" title="SSH 服务器" aria-label="SSH 服务器" aria-pressed="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h1M7 17.5h1"/></svg>SSH
+      </button>
+      <button id="useNas" title="NAS" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="12" width="18" height="8" rx="2"/><path d="m3 14 3-9q.4-1 1.5-1h9Q17.6 4 18 5l3 9M7 16h.1M11 16h.1"/></svg>NAS
+      </button>
     </div>
+    <button id="treeLocation" hidden>
+      <span id="treeHost"></span>
+      <span class="tree-path"><span id="treeParent"><bdi dir="ltr"></bdi></span><span id="treeFolder"></span></span>
+    </button>
     <div class="file-actions">
-      <button id="refreshTree" hidden>刷新目录</button>
-      <button id="linkDirectory">关联服务器目录</button>
-      <button id="linkNas" hidden>连接 NAS</button>
-      <button id="unlinkNas" hidden>解除关联</button>
+      <button id="refreshTree" title="刷新目录" aria-label="刷新目录" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg>
+      </button>
+      <button id="linkDirectory" aria-haspopup="dialog" aria-controls="directoryDialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v1M3 18l3-7h16l-3 8q-.4 1-2 1H5q-2 0-2-2Z"/></svg>
+        <span>关联服务器目录</span>
+      </button>
+      <button id="linkNas" aria-haspopup="dialog" aria-controls="nasDialog" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v1M3 18l3-7h16l-3 8q-.4 1-2 1H5q-2 0-2-2Z"/></svg>
+        <span>连接 NAS</span>
+      </button>
+      <button id="unlinkNas" title="解除 NAS 关联" aria-label="解除 NAS 关联" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13 6 2-2a4 4 0 0 1 5.7 5.7L18 12M6 12l-2.7 2.7A4 4 0 0 0 9 20.3l2-2M4 4l16 16M9 2v3M2 9h3M19 15h3M15 19v3"/></svg>
+      </button>
     </div>
   </div>
-  <p id="treeLocation" class="location"></p>
-  <p id="fileHelp" hidden class="hint"></p>
+  <p id="treeNotice" role="status" hidden></p>
   <div id="tree" aria-label="项目目录"></div>
 </section>
 <section id="remotePreview" aria-labelledby="fileTitle" hidden>
@@ -555,7 +571,7 @@
   </form>
 </dialog>
 <dialog id="storageDialog" aria-labelledby="storageTitle">
-  <div class="files-head">
+  <div class="storage-heading">
     <h2 id="storageTitle">课题文件夹</h2>
     <button type="button" class="closeDialog" aria-label="关闭">×</button>
   </div>
@@ -645,10 +661,45 @@ function entryPaths(project, names, parts){
   // with their original bytes, including every parent directory.
   const lossy=names.some((name,i)=>name.includes('\uFFFD') &&
     btoa(String.fromCharCode(...new TextEncoder().encode(name)))!==parts?.[i]);
-  return {host:project.host, nas:!!project.nas, absolute:names.length ? base+separator+relative : path, relative, lossy};
+  return {host:project.host, nas:!!project.nas, absolute:names.length ? base+separator+relative : path, relative, lossy, separator};
 }
-function locationText(project, names){
-  $('treeLocation').textContent=project.host+' · '+entryPaths(project,names).absolute;
+function treeNotice(message=''){
+  $('treeNotice').hidden=!message;
+  $('treeNotice').textContent=message;
+}
+function resetLocation(message=''){
+  const button=$('treeLocation');
+  button.hidden=true;
+  button.onclick=null;
+  button.removeAttribute('title');
+  button.removeAttribute('aria-label');
+  $('treeHost').textContent=$('treeParent').firstElementChild.textContent=$('treeFolder').textContent='';
+  treeNotice(message);
+}
+function locationText(project, names, parts=[]){
+  const button=$('treeLocation'), paths=entryPaths(project,names,parts);
+  // Preserve the complete string for copying. Only the parent segment shrinks.
+  const {absolute:path, separator}=paths;
+  let end=path.length;
+  while(end>0 && path[end-1]===separator)end--;
+  const split=end ? path.lastIndexOf(separator,end-1)+1 : 0;
+  $('treeHost').textContent=paths.host;
+  $('treeParent').firstElementChild.textContent=path.slice(0,split);
+  $('treeFolder').textContent=path.slice(split);
+  button.hidden=false;
+  button.disabled=!window.remoteFiles;
+  button.title=paths.host+' · '+path+(button.disabled?'':'\n查看并复制路径');
+  button.setAttribute('aria-label',(button.disabled?'当前目录 ':'查看当前目录路径 ')+path);
+  if(!button.disabled){
+    button.setAttribute('aria-haspopup','dialog');
+    button.setAttribute('aria-controls','pathDialog');
+    button.onclick=()=>window.remoteFiles.showPaths(paths);
+  }
+}
+function directoryAction(button,bound,label){
+  button.classList.toggle('primary',!bound);
+  button.querySelector('span').textContent=button.title=label;
+  button.setAttribute('aria-label',label);
 }
 function folderNode(project, label, parts, names, initial){
   const node=document.createElement('details'), summary=textNode('summary',label);
@@ -695,11 +746,11 @@ function folderNode(project, label, parts, names, initial){
   }
   node.ontoggle=()=>{
     if(!node.isConnected || !node.open)return;
-    locationText(project,names);
+    locationText(project,names,parts);
     if(!started){started=true;loadPage(0,initial)}
   };
   summary.onclick=()=>{
-    if(node.open)locationText(project,names.slice(0,-1));
+    if(node.open)locationText(project,names.slice(0,-1),parts.slice(0,-1));
   };
   return node;
 }
@@ -708,13 +759,13 @@ function renderTree(initial){
   window.nasPanel?.markServer();
   const project=currentProject(), tree=$('tree');
   tree.replaceChildren();
-  $('fileHelp').hidden=!project?.root || !window.remoteFiles;
   $('refreshTree').hidden=!project?.root;
-  $('linkDirectory').textContent=project?.root?'更改目录':'关联服务器目录';
+  directoryAction($('linkDirectory'),!!project?.root,project?.root?'更改目录':'关联服务器目录');
   if(!project?.root){
-    $('treeLocation').textContent='关联课题在服务器上的根目录，即可浏览文件。';
+    resetLocation('关联课题在服务器上的根目录，即可浏览文件。');
     return;
   }
+  treeNotice(window.remoteFiles && !window.remoteFiles.authorized ? '预览和下载请使用桌面版或 SSH 专用地址。' : '');
   locationText(project,[]);
   const root=folderNode(project,project.root.split('/').filter(Boolean).pop() || '/',[],[],initial);
   tree.append(root);root.open=true;

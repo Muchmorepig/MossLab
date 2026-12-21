@@ -7,7 +7,7 @@ window.nasPanel = (() => {
   const request = window.remoteFiles.nasRequest;
   const sources = new Map();
   const dialog = $('nasDialog'), mode = $('nasMode'), root = $('nasRoot');
-  const tree = $('tree'), path = $('treeLocation');
+  const tree = $('tree');
   let version = 0, mounted = null, windows = false;
   let drafts, previousMode;
   $('fileSource').hidden = false;
@@ -21,7 +21,7 @@ window.nasPanel = (() => {
     $('useServer').setAttribute('aria-pressed',String(!nas));
     $('linkDirectory').hidden = nas;
     $('linkNas').hidden = $('unlinkNas').hidden = true;
-    $('fileHelp').hidden = $('refreshTree').hidden = true;
+    $('refreshTree').hidden = true;
     tree.replaceChildren();
     mounted = null;
   }
@@ -32,17 +32,18 @@ window.nasPanel = (() => {
     mounted = location;
     project.has_nas = !!mounted;
     $('linkNas').hidden = false;
-    $('linkNas').textContent = mounted ? '更改 NAS' : '连接 NAS';
-    $('unlinkNas').hidden = $('refreshTree').hidden = $('fileHelp').hidden = !mounted;
+    directoryAction($('linkNas'),!!mounted,mounted ? '更改 NAS' : '连接 NAS');
+    $('unlinkNas').hidden = $('refreshTree').hidden = !mounted;
     tree.replaceChildren();
     if (!mounted) {
-      path.textContent = '连接电脑可访问的共享文件夹，或选择服务器上已挂载的 NAS 目录。';
+      resetLocation('连接共享文件夹或服务器已挂载的 NAS 目录。');
       return;
     }
     const source = {
       id:project.id, nas:mounted.binding, root:mounted.root,
       host:mounted.host ? 'NAS · '+mounted.host : 'NAS'
     };
+    treeNotice();
     locationText(source,[]);
     const label = source.root.split(/[\\/]/).filter(Boolean).pop() || '/';
     const folder = folderNode(source,label,[],[],initial);
@@ -54,7 +55,7 @@ window.nasPanel = (() => {
     if (!project) return;
     select(true);
     const token = version;
-    path.textContent = '正在读取 NAS 设置…';
+    resetLocation('正在读取 NAS 设置…');
     try {
       const data = await request({project:project.id,action:'status'});
       if (token!==version || project.id!==currentProject()?.id) return;
@@ -62,7 +63,7 @@ window.nasPanel = (() => {
       render(project,data.location);
     } catch (err) {
       if (token!==version) return;
-      path.textContent = err.message;
+      resetLocation(err.message);
       $('refreshTree').hidden = false;
     }
   }
@@ -133,7 +134,7 @@ window.nasPanel = (() => {
       await request({action:'disconnect',project:project.id,nas:mounted.binding});
       if (token===version && currentProject()?.id===project.id) render(project,null);
     } catch (err) {
-      if (token===version) path.textContent = err.message;
+      if (token===version) treeNotice(err.message);
     } finally {
       $('unlinkNas').disabled = false;
     }

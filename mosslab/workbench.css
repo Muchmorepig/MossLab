@@ -195,8 +195,82 @@ body{background:#f6f6ef}
   #deskName { display:none; }
   #tabs #terminalTab::after { top:2px; right:0; }
 }
+/* File sources, current directory and actions share the available panel width.
+   In preview mode the same header is used in the much narrower tree sidebar. */
+#server .files {
+  container:file-list / inline-size;
+  margin-top:14px; padding:0 clamp(10px,1.6vw,20px) 12px;
+}
+.files-head,#fileSource,.file-actions,.files-head button {
+  display:flex; align-items:center; flex:none;
+}
+.files-head { gap:14px; min-width:0; padding-block:10px; }
+.files-head button {
+  height:34px; gap:6px; padding:0 10px; border-radius:7px; font-size:13px;
+  white-space:nowrap; justify-content:center; border-color:var(--ml-line,#d7e0d2);
+}
+.files-head svg {
+  width:16px; height:16px; flex:none; stroke:currentColor; fill:none;
+  stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round;
+}
+.files-head button:focus-visible { outline:2px solid var(--ml-accent,#246141); outline-offset:2px; }
+#fileSource {
+  gap:2px; padding:3px; border:1px solid #d9e3d7; border-radius:9px; background:#f1f4ed;
+}
+#fileSource button { border:0; background:none; height:28px; color:#54685b; font-weight:550; }
+#fileSource button:hover { background:#e6ede1; }
+#fileSource button[aria-pressed=true] { color:#215c3b; background:white; box-shadow:0 1px 3px #24453324; }
+#treeLocation {
+  flex:0 1 auto; min-width:0; padding-inline:6px; border:0; justify-content:start;
+  color:var(--ml-muted,#52685a); background:none; gap:9px;
+}
+#treeLocation:not(:disabled):hover { background:var(--ml-hover,#e7f0e3); color:var(--ml-accent,#246141); }
+#treeLocation:disabled { cursor:text; user-select:text; }
+#treeLocation svg { width:14px; height:14px; }
+#treeLocation:disabled svg { display:none; }
+#treeHost,#treeParent,#treeFolder { overflow:hidden; text-overflow:ellipsis; }
+#treeHost {
+  flex:none; max-width:clamp(80px,20cqw,230px); padding-right:11px;
+  border-right:1px solid var(--ml-line,#d7e0d2); line-height:1.3;
+}
+.tree-path {
+  display:flex; min-width:0; white-space:pre; font:13px/1.55 "Cascadia Mono",Consolas,monospace;
+}
+#treeParent { direction:rtl; text-align:left; }
+#treeFolder { flex:none; max-width:100%; font-weight:600; color:var(--ml-ink,#203d2b); }
+.file-actions { gap:5px; margin-left:auto; }
+.file-actions button:not(.primary) { color:var(--ml-muted,#496353); background:none; }
+.file-actions button:not(.primary):hover { color:var(--ml-accent,#246141); background:var(--ml-hover,#e7f0e3); }
+.file-actions :is(#refreshTree,#unlinkNas) { width:34px; border:none; padding:0; }
+.file-actions #unlinkNas:hover { background:#faede6; color:#803f25; }
+#treeNotice { margin:0 0 12px; color:var(--ml-muted,#52685a); font-size:13px; overflow-wrap:anywhere; }
+@container file-list (max-width:740px) {
+  .files-head { gap:8px; padding-block:8px; }
+  #treeHost { display:none; }
+  .file-actions { gap:2px; }
+}
+@container file-list (max-width:560px) {
+  #fileSource svg,.file-actions button:not(.primary) span { display:none; }
+  .file-actions button:not(.primary) { width:32px; padding:0; border:0; }
+  #treeLocation { padding-inline:3px; gap:5px; }
+}
+@container file-list (max-width:370px) {
+  .files-head { gap:4px; }
+  #fileSource { padding:2px; }
+  #fileSource button { padding-inline:7px; font-size:12px; }
+  #treeParent,#treeLocation svg { display:none; }
+  .file-actions { gap:0; }
+  .file-actions button:not(.primary) { width:30px; }
+}
+@media(max-width:620px) {
+  #desk > main:has(#server:not([hidden])) { padding-inline:8px; }
+  #server .files { margin-top:8px; padding-inline:8px; }
+}
+
 #storageWarning { padding:10px 5vw; color:#833b17; background:#fff0d6; font-size:14px; overflow-wrap:anywhere; }
 #storageWarning button { margin-left:8px; color:inherit; background:none; border:0; text-decoration:underline; padding:4px; }
+.storage-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.storage-heading h2 { margin:0; }
 #dialog,#storageDialog { color:#203d2b; background:#fffefa; width:min(530px,94vw); padding:clamp(18px,3vw,30px); }
 #dialog h2,#storageDialog h2 { font-size:22px; }
 #dialog .pick { margin-top:9px; align-items:center; }

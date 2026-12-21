@@ -5,6 +5,21 @@ from playwright.sync_api import expect
 from chat_browser import model_server
 
 
+def check_shortcut_icons(page):
+    shortcuts = page.locator("#navShortcuts")
+    expect(shortcuts.locator("svg[aria-hidden=true]:visible")).to_have_count(8)
+    assert shortcuts.evaluate("""list => {
+        const tabs = document.querySelectorAll('#tabs button[data-panel]');
+        return list.children.length === tabs.length && [...list.children].every((row, i) => {
+            const [icon, label, key] = row.children;
+            return icon.isEqualNode(tabs[i].querySelector('.nav-symbol svg'))
+                && label.textContent === tabs[i].getAttribute('aria-label')
+                && key.textContent === tabs[i].getAttribute('aria-keyshortcuts')
+                && row.scrollWidth <= row.clientWidth + 1;
+        });
+    }""")
+
+
 def check_workspace_shortcuts(page):
     tabs = page.locator("#tabs button[data-panel]")
     for index in (2, 3, 4, 5, 6, 7, 8, 1):
@@ -30,6 +45,7 @@ def check_settings(page, url):
     page.locator("[data-pref=general]").click()
     page.locator("#appTheme").select_option("dark")
     expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    check_shortcut_icons(page)
     page.locator("#appTheme").select_option("light")
     expect(page.locator("html")).to_have_attribute("data-theme", "light")
     icons = page.locator("#navIconsOnly")
@@ -59,6 +75,7 @@ def check_settings(page, url):
     gear.click()
     page.locator("[data-pref=general]").click()
     expect(icons).to_be_checked()
+    check_shortcut_icons(page)
     if os.name != "nt":
         page.keyboard.press("Alt+3")
         expect(page.locator("#tabs [data-panel=chat]")).to_have_attribute("aria-current", "page")
