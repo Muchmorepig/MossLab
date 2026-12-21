@@ -156,7 +156,7 @@ window.remoteFiles = (() => {
     cleanup();
     pane.hidden = true;
     $('server').classList.remove('previewing');
-    $('fileTitle').textContent = $('filePath').textContent = $('filePath').title = '';
+    $('fileTitle').textContent = $('fileTitle').title = $('filePath').textContent = $('filePath').title = '';
     $('fileBadge').textContent = '';
     if (restoreFocus && origin.isConnected) origin.focus();
   }
@@ -180,7 +180,7 @@ window.remoteFiles = (() => {
     cleanup();
     const s = current = {file, origin, controller:new AbortController()};
     origin.setAttribute('aria-current','true');
-    $('fileTitle').textContent = file.name;
+    $('fileTitle').textContent = $('fileTitle').title = file.name;
     $('filePath').textContent = $('filePath').title = file.path;
     $('fileBadge').textContent = /^[a-z0-9]{1,5}$/.test(file.ext) ? file.ext.toUpperCase() : 'FILE';
     $('fileBadge').dataset.format = file.ext;

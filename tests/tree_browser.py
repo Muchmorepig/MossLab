@@ -11,6 +11,7 @@ from chat_browser import check_chat
 from settings_browser import check_settings
 from nas_browser import check_navigation, check_nas
 from terminal_browser import check_access, check_scrollback
+from dual_terminal import check_dual
 from research_browser import check_research
 from playwright.sync_api import expect, sync_playwright
 
@@ -109,6 +110,12 @@ def check_browser(url, project_path, tmp):
             remote_files_browser.check_access(url, Path(project_path))
             check_nas(page, tmp)
             check_scrollback(page, project_path)
+            previous = page.viewport_size
+            try:
+                page.set_viewport_size({"width": 760, "height": 640})
+                check_dual(page, project_path, tmp)
+            finally:
+                page.set_viewport_size(previous)
         page.get_by_role("button", name="返回开始页").click()
         expect(page.locator("#termScreen .xterm")).to_have_count(0)
         existing = saved.get_by_role("button", name="我的目录", exact=True)
@@ -202,6 +209,8 @@ def check(tmp):
 
 
 if __name__ == "__main__":
+    from codex_launch import check_launch
+    check_launch()
     with tempfile.TemporaryDirectory() as directory:
         check(Path(directory))
     print("PASS native file tree over OpenSSH in Chrome")

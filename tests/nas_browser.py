@@ -10,7 +10,7 @@ def check_navigation(page):
     previous = title.inner_text()
     title.evaluate("n => n.textContent = '地钱发育与环境响应 · Mpoly '.repeat(18)")
     try:
-        for width in (1150, 990, 881, 720, 565, 375, 320):
+        for width in (1150, 990, 961, 947, 881, 880, 760, 736, 720, 680, 679, 565, 540, 539, 375, 320):
             page.set_viewport_size(dict(width=width, height=720))
             report = page.locator('.desk-top').evaluate("""top => {
                 const tabs = [...top.querySelectorAll('#tabs button:not([hidden])')];
@@ -23,11 +23,32 @@ def check_navigation(page):
                         heading.scrollWidth>heading.clientWidth && heading.clientWidth>80,
                         top.querySelectorAll('[aria-current=page]').length];
             }""")
-            assert report == [8, 1 if width>880 else 2, True, True, True, True, 1], (width,report)
+            assert report == [8, 1 if width>=540 else 2, True, True, True, True, 1], (width,report)
     finally:
         title.evaluate("(n,name)=>n.textContent=name",previous)
         page.set_viewport_size(original)
     print("PASS project header with long names and eight tabs at 320–1150 px")
+
+
+def check_compact_preview(page):
+    original = page.viewport_size
+    title = page.locator('#fileTitle')
+    previous = title.inner_text()
+    title.evaluate("n => n.textContent = 'Results_academic_humanizer_'.repeat(10) + '.md'")
+    try:
+        for width in (540, 640, 641, 760, 947):
+            page.set_viewport_size(dict(width=width, height=640))
+            assert page.locator('#remotePreview').evaluate("""pane => {
+                const row = ['.file-identity','#fileTools','#fileDownload','#fileClose']
+                    .map(s => pane.querySelector(s).getBoundingClientRect());
+                const center = row[0].top + row[0].height/2;
+                return pane.scrollWidth <= pane.clientWidth && row[0].width >= 120 &&
+                    row.every((b,i) => b.top < center && center < b.bottom &&
+                        (!i || row[i-1].right <= b.left) && b.right <= innerWidth);
+            }"""), width
+    finally:
+        title.evaluate("(n,name)=>n.textContent=name",previous)
+        page.set_viewport_size(original)
 
 
 def check_nas(page, tmp, desktop_dialog=None):
@@ -62,6 +83,8 @@ def check_nas(page, tmp, desktop_dialog=None):
         expect(view.locator(selector).first).to_be_visible(timeout=15000)
         if text:
             expect(view).to_contain_text(text)
+        if name.endswith('.md') and not desktop_dialog:
+            check_compact_preview(page)
         page.locator('#fileClose').click()
 
     preview('项目.md','h1','课题进度')

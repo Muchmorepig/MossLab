@@ -150,20 +150,38 @@ body{background:#f6f6ef}
   .desk-top { --gutter:16px; --nav-gap:10px; }
   #tabs button { gap:5px; padding:0 4px; }
 }
-@media(max-width:880px) {
-  .desk-header { padding-block:9px; gap:10px; }
-  #deskName { padding-left:14px; font-size:18px; }
-  #tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:3px; padding-bottom:7px; }
-  #tabs button { height:35px; border-radius:6px; }
+/* Keep all eight destinations in one row on a narrow desktop. Let the
+   labels size each button, so 服务器文件 has room without a fixed-width grid. */
+@media(max-width:960px), (max-height:700px) {
+  .desk-header { padding-block:5px 3px; gap:10px; }
+  #deskName { padding-left:12px; font-size:18px; }
+  #storageButton { padding:6px 10px; }
+  #tabs button { height:36px; }
   #tabs button[aria-current=page] { box-shadow:inset 0 -2px #33744f; }
+  #tabs #terminalTab { padding-right:11px; }
+  #tabs #terminalTab::after { right:1px; top:2px; }
+}
+@media(max-width:880px) {
+  .desk-top { --gutter:12px; --nav-gap:4px; }
+  #tabs button { font-size:13px; padding-inline:3px; gap:4px; }
+  #tabs svg { width:15px; height:15px; }
   #tabs .group-start::before { display:none; }
 }
+@media(max-width:735px) {
+  .desk-top { --gutter:10px; --nav-gap:2px; }
+  #tabs button { padding-inline:2px; gap:3px; }
+}
+@media(max-width:679px) {
+  #tabs svg { display:none; }
+}
 @media(max-width:560px) {
-  .desk-top { --gutter:10px; }
-  #tabs svg,#backHome span { display:none; }
-  #tabs button { font-size:13px; padding:0; }
+  #backHome span { display:none; }
   #backHome { margin-left:0; padding:8px; }
-  #storageButton { padding:8px; font-size:13px; }
+  #storageButton { padding:6px 8px; font-size:13px; }
+}
+@media(max-width:539px) {
+  #tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); padding-bottom:4px; }
+  #tabs button { height:32px; border-radius:6px; padding:0; }
 }
 @media(max-width:430px) {
   #storageButton span { display:none; }

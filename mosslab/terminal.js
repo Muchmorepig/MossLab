@@ -8,7 +8,18 @@ window.projectTerminal = (() => {
   if (fragment.has('terminal')) history.replaceState(null, '', location.pathname);
   $('terminalTab').hidden = false;
 
-  let session = null;
+  // Each tab owns a socket, a PTY and an xterm buffer. Only the toolbar,
+  // search controls and the surrounding dock follow the foreground tab.
+  const sessions = [];
+  const maxShells = 7; // Reserve the eighth connection for Codex.
+  let session = null, visit = 0, shellNumber = 0;
+  const present = s => sessions.includes(s);
+  const codex = () => sessions.find(s => s.mode !== 'shell');
+  const shells = () => sessions.filter(s => s.mode === 'shell');
+  const shellTabs = $('termShellTabs'), codexTab = $('termTabCodex');
+  const tabButton = s => s.mode==='shell' ? s.button : codexTab;
+  const visible = s => s === session && !live.hidden;
+
   let assets;
   const encoder = new TextEncoder();
   const screen = $('termScreen');
@@ -30,9 +41,6 @@ window.projectTerminal = (() => {
   }
   loadFile('/terminal.css').catch(err => $('termError').textContent = err.message);
 
-  // One persistent screen. Only its layout changes when the reader or another
-  // project tab is active. An ended, archived session is separate from a live
-  // terminal whose screen has simply been tucked away.
   const panel = $('terminal'), live = $('termLive'), peek = $('termPeek');
   const bar = $('termStatusBar'), details = $('termDetails'), connection = $('termConnection');
   const settings = $('termSettingsDialog'), showStatus = $('termShowStatus');
@@ -54,7 +62,7 @@ window.projectTerminal = (() => {
     ['permission','待确认'], ['question','等待输入'], ['auth','等待登录'], ['blocked','待查看'],
   ]);
   function programStatus(s, data) {
-    if (s !== session || s.ended || data.length > 180) return;
+    if (!present(s) || s.ended || data.length > 180) return;
     const report = /^state=(?:(working|idle|done|error|blocked):app=codex(?::kind=(permission|question|auth))?|clear)(?::id=(startup\/(?:trust|hooks|update)))?$/.exec(data);
     if (!report) return;
     const [,state,kind,id] = report;
@@ -69,41 +77,100 @@ window.projectTerminal = (() => {
     }
     updateStatus();
   }
-  function program() { return session?.dialog || session?.program; }
+  function program(s=session) { return s?.dialog || s?.program; }
+  function needsAttention(s) { return s.attention || program(s)?.blocked; }
+  function pendingSession() {
+    // Prefer a specific approval to an unrelated bell. Never switch away
+    // from what the user is typing until they explicitly open a reminder.
+    const ordered = [codex(), ...shells()].filter(Boolean);
+    return ordered.find(s => program(s)?.label==='待确认') ||
+      ordered.find(s => program(s)?.blocked) || ordered.find(s => s.attention);
+  }
+  function rebuildTabs() {
+    const list = shells(), cli = codex();
+    codexTab.textContent = cli ? 'Codex' : '＋ Codex';
+    $('termTabResume').hidden = !!cli;
+    $('termNewShell').hidden = !list.length;
+    $('termNewShell').disabled = list.length>=maxShells;
+    $('termNewShell').title = list.length>=maxShells ? '最多打开 7 个 Shell，请先关闭一个' : '新建独立的 Shell';
+    const buttons = list.map((s,i) => {
+      const b = s.button ||= btn(s.name, () => activate(s));
+      b.dataset.kind = 'shell';
+      b.id = i===0 ? 'termTabShell' : '';
+      return b;
+    });
+    if (!list.length) {
+      const add = btn('＋ Shell', () => start('shell'));
+      add.id = 'termTabShell';
+      add.title = '打开独立的 Shell，保持 Codex 运行';
+      buttons.push(add);
+    }
+    shellTabs.replaceChildren(...buttons);
+  }
+  function revealTab() {
+    if (!session || session.mode!=='shell' || live.hidden) return;
+    const box = shellTabs.getBoundingClientRect(), tab = session.button.getBoundingClientRect();
+    if (tab.left<box.left) shellTabs.scrollLeft += tab.left-box.left;
+    else if (tab.right>box.right) shellTabs.scrollLeft += tab.right-box.right;
+  }
+  shellTabs.onwheel = e => {
+    if (!e.deltaY || e.ctrlKey || shellTabs.scrollWidth<=shellTabs.clientWidth) return;
+    e.preventDefault();
+    shellTabs.scrollLeft += e.deltaY;
+  };
+  codexTab.onclick = () => codex() ? activate(codex()) : start('codex');
+  $('termTabResume').onclick = () => start('resume');
+  $('termNewShell').onclick = () => start('shell');
 
   function updateStatus() {
-    const report = program();
-    const pending = !!(session?.attention || report?.blocked);
-    $('terminalTab').classList.toggle('attention', pending);
-    peek.classList.toggle('attention', pending);
+    const pending = pendingSession(), target = pending || session;
+    const report = program(target), activeReport = program();
+    $('terminalTab').classList.toggle('live', connected());
+    $('terminalTab').classList.toggle('attention', !!pending);
+    peek.classList.toggle('attention', !!pending);
     alert.hidden = !pending;
-    alert.textContent = report?.blocked ? report.label : '待查看';
-    $('termProgram').textContent = report && !report.blocked ? 'Codex · ' + report.label : '';
+    const attentionText = report?.blocked ? report.label : '待查看';
+    alert.textContent = (pending && pending!==session ? pending.name+' · ' : '') + attentionText;
+    $('termProgram').textContent = activeReport && !activeReport.blocked ? 'Codex · ' + activeReport.label : '';
     const p = currentProject();
     const label = $('termPeekLabel'), indicator = $('termPeekState');
     const action = $('termAction'), hint = $('termPeekKey');
-    label.textContent = session ? $('termLabel').textContent : p?.host ? 'SSH · ' + p.host : 'SSH 终端';
+    label.textContent = target ? target.name+' · '+target.host : p?.host ? 'SSH · ' + p.host : 'SSH 终端';
     label.title = label.textContent;
-    const status = $('termState');
-    indicator.dataset.state = report?.state==='error'
-      ? 'error' : status.dataset.state || '';
-    const activity = session?.backgroundOutput && status.dataset.state==='ready' ? ' · 有新输出' : '';
+    $('termCount').hidden = sessions.length<2;
+    $('termCycleHint').hidden = sessions.length<2;
+    $('termCount').textContent = sessions.length+' 个标签';
+    indicator.dataset.state = report?.state==='error' ? 'error' : target?.state || '';
+    const activity = target?.backgroundOutput && target.ready ? ' · 有新输出' : '';
     const idle = !p?.root ? '未关联服务器' : closedMode ? '已关闭' : '未连接';
-    indicator.textContent = pending ? alert.textContent : report?.label || (session ? status.textContent + activity : idle);
+    indicator.textContent = pending ? attentionText : report?.label || (target ? target.message + activity : idle);
     indicator.title = indicator.textContent;
     peek.disabled = onPage() && live.hidden && !closedMode;
     action.parentElement.hidden = peek.disabled;
-    action.textContent = closedMode ? reconnectLabels[closedMode] : session?.collapsed ? '连接选项' : session?.ended ? '查看输出'
-      : session ? '查看终端' : '打开终端';
+    action.textContent = closedMode ? reconnectLabels[closedMode] : target?.collapsed ? '连接选项' : target?.ended ? '查看输出'
+      : target ? '查看终端' : '打开终端';
     hint.hidden = peek.disabled || !!closedMode;
     hint.textContent = pending ? 'Ctrl+Alt+J' : 'Ctrl+`';
     peek.title = peek.disabled ? '请在上方选择连接方式' :
       action.textContent + (hint.hidden ? '' : ' (' + hint.textContent + ')');
+    if (!codex()) {
+      codexTab.setAttribute('aria-pressed','false');
+      codexTab.dataset.state = '';
+      codexTab.title = '启动 Codex，保留已打开的 Shell';
+    }
+    for (const s of sessions) {
+      const b = tabButton(s);
+      b.setAttribute('aria-pressed',String(s===session));
+      b.dataset.state = needsAttention(s) ? 'attention' : s.ended ? s.state :
+        s===session ? 'active' : s.backgroundOutput ? 'unread' : s.state;
+      b.title = s.name+' · '+s.host+' · '+(program(s)?.label || (s.attention ? '待查看' : s.message))+
+        (s.backgroundOutput ? ' · 有新输出' : '')+'（Ctrl+Alt+K 切换）';
+    }
   }
 
   function attention(s) {
-    if (s !== session || s.ended || s.attention || program()?.blocked) return;
-    if (document.hasFocus() && screen.contains(document.activeElement) && latest.hidden) return;
+    if (!present(s) || s.ended || s.attention || program(s)?.blocked) return;
+    if (visible(s) && document.hasFocus() && s.surface.contains(document.activeElement) && latest.hidden) return;
     s.attention = true;
     updateStatus();
   }
@@ -114,6 +181,7 @@ window.projectTerminal = (() => {
     updateStatus();
   }
 
+  let displayed = null;
   function layout() {
     const page = onPage();
     const available = session && !session.collapsed;
@@ -136,7 +204,20 @@ window.projectTerminal = (() => {
     pin.querySelector('span').textContent = pinned ? '已固定' : '固定';
     pin.title = pinned ? '取消固定' : '固定终端，切换工作区时保持展开';
     updateStatus();
-    if (!live.hidden) fitScreen();
+    const next = live.hidden ? null : session;
+    if (next && next !== displayed && next.term && !next.beforeFit) {
+      // xterm suspends rendering for hidden surfaces. Resizing before the
+      // first visible paint leaves the scrollbar at the previous height,
+      // which can hide the live prompt in a short split.
+      next.beforeFit = next.term.onRender(() => {
+        next.beforeFit.dispose();
+        next.beforeFit = null;
+        if (visible(next)) fitScreen();
+      });
+      next.term.refresh(0, next.term.rows - 1);
+    }
+    displayed = next;
+    if (next) { fitScreen(); revealTab(); }
   }
 
   function openSettings() {
@@ -212,12 +293,17 @@ window.projectTerminal = (() => {
     if (!entering && returnToBar) minimize();
     else focusTerminal(entering);
   }
+  function jumpToAlert() {
+    const target = pendingSession();
+    if (target && target!==session) activate(target, false);
+    openSplit();
+  }
   peek.onclick = () => {
     if (closedMode) start(closedMode);
     else if (!session || session.collapsed) choosePanel('terminal');
-    else openSplit();
+    else jumpToAlert();
   };
-  alert.onclick = () => focusTerminal(true);
+  alert.onclick = jumpToAlert;
   pin.onclick = () => { pinned = !pinned; layout(); focusTerminal(); };
   $('termMinimize').onclick = () => minimize();
   const work = document.querySelector('#desk > main');
@@ -257,14 +343,20 @@ window.projectTerminal = (() => {
     const toggle = e.code==='Backquote' && !e.shiftKey && !e.altKey;
     const focus = e.code==='KeyJ' && e.shiftKey && !e.altKey;
     const jump = e.code==='KeyJ' && e.altKey && !e.shiftKey;
+    const cycle = e.code==='KeyK' && e.altKey && !e.shiftKey && sessions.length>1;
     const available = session && !session.collapsed;
-    if (!toggle && (!available || (!focus && !jump))) return;
+    if (!toggle && (!available || (!focus && !jump && !cycle))) return;
     e.preventDefault();
     e.stopPropagation();
     if (e.repeat) return;
     if (!available) choosePanel(onPage() ? previous : 'terminal');
     else if (focus) toggleFocus();
-    else if (jump || live.hidden) openSplit();
+    else if (cycle) {
+      const tabs = [codex(),...shells()].filter(Boolean);
+      activate(tabs[(tabs.indexOf(session)+1)%tabs.length]);
+    }
+    else if (jump) jumpToAlert();
+    else if (live.hidden) openSplit();
     else minimize();
   }, true);
 
@@ -299,7 +391,7 @@ window.projectTerminal = (() => {
       ? '关联服务器上的课题目录，之后就能在这里运行 Codex 或使用 Shell。'
       : closedMode ? '会话已关闭。重新连接将在当前课题目录中开启新会话。'
       : session?.collapsed ? '可回看上次输出，或在当前课题目录中开启新会话。'
-      : '在课题目录中启动远程会话。上翻查看历史时，新输出会留在下方。';
+      : '在课题目录中启动远程会话。可同时使用 Codex 和多个独立的 Shell。';
     $('termTip').textContent = !bound
       ? '沿用本机 OpenSSH 的主机别名、密钥或 agent。'
       : !key ? '请使用 MossLab 启动时打印的 SSH 专用地址打开终端。'
@@ -328,22 +420,28 @@ window.projectTerminal = (() => {
     }
   };
 
-  function connected() { return !!session && !session.ended; }
+  function connected() { return sessions.some(s => !s.ended); }
 
-  function state(kind, text) {
-    $('termState').dataset.state = kind;
-    $('termState').textContent = $('termState').title = text;
+  function state(s, kind, text) {
+    s.state = kind;
+    s.message = text;
+    if (s===session) {
+      $('termState').dataset.state = kind;
+      $('termState').textContent = $('termState').title = text;
+    }
     updateStatus();
   }
 
   function send(s, data) {
-    if (s === session && s.socket?.readyState === WebSocket.OPEN) s.socket.send(data);
+    if (present(s) && s.socket?.readyState === WebSocket.OPEN) s.socket.send(data);
   }
 
   function input(s, bytes) {
-    if (s !== session || !s.ready || s.ended || !bytes.length) return;
+    // Input is always tied to its own PTY. A hidden terminal can still need
+    // to answer a cursor-position request during a background TUI startup.
+    if (!present(s) || !s.ready || s.ended || !bytes.length) return;
     if (s.socket.bufferedAmount + bytes.length > 1024 * 1024) {
-      state('error', '输入过长或发送队列已满，本次输入未发送。请稍后分段粘贴。');
+      state(s, 'error', '输入过长或发送队列已满，本次输入未发送。请稍后分段粘贴。');
       return;
     }
     for (let i = 0; i < bytes.length; i += 32768) send(s, bytes.subarray(i, i + 32768));
@@ -351,7 +449,7 @@ window.projectTerminal = (() => {
 
   function fitScreen() {
     const s = session;
-    if (!s?.fit || !screen.clientWidth || !screen.clientHeight) return;
+    if (!s?.fit || s.beforeFit || !screen.clientWidth || !screen.clientHeight) return;
     const dims = s.fit.proposeDimensions();
     if (!dims) return;
     const cols = Math.min(500, Math.max(2, dims.cols));
@@ -365,8 +463,9 @@ window.projectTerminal = (() => {
   let resizeFrame = 0;
   new ResizeObserver(() => {
     if (resizeFrame) return;
-    resizeFrame = requestAnimationFrame(() => { resizeFrame = 0; fitScreen(); });
+    resizeFrame = requestAnimationFrame(() => { resizeFrame = 0; fitScreen(); revealTab(); });
   }).observe(screen);
+  new ResizeObserver(revealTab).observe(shellTabs);
 
   function expand(on) {
     $('termLive').classList.toggle('expanded', on);
@@ -382,58 +481,113 @@ window.projectTerminal = (() => {
     divider.hidden = pin.hidden = on || panel.dataset.mode !== 'split';
   }
 
-  function release() {
-    const s = session;
-    session = null;
-    split = pinned = returnToBar = false;
-    s?.socket?.close();
-    s?.term?.dispose();
-    if (s?.scrollFrame) cancelAnimationFrame(s.scrollFrame);
-    expand(false);
-    screen.replaceChildren();
+  function activate(next, focus=true) {
+    if (!present(next)) return;
+    if (next===session) {
+      if (focus) openSplit();
+      return;
+    }
+    if (session && session!==next) {
+      session.searchOpen = !searchBar.hidden;
+      session.query = query.value;
+      session.results = $('termResults').textContent;
+      session.surface.hidden = true;
+    }
+    session = next;
+    next.visited = ++visit;
+    next.collapsed = false;
+    next.surface.hidden = false;
+    closedMode = null;
+    if (focus && !onPage()) split = true;
     $('termLast').hidden = true;
-    $('terminalTab').classList.remove('live');
+    $('termLabel').textContent = next.host;
+    $('termLabel').title = next.host+' · '+next.root;
+    $('termRoot').textContent = $('termRoot').title = next.root;
+    $('termState').dataset.state = next.state;
+    $('termState').textContent = $('termState').title = next.message;
+    $('termSize').textContent = '';
+    $('termRetry').hidden = $('termCollapse').hidden = !next.ended;
+    $('termStop').hidden = next.ended && sessions.length===1;
+    $('termStop').title = '关闭 '+next.name+(sessions.length>1?'，其他会话保持连接':'，下次使用需重新连接');
+    searchBar.hidden = !next.searchOpen;
+    query.value = next.query || '';
+    $('termResults').textContent = next.results || '';
+    latest.hidden = true;
+    layout();
+    if (next.term) {
+      markPosition(next);
+      if (focus) focusTerminal();
+    }
+  }
+
+  // Remove the tab before closing its transport. Late onclose, parser and
+  // clipboard callbacks cannot write to a replacement shell with the same name.
+  function dispose(s) {
+    sessions.splice(sessions.indexOf(s),1);
+    if (session===s) session = null;
+    s.socket?.close();
+    if (s.scrollFrame) cancelAnimationFrame(s.scrollFrame);
+    s.term?.dispose();
+    s.surface.remove();
+  }
+  function resetDock() {
+    split = pinned = returnToBar = false;
+    expand(false);
+    $('termLast').hidden = true;
     latest.hidden = searchBar.hidden = true;
     query.value = '';
-    $('termRoot').title = '';
     $('termState').removeAttribute('data-state');
-    $('termState').title = '';
     for (const id of ['termLabel','termRoot','termState','termSize','termResults','termError','termHost','termPath',
                       'termLastLabel','termLastStatus']) {
       $(id).textContent = '';
+      $(id).title = '';
     }
+    rebuildTabs();
   }
-
   function leave() {
     closedMode = returnFocus = null;
     setHeight(35);
-    release();
+    for (const s of [...sessions]) dispose(s);
+    shellNumber = visit = 0;
+    resetDock();
     layout();
   }
 
+  function recentSession() {
+    return [...sessions].sort((a,b) => Number(a.ended)-Number(b.ended) || b.visited-a.visited)[0];
+  }
   function closeSession() {
-    if (!connected()) return;
     const s = session;
-    if (s.ready && !confirm('关闭 SSH 会话将清空本次输出，远程前台程序可能停止。确定关闭？')) {
+    if (!s) return;
+    if (s.ready && !confirm('关闭 '+s.name+' 将清空本次输出，远程前台程序可能停止。确定关闭？')) {
       focusTerminal();
       return;
     }
+    dispose(s);
+    if (sessions.length) {
+      rebuildTabs();
+      activate(recentSession());
+      return;
+    }
     closedMode = s.mode;
-    release();
+    shellNumber = 0;
+    resetDock();
     show();
     if (onPage()) launchButtons[closedMode].focus({preventScroll:true});
     else restoreWorkFocus();
   }
 
-  // Hide the existing xterm instance in place. Disposing or replaying its buffer
-  // would lose the viewport, search selection and any output still being parsed.
   function collapse() {
     if (!session?.ended || session.collapsed) return;
-    const moveFocus = $('termLive').contains(document.activeElement);
+    const moveFocus = live.contains(document.activeElement);
+    if (connected()) {
+      activate(recentSession(),moveFocus);
+      return;
+    }
     session.collapsed = true;
     split = pinned = returnToBar = false;
     expand(false);
-    $('termLastLabel').textContent = $('termLabel').textContent;
+    $('termLastLabel').textContent = session.name+' · '+session.host;
     $('termLastStatus').textContent = session.message;
     $('termLast').classList.toggle('failed', session.failed);
     show();
@@ -445,13 +599,11 @@ window.projectTerminal = (() => {
     if (!session?.collapsed) return;
     session.collapsed = false;
     show();
-    // The final rows may have been parsed while the panel was hidden.
-    const term = session.term;
-    if (term) term.refresh(0, term.rows - 1);
+    if (session.term) session.term.refresh(0,session.term.rows-1);
   };
 
   function end(s, type, message) {
-    if (session !== s || s.ended) return;
+    if (!present(s) || s.ended) return;
     const buffer = s.term?.buffer.active;
     const reading = !searchBar.hidden || s.term?.hasSelection() ||
       (buffer && buffer.viewportY < buffer.baseY);
@@ -460,17 +612,16 @@ window.projectTerminal = (() => {
     s.attention = false;
     s.program = s.dialog = null;
     s.failed = type === 'error';
-    s.message = message;
     if (s.term) {
       s.term.options.disableStdin = true;
       s.term.options.cursorBlink = false;
     }
     s.socket?.close();
-    $('terminalTab').classList.remove('live');
-    $('termStop').hidden = true;
+    state(s,type,message);
+    if (session!==s) return;
+    $('termStop').hidden = sessions.length===1;
     $('termRetry').hidden = false;
     $('termCollapse').hidden = false;
-    state(type, message);
     if (autoCollapse.checked && !s.failed && !reading) collapse();
   }
 
@@ -495,26 +646,31 @@ window.projectTerminal = (() => {
   }
 
   function shortcut(s, e) {
+    if (session !== s) return false;
     if (!e.ctrlKey || !e.shiftKey || !['KeyF','KeyC','KeyV'].includes(e.code)) return true;
     e.preventDefault();
     if (e.type !== 'keydown') return false;
     if (e.code === 'KeyF') openSearch();
     else if (e.code === 'KeyC') {
       if (s.term.hasSelection()) navigator.clipboard.writeText(s.term.getSelection())
-        .catch(() => state('error', '无法复制，请检查剪贴板权限。'));
+        .catch(() => state(s, 'error', '无法复制，请检查剪贴板权限。'));
     } else if (s.ready) {
       navigator.clipboard.readText().then(text => {
         if (session === s && s.ready) s.term.paste(text);
-      }).catch(() => state('error', '无法读取剪贴板，请用 Ctrl+V 粘贴。'));
+      }).catch(() => state(s, 'error', '无法读取剪贴板，请用 Ctrl+V 粘贴。'));
     }
     return false;
   }
 
   function markPosition(s, output = false) {
-    if (session !== s) return;
-    if (output && !s.ended && !peek.hidden && !s.backgroundOutput) {
+    if (!present(s)) return;
+    if (output && !s.ended && !visible(s) && !s.backgroundOutput) {
       s.backgroundOutput = true;
       updateStatus();
+    }
+    if (s!==session) {
+      if (output && s.term.buffer.active.viewportY<s.term.buffer.active.baseY) s.unread = true;
+      return;
     }
     if (output && !latest.hidden) s.unread = true;
     if (s.scrollFrame) return;
@@ -546,7 +702,7 @@ window.projectTerminal = (() => {
     s.search = new SearchAddon.SearchAddon();
     term.loadAddon(s.fit);
     term.loadAddon(s.search);
-    term.open(screen);
+    term.open(s.surface);
     // The remote process controls these bytes. Do not render the payload,
     // infer commands, synthesize keystrokes or interpret OSC 9;4 progress.
     term.parser.registerOscHandler(9, data => {
@@ -561,32 +717,38 @@ window.projectTerminal = (() => {
     term.attachCustomKeyEventHandler(e => shortcut(s, e));
     term.onScroll(() => markPosition(s));
     term.onWriteParsed(() => markPosition(s, true));
-    fitScreen();
-    if (!live.hidden && (onPage() || document.activeElement === document.body)) focusTerminal();
+    if (visible(s)) {
+      fitScreen();
+      if (onPage() || panel.contains(document.activeElement) || document.activeElement===document.body) focusTerminal();
+    }
   }
 
-  async function start(mode) {
-    if (session?.ended) release();
-    if (session || !key) return;
+  async function start(mode, retry=null) {
+    if (!key) return;
     const {id, host, root} = currentProject();
     if (!root) return;
-    closedMode = null;
-    split = !onPage();
+    const shell = mode==='shell';
+    const old = retry || (!shell ? codex() : session?.collapsed && session.mode==='shell' ? session : null);
+    if (old && !old.ended) { activate(old); return; }
+    if (shell && !old && shells().length>=maxShells) return;
+    const index = old ? sessions.indexOf(old) : sessions.length;
+    if (old) dispose(old);
+    const name = shell ? old?.name || 'Shell '+(++shellNumber) : 'Codex';
+    const surface = document.createElement('div');
+    surface.className = 'term-surface';
+    surface.setAttribute('aria-label',name);
+    screen.append(surface);
     autoCollapse.checked = !!currentProject().terminal_auto_collapse;
-    const s = session = {mode, ready:false, ended:false, collapsed:false, scrollFrame:0, unread:false};
-    $('termCollapse').hidden = true;
-    $('termRetry').hidden = true;
-    $('termStop').hidden = false;
-    layout();
-    $('termLabel').textContent = (mode === 'shell' ? 'Shell' : 'Codex') + ' · ' + host;
-    $('termRoot').textContent = $('termRoot').title = root;
+    const s = {mode, host, root, name, surface, state:'pending', message:'正在连接…',
+      ready:false, ended:false, collapsed:false, scrollFrame:0, unread:false};
+    sessions.splice(index,0,s);
     $('termError').textContent = '';
-    $('terminalTab').classList.add('live');
-    state('pending', '正在连接…');
+    rebuildTabs();
+    activate(s);
     try {
       assets ??= Promise.all(['/xterm.css','/xterm.js','/addon-fit.js','/addon-search.js'].map(loadFile));
       await assets;
-      if (session !== s || s.ended) return;
+      if (!present(s) || s.ended) return;
       createScreen(s);
       const ws = s.socket = new WebSocket('ws://' + location.host + '/api/terminal', 'mosslab.' + key);
       ws.binaryType = 'arraybuffer';
@@ -594,7 +756,7 @@ window.projectTerminal = (() => {
         send(s, JSON.stringify({project:id, host, root, mode, cols:s.term.cols, rows:s.term.rows}));
       };
       ws.onmessage = event => {
-        if (session !== s || s.ended) return;
+        if (!present(s) || s.ended) return;
         if (typeof event.data !== 'string') {
           const bytes = new Uint8Array(event.data);
           // Preserve incomplete UTF-8 and ANSI sequences across packets. Don't
@@ -607,8 +769,8 @@ window.projectTerminal = (() => {
           s.ready = true;
           s.term.options.disableStdin = false;
           send(s, JSON.stringify({cols:s.term.cols, rows:s.term.rows}));
-          state('ready', '已连接');
-          if (!live.hidden && searchBar.hidden && (panel.contains(document.activeElement) ||
+          state(s,'ready', '已连接');
+          if (visible(s) && searchBar.hidden && (panel.contains(document.activeElement) ||
               document.activeElement === document.body)) focusTerminal();
         } else if (result.error) end(s, 'error', result.error);
         else if (result.exit === 0) end(s, 'closed', '会话已结束');
@@ -616,17 +778,15 @@ window.projectTerminal = (() => {
       };
       ws.onclose = () => end(s, 'error', '连接已中断，请重新连接。');
     } catch (err) {
-      if (session !== s) return;
+      if (!present(s)) return;
       assets = null;
-      leave();
-      show();
-      $('termError').textContent = '无法打开终端，请检查本机终端组件后重试。';
+      end(s,'error','无法打开终端，请重试或检查本机终端组件。');
     }
   }
 
   $('termBind').onclick = () => $('linkDirectory').click();
   for (const [mode,button] of Object.entries(launchButtons)) button.onclick = () => start(mode);
-  $('termRetry').onclick = () => { if (session?.ended) start(session.mode); };
+  $('termRetry').onclick = () => { if (session?.ended) start(session.mode, session); };
   $('termFind').onclick = openSearch;
   $('termPrev').onclick = () => find(true);
   $('termNext').onclick = () => find(false);

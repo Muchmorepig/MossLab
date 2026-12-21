@@ -64,6 +64,7 @@
   & :is(#tabs button[aria-current=page],#fileSource button[aria-pressed=true],#server.previewing .remote-open[aria-current]) {
     color:var(--ml-accent); background:var(--ml-hover);
   }
+  & #tabs button:not([aria-current]):hover { background:var(--ml-soft); }
   & #tabs button[aria-current=page] { box-shadow:inset 0 -2px var(--ml-accent); }
   & :is(.primary,#linkNas,#chatSend) { background:#306548; border-color:#467e5b; color:#f2faf2; }
   & :is(.primary,#linkNas,#chatSend):hover { background:#3b7956; }

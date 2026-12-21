@@ -366,7 +366,7 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
         db:Arc::new(path.clone()), port, slots:Arc::new(Semaphore::new(8)),
         nas_slots:Arc::new(Semaphore::new(4)),
         transfers:Arc::new(Semaphore::new(4)), tickets:Default::default(),
-        terminals:Arc::new(Semaphore::new(4)), terminal_key:Arc::from(key.as_str()),
+        terminals:Arc::new(Semaphore::new(8)), terminal_key:Arc::from(key.as_str()),
     };
     #[cfg(windows)]
     let tickets = state.tickets.clone();

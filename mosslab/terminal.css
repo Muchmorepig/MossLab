@@ -216,3 +216,76 @@ body:has(#termLive.expanded) { overflow:hidden; }
 #termSettingsDialog dd { margin:0; font-size:12px; color:#586c5d; white-space:nowrap; }
 #termSettingsDialog kbd { padding:2px 6px; font:12px Consolas,monospace; border:1px solid #ced8cd; border-radius:5px; background:#f6f8f3; color:#294535; }
 @media(forced-colors:active) { #termShowStatus { appearance:auto; } }
+
+/* One pinned Codex slot, a horizontally scrolling strip of independent shells,
+   and a stationary reminder. The PTY surfaces themselves never leave the DOM. */
+.term-surface { position:absolute; inset:0; }
+#termLive .term-bar { flex-wrap:nowrap; gap:5px; padding:5px 9px; }
+#termTabs,#termShellTabs { display:flex; gap:3px; align-items:center; min-width:0; }
+#termTabs { flex:0 1 auto; }
+#termShellTabs { overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; scrollbar-width:thin; scrollbar-color:#637e73 transparent; }
+#termShellTabs::-webkit-scrollbar { height:4px; }
+#termShellTabs::-webkit-scrollbar-thumb { background:#637e73; border-radius:4px; }
+#termLive #termTabs button {
+  white-space:nowrap; font-weight:500; color:#c0d5ca; padding:5px 9px; border:0;
+  min-height:30px; display:inline-flex; align-items:center; gap:6px; outline-offset:-2px;
+}
+#termLive #termTabs button:hover { background:#304a42; color:#fff; }
+#termLive #termTabs button[aria-pressed=true] { background:#395949; color:#f5fff2; box-shadow:inset 0 -2px #96d5a9; }
+#termTabs button:where([data-state]:not([data-state=""]))::before {
+  content:""; flex:none; width:6px; height:6px; background:#92cda4; border-radius:50%;
+}
+#termTabs button[data-state=closed]::before { background:#879994; }
+#termTabs button[data-state=pending]::before,#termTabs button[data-state=attention]::before { background:#ffbf56; }
+#termTabs button[data-state=unread]::before { background:#84cfff; }
+#termTabs button[data-state=error]::before { background:#ff9d8a; }
+#termLive #termTabs :is(#termNewShell,#termTabResume) { padding:6px; }
+#termTabResume { margin-left:-3px; }
+#termLive #termTabs #termNewShell:disabled { cursor:default; opacity:.45; }
+#termLive .term-identity { flex:1 4 100px; gap:8px; margin-left:6px; color:#c1d4c9; font-size:12px; container-type:inline-size; }
+@container (max-width:60px) {
+  .term-identity :is(#termLabel,#termRoot) { display:none; }
+}
+@media(max-width:960px) {
+  #termShortcuts > #termCycleHint { display:none; }
+}
+#termLabel { font-weight:500; }
+#termRoot { font-size:12px; }
+#termCount { flex:none; border-radius:5px; font-size:12px; padding:2px 6px; background:#314c43; color:#d2e4d8; }
+#termLive #termAlert { white-space:nowrap; padding-inline:8px; font-weight:600; }
+#termLive #termCollapse { white-space:nowrap; }
+#termLive .term-bar button:has(>svg:only-child) { padding:5px; }
+#termLive #termInline:not(:empty) { max-width:100%; }
+#termLive .term-identity:has(#termInline:not(:empty)) #termRoot { display:none; }
+@media (max-width:960px), (max-height:700px) {
+  #terminal[data-mode=page] #termLive:not(.expanded) { margin:6px auto; width:calc(100% - 16px); border-radius:9px; }
+  #termLive .term-bar { gap:2px; padding:4px 6px; }
+  #termRoot { display:none; }
+  #termLabel { max-width:100%; }
+  #termScreen { inset:6px 5px 4px 10px; }
+  #terminal { --bar-height:33px; }
+  #termLive #termTabs button { padding-inline:7px; }
+  #termLive .term-identity:has(#termInline:not(:empty)) #termLabel { display:none; }
+}
+@media(max-width:700px) {
+  #termLive .term-bar { column-gap:1px; }
+  #termLive .term-identity { flex-basis:0; margin-left:0; }
+  #termLabel { display:none; }
+  #termLive #termTabs button { padding-inline:6px; }
+  #termAlert { font-size:12px; }
+  #termCount { display:none; }
+}
+@media(max-width:595px) {
+  #termLive .term-bar { flex-wrap:wrap; row-gap:1px; }
+  #termTabs { flex:1 1 100%; width:100%; }
+  #termLive .term-identity { order:1; margin-left:4px; }
+  #termLive .term-bar > button { order:2; }
+  #termLive #termAlert { order:0; margin-right:auto; padding-inline:5px; }
+  #termLive .term-bar button:has(>svg:only-child) { padding:4px; min-height:26px; }
+  #termLive .term-bar button { min-height:26px; }
+  #termLive .term-bar { padding-block:3px; }
+  #termLive #termCollapse { font-size:12px; padding:4px; }
+  #termLive .term-identity #termLabel { display:block; overflow:hidden; }
+  #termLive:has(#termAlert:not([hidden])) #termLabel { display:none; }
+  #terminal[data-mode=split] { height:clamp(215px,var(--split-size,35dvh),65dvh); }
+}

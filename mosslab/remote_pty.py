@@ -5,6 +5,7 @@ import json
 import os
 import pty
 import select
+import shlex
 import struct
 import sys
 import termios
@@ -96,7 +97,7 @@ def main():
         # policy, sandbox and configuration files untouched. MossLab tracks
         # foreground/background itself, including in the same desktop window.
         command = (
-            "exec codex --no-alt-screen "
+            "set -- --no-alt-screen "
             "-c 'tui.notifications=[\"approval-requested\"]' "
             "-c 'tui.notification_method=\"osc9\"' "
             "-c 'tui.notification_condition=\"always\"' "
@@ -104,7 +105,17 @@ def main():
         )
         if config["mode"] == "resume":
             command += " resume"
-        os.execl(shell, shell, "-ic", command)
+        # Probe the same PATH as the eventual launch, after interactive shell
+        # initialization. A CLI override already requires embedded mode. Opt in
+        # explicitly on versions that advertise it to avoid the startup warning.
+        # Keep the old invocation on old CLIs, missing utilities or a slow probe.
+        command += (
+            "; if help=$(timeout -k 1 3 codex --help </dev/null 2>/dev/null) "
+            "&& printf '%s\\n' \"$help\" | grep -Eq '^[[:space:]]*--no-daemon([[:space:]]|$)' 2>/dev/null; "
+            'then set -- --no-daemon "$@"; fi; exec codex "$@"'
+        )
+        # Interpret the probe with /bin/sh even when the login shell is fish.
+        os.execl(shell, shell, "-ic", "exec /bin/sh -c " + shlex.quote(command))
 
     try:
         os.write(1, b"MLPTY2\n")

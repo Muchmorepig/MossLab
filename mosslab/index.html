@@ -300,6 +300,16 @@
   </div>
   <div id="termLive" hidden>
     <div class="term-bar">
+      <div id="termTabs" role="group" aria-label="SSH 会话">
+        <button id="termTabCodex" type="button" aria-pressed="false">Codex</button>
+        <button id="termTabResume" type="button" title="继续远端 Codex 会话" aria-label="继续远端 Codex 会话">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></svg>
+        </button>
+        <div id="termShellTabs"></div>
+        <button id="termNewShell" type="button" title="新建独立的 Shell" aria-label="新建 Shell">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </div>
       <div class="term-identity"><strong id="termLabel"></strong><span id="termRoot"></span><span id="termInline"></span></div>
       <button id="termAlert" title="查看最新终端提醒 (Ctrl+Alt+J)" hidden>待查看</button>
       <button id="termPin" aria-pressed="false" aria-label="固定终端" title="固定终端，切换工作区时保持展开" hidden>
@@ -342,7 +352,7 @@
   <footer id="termStatusBar" aria-label="终端状态栏" hidden>
     <button id="termPeek" type="button" aria-controls="termLive termStart" aria-expanded="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7m10 0h6"/></svg>
-      <strong id="termPeekLabel"></strong><span id="termPeekState" role="status"></span>
+      <strong id="termPeekLabel"></strong><span id="termCount" hidden></span><span id="termPeekState" role="status"></span>
       <kbd id="termPeekKey"></kbd>
       <span class="peek-action"><span id="termAction"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></span>
     </button>
@@ -350,6 +360,7 @@
       <span id="termConnection"><span id="termState" role="status"></span><span id="termProgram" role="status"></span></span>
       <span id="termSize"></span>
       <span id="termShortcuts">
+        <span id="termCycleHint" hidden><kbd>Ctrl+Alt+K</kbd> 切换</span>
         <span><kbd>Ctrl+Shift+F</kbd> 查找</span>
         <span><kbd>Ctrl+Shift+J</kbd> <span id="termFocusHint">专注</span></span>
         <span><kbd>Ctrl+&#96;</kbd> 收起</span>
@@ -376,13 +387,14 @@
   <h3>终端快捷键</h3>
   <dl>
     <div><dt>展开或收起终端</dt><dd><kbd>Ctrl</kbd> + <kbd>&#96;</kbd></dd></div>
+    <div><dt>切换已打开的会话</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>K</kbd></dd></div>
     <div><dt>定位到终端提醒</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>J</kbd></dd></div>
     <div><dt>切换专注模式</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>J</kbd></dd></div>
     <div><dt>查找输出</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd></dd></div>
     <div><dt>复制选中内容</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd></dd></div>
     <div><dt>粘贴到终端</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>V</kbd></dd></div>
   </dl>
-  <small>收起终端会保留连接。点 × 关闭会话并清空本次输出。</small>
+  <small>收起终端会保留所有连接。点 × 只关闭当前会话。</small>
 </dialog>
 <dialog id="onlineDialog"><h2>导入在线文献</h2>
 <form id="paperSearch"><label for="onlineQuery">DOI、PMID、论文标题或链接</label><input id="onlineQuery" required placeholder="在 Europe PMC 中查找"><button class="primary">查找文献</button></form>
@@ -644,7 +656,7 @@ $('directoryForm').onsubmit=async e=>{
   e.preventDefault();
   const project=currentProject(), host=$('serverHost').value.trim(), root=$('serverRoot').value.trim();
   const change=host!==project.host || root!==project.root;
-  if(change && window.projectTerminal?.connected() && !confirm('更改服务器目录将断开当前 SSH 会话。继续？'))return;
+  if(change && window.projectTerminal?.connected() && !confirm('更改服务器目录将断开本课题的全部 SSH 会话。继续？'))return;
   $('bind').disabled=$('closeDirectory').disabled=true;
   $('directoryStatus').textContent='正在连接并读取项目目录…';
   try{
