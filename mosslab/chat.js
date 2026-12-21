@@ -333,7 +333,7 @@ const projectChat = (() => {
     }finally{
       if(same(s)){
         s.controller=null;s.saving=false;update(s);
-        if(tab==='chat')input.focus({preventScroll:true});
+        if(tab==='chat' && !$('terminal').contains(document.activeElement)) input.focus({preventScroll:true});
       }
     }
   };

@@ -89,6 +89,10 @@
 </div>
 <div id="storageWarning" role="alert" hidden></div>
 <main>
+<dialog id="reader" aria-labelledby="readTitle">
+  <div class="reader-heading"><h2 id="readTitle"></h2><button class="closeDialog" type="button">关闭</button></div>
+  <div id="readSource"></div><pre id="readBody" tabindex="0"></pre>
+</dialog>
 <select id="project" hidden aria-label="当前课题"></select>
 <section id="chat" class="panel" aria-label="课题对话">
   <div class="chat-bar">
@@ -172,67 +176,6 @@
   <div class="toolbar"><button id="evidenceQuestions">整理验证问题</button><button id="loadModels">连接 Ollama</button><select id="model" hidden aria-label="推演模型"></select><button hidden id="infer" class="primary">推演研究假设</button></div>
   <p id="ideaStatus" role="status"></p><div id="ideaResults"></div><div id="savedIdeas"></div></div>
 </section>
-<section id="terminal" class="panel" aria-label="SSH 终端" hidden>
-  <div id="termStart">
-    <svg class="term-symbol" viewBox="0 0 56 56" aria-hidden="true">
-      <rect x="1" y="1" width="54" height="54" rx="15" fill="#254b3c"/>
-      <path d="m15 19 9 9-9 9m14-1h12" fill="none" stroke="#dcf6c7" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-    </svg>
-    <h1>SSH 终端</h1>
-    <p id="termIntro"></p>
-    <div id="termDestination" hidden>
-      <strong id="termHost"></strong><code id="termPath"></code>
-    </div>
-    <div class="term-launch">
-      <button class="primary" id="termCodex">启动 Codex</button>
-      <button id="termResume" title="从远端 Codex 的会话列表中选择">继续会话</button>
-      <button id="termShell">打开 Shell</button>
-      <button id="termBind" class="primary" hidden>关联服务器目录</button>
-    </div>
-    <div id="termLast" hidden>
-      <div><strong id="termLastLabel"></strong><span id="termLastStatus" role="status"></span></div>
-      <button id="termRestore" aria-controls="termLive">
-        展开输出<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg>
-      </button>
-    </div>
-    <label id="termPreference" hidden title="仅对本课题生效。遇到错误或正在回看输出时，终端会保持展开。">
-      <input type="checkbox" id="termAutoCollapse">正常断开后自动收起
-    </label>
-    <small id="termTip"></small>
-    <div id="termError" class="error" role="alert"></div>
-  </div>
-  <div id="termLive" hidden>
-    <div class="term-bar">
-      <div class="term-identity"><strong id="termLabel"></strong><span id="termRoot"></span></div>
-      <button id="termFind" title="查找输出 (Ctrl+Shift+F)" aria-label="查找终端输出">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
-      </button>
-      <button id="termFocus" title="专注模式" aria-label="专注模式" aria-pressed="false">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg>
-      </button>
-      <button id="termStop">断开</button>
-      <button id="termCollapse" hidden title="保留本次输出，返回连接选项" aria-controls="termLast">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 10 5-5 5 5"/></svg>收起输出
-      </button>
-    </div>
-    <div class="term-stage">
-      <div id="termScreen"></div>
-      <div id="termSearch" role="search" hidden>
-        <input id="termQuery" type="search" aria-label="查找终端输出" maxlength="512" placeholder="输入关键词，按 Enter 查找" autocomplete="off" spellcheck="false">
-        <small id="termResults" role="status"></small>
-        <button id="termPrev" aria-label="上一个匹配" title="上一个 (Shift+Enter)">↑</button>
-        <button id="termNext" aria-label="下一个匹配" title="下一个 (Enter)">↓</button>
-        <button id="termCloseSearch" aria-label="关闭查找" title="关闭 (Esc)">×</button>
-      </div>
-      <button id="termLatest" hidden>↓ 回到最新</button>
-    </div>
-    <div class="term-status">
-      <span id="termState" role="status"></span>
-      <span id="termShortcuts">Ctrl+Shift+F 查找　·　Ctrl+Shift+C 复制</span>
-      <span id="termSize"></span>
-    </div>
-  </div>
-</section>
 <section id="server" class="panel" hidden>
 <section class="files" aria-labelledby="filesTitle">
   <div class="files-head">
@@ -252,18 +195,18 @@
   <p id="fileHelp" hidden class="hint"></p>
   <div id="tree" aria-label="项目目录"></div>
 </section>
-</section>
-<dialog id="remotePreview" aria-labelledby="fileTitle">
+<section id="remotePreview" aria-labelledby="fileTitle" hidden>
   <div class="file-heading">
     <span id="fileBadge" aria-hidden="true"></span>
     <div class="file-identity"><h2 id="fileTitle"></h2><small id="filePath"></small></div>
     <button type="button" class="primary" id="fileDownload">下载原文件</button>
-    <button type="button" id="fileClose" aria-label="关闭预览" title="关闭预览 (Esc)" autofocus>×</button>
+    <button type="button" id="fileClose" aria-label="关闭预览" title="关闭预览 (Esc)">×</button>
   </div>
   <div id="fileTools" hidden></div>
   <div id="fileView" tabindex="0"></div>
   <div id="fileFoot"><span id="fileHint" role="status"></span><span id="fileSize"></span></div>
-</dialog>
+</section>
+</section>
 <div id="fileTransfer" hidden><span role="status"></span><button type="button">取消</button></div>
 <dialog id="nasDialog" aria-labelledby="nasHeading">
   <form id="nasForm">
@@ -314,7 +257,83 @@
 </form><aside class="preview"><h2>模板预览</h2><div class="chart"><strong>Marker 表达点图</strong><div class="dots" id="dots"></div><small>点面积表示表达细胞比例，颜色表示平均表达量。</small></div><p class="hint">预览使用模拟数据。主色会应用到绘图脚本，收藏备注随模板保存。</p><img hidden id="reference" class="fig" alt="已选择的论文参考图"></aside></div>
 <p id="message" role="status" aria-live="polite"></p>
 <div class="topline"><h2>我的模板</h2><span id="count" class="hint"></span></div><section id="cards" aria-label="已保存模板"></section>
-</section></main></div>
+</section></main>
+<section id="terminal" class="panel" aria-label="SSH 终端" hidden>
+  <button id="termPeek" type="button" hidden aria-controls="termLive" aria-expanded="false" title="展开终端 (Ctrl+&#96;)">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7m10 0h6"/></svg>
+    <strong id="termPeekLabel"></strong><span id="termPeekState" role="status"></span>
+    <kbd>Ctrl + &#96;</kbd><span class="peek-action">查看终端<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></span>
+  </button>
+  <div id="termDivider" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="调整终端高度" aria-controls="termLive" title="拖动或按上下方向键调整高度，双击复原" hidden></div>
+  <div id="termStart">
+    <svg class="term-symbol" viewBox="0 0 56 56" aria-hidden="true">
+      <rect x="1" y="1" width="54" height="54" rx="15" fill="#254b3c"/>
+      <path d="m15 19 9 9-9 9m14-1h12" fill="none" stroke="#dcf6c7" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <h1>SSH 终端</h1>
+    <p id="termIntro"></p>
+    <div id="termDestination" hidden>
+      <strong id="termHost"></strong><code id="termPath"></code>
+    </div>
+    <div class="term-launch">
+      <button class="primary" id="termCodex">启动 Codex</button>
+      <button id="termResume" title="从远端 Codex 的会话列表中选择">继续会话</button>
+      <button id="termShell">打开 Shell</button>
+      <button id="termBind" class="primary" hidden>关联服务器目录</button>
+    </div>
+    <div id="termLast" hidden>
+      <div><strong id="termLastLabel"></strong><span id="termLastStatus" role="status"></span></div>
+      <button id="termRestore" aria-controls="termLive">
+        展开输出<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg>
+      </button>
+    </div>
+    <label id="termPreference" hidden title="仅对本课题生效。遇到错误或正在回看输出时，终端会保持展开。">
+      <input type="checkbox" id="termAutoCollapse">正常断开后自动收起
+    </label>
+    <small id="termTip"></small>
+    <div id="termError" class="error" role="alert"></div>
+  </div>
+  <div id="termLive" hidden>
+    <div class="term-bar">
+      <div class="term-identity"><strong id="termLabel"></strong><span id="termRoot"></span></div>
+      <button id="termAlert" title="查看最新终端提醒 (Ctrl+Alt+J)" hidden>待查看</button>
+      <button id="termPin" aria-pressed="false" aria-label="固定终端" title="固定终端，切换工作区时保持展开" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v3l-1 1v4l3 3v1H6v-1l3-3V7L8 6ZM12 15v6"/></svg><span>固定</span>
+      </button>
+      <button id="termFind" title="查找输出 (Ctrl+Shift+F)" aria-label="查找终端输出">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
+      </button>
+      <button id="termFocus" title="专注模式" aria-label="专注模式" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg>
+      </button>
+      <button id="termMinimize" title="收起终端，保留会话 (Ctrl+&#96;)" aria-label="收起终端">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <button id="termStop">断开</button>
+      <button id="termCollapse" hidden title="保留本次输出，返回连接选项" aria-controls="termLast">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 10 5-5 5 5"/></svg>收起输出
+      </button>
+    </div>
+    <div class="term-stage">
+      <div id="termScreen"></div>
+      <div id="termSearch" role="search" hidden>
+        <input id="termQuery" type="search" aria-label="查找终端输出" maxlength="512" placeholder="输入关键词，按 Enter 查找" autocomplete="off" spellcheck="false">
+        <small id="termResults" role="status"></small>
+        <button id="termPrev" aria-label="上一个匹配" title="上一个 (Shift+Enter)">↑</button>
+        <button id="termNext" aria-label="下一个匹配" title="下一个 (Enter)">↓</button>
+        <button id="termCloseSearch" aria-label="关闭查找" title="关闭 (Esc)">×</button>
+      </div>
+      <button id="termLatest" hidden>↓ 回到最新</button>
+    </div>
+    <div class="term-status">
+      <span id="termState" role="status"></span>
+      <span id="termProgram" role="status"></span>
+      <span id="termShortcuts">Ctrl+Shift+F 查找　·　Ctrl+Shift+C 复制</span>
+      <span id="termSize"></span>
+    </div>
+  </div>
+</section>
+</div>
 <dialog id="onlineDialog"><h2>导入在线文献</h2>
 <form id="paperSearch"><label for="onlineQuery">DOI、PMID、论文标题或链接</label><input id="onlineQuery" required placeholder="在 Europe PMC 中查找"><button class="primary">查找文献</button></form>
 <p id="onlineStatus" role="status"></p><div id="onlineResults"></div>
@@ -322,7 +341,6 @@
 <label for="webTitle">文献或文档标题</label><input id="webTitle" required maxlength="1000"><label for="webUrl">来源网址</label><input id="webUrl" type="url" required>
 <label for="webText">正文或摘录</label><textarea id="webText" rows="5" required></textarea><button>保存摘录</button></form></details>
 <button class="closeDialog" type="button">关闭</button></dialog>
-<dialog id="reader"><h2 id="readTitle"></h2><div id="readSource"></div><pre id="readBody"></pre><button class="closeDialog" type="button">关闭</button></dialog>
 <dialog id="modelDialog" aria-labelledby="modelTitle">
   <form id="modelForm" autocomplete="off">
     <h2 id="modelTitle">模型设置</h2>
@@ -528,6 +546,7 @@ function folderNode(project, label, parts, names, initial){
   return node;
 }
 function renderTree(initial){
+  window.remoteFiles?.closePreview();
   window.nasPanel?.markServer();
   const project=currentProject(), tree=$('tree');
   tree.replaceChildren();
@@ -563,7 +582,7 @@ $('directoryForm').onsubmit=async e=>{
     const page=await request('/api/directory',{project:project.id,host,root});
     if(change)window.projectTerminal?.leave();
     Object.assign(project,{host,root});
-    if(!$('terminal').hidden)window.projectTerminal?.show();
+    if($('terminalTab').hasAttribute('aria-current'))window.projectTerminal?.show('terminal');
     $('directoryDialog').close();renderTree(page);
   }catch(err){$('directoryStatus').textContent=err.message}
   finally{$('bind').disabled=$('closeDirectory').disabled=false}

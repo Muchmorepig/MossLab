@@ -27,13 +27,14 @@ function submit(form, status, task){
 }
 function choosePanel(section){
   tab=section;
+  if ($('reader').open) $('reader').hidden=$('reader').dataset.owner!==section;
   for(const b of panels){
     const selected=b.dataset.panel===section;
     $(b.dataset.panel).hidden=!selected;
     if(selected)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
   }
-  if(section==='terminal')window.projectTerminal?.show();
-  if(section==='server'){
+  window.projectTerminal?.show(section);
+  if(section==='server' && !window.remoteFiles?.previewing()){
     if(window.nasPanel)window.nasPanel.show();else renderTree();
   }
   if(section==='templates')cards();
@@ -158,7 +159,8 @@ function webSource(value){
   try{const u=new URL(value);return ['https:','http:'].includes(u.protocol)?u:null}catch{return null}
 }
 async function readDoc(id, phrase=''){
-  const gen=epoch, doc=await api('document',{id});if(gen!==epoch)return;
+  const gen=epoch, owner=tab, doc=await api('document',{id});
+  if (gen!==epoch || owner!==tab) return;
   $('readTitle').textContent=doc.title;$('readSource').replaceChildren(textNode('small',doc.scope+' · '));
   if(webSource(doc.source)){const a=textNode('a',doc.source);a.href=doc.source;a.target='_blank';a.rel='noreferrer noopener';$('readSource').append(a)}
   else $('readSource').append(document.createTextNode(doc.source));
@@ -169,9 +171,24 @@ async function readDoc(id, phrase=''){
     match=textNode('mark',doc.body.slice(offset,offset+phrase.length));
     body.append(document.createTextNode(doc.body.slice(0,offset)),match,document.createTextNode(doc.body.slice(offset+phrase.length)));
   }else body.textContent=doc.body;
-  $('reader').showModal();body.scrollTop=0;
+  const reader=$('reader');
+  const inTerminal=$('terminal').contains(document.activeElement);
+  reader.dataset.owner=owner;
+  reader.hidden=false;
+  reader.show();
+  body.scrollTop=0;
+  if (!inTerminal) body.focus({preventScroll:true});
   if(match)match.scrollIntoView({block:'center'});
 }
+document.addEventListener('keydown',e=>{
+  const reader=$('reader');
+  if(e.key==='Escape' && !e.defaultPrevented && !e.isComposing && reader.open &&
+      !reader.hidden && !document.querySelector('dialog:modal') &&
+      (reader.contains(e.target) || e.target===document.body)){
+    e.preventDefault();
+    reader.close();
+  }
+});
 async function reloadLibrary(project=active){
   const gen=epoch, result=await api('index',{},project);if(gen!==epoch || project!==active)return;
   const first=!documents.length;
@@ -236,6 +253,8 @@ loadProjects();
 $('backHome').onclick=()=>{
   if((dirty||memoryDirty)&&!confirm('课题还有未保存的修改。返回首页并放弃这些修改？'))return;
   if(window.projectTerminal?.connected()&&!confirm('返回首页将断开 SSH，会话中的程序可能停止。继续？'))return;
+  $('reader').close();
+  window.remoteFiles?.closePreview();
   window.projectTerminal?.leave();
   projectChat.leave();
   epoch++;active=0;dirty=memoryDirty=false;projectMemory='';$('memoryText').value='';$('desk').hidden=true;$('landing').hidden=false;

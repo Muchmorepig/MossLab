@@ -4,7 +4,7 @@
 // terminal.js removes the fragment and deletes the temporary global immediately after this script.
 window.remoteFiles = (() => {
   const key = window.mossTerminalKey || new URLSearchParams(location.hash.slice(1)).get('terminal');
-  const dialog = $('remotePreview'), view = $('fileView'), tools = $('fileTools');
+  const pane = $('remotePreview'), view = $('fileView'), tools = $('fileTools');
   const notice = $('fileTransfer'), hint = $('fileHint'), downloadButton = $('fileDownload');
   const libraries = new Map();
   const native = !!window.ipc?.postMessage;
@@ -60,7 +60,7 @@ window.remoteFiles = (() => {
         : {project:project.id,root:project.root,host:project.host,parts:[...parts,entry.key]}
     };
     const line = node('div','','remote-row');
-    const open = button(entry.name,() => preview(file));
+    const open = button(entry.name,() => preview(file,open));
     open.title = '预览 '+entry.name;
     open.className = 'remote-open';
     const tag = node('span',ext && /^[a-z0-9]{1,5}$/.test(ext) ? ext.toUpperCase() : 'FILE','file-type');
@@ -83,7 +83,7 @@ window.remoteFiles = (() => {
   }
   function message(text, error=false) {
     clearTimeout(noticeTimer);
-    (dialog.open ? dialog : document.body).append(notice);
+    document.body.append(notice);
     notice.hidden = false;
     notice.classList.toggle('failed',error);
     notice.querySelector('span').textContent = text;
@@ -137,6 +137,7 @@ window.remoteFiles = (() => {
     const old = current;
     current = null;
     if (old) {
+      old.origin.removeAttribute('aria-current');
       old.controller.abort();
       old.dispose?.();
     }
@@ -147,21 +148,38 @@ window.remoteFiles = (() => {
     view.className = '';
     view.removeAttribute('aria-busy');
     view.scrollTo(0,0);
-    document.body.append(notice);
   }
-  $('fileClose').onclick = () => dialog.close();
-  dialog.onclose = cleanup;
+
+  function closePreview(restoreFocus=false) {
+    if (!current) return;
+    const origin = current.origin;
+    cleanup();
+    pane.hidden = true;
+    $('server').classList.remove('previewing');
+    $('fileTitle').textContent = $('filePath').textContent = $('filePath').title = '';
+    $('fileBadge').textContent = '';
+    if (restoreFocus && origin.isConnected) origin.focus();
+  }
+  $('fileClose').onclick = () => closePreview(true);
+  document.addEventListener('keydown', e => {
+    if (!current || $('server').hidden || e.key !== 'Escape' || e.isComposing || e.defaultPrevented ||
+        document.querySelector('dialog:modal') || $('terminal').contains(e.target)) return;
+    if (e.target !== document.body && !$('server').contains(e.target)) return;
+    e.preventDefault();
+    closePreview(true);
+  });
   downloadButton.onclick = () => { if(current) download(current.file); };
   function error(s, reason) {
     if (s!==current) return;
     view.className='file-empty';
-    view.replaceChildren(node('strong','无法预览'),node('p',reason),button('重新读取',()=>preview(s.file)));
+    view.replaceChildren(node('strong','无法预览'),node('p',reason),button('重新读取',()=>preview(s.file,s.origin)));
     hint.textContent = '可点击右上角的「下载原文件」。';
     tools.hidden = true;
   }
-  async function preview(file) {
+  async function preview(file,origin) {
     cleanup();
-    const s = current = {file, controller:new AbortController()};
+    const s = current = {file, origin, controller:new AbortController()};
+    origin.setAttribute('aria-current','true');
     $('fileTitle').textContent = file.name;
     $('filePath').textContent = $('filePath').title = file.path;
     $('fileBadge').textContent = /^[a-z0-9]{1,5}$/.test(file.ext) ? file.ext.toUpperCase() : 'FILE';
@@ -169,8 +187,10 @@ window.remoteFiles = (() => {
     view.className='file-empty';
     view.setAttribute('aria-busy','true');
     view.append(node('span',file.body.nas?'正在读取 NAS 文件…':'正在通过 SSH 读取文件…'));
-    if (!dialog.open) dialog.showModal();
-    if (!notice.hidden) dialog.append(notice);
+    pane.hidden = false;
+    $('server').classList.add('previewing');
+    origin.scrollIntoView({block:'nearest'});
+    view.focus({preventScroll:true});
     try {
       const res = await fetchFile(file,'preview',s.controller.signal);
       const kind = res.headers.get('X-Preview-Kind'), size = Number(res.headers.get('X-File-Size'));
@@ -337,7 +357,12 @@ window.remoteFiles = (() => {
     const loading=pdf.getDocument({data,isEvalSupported:false,useSystemFonts:true,enableXfa:false,
       maxImageSize:32000000,stopAtErrors:true});
     let render,seq=0,timer,zoom=1,index=1;
+    // Dock changes only the available height. Do not discard or repaint
+    // a page on every drag frame, or while its workspace is hidden.
+    let lastWidth = 0, paintedIndex = 0;
     const observer = new ResizeObserver(()=>{
+      if (!view.clientWidth || view.clientWidth === lastWidth) return;
+      lastWidth = view.clientWidth;
       clearTimeout(timer);
       timer=setTimeout(paint,130);
     });
@@ -372,6 +397,7 @@ window.remoteFiles = (() => {
     view.className='file-pdf';
     async function paint(){
       if (s!==current) return;
+      if (!view.clientWidth) { lastWidth=0; return; }
       render?.cancel();
       const token=++seq;
       prev.disabled=index<=1;next.disabled=index>=doc.numPages;
@@ -393,8 +419,12 @@ window.remoteFiles = (() => {
         render=pdfPage.render({canvasContext:canvas.getContext('2d'),viewport});
         await render.promise;
         if (token!==seq || current!==s) return;
+        const old = view.firstElementChild;
+        const factor = paintedIndex === index && old?.clientWidth ? width / old.clientWidth : 0;
+        const left = view.scrollLeft * factor, top = view.scrollTop * factor;
         view.replaceChildren(canvas);
-        view.scrollTo(0,0);
+        paintedIndex = index;
+        view.scrollTo(left,top);
         hint.textContent='第 '+index+' 页，共 '+doc.numPages+' 页';
         pdfPage.cleanup();
       }catch(err){
@@ -419,5 +449,5 @@ window.remoteFiles = (() => {
   async function nasRequest(body) {
     return (await fetchFile({body},'nas')).json();
   }
-  return {row,transfer,busy:()=>!!transferJob,nasRequest,authorized:!!key};
+  return {row,transfer,closePreview,previewing:()=>!!current,busy:()=>!!transferJob,nasRequest,authorized:!!key};
 })();

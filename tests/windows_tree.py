@@ -60,6 +60,11 @@ async def serve(tmp):
 
             process.stdout.write(b"MLPTY2\n")
             output(b"codex-ready\r\n")
+            # Synchronize with the actual file preview, with no timing assumptions.
+            while not (tmp / "prompt-ready").exists():
+                await asyncio.sleep(0.05)
+            output(b"\x1b]9;Approval")
+            output(b" requested\x07Review? ")
             received = bytearray()
             while b"\r" not in received:
                 length = int.from_bytes(await process.stdin.readexactly(4), "big")
@@ -81,14 +86,18 @@ async def serve(tmp):
         query = json.loads(base64.b64decode(match[1]))
         if "limit" in query:
             assert query["root"] == REMOTE_ROOT
-            assert [base64.b64decode(k).decode() for k in query["parts"]] == ["SQANTI3", "filter", "tama.filtered.gtf"]
-            content = "chr1\ttest\tgene\t1\t60\t.\t+\t.\tgene_id 地钱".encode()
+            parts = [base64.b64decode(k).decode() for k in query["parts"]]
+            if parts == ["review.md"]:
+                content = b"# Approval test\n\n" + b"Markdown preview\n\n"*100
+            else:
+                assert parts == ["SQANTI3", "filter", "tama.filtered.gtf"]
+                content = "chr1\ttest\tgene\t1\t60\t.\t+\t.\tgene_id 地钱".encode()
             process.stdout.write(f"MLFILE1 {len(content)}\n".encode()+content)
             process.exit(0)
             return
         assert query["root"] == REMOTE_ROOT and query["offset"] == 0
         parts = tuple(base64.b64decode(k).decode() for k in query["parts"])
-        tree = {(): [("SQANTI3", "dir"), ("empty", "dir")],
+        tree = {(): [("SQANTI3", "dir"), ("empty", "dir"), ("review.md", "file")],
                 ("SQANTI3",): [("filter", "dir")], ("empty",): [],
                 ("SQANTI3", "filter"): [("tama.filtered.gtf", "file")]}
         entries = [dict(name=name, kind=kind, key=base64.b64encode(name.encode()).decode())
@@ -308,7 +317,7 @@ def check_desktop(env):
         page.locator("#fileClose").click()
         print("PASS desktop SSH file preview and native Save As cancellation", flush=True)
         check_nas(page, Path(env["MOSSLAB_DATA_DIR"]).parent, lambda title: close_window(app, title))
-        check_windows_terminal(page)
+        check_windows_terminal(page, Path(env["MOSSLAB_DATA_DIR"]).parent)
         print("Confirmed WebView2 project persistence, unsaved-close cancellation and SSH", flush=True)
         close_window(app)
         assert app.wait(timeout=15) == 0, "Closing MossLab failed"

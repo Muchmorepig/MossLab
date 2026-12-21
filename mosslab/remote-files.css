@@ -19,10 +19,38 @@
 :is(.file-type,#fileBadge):is([data-format=xlsx],[data-format=csv],[data-format=tsv],[data-format=tab]){background:#e1f0e6;color:#236343}
 :is(.file-type,#fileBadge):is([data-format=md],[data-format=markdown],[data-format=txt]){background:#e3edf6;color:#355f87}
 :is(.file-type,#fileBadge):is([data-format=jpg],[data-format=jpeg],[data-format=webp],[data-format=png]){background:#ede6f5;color:#795893}
-body:has(#remotePreview[open]){overflow:hidden}
-#remotePreview{width:min(1200px,96vw);max-width:96vw;height:90dvh;max-height:95dvh;padding:0;color:#233d30;background:#fffefa;border:1px solid #dae2d8;border-radius:16px;box-shadow:0 24px 80px #0f241b47}
-#remotePreview[open]{display:flex;flex-direction:column}
-#remotePreview::backdrop{background:rgb(17 35 29 / .53)}
+/* The preview shares the project work area with the SSH dock. */
+#desk:has(#server.previewing:not([hidden])) {
+  display:flex; flex-direction:column; height:100dvh; min-height:460px;
+}
+#desk:has(#server.previewing:not([hidden])) > main {
+  flex:1; min-height:0; width:100%; max-width:1480px; margin:0 auto;
+  display:flex; padding:14px 20px; overflow:auto;
+}
+#server.previewing { display:flex; gap:14px; flex:1; min-width:0; min-height:190px; }
+#server.previewing .files {
+  width:clamp(245px,23vw,310px); margin:0; padding:14px 10px; display:flex;
+  flex-direction:column; min-height:0; overflow:hidden;
+}
+#server.previewing :is(.file-actions,#fileHelp,.file-type,.remote-save) { display:none; }
+#server.previewing .files-head { gap:10px; padding-inline:5px; }
+#server.previewing #filesTitle { font-size:15px; }
+#server.previewing #fileSource { margin:0; }
+#server.previewing #fileSource button { padding:5px 10px; }
+#server.previewing .location { margin:8px 6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:none; }
+#server.previewing #tree { max-height:none; min-height:0; flex:1; padding-top:6px; }
+#server.previewing .branches { margin-left:5px; padding-left:7px; }
+#server.previewing .remote-row { display:block; padding:0; }
+#server.previewing .remote-open { width:100%; padding:7px 9px; }
+#server.previewing .remote-open[aria-current] { background:#e2eee1; color:#215a3e; font-weight:600; }
+#remotePreview {
+  display:flex; flex:1; flex-direction:column; min-height:0; min-width:0; overflow:hidden;
+  background:#fffefa; border:1px solid #ccd8cb; border-radius:12px; color:#233d30;
+}
+@media(max-width:960px) {
+  #server.previewing .files { display:none; }
+  #desk:has(#server.previewing:not([hidden])) > main { padding:8px; }
+}
 .file-heading,#fileFoot,#fileTools{display:flex;align-items:center;gap:12px;flex:none;padding:14px 20px}
 .file-heading{border-bottom:1px solid #d8e0d6}
 #fileBadge{font-size:13px;min-width:50px;padding:10px 6px;border-radius:8px}
@@ -45,7 +73,7 @@ body:has(#remotePreview[open]){overflow:hidden}
 .tool-spacer,.file-count{margin-left:auto;font-variant-numeric:tabular-nums}
 #fileFoot{justify-content:space-between;border-top:1px solid #dbe2d9;font-size:12px;color:#627164;line-height:1.6;padding-block:10px}
 #fileSize{white-space:nowrap}
-#fileView{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;background:white;scrollbar-color:#adbdaf #f3f6f0}
+#fileView{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;overflow-anchor:none;background:white;scrollbar-color:#adbdaf #f3f6f0}
 #fileView:focus-visible{outline-offset:-3px}
 #fileView.file-pdf,#fileView.file-image{background:#e7ece6;padding:17px}
 .file-pdf canvas,.file-image img{display:block;box-shadow:0 1px 9px #2033222b;margin:0 auto}
@@ -74,11 +102,12 @@ body:has(#remotePreview[open]){overflow:hidden}
 #fileTransfer.failed{background:#813f30}
 #fileTransfer span{overflow-wrap:anywhere}
 #fileTransfer button{color:inherit;white-space:nowrap;padding:4px 8px;font-size:13px;background:transparent;border-color:#ffffff60}
-#remotePreview #fileTransfer{position:absolute;bottom:46px}
+body:has(#terminal:not([hidden])) #fileTransfer { bottom:auto; top:110px; }
+@media(max-width:880px){body:has(#terminal:not([hidden])) #fileTransfer { top:146px; }}
 @media(max-width:640px){
   #fileBadge{display:none}.file-heading,#fileTools,#fileFoot{padding:9px;gap:6px}
   #fileTitle{font-size:15px}#fileDownload{padding:7px;font-size:13px}#fileDownload svg{display:none}
-  #fileClose{padding-inline:5px}#remotePreview{height:95dvh}
+  #fileClose{padding-inline:5px}
   #fileTools button,#fileTools input,#fileTools select{padding-inline:7px}
   .remote-row{gap:5px;grid-template-columns:40px minmax(64px,1fr) auto;padding:4px 0}
   #server .remote-save{padding-inline:4px}.remote-text{padding:12px}
@@ -112,4 +141,9 @@ body:has(#remotePreview[open]){overflow:hidden}
   .file-actions button,#fileSource button { padding-inline:8px; font-size:13px; }
   #nasDialog { padding:18px; }
   #nasDialog .folder-row { flex-wrap:wrap; }
+}
+
+@media(max-height:760px) {
+  #server.previewing :is(.file-heading,#fileTools,#fileFoot) { padding-block:6px; }
+  #server.previewing #fileBadge { padding-block:7px; }
 }

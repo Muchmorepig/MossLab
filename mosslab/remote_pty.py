@@ -92,7 +92,16 @@ def main():
         # A constant command, no user-supplied command line or interpolated path.
         # Interactive startup also loads tools installed from .bashrc / .zshrc.
         os.environ["MOSSLAB_PROJECT_ROOT"] = os.getcwd()
-        command = 'exec codex --no-alt-screen -C "$MOSSLAB_PROJECT_ROOT"'
+        # Per-launch notification options only. Leave the user's approval
+        # policy, sandbox and configuration files untouched. MossLab tracks
+        # foreground/background itself, including in the same desktop window.
+        command = (
+            "exec codex --no-alt-screen "
+            "-c 'tui.notifications=[\"approval-requested\"]' "
+            "-c 'tui.notification_method=\"osc9\"' "
+            "-c 'tui.notification_condition=\"always\"' "
+            '-C "$MOSSLAB_PROJECT_ROOT"'
+        )
         if config["mode"] == "resume":
             command += " resume"
         os.execl(shell, shell, "-ic", command)
