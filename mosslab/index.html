@@ -113,7 +113,14 @@
     </button>
     <div id="modelMenu" role="group" aria-label="切换模型" hidden></div>
     </div>
-    <button id="clearChat" hidden>清空对话</button>
+    <button id="chatLatest" aria-controls="chatScroll" aria-label="回到最新消息" title="回到最新消息" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-7-7 7 7 7-7"/></svg>
+      <span>最新消息</span>
+    </button>
+    <button id="clearChat" aria-label="清空对话" title="清空对话" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg>
+      <span>清空对话</span>
+    </button>
   </div>
   <div id="chatScroll">
     <div id="chatWelcome">
@@ -123,51 +130,123 @@
         <path d="M32 34C30 20 40 15 51 15c0 12-5 20-19 19Z" fill="#34634a"/>
         <path d="M32 49V35m0 6L21 30m11 5 12-13" fill="none" stroke="#28553b" stroke-width="2.4" stroke-linecap="round"/>
       </svg>
-      <h1>想先讨论课题的哪一部分？</h1>
+      <h1>今天想讨论什么？</h1>
       <p id="chatGuide"></p>
       <div class="questions">
-        <button type="button" data-prompt="请帮我把研究方向拆成几个可以验证的科学问题，并列出各自需要的证据。">梳理研究问题</button>
-        <button type="button" data-prompt="请审阅我的研究方案，指出关键假设、缺少的对照和可能的替代解释。">审阅研究方案</button>
-        <button type="button" data-prompt="请结合我的数据，按优先级建议下一步分析，并说明每一步可以回答什么问题。">规划数据分析</button>
+        <button type="button" data-prompt="请帮我把研究方向拆成几个可以验证的科学问题，并列出各自需要的证据。">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 18H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-7l-5 4zM9.6 8.5a2.5 2.5 0 1 1 4.3 1.7L12 12m0 2.5h.01"/></svg>
+          梳理研究问题
+        </button>
+        <button type="button" data-prompt="请审阅我的研究方案，指出关键假设、缺少的对照和可能的替代解释。">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="5" rx="1.5"/><path d="M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2m-8 10 3 3 5-6"/></svg>
+          审阅研究方案
+        </button>
+        <button type="button" data-prompt="请结合我的数据，按优先级建议下一步分析，并说明每一步可以回答什么问题。">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v17h18M8 16v-5m5 5V5m5 11V8"/></svg>
+          规划数据分析
+        </button>
       </div>
     </div>
     <button id="olderChat" hidden>查看更早的对话</button>
     <div id="chatMessages" role="log" aria-live="polite" aria-label="对话记录"></div>
   </div>
+  <template id="chatReplyActions">
+    <button type="button" class="copy-chat">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2"/></svg>
+      <span>复制</span>
+    </button>
+    <button type="button" class="copy-chat" title="加入记忆草稿，核对后再保存">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="15" height="18" rx="2"/><path d="M3 8h4M3 16h4M12 3v9l2.5-2 2.5 2V3"/></svg>
+      加入记忆
+    </button>
+  </template>
   <div class="chat-bottom">
     <div id="chatStatus" role="status"></div>
     <form id="chatForm">
-      <textarea id="chatInput" rows="2" maxlength="12000" aria-label="向模型提问" placeholder="输入课题问题，Shift + Enter 换行"></textarea>
+      <textarea id="chatInput" rows="1" maxlength="12000" aria-label="向模型提问" placeholder="输入问题，Shift + Enter 换行"></textarea>
       <div class="chat-controls">
-        <button type="button" id="chatContext">
+        <button type="button" id="chatContext" aria-describedby="chatIncluded" title="选择资料并预览发送内容">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 13 7-7a3 3 0 1 1 4 4L10 20A5 5 0 0 1 3 13L14 2"/></svg>
           <span>引用资料</span>
         </button>
         <span id="chatIncluded"></span>
-        <button class="primary" id="chatSend" type="submit">发送<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
-        <button id="chatStop" type="button" hidden>停止</button>
+        <button class="primary" id="chatSend" type="submit" title="发送 (Enter)">发送<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
+        <button id="chatStop" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg>停止</button>
       </div>
     </form>
     <small id="chatDestination"></small>
   </div>
 </section>
 <section id="overview" class="panel" hidden>
-  <h1>课题概况</h1>
-  <form id="briefForm" class="paper">
-    <label for="direction">研究方向</label><textarea id="direction" rows="2" maxlength="12000" placeholder="研究对象是什么？你最想回答哪个问题？"></textarea>
-    <label for="plan">已有方案与规划</label><textarea id="plan" rows="4" maxlength="30000" placeholder="记录已有假设、比较设计及下一步工作。"></textarea>
-    <label for="datasets">已有数据</label><textarea id="datasets" rows="3" maxlength="30000" placeholder="可记录材料、样本、重复数，以及数据文件所在目录。"></textarea>
-    <div class="actions"><button class="primary">保存课题概况</button><span id="briefStatus" role="status"></span></div>
+  <form id="briefForm">
+    <div class="brief-title">
+      <h1><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 10h18M10 10v11"/></svg>课题概况</h1>
+      <span id="briefStatus" role="status"></span>
+      <button class="primary" id="saveBrief" type="submit" title="保存课题概况 (Ctrl+S)" aria-keyshortcuts="Control+S Meta+S">保存课题概况<kbd aria-hidden="true">Ctrl+S</kbd></button>
+    </div>
+    <div class="brief-fields">
+      <div class="brief-field">
+        <div class="brief-label">
+          <label for="direction"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="13" r="9"/><circle cx="11" cy="13" r="4.5"/><path d="M11 13 21 3m0 4V3h-4"/></svg>研究方向</label>
+          <button type="button" data-expand="direction" aria-controls="direction"></button>
+        </div>
+        <textarea id="direction" rows="2" maxlength="12000" placeholder="研究对象是什么？最想回答哪个科学问题？"></textarea>
+      </div>
+      <div class="brief-field">
+        <div class="brief-label">
+          <label for="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 6 2 2 3-4m-5 9 2 2 3-4M12 6h9m-9 7h9M3 20h18"/></svg>已有方案与规划</label>
+          <button type="button" data-expand="plan" aria-controls="plan"></button>
+        </div>
+        <textarea id="plan" rows="5" maxlength="30000" placeholder="写下研究假设、比较分组、对照和下一步计划。"></textarea>
+      </div>
+      <div class="brief-field">
+        <div class="brief-label">
+          <label for="datasets"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/></svg>已有数据</label>
+          <button type="button" data-expand="datasets" aria-controls="datasets"></button>
+        </div>
+        <textarea id="datasets" rows="5" maxlength="30000" placeholder="记录数据类型、样本编号、生物学重复数和文件路径。"></textarea>
+      </div>
+    </div>
+    <template id="briefExpandIcon">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M14 4h6v6M20 4l-6 6M4 14v6h6M4 20l6-6"/>
+        <path d="M20 10h-6V4m0 6 6-6m-10 16v-6H4m6 0-6 6"/>
+      </svg>
+    </template>
   </form>
 </section>
 <section id="memory" class="panel" hidden>
-  <h1>课题记忆</h1>
-  <form id="memoryForm" class="paper">
-    <label for="memoryText">长期记忆</label>
-    <p class="hint">写下需要沿用的术语、已确认的结论和下一步计划。只有在对话中勾选「引用资料 → 课题记忆」后，模型才会收到这些内容。</p>
-    <textarea id="memoryText" rows="12" maxlength="24000" placeholder="例如，后续图表统一使用样品编号，待核对的结论单独列出。"></textarea>
-    <div class="actions"><button class="primary" id="saveMemory">保存记忆</button><span id="memoryStatus" role="status"></span></div>
-    <p class="hint">保存时同步到课题文件夹中的 memory/MEMORY.md。对话记录单独归档，清空对话会保留长期记忆。</p>
+  <form id="memoryForm">
+    <div class="memory-title">
+      <h1><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="15" height="18" rx="2"/><path d="M3 8h4M3 16h4M12 3v9l2.5-2 2.5 2V3"/></svg>课题记忆</h1>
+      <code title="保存时同步到课题文件夹">memory/MEMORY.md</code>
+      <button class="primary" id="saveMemory" type="submit" title="保存记忆 (Ctrl+S)" aria-keyshortcuts="Control+S Meta+S">保存记忆<kbd aria-hidden="true">Ctrl+S</kbd></button>
+    </div>
+    <div class="memory-paper">
+      <div class="memory-tools">
+        <div id="memoryMode" role="group" aria-label="记忆视图" hidden>
+          <button type="button" id="memoryEdit" aria-pressed="true" aria-controls="memoryText">编辑</button>
+          <button type="button" id="memoryRead" aria-pressed="false" aria-controls="memoryPreview">预览</button>
+        </div>
+        <div id="memoryHeadings" role="group" aria-label="插入小标题">
+          <span>插入标题</span>
+          <button type="button" data-heading="术语约定">术语约定</button>
+          <button type="button" data-heading="已确认结论">已确认结论</button>
+          <button type="button" data-heading="下一步">下一步</button>
+        </div>
+        <small id="memoryReadHint" hidden>Markdown 预览</small>
+      </div>
+      <textarea id="memoryText" rows="12" maxlength="24000" aria-label="长期记忆" aria-describedby="memoryTip" placeholder="记下需要沿用的约定、已确认的结论或下一步计划。支持 Markdown。"></textarea>
+      <article id="memoryPreview" class="remote-md" aria-label="记忆预览" tabindex="0" hidden></article>
+      <div class="memory-foot">
+        <span id="memoryStatus" role="status"></span>
+        <span id="memoryCount" aria-label="字符数">0 / 24,000</span>
+      </div>
+    </div>
+    <p id="memoryTip">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3M12 14v3"/></svg>
+      仅在对话中勾选「引用资料 → 课题记忆」后，才会将已保存的记忆发给模型。
+    </p>
   </form>
 </section>
 <section id="library" class="panel" hidden><h1>课题知识库</h1>
@@ -178,18 +257,63 @@
   <label for="kbQuery">检索当前课题的文献</label><input type="search" maxlength="300" id="kbQuery" placeholder="题名、来源或正文关键词">
   <div id="docList" class="records"></div>
 </section>
-<section id="explore" class="panel" hidden><h1>研究探索</h1>
-  <div class="paper"><h2>选择参考文献</h2><div id="evidenceList"></div>
-  <label for="expandQuery">背景文献检索式</label><input id="expandQuery" placeholder="可调整物种、方法与研究问题的关键词">
-  <div class="actions"><button id="suggestQuery">从课题与文献提取词项</button><button id="expandSearch" class="primary">检索背景文献</button></div>
-  <p id="expandStatus" role="status"></p><div id="expandResults"></div></div>
-  <div class="paper"><h2>下一步研究方向</h2>
-  <p class="hint">从已选文献定位相关段落，结合课题方案和已有数据形成待验证的问题。可用本机 Ollama 模型进一步推演。</p>
-  <div class="toolbar"><button id="evidenceQuestions">整理验证问题</button><button id="loadModels">连接 Ollama</button><select id="model" hidden aria-label="推演模型"></select><button hidden id="infer" class="primary">推演研究假设</button></div>
-  <p id="ideaStatus" role="status"></p><div id="ideaResults"></div><div id="savedIdeas"></div></div>
+<section id="explore" class="panel" hidden>
+  <div class="explore-heading">
+    <h1><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="m16.5 7.5-3 6-6 3 3-6Z"/></svg>研究探索</h1>
+    <button id="exploreBrief" class="subtle">查看课题概况 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+  </div>
+  <div class="explore-layout">
+    <aside class="paper" aria-labelledby="evidenceTitle">
+      <div class="explore-heading"><h2 id="evidenceTitle">参考文献</h2><span id="evidenceCount" role="status"></span></div>
+      <input id="evidenceFilter" type="search" placeholder="筛选标题或来源" aria-label="筛选参考文献" maxlength="300">
+      <div id="evidenceList"></div>
+      <div class="explore-tools">
+        <button id="exploreLibrary" class="subtle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>去知识库</button>
+        <button id="defaultEvidence" class="subtle" title="选中前 3 篇文献">恢复默认</button>
+        <button id="clearEvidence" class="subtle" title="清空所选参考文献">清空选择</button>
+      </div>
+    </aside>
+    <div class="paper">
+      <div role="tablist" aria-label="探索工具">
+        <button id="exploreSearchTab" role="tab" aria-selected="true" aria-controls="exploreSearch">文献检索</button>
+        <button id="exploreIdeasTab" role="tab" aria-selected="false" aria-controls="exploreIdeas" tabindex="-1">研究问题</button>
+        <button id="exploreSavedTab" role="tab" aria-selected="false" aria-controls="exploreSaved" tabindex="-1">已保存 <span id="savedCount">0</span></button>
+      </div>
+      <section id="exploreSearch" role="tabpanel" aria-labelledby="exploreSearchTab">
+        <div class="explore-heading">
+          <label for="expandQuery">背景文献检索式</label>
+          <button class="subtle" id="suggestQuery" title="从课题与文献提取词项" aria-label="从课题与文献提取词项">提取关键词</button>
+        </div>
+        <div class="search-line">
+          <input id="expandQuery" type="search" placeholder="关键词、标题、DOI 或检索式">
+          <button id="expandSearch" class="primary" aria-label="检索背景文献"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>检索</button>
+        </div>
+        <p class="hint">仅将检索式发送至 Europe PMC。留空时从课题概况和所选文献提取关键词。</p>
+        <p id="expandStatus" role="status"></p><div id="expandResults"></div>
+      </section>
+      <section id="exploreIdeas" role="tabpanel" aria-labelledby="exploreIdeasTab" hidden>
+        <h2>下一步研究方向</h2>
+        <p class="hint">结合已保存的课题概况和 1–8 篇参考文献整理问题，也可用本机 Ollama 推演假设。</p>
+        <div class="toolbar">
+          <button id="evidenceQuestions" class="primary">整理验证问题</button>
+          <button id="loadModels">连接 Ollama</button>
+          <select id="model" hidden aria-label="推演模型"></select><button hidden id="infer" class="primary">推演研究假设</button>
+        </div>
+        <p id="ideaStatus" role="status"></p><div id="ideaResults"></div>
+      </section>
+      <section id="exploreSaved" role="tabpanel" aria-labelledby="exploreSavedTab" hidden>
+        <p id="savedStatus" role="status"></p><div id="savedIdeas"></div>
+        <div id="savedEmpty">
+          <h2>还没有保存的研究问题</h2>
+          <p class="hint">核对文献依据后，可将问题和验证方法一起保存在本课题。</p>
+          <button id="goIdeas">前往研究问题</button>
+        </div>
+      </section>
+    </div>
+  </div>
 </section>
 <section id="server" class="panel" hidden>
-<section class="files" aria-label="项目文件">
+<section class="files" id="projectFiles" aria-label="项目文件">
   <div class="files-head">
     <div id="fileSource" role="group" aria-label="文件来源" hidden>
       <button id="useServer" title="SSH 服务器" aria-label="SSH 服务器" aria-pressed="true">
@@ -219,13 +343,24 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13 6 2-2a4 4 0 0 1 5.7 5.7L18 12M6 12l-2.7 2.7A4 4 0 0 0 9 20.3l2-2M4 4l16 16M9 2v3M2 9h3M19 15h3M15 19v3"/></svg>
       </button>
     </div>
+    <button id="fileTreeDismiss" type="button" title="收起文件树 (Esc)" aria-label="收起文件树" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+    </button>
   </div>
   <p id="treeNotice" role="status" hidden></p>
   <div id="tree" aria-label="项目目录"></div>
 </section>
+<div id="fileTreeShade" aria-hidden="true"></div>
 <section id="remotePreview" aria-labelledby="fileTitle" hidden>
   <div class="file-heading">
-    <span id="fileBadge" aria-hidden="true"></span>
+    <div class="file-leading">
+      <button id="fileTreeToggle" type="button" aria-controls="projectFiles" aria-expanded="true"
+              aria-keyshortcuts="Control+B" aria-label="收起文件树" title="收起文件树 (Ctrl+B)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/>
+          <path d="M9 4v16"/><path class="tree-chevron" d="m17 9-3 3 3 3"/></svg>
+      </button>
+      <span id="fileBadge" aria-hidden="true"></span>
+    </div>
     <div class="file-identity">
       <h2 id="fileTitle"></h2>
       <button type="button" id="filePath" aria-label="查看路径" aria-haspopup="dialog" aria-controls="pathDialog"><span id="filePathText"></span></button>

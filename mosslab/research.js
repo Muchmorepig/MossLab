@@ -154,39 +154,146 @@ $('locationForm').onsubmit=e=>{e.preventDefault();changeFolder('location','归�
 $('saveDefault').onclick=()=>changeFolder('default-location','已设置默认位置，当前课题位置不变。');
 $('syncFolder').onclick=()=>changeFolder('sync','已同步全部文献和记忆。');
 
+let memoryPreviewRequest=0;
 function editMemory(){
-  memoryDirty=$('memoryText').value!==projectMemory;
+  const input=$('memoryText');
+  memoryDirty=input.value!==projectMemory;
+  stat('memoryCount',input.value.length.toLocaleString('en-US')+' / '+input.maxLength.toLocaleString('en-US'));
+  $('memoryForm').classList.toggle('unsaved',memoryDirty);
   stat('memoryStatus',memoryDirty?'尚未保存':'');
+}
+function memoryView(read){
+  ++memoryPreviewRequest;
+  $('memoryRead').setAttribute('aria-pressed',String(read));
+  $('memoryEdit').setAttribute('aria-pressed',String(!read));
+  $('memoryReadHint').hidden=$('memoryPreview').hidden=!read;
+  $('memoryText').hidden=$('memoryHeadings').hidden=read;
+  if(!read)$('memoryPreview').replaceChildren();
+}
+$('memoryMode').hidden=!window.remoteFiles?.renderMarkdown;
+$('memoryEdit').onclick=()=>{memoryView(false);$('memoryText').focus()};
+$('memoryRead').onclick=async()=>{
+  if(!$('memoryPreview').hidden)return;
+  memoryView(true);
+  const request=memoryPreviewRequest,gen=epoch,preview=$('memoryPreview'),draft=$('memoryText').value;
+  preview.textContent=draft.trim()?'正在生成预览…':'还没有内容，切换到编辑即可开始记录。';
+  preview.scrollTop=0;
+  if(!draft.trim())return;
+  try{
+    // Use the same inert Markdown renderer as the file viewer, including for unsaved drafts.
+    const html=await window.remoteFiles.renderMarkdown(draft);
+    if(gen===epoch && request===memoryPreviewRequest)preview.innerHTML=html;
+  }catch{
+    if(gen===epoch && request===memoryPreviewRequest)preview.textContent='暂时无法预览，请切换到编辑查看原文。';
+  }
+};
+for(const button of $('memoryHeadings').querySelectorAll('button')){
+  button.title='在光标处插入「'+button.dataset.heading+'」小标题';
+  button.onclick=()=>{
+    const input=$('memoryText'), at=input.selectionStart;
+    const before=input.value.slice(0,at);
+    const separator=!before || before.endsWith('\n\n')?'':before.endsWith('\n')?'\n':'\n\n';
+    const heading=separator+'## '+button.dataset.heading+'\n\n';
+    if(input.value.length+heading.length>input.maxLength){
+      stat('memoryStatus','插入标题会超过 24,000 字符上限。');return;
+    }
+    input.focus();
+    input.setRangeText(heading,at,at,'end');
+    editMemory();
+  };
 }
 function rememberReply(reply){
   const input=$('memoryText'),draft=[input.value,reply].filter(Boolean).join('\n\n');
   if(draft.length>input.maxLength){
     stat('chatStatus','加入整段回复会超过记忆的 24,000 字符上限，请复制需要的部分。');return;
   }
-  input.value=draft;editMemory();choosePanel('memory');
+  input.value=draft;memoryView(false);editMemory();choosePanel('memory');
   stat('memoryStatus','已加入草稿，请核对后保存。');
   input.focus();input.setSelectionRange(draft.length,draft.length);
 }
 $('memoryText').oninput=editMemory;
-submit($('memoryForm'),'memoryStatus',async()=>{
-  const gen=epoch,draft=$('memoryText').value;
-  const saved=await api('memory',{memory:draft,revision:memoryRevision});
-  if(gen!==epoch)return;
-  projectMemory=draft.trim();memoryRevision=saved.revision;
-  if($('memoryText').value===draft)$('memoryText').value=projectMemory;
-  editMemory();projectChat.sourceSaved('memory');
-  stat('memoryStatus',memoryDirty?'仍有未保存的修改':saved.storage_warning?'已存入工作台，文件夹待同步':'已保存');
+document.addEventListener('keydown',e=>{
+  if(e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey ||
+     !(e.ctrlKey || e.metaKey) || e.key.toLowerCase()!=='s' ||
+     tab!=='memory' || $('desk').hidden || $('terminal').contains(e.target) ||
+     document.querySelector('dialog:modal'))return;
+  e.preventDefault();
+  if(!e.repeat)$('saveMemory').click();
 });
+$('memoryForm').onsubmit=async e=>{
+  e.preventDefault();
+  const button=$('saveMemory');
+  if(button.disabled)return;
+  const gen=epoch,draft=$('memoryText').value;
+  button.disabled=true;stat('memoryStatus','正在保存…');
+  try{
+    const saved=await api('memory',{memory:draft,revision:memoryRevision});
+    if(gen!==epoch)return;
+    projectMemory=draft.trim();memoryRevision=saved.revision;
+    if($('memoryText').value===draft)$('memoryText').value=projectMemory;
+    editMemory();projectChat.sourceSaved('memory');
+    stat('memoryStatus',memoryDirty?'仍有未保存的修改':saved.storage_warning?'已存入工作台，文件夹待同步':'已保存');
+  }catch(err){if(gen===epoch)stat('memoryStatus',err.message)}
+  finally{if(gen===epoch)button.disabled=false}
+};
 
-function renderEvidence(){
-  const area=$('evidenceList');area.replaceChildren();
-  if(!documents.length)area.append(textNode('p','请先向知识库导入至少一篇文献。'));
-  for(const d of documents){
-    const check=document.createElement('input');check.type='checkbox';check.checked=picked.has(d.id);
-    check.onchange=()=>{if(check.checked)picked.add(d.id);else picked.delete(d.id)};
-    const label=textNode('label','');label.className='pick';label.append(check,document.createTextNode(d.title),textNode('small',d.scope));area.append(label);
+const exploreTabs=[...document.querySelectorAll('#explore [role=tab]')];
+function selectExploreTab(selected){
+  for(const tab of exploreTabs){
+    const current=tab===selected;
+    tab.setAttribute('aria-selected',String(current));
+    tab.tabIndex=current?0:-1;
+    $(tab.getAttribute('aria-controls')).hidden=!current;
   }
 }
+exploreTabs.forEach((tab,index)=>{
+  tab.onclick=()=>selectExploreTab(tab);
+  tab.onkeydown=event=>{
+    if(event.altKey||event.ctrlKey||event.metaKey||event.isComposing)return;
+    const n=exploreTabs.length;
+    const target={ArrowLeft:(index+n-1)%n,ArrowRight:(index+1)%n,Home:0,End:n-1}[event.key];
+    if(target===undefined)return;
+    event.preventDefault();
+    selectExploreTab(exploreTabs[target]);
+    exploreTabs[target].focus();
+  };
+});
+$('goIdeas').onclick=()=>{selectExploreTab($('exploreIdeasTab'));$('exploreIdeasTab').focus()};
+$('exploreLibrary').onclick=()=>choosePanel('library');
+$('exploreBrief').onclick=()=>choosePanel('overview');
+$('expandQuery').onkeydown=e=>{
+  if(e.key==='Enter'&&!e.isComposing&&!e.repeat){e.preventDefault();$('expandSearch').click()}
+};
+function updateEvidenceCount(){
+  stat('evidenceCount','已选 '+picked.size+' / 8');
+  $('clearEvidence').disabled=!picked.size;
+  for(const check of $('evidenceList').querySelectorAll('input'))check.disabled=!check.checked&&picked.size>=8;
+}
+function renderEvidence(){
+  const area=$('evidenceList'),filter=$('evidenceFilter').value.trim().toLowerCase();
+  const rows=documents.filter(d=>!filter||[d.title,d.source].some(s=>s?.toLowerCase().includes(filter)));
+  $('evidenceFilter').hidden=$('defaultEvidence').hidden=$('clearEvidence').hidden=!documents.length;
+  area.replaceChildren();
+  if(!rows.length)area.append(textNode('p',documents.length?'没有匹配的文献。':'从知识库导入文献，即可提取关键词和整理研究问题。'));
+  for(const d of rows){
+    const check=document.createElement('input');check.type='checkbox';check.checked=picked.has(d.id);
+    check.onchange=()=>{
+      if(check.checked)picked.add(d.id);else picked.delete(d.id);
+      updateEvidenceCount();
+    };
+    const label=textNode('label',''),title=textNode('span',d.title);
+    label.className='pick';label.title=d.title+' · '+d.source;
+    title.append(textNode('small',d.scope));label.append(check,title);area.append(label);
+  }
+  updateEvidenceCount();
+}
+$('evidenceFilter').oninput=renderEvidence;
+$('clearEvidence').onclick=()=>{picked.clear();renderEvidence()};
+$('defaultEvidence').onclick=()=>{
+  $('evidenceFilter').value='';
+  picked=new Set(documents.slice(0,3).map(d=>d.id));
+  renderEvidence();
+};
 function listDocs(rows){
   const box=$('docList');box.replaceChildren();
   if(!rows.length){box.append(textNode('p',$('kbQuery').value?'没有匹配的文献。':'还没有导入文献。'));return}
@@ -243,12 +350,17 @@ async function openProject(id){
   if(epoch!==gen)return;
   renderStorage(storage);
   projectMemory=storage.memory;memoryRevision=storage.revision;memoryDirty=false;
-  $('memoryText').value=projectMemory;stat('memoryStatus');
+  $('memoryText').value=projectMemory;$('saveMemory').disabled=false;memoryView(false);editMemory();
   brief=result.brief||{...blankBrief};dirty=false;
-  for(const k of ['direction','plan','datasets'])$(k).value=brief[k];
+  for(const k of briefFields)$(k).value=brief[k];
+  $('saveBrief').disabled=false;
+  focusBrief();
+  editBrief();
   documents=result.documents;hypotheses=result.hypotheses;picked=new Set(documents.slice(0,3).map(d=>d.id));
+  selectExploreTab($('exploreSearchTab'));
+  $('evidenceFilter').value='';$('model').replaceChildren();stat('savedStatus');
   $('deskName').textContent=$('deskName').title=currentProject().name;
-  for(const key of ['briefStatus','importStatus','expandStatus','ideaStatus','onlineStatus','expandQuery','kbQuery']) {
+  for(const key of ['importStatus','expandStatus','ideaStatus','onlineStatus','expandQuery','kbQuery']) {
     if('value' in $(key))$(key).value='';else stat(key);
   }
   for(const key of ['expandResults','ideaResults','onlineResults','tree'])$(key).replaceChildren();
@@ -298,7 +410,7 @@ $('backHome').onclick=()=>{
   window.remoteFiles?.closePreview();
   window.projectTerminal?.leave();
   projectChat.leave();
-  epoch++;active=0;dirty=memoryDirty=false;projectMemory='';$('memoryText').value='';$('desk').hidden=true;$('landing').hidden=false;
+  epoch++;active=0;dirty=memoryDirty=false;projectMemory='';$('memoryText').value='';memoryView(false);$('desk').hidden=true;$('landing').hidden=false;
   stat('startStatus');renderProjects(workspace.projects);$('createStart').focus();
 };
 function confirmDesktopClose(){
@@ -335,14 +447,59 @@ submit($('projectForm'),'projectError',async()=>{
     await openProject(p.id);
   }finally{$('cancel').disabled=false}
 });
-$('briefForm').oninput=()=>{dirty=true;stat('briefStatus','尚未保存')};
-submit($('briefForm'),'briefStatus',async()=>{
-  const gen=epoch, fields=Object.fromEntries(['direction','plan','datasets'].map(k=>[k,$(k).value]));
-  const result=await api('brief',{...fields,revision:brief.revision});if(gen!==epoch)return;
-  brief={...fields,revision:result.revision};dirty=Object.keys(fields).some(k=>$(k).value!==fields[k]);
-  projectChat.sourceSaved('brief');
-  stat('briefStatus',dirty?'仍有未保存的修改':'已保存');
+const briefFields=['direction','plan','datasets'];
+const briefToggles=$('briefForm').querySelectorAll('[data-expand]');
+function focusBrief(field=''){
+  $('briefForm').classList.toggle('focused',!!field);
+  for(const button of briefToggles){
+    const name=button.dataset.expand, expanded=field===name;
+    button.closest('.brief-field').hidden=!!field&&!expanded;
+    button.setAttribute('aria-pressed',String(expanded));
+    const action=expanded?'还原布局':'展开'+$(name).labels[0].textContent;
+    button.setAttribute('aria-label',action);
+    button.title=action+(expanded?' (Esc)':'');
+  }
+}
+for(const button of briefToggles){
+  button.append($('briefExpandIcon').content.cloneNode(true));
+  button.onclick=()=>{
+    const field=button.dataset.expand;
+    focusBrief(button.getAttribute('aria-pressed')==='true'?'':field);
+    $(field).focus();
+  };
+}
+document.addEventListener('keydown',e=>{
+  if(tab!=='overview'||$('desk').hidden||e.defaultPrevented||e.isComposing||
+     $('terminal').contains(e.target)||document.querySelector('dialog:modal'))return;
+  if(e.key==='Escape'&&$('briefForm').classList.contains('focused')){
+    e.preventDefault();focusBrief();
+  }else if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='s'){
+    e.preventDefault();
+    if(!e.repeat)$('saveBrief').click();
+  }
 });
+function editBrief(){
+  dirty=briefFields.some(k=>$(k).value!==brief[k]);
+  $('briefForm').classList.toggle('unsaved',dirty);
+  stat('briefStatus',dirty?'尚未保存':brief.revision?'已保存':'');
+}
+$('briefForm').oninput=editBrief;
+$('briefForm').onsubmit=async e=>{
+  e.preventDefault();
+  const button=$('saveBrief');
+  if(button.disabled)return;
+  const gen=epoch,fields=Object.fromEntries(briefFields.map(k=>[k,$(k).value]));
+  button.disabled=true;stat('briefStatus','正在保存…');
+  try{
+    const result=await api('brief',{...fields,revision:brief.revision});
+    if(gen!==epoch)return;
+    brief={...fields,revision:result.revision};
+    editBrief();projectChat.sourceSaved('brief');
+    if(dirty)stat('briefStatus','仍有未保存的修改');
+    else if(result.storage_warning)stat('briefStatus','已存入工作台，文件夹待同步');
+  }catch(err){if(gen===epoch)stat('briefStatus',err.message)}
+  finally{if(gen===epoch)button.disabled=false}
+};
 $('kbQuery').oninput=async()=>{
   const seq=++querySerial,gen=epoch;
   try{const data=await api('index',{query:$('kbQuery').value});if(seq===querySerial&&gen===epoch)listDocs(data.documents)}
@@ -544,7 +701,7 @@ function showIdea(parent,idea,allowSave){
   }
   for(const ref of idea.sources){
     el.append(textNode('blockquote',ref.quote));
-    el.append(btn('查看 '+(ref.page?ref.page+' ':'')+ref.title,()=>readDoc(ref.id,ref.quote).catch(e=>stat('ideaStatus',e.message))));
+    el.append(btn('查看 '+(ref.page?ref.page+' ':'')+ref.title,()=>readDoc(ref.id,ref.quote).catch(e=>stat(allowSave?'ideaStatus':'savedStatus',e.message))));
   }
   el.append(textNode('small',idea.method));
   if(allowSave){
@@ -557,9 +714,10 @@ function showIdea(parent,idea,allowSave){
   parent.append(el);
 }
 function renderSaved(){
-  const box=$('savedIdeas');box.replaceChildren();if(!hypotheses.length)return;
-  box.append(textNode('h2','已保存的研究方向'));
+  const box=$('savedIdeas');box.replaceChildren();
   for(const item of hypotheses){try{showIdea(box,JSON.parse(item),false)}catch{/* Skip an unreadable historical record. */}}
+  stat('savedCount',String(box.childElementCount));
+  $('savedEmpty').hidden=!!box.childElementCount;
 }
 function startIdeas(){const box=$('ideaResults');box.replaceChildren();return box}
 runButton($('evidenceQuestions'),'ideaStatus',async gen=>{

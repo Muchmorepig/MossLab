@@ -89,6 +89,42 @@ def check_file_toolbar(page, *, nas):
         page.set_viewport_size(original)
 
 
+def check_preview_tree(page, view):
+    sidebar=page.locator("#projectFiles")
+    toggle=page.locator("#fileTreeToggle")
+    original=page.viewport_size
+    try:
+        page.set_viewport_size(dict(width=1280, height=720))
+        expect(sidebar).to_be_visible()
+        width=view.bounding_box()["width"]
+        toggle.click()
+        expect(toggle).to_have_attribute("aria-expanded","false")
+        expect(sidebar).to_be_hidden()
+        assert view.bounding_box()["width"] > width + 160
+        expect(view).to_have_js_property("scrollTop",360)
+        page.keyboard.press("Alt+4")
+        page.keyboard.press("Alt+6")
+        expect(sidebar).to_be_hidden()
+        for w in (947,540,320):
+            page.set_viewport_size(dict(width=w, height=650))
+            toggle.click()
+            expect(page.locator("#fileTreeDismiss")).to_be_visible()
+            expect(sidebar).to_be_visible()
+            expect(sidebar.locator(".remote-open[aria-current]")).to_have_text(NESTED_FILE)
+            assert sidebar.evaluate("b=>b.scrollWidth<=b.clientWidth && b.getBoundingClientRect().right<=innerWidth")
+            page.keyboard.press("Escape")
+            expect(sidebar).to_be_hidden()
+            expect(toggle).to_be_focused()
+            expect(view).to_be_visible()
+        page.set_viewport_size(dict(width=1280, height=720))
+        expect(sidebar).to_be_hidden()
+        page.keyboard.press("Control+b")
+        expect(sidebar).to_be_visible()
+        expect(toggle).to_have_attribute("aria-expanded","true")
+    finally:
+        page.set_viewport_size(original)
+
+
 def check_files(page, url, folder):
     errors = []
     page.on("pageerror",lambda e: errors.append(str(e)))
@@ -160,6 +196,7 @@ def check_files(page, url, folder):
         expect(path).to_contain_text(relative)
         expect(path).to_have_attribute("title", str(folder/relative))
         view.evaluate("v => v.scrollTop = 360")
+        check_preview_tree(page,view)
         check_paths(path, relative)
         expect(modal).to_be_visible()
         expect(view).to_have_js_property("scrollTop", 360)
@@ -182,9 +219,14 @@ def check_files(page, url, folder):
     expect(view.get_by_text("0051",exact=True)).to_be_visible()
     modal.get_by_role("searchbox").fill("测试行777")
     expect(view.get_by_text("0777",exact=True)).to_be_visible()
+    page.locator("#fileTreeToggle").click()
+    expect(modal.get_by_role("searchbox")).to_have_value("测试行777")
+    expect(view.get_by_text("0777",exact=True)).to_be_visible()
     download(page.locator("#fileDownload"),CSV)
     close()
     show("实验.xlsx")
+    expect(page.locator("#projectFiles")).to_be_hidden()
+    page.locator("#fileTreeToggle").click()
     expect(view).to_contain_text("Tak-1")
     modal.get_by_role("combobox").select_option(label="汇总")
     expect(view).to_contain_text("合计")

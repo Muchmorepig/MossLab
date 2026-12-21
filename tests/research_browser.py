@@ -25,6 +25,75 @@ def tiny_pdf():
     return bytes(out)
 
 
+def check_layout(page, selector):
+    panel = page.locator(selector)
+    expect(panel).to_be_visible()
+    original = page.viewport_size
+    try:
+        for width, theme in [(1280, "light"), (760, "dark"), (320, "light")]:
+            page.set_viewport_size({"width": width, "height": 640})
+            page.emulate_media(color_scheme=theme)
+            if page.locator("#deskSettings").is_visible():
+                expect(page.locator("html")).to_have_attribute("data-theme", theme)
+            assert panel.evaluate("""el => {
+                const box = el.getBoundingClientRect();
+                return box.left >= -1 && box.right <= innerWidth + 1 &&
+                    el.scrollWidth <= el.clientWidth + 1;
+            }"""), (selector, width, theme)
+    finally:
+        page.set_viewport_size(original)
+        page.emulate_media(color_scheme=None)
+
+
+def check_memory(page, folder):
+    page.locator('#tabs [data-panel="memory"]').click()
+    editor = page.locator("#memoryText")
+    text = "样品 A\n\n<b>原始记录</b>\n\n[链接](/) ![图](/mosslab-logo.webp)"
+    editor.fill(text)
+    editor.select_text()
+    page.locator('#memoryHeadings button[data-heading="术语约定"]').click()
+    draft = editor.input_value()
+    assert draft.startswith("## 术语约定") and text in draft
+    expect(page.locator("#memoryCount")).to_have_text(f"{len(draft)} / 24,000")
+    expect(page.locator("#memoryStatus")).to_have_text("尚未保存")
+    check_layout(page, "#memory")
+    page.locator("#memoryRead").click()
+    expect(page.locator("#memoryPreview h2")).to_have_text("术语约定")
+    expect(page.locator("#memoryPreview :is(b, a, img)")).to_have_count(0)
+    page.locator("#memoryEdit").click()
+    page.locator('#tabs [data-panel="explore"]').click()
+    expect(page.locator("#exploreLibrary")).to_be_visible()
+    page.locator('#tabs [data-panel="memory"]').click()
+    expect(editor).to_have_value(draft)
+    path = folder / "memory/MEMORY.md"
+    assert not path.read_bytes()
+    editor.press("Control+s")
+    expect(page.locator("#memoryStatus")).to_have_text("已保存")
+    assert path.read_text("utf-8") == draft.strip()
+
+
+def check_evidence(page):
+    page.locator('#tabs [data-panel="explore"]').click()
+    expect(page.locator("#expandQuery")).to_be_visible()
+    refs = page.locator("#evidenceList input[type=checkbox]")
+    expect(refs).to_have_count(4)
+    page.locator("#clearEvidence").click()
+    expect(page.locator("#evidenceCount")).to_have_text("已选 0 / 8")
+    query = page.locator("#evidenceFilter")
+    query.fill("marker")
+    expect(refs).to_have_count(1)
+    refs.first.check()
+    query.fill("no matching reference")
+    expect(refs).to_have_count(0)
+    expect(page.locator("#evidenceCount")).to_have_text("已选 1 / 8")
+    query.fill("")
+    expect(page.locator("#evidenceList input:checked")).to_have_count(1)
+    page.locator("#defaultEvidence").click()
+    expect(page.locator("#evidenceList input:checked")).to_have_count(3)
+    expect(page.locator("#evidenceCount")).to_have_text("已选 3 / 8")
+    check_layout(page, "#explore")
+
+
 def check_research(page, folder):
     errors = []
     literature = folder / "文献"
@@ -33,12 +102,25 @@ def check_research(page, folder):
     expect(page.locator("#chat")).to_be_visible()
     page.locator("#tabs").get_by_role("button", name="概况", exact=True).click()
     page.get_by_label("研究方向", exact=True).fill("地钱 Marchantia meristem development")
-    page.get_by_label("已有方案与规划").fill("比较分化过程中细胞类型之间的 marker 表达")
+    expand = page.locator('#briefForm [data-expand="plan"]')
+    expand.click()
+    expect(expand).to_have_attribute("aria-pressed", "true")
+    plan = page.get_by_label("已有方案与规划", exact=True)
+    expect(plan).to_be_focused()
+    plan.fill("比较分化过程中细胞类型之间的 marker 表达")
+    plan.press("Escape")
+    expect(expand).to_have_attribute("aria-pressed", "false")
+    expect(plan).to_have_value("比较分化过程中细胞类型之间的 marker 表达")
     page.get_by_label("已有数据", exact=True).fill("单细胞转录组，另有独立 bulk 重复")
-    page.get_by_role("button", name="保存课题概况").click()
+    check_layout(page, "#overview")
+    expect(page.get_by_role("button", name="保存课题概况")).to_be_enabled()
+    page.locator("#datasets").press("Control+s")
     expect(page.locator("#briefStatus")).to_have_text("已保存")
     assert "地钱 Marchantia" in (folder / "memory/课题概况.md").read_text("utf-8")
-    page.get_by_role("button", name="知识库", exact=True).click()
+    check_memory(page, folder)
+    page.locator('#tabs [data-panel="explore"]').click()
+    page.locator("#exploreLibrary").click()
+    expect(page.locator("#library")).to_be_visible()
     word = io.BytesIO()
     with zipfile.ZipFile(word, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>RNA 样本记录</w:t></w:r></w:p></w:body></w:document>')
@@ -73,7 +155,7 @@ def check_research(page, folder):
     assert any(abstract in text for text in online)
     assert any("Open access tissue observations." in text for text in online)
     page.locator("#onlineDialog .closeDialog").click()
-    page.locator("#tabs").get_by_role("button", name="探索", exact=True).click()
+    check_evidence(page)
     page.get_by_label("Atlas of Marchantia").first.check()
     page.get_by_role("button", name="从课题与文献提取词项").click()
     expect(page.locator("#expandQuery")).not_to_have_value("")
@@ -89,7 +171,16 @@ def check_research(page, folder):
     paper, = (literature / "扩展").glob("*.md")
     text = paper.read_text("utf-8")
     assert "10.1234/related" in text and abstract in text
+    page.locator("#exploreIdeasTab").click()
+    expect(page.locator("#expandQuery")).to_be_hidden()
     page.get_by_role("button", name="整理验证问题").click()
+    expect(page.locator("#ideaResults blockquote").first).to_be_visible()
+    check_layout(page, "#explore")
+    page.locator("#exploreIdeasTab").press("ArrowLeft")
+    expect(page.locator("#exploreSearchTab")).to_be_focused()
+    expect(page.locator("#expandQuery")).to_be_visible()
+    expect(expanded).to_contain_text("Atlas of Marchantia II")
+    page.locator("#exploreIdeasTab").click()
     expect(page.locator("#ideaResults blockquote").first).to_be_visible()
     page.route("http://127.0.0.1:11434/api/tags",lambda route:route.fulfill(json={"models":[{"name":"test-model"}]}))
     def chat(route):
@@ -107,6 +198,9 @@ def check_research(page, folder):
     expect(page.locator("#readBody mark")).to_be_visible()
     page.locator("#reader .closeDialog").click()
     page.locator("#ideaResults").get_by_role("button", name="保存到此课题").click()
+    expect(page.locator("#savedCount")).to_have_text("1")
+    page.locator("#exploreSavedTab").click()
+    expect(page.locator("#savedIdeas")).to_be_visible()
     expect(page.locator("#savedIdeas")).to_contain_text("复核细胞群标记")
     assert "复核细胞群标记" in (folder / "memory/研究方向.md").read_text("utf-8")
     page.reload()
@@ -115,5 +209,8 @@ def check_research(page, folder):
     page.locator("#tabs").get_by_role("button", name="概况", exact=True).click()
     expect(page.locator("#direction")).to_have_value("地钱 Marchantia meristem development")
     page.locator("#tabs").get_by_role("button", name="探索", exact=True).click()
+    expect(page.locator("#expandQuery")).to_be_visible()
+    page.locator("#exploreSavedTab").click()
     expect(page.locator("#savedIdeas")).to_contain_text("复核细胞群标记")
     assert not errors, errors
+    print("PASS memory editing and keyboard save, reference filtering, research tabs and saved ideas")

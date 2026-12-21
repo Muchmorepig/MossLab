@@ -202,10 +202,61 @@ window.remoteFiles = (() => {
     view.scrollTo(0,0);
   }
 
+  // Keep the user's wide layout for this window. The compact drawer is transient.
+  const server = $('server'), treeToggle = $('fileTreeToggle'), dismiss = $('fileTreeDismiss');
+  const compactTree = matchMedia('(max-width:960px)');
+  let collapsed = false, drawer = false;
+  function updateTree() {
+    const visible = compactTree.matches ? drawer : !collapsed;
+    const action = visible ? '收起文件树' : '展开文件树';
+    treeToggle.setAttribute('aria-expanded', String(visible));
+    treeToggle.setAttribute('aria-label', action);
+    treeToggle.title = action+' (Ctrl+B)';
+    server.classList.toggle('tree-hidden',!visible);
+    server.classList.toggle('tree-drawer',drawer);
+    dismiss.hidden = !drawer;
+    pane.inert = drawer;
+  }
+  function hideDrawer(restore=false) {
+    drawer=false;
+    updateTree();
+    if (restore) treeToggle.focus({preventScroll:true});
+  }
+  function toggleTree() {
+    if (!current) return;
+    if (compactTree.matches) {
+      if (drawer) return hideDrawer(true);
+      drawer=true;
+      updateTree();
+      current.origin.scrollIntoView({block:'nearest'});
+      dismiss.focus({preventScroll:true});
+      return;
+    }
+    // Reflow text around the visible paragraph without fetching the file again.
+    const box=view.getBoundingClientRect();
+    const anchor=document.elementFromPoint(box.left+box.width/2,box.top+12)?.closest('.remote-md > *');
+    const y=anchor?.getBoundingClientRect().top;
+    collapsed=!collapsed;
+    updateTree();
+    if (anchor && view.contains(anchor)) view.scrollTop+=anchor.getBoundingClientRect().top-y;
+    if (!collapsed) current.origin.scrollIntoView({block:'nearest'});
+    else if ($('projectFiles').contains(document.activeElement)) treeToggle.focus({preventScroll:true});
+  }
+  compactTree.addEventListener('change',()=>{
+    const wasFocused=$('projectFiles').contains(document.activeElement);
+    hideDrawer();
+    if (current && wasFocused && !server.hidden) treeToggle.focus({preventScroll:true});
+  });
+  treeToggle.onclick=toggleTree;
+  dismiss.onclick=$('fileTreeShade').onclick=()=>hideDrawer(true);
+  document.addEventListener('focusin',e=>{
+    if (drawer && !server.contains(e.target) && !e.target.closest('dialog')) hideDrawer();
+  });
   function closePreview(restoreFocus=false) {
     if (pathDialog.open) pathDialog.close();
     if (!current) return;
     const origin = current.origin;
+    hideDrawer();
     cleanup();
     pane.hidden = true;
     $('server').classList.remove('previewing');
@@ -215,11 +266,18 @@ window.remoteFiles = (() => {
   }
   $('fileClose').onclick = () => closePreview(true);
   document.addEventListener('keydown', e => {
-    if (!current || $('server').hidden || e.key !== 'Escape' || e.isComposing || e.defaultPrevented ||
+    if (!current || server.hidden || e.isComposing || e.defaultPrevented ||
         document.querySelector('dialog:modal') || $('terminal').contains(e.target)) return;
-    if (e.target !== document.body && !$('server').contains(e.target)) return;
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.code==='KeyB' &&
+        !e.target.closest('input,textarea,select,[contenteditable]')) {
+      e.preventDefault();
+      if (!e.repeat) toggleTree();
+      return;
+    }
+    if (e.key!=='Escape' || (e.target !== document.body && !server.contains(e.target))) return;
     e.preventDefault();
-    closePreview(true);
+    if (drawer) hideDrawer(true);
+    else closePreview(true);
   });
   downloadButton.onclick = () => { if(current) download(current.file); };
   function error(s, reason) {
@@ -242,7 +300,8 @@ window.remoteFiles = (() => {
     view.setAttribute('aria-busy','true');
     view.append(node('span',file.body.nas?'正在读取 NAS 文件…':'正在通过 SSH 读取文件…'));
     pane.hidden = false;
-    $('server').classList.add('previewing');
+    hideDrawer();
+    server.classList.add('previewing');
     origin.scrollIntoView({block:'nearest'});
     view.focus({preventScroll:true});
     try {
@@ -265,8 +324,8 @@ window.remoteFiles = (() => {
           const table = parseTable(text,file.ext,cut);
           tablePreview({sheets:[table], total:1});
         } else if (kind==='md') {
-          await library('markdown-it');
-          if (current===s) markdownPreview(text,cut);
+          const html=await renderMarkdown(text);
+          if (current===s) markdownPreview(text,cut,html);
         } else textPreview(text,cut);
       }
     } catch (err) {
@@ -300,17 +359,20 @@ window.remoteFiles = (() => {
     view.append(pre);
     hint.textContent = cut ? '仅预览开头部分（最多 1 MiB 或 10,000 行），下载可获得完整文件。' : text ? '只读文本' : '空文件';
   }
-  function markdownPreview(text,cut) {
+  async function renderMarkdown(text) {
+    await library('markdown-it');
     const md = window.markdownit({html:false,linkify:false,typographer:false});
     // Keep the document inert. No remote images, scripts, or active links.
     md.renderer.rules.link_open = md.renderer.rules.link_close = ()=>'';
     md.renderer.rules.image = (tokens,i)=>md.utils.escapeHtml(tokens[i].content);
+    return md.render(text);
+  }
+  function markdownPreview(text,cut,html) {
     const article=node('article','','remote-md');
+    article.innerHTML=html;
     const source=node('pre',text,'remote-text wrap');
     const rendered=button('阅读',()=>show(false)), raw=button('源码',()=>show(true));
-    let ready=false;
     function show(code) {
-      if (!code && !ready) {article.innerHTML=md.render(text);ready=true;}
       rendered.setAttribute('aria-pressed',String(!code));
       raw.setAttribute('aria-pressed',String(code));
       view.replaceChildren(code ? source : article);
@@ -503,5 +565,5 @@ window.remoteFiles = (() => {
   async function nasRequest(body) {
     return (await fetchFile({body},'nas')).json();
   }
-  return {row,pathButton,showPaths,transfer,closePreview,previewing:()=>!!current,busy:()=>!!transferJob,nasRequest,authorized:!!key};
+  return {row,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing:()=>!!current,busy:()=>!!transferJob,nasRequest,authorized:!!key};
 })();
