@@ -1,10 +1,7 @@
-#fileHelp{margin:4px 0 13px;color:#68796b;font-size:13px}
-#server .files{padding:clamp(14px,2.5vw,28px);margin-top:18px}
-#server .location{margin-bottom:5px}
-#server #tree{border-top:1px solid #e2e8de;max-height:60dvh;padding:12px 0 3px}
-#server summary{padding:8px 4px;border-radius:6px}
+#server #tree{border-top:1px solid #e2e8de;max-height:60dvh;padding:6px 0 3px}
+#server summary{position:relative;padding:8px 42px 8px 4px;border-radius:6px}
 #server .branches{padding-left:clamp(7px,1.4vw,18px)}
-.remote-row{display:grid;grid-template-columns:46px minmax(95px,1fr) auto;gap:10px;align-items:center;padding:3px 8px;border-radius:7px}
+.remote-row{display:grid;grid-template-columns:46px minmax(0,1fr) auto auto;gap:10px;align-items:center;padding:3px 8px;border-radius:7px}
 .remote-row:hover,.remote-row:focus-within{background:#f1f5ee}
 #server .remote-row button{background:none;border-color:transparent;padding:7px 5px;border-radius:6px}
 #server .remote-open{font-size:14px;overflow-wrap:anywhere;text-align:left;color:#203d32}
@@ -14,6 +11,39 @@
 #server .remote-save:hover{background:#e0ebdc}
 #server .remote-row button:disabled{cursor:default;color:#69766e;text-decoration:none}
 .remote-save svg,#fileDownload svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#server #tree .remote-path {
+  display:grid; place-items:center; width:30px; height:30px; padding:0; border:0; border-radius:6px;
+  background:transparent; color:var(--ml-muted);
+}
+#server summary .remote-path { position:absolute; top:50%; right:8px; transform:translateY(-50%); }
+#server #tree .remote-path:hover { color:var(--ml-accent); background:var(--ml-hover); }
+.remote-path svg,#filePath svg {
+  width:17px; height:17px; flex:none; fill:none; stroke:currentColor;
+  stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round;
+}
+#pathDialog {
+  width:540px; max-width:calc(100vw - 28px); max-height:calc(100dvh - 28px); padding:18px 22px;
+  color:var(--ml-ink); background:var(--ml-paper); border:1px solid var(--ml-line);
+  border-radius:15px; box-shadow:0 20px 64px #122a2033;
+}
+#pathDialog .path-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+#pathDialog :is(h2,h3) { margin:0; font-size:18px; font-weight:600; }
+#pathDialog h3 { font-size:14px; }
+#pathSource,#pathStatus { font-size:13px; line-height:1.55; color:var(--ml-muted); overflow-wrap:anywhere; }
+#pathDialog section { margin-top:16px; }
+#pathDialog button {
+  padding:5px 12px; border:1px solid var(--ml-line); font-size:13px;
+  color:var(--ml-accent); background:transparent;
+}
+#pathDialog #pathClose { padding:0; width:32px; height:32px; font-size:23px; border:0; color:var(--ml-muted); }
+#pathDialog button:enabled:hover { background:var(--ml-hover); }
+#pathDialog button:disabled { opacity:.55; cursor:not-allowed; }
+#pathDialog code {
+  display:block; margin-top:6px; padding:10px 12px; max-height:22dvh; overflow:auto;
+  background:var(--ml-soft); border:1px solid var(--ml-line); border-radius:8px;
+  font:14px/1.6 Consolas,monospace; white-space:pre-wrap; overflow-wrap:anywhere; user-select:all;
+}
+#pathStatus { margin-top:16px; }
 .file-type,#fileBadge{display:inline-flex;align-items:center;justify-content:center;letter-spacing:.025em;font:600 11px/1.3 system-ui,sans-serif;border-radius:5px;background:#eeeae3;color:#625942;padding:4px 2px}
 :is(.file-type,#fileBadge)[data-format=pdf]{background:#fbe9e2;color:#9f432b}
 :is(.file-type,#fileBadge):is([data-format=xlsx],[data-format=csv],[data-format=tsv],[data-format=tab]){background:#e1f0e6;color:#236343}
@@ -27,37 +57,67 @@
   flex:1; min-height:0; width:100%; max-width:1480px; margin:0 auto;
   display:flex; padding:14px 20px; overflow:auto;
 }
-#server.previewing { display:flex; gap:14px; flex:1; min-width:0; min-height:190px; }
+#server.previewing { position:relative; display:flex; gap:14px; flex:1; min-width:0; min-height:190px; }
 #server.previewing .files {
-  width:clamp(245px,23vw,310px); margin:0; padding:14px 10px; display:flex;
+  width:clamp(245px,23vw,310px); margin:0; padding:0 10px 10px; display:flex;
   flex-direction:column; min-height:0; overflow:hidden;
 }
-#server.previewing :is(.file-actions,#fileHelp,.file-type,.remote-save) { display:none; }
-#server.previewing .files-head { gap:10px; padding-inline:5px; }
-#server.previewing #filesTitle { font-size:15px; }
-#server.previewing #fileSource { margin:0; }
-#server.previewing #fileSource button { padding:5px 10px; }
-#server.previewing .location { margin:8px 6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:none; }
+#server.previewing :is(.file-actions,.file-type,.remote-save) { display:none; }
 #server.previewing #tree { max-height:none; min-height:0; flex:1; padding-top:6px; }
 #server.previewing .branches { margin-left:5px; padding-left:7px; }
-#server.previewing .remote-row { display:block; padding:0; }
+#server.previewing .remote-row { grid-template-columns:minmax(0,1fr) auto; gap:2px; padding:0; }
+#server.previewing summary .remote-path { right:0; }
 #server.previewing .remote-open { width:100%; padding:7px 9px; }
 #server.previewing .remote-open[aria-current] { background:#e2eee1; color:#215a3e; font-weight:600; }
+#fileTreeShade { display:none; }
+@media(width > 960px) {
+  #server.previewing.tree-collapsed .files,#fileTreeDismiss { display:none; }
+}
+.file-leading { display:flex; align-items:center; gap:10px; flex:none; }
+#fileTreeToggle,#fileTreeDismiss {
+  display:grid; place-items:center; flex:none; width:32px; height:32px; border:0;
+  padding:0; border-radius:7px; background:transparent; color:var(--ml-muted);
+}
+#fileTreeToggle:is(:hover,:focus-visible),#fileTreeDismiss:hover { background:var(--ml-hover); color:var(--ml-accent); }
+#fileTreeToggle svg {
+  width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:1.7;
+  stroke-linecap:round; stroke-linejoin:round;
+}
+#fileTreeToggle[aria-expanded=false] .tree-chevron { transform:translateX(31px) scaleX(-1); }
+#fileTreeDismiss { margin-left:auto; }
 #remotePreview {
   display:flex; flex:1; flex-direction:column; min-height:0; min-width:0; overflow:hidden;
   background:#fffefa; border:1px solid #ccd8cb; border-radius:12px; color:#233d30;
 }
 @media(max-width:960px) {
-  #server.previewing .files { display:none; }
+  /* Size the preview on the first resize frame, before matchMedia dispatches change. */
+  #server.previewing:not(.tree-drawer) .files { display:none; }
+  #server.previewing.tree-drawer .files {
+    position:absolute; inset:0 auto 0 0; width:min(335px,100% - 24px); z-index:5;
+    box-shadow:6px 0 24px #091e1726;
+  }
+  #server.previewing.tree-drawer #fileTreeShade {
+    display:block; position:absolute; inset:0; z-index:4; border-radius:12px; background:#09181245;
+  }
+  @media(prefers-reduced-motion:no-preference) {
+    #server.previewing.tree-drawer .files { animation:reveal-tree .14s ease-out; }
+    @keyframes reveal-tree { from { transform:translateX(-10px); opacity:.7; } }
+  }
   #desk:has(#server.previewing:not([hidden])) > main { padding:8px; }
 }
 .file-heading,#fileFoot,#fileTools{display:flex;align-items:center;gap:12px;flex:none;padding:14px 20px}
 .file-heading{border-bottom:1px solid #d8e0d6}
 #fileBadge{font-size:13px;min-width:50px;padding:10px 6px;border-radius:8px}
 .file-identity{flex:1;min-width:0}
-#fileTitle,#filePath{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.45;margin:0}
+#fileTitle,#filePathText{display:block;white-space:pre;overflow:hidden;text-overflow:ellipsis;margin:0}
 #fileTitle{font:600 17px/1.55 system-ui,"Microsoft YaHei",sans-serif}
-#filePath{font-size:12px;color:#6b796e}
+#filePath {
+  display:flex; align-items:center; gap:5px; max-width:100%; padding:0; margin:0; border:0; border-radius:3px;
+  font-size:12px; line-height:1.45; color:var(--ml-muted); background:transparent;
+}
+#filePath svg { width:14px; height:14px; }
+#filePath:hover { color:var(--ml-accent); background:var(--ml-hover); }
+#filePath:hover #filePathText { text-decoration:underline; text-underline-offset:2px; }
 #fileDownload{font-size:14px;padding:9px 15px;white-space:nowrap;border-radius:8px}
 #fileClose{border:none;background:transparent;font-size:26px;line-height:1;padding:4px 9px;color:#5e7063}
 #fileClose:hover{background:#e7eee5}
@@ -103,30 +163,18 @@
 #fileTransfer span{overflow-wrap:anywhere}
 #fileTransfer button{color:inherit;white-space:nowrap;padding:4px 8px;font-size:13px;background:transparent;border-color:#ffffff60}
 body:has(#terminal:not([hidden])) #fileTransfer { bottom:auto; top:110px; }
-@media(max-width:880px){body:has(#terminal:not([hidden])) #fileTransfer { top:146px; }}
+@media(max-width:539px){body:has(#terminal:not([hidden])) #fileTransfer { top:126px; }}
 @media(max-width:640px){
   #fileBadge{display:none}.file-heading,#fileTools,#fileFoot{padding:9px;gap:6px}
   #fileTitle{font-size:15px}#fileDownload{padding:7px;font-size:13px}#fileDownload svg{display:none}
   #fileClose{padding-inline:5px}
   #fileTools button,#fileTools input,#fileTools select{padding-inline:7px}
-  .remote-row{gap:5px;grid-template-columns:40px minmax(64px,1fr) auto;padding:4px 0}
+  .remote-row{gap:5px;grid-template-columns:40px minmax(0,1fr) auto auto;padding:4px 0}
+  #server summary .remote-path{right:0}
   #server .remote-save{padding-inline:4px}.remote-text{padding:12px}
   .file-count{margin-left:0}
 }
 
-/* SSH and NAS are independent sources for the same project file browser. */
-#server .files-head { gap:14px; }
-#fileSource,.file-actions { display:flex; align-items:center; }
-#fileSource { border:1px solid #dde6d9; gap:3px; padding:3px; background:#f1f4ed; border-radius:9px; }
-#fileSource button { border:0; min-width:65px; padding:6px 13px; font-size:13px; color:#54685b; background:none; }
-#fileSource button:hover { background:#e6ede1; }
-#fileSource button[aria-pressed=true] { color:#215c3b; font-weight:600; background:white; box-shadow:0 1px 3px #24453324; }
-.file-actions { gap:8px; margin-left:auto; flex-wrap:wrap; }
-.file-actions button { border-color:#c1d1bf; border-radius:8px; padding:8px 12px; }
-#linkNas { color:white; background:#305b43; border-color:#305b43; }
-#linkNas:hover { background:#234831; }
-#unlinkNas { border-color:transparent; background:none; color:#6c6456; }
-#unlinkNas:hover { background:#faede6; color:#803f25; }
 #nasDialog { width:min(515px,94vw); color:#203d2b; background:#fffefa; }
 #nasHeading { margin-bottom:4px; font-size:21px; }
 #nasProject { margin-top:0; overflow-wrap:anywhere; }
@@ -135,10 +183,6 @@ body:has(#terminal:not([hidden])) #fileTransfer { bottom:auto; top:110px; }
 #nasStatus { font-size:14px; }
 #nasStatus:empty { display:none; }
 @media(max-width:690px) {
-  #server .files-head { gap:10px; }
-  #fileSource { margin-left:auto; }
-  .file-actions { width:100%; margin:0; gap:6px; }
-  .file-actions button,#fileSource button { padding-inline:8px; font-size:13px; }
   #nasDialog { padding:18px; }
   #nasDialog .folder-row { flex-wrap:wrap; }
 }
@@ -146,4 +190,51 @@ body:has(#terminal:not([hidden])) #fileTransfer { bottom:auto; top:110px; }
 @media(max-height:760px) {
   #server.previewing :is(.file-heading,#fileTools,#fileFoot) { padding-block:6px; }
   #server.previewing #fileBadge { padding-block:7px; }
+}
+
+/* Compact preview chrome for the small desktop window. PDF and table tools
+   keep a separate, wrapping row; Markdown needs just a two-way toggle. */
+@media(max-width:960px), (max-height:700px) {
+  #desk:has(#server.previewing:not([hidden])) > main { padding:6px 8px; }
+  #server.previewing :is(.file-heading,#fileFoot,#fileTools) { padding:5px 12px; gap:7px; }
+  #server.previewing #fileBadge { padding:6px; min-width:38px; font-size:12px; }
+  #fileTitle { font-size:15px; line-height:1.4; }
+  #filePath { line-height:1.35; }
+  #fileDownload { padding:6px 10px; font-size:13px; border-radius:7px; }
+  #fileClose { font-size:22px; padding:5px 8px; }
+  #fileTools button,#fileTools input,#fileTools select { padding:4px 8px; min-height:30px; }
+  .remote-md { padding-top:18px; }
+  .remote-md h1 { font-size:24px; padding-bottom:9px; }
+  .remote-md h2 { font-size:19px; }
+}
+@media(min-width:540px) {
+  #remotePreview:has(#fileBadge:is([data-format=md],[data-format=markdown])):has(#fileTools:not([hidden])) {
+    display:grid;
+    grid-template-columns:auto minmax(0,1fr) auto auto auto;
+    grid-template-rows:auto minmax(0,1fr) auto;
+    align-items:center; column-gap:10px;
+    & .file-heading { display:contents; }
+    & .file-leading { margin-left:10px; }
+    & .file-identity { grid-area:1/2; padding-block:7px; }
+    & #fileTools {
+      grid-area:1/3; padding:2px; gap:2px; border:1px solid var(--ml-line);
+      border-radius:8px; background:var(--ml-soft); flex-wrap:nowrap;
+    }
+    & #fileTools button {
+      border:0; border-radius:5px; padding:4px 10px; min-height:26px;
+      background:transparent; color:var(--ml-muted);
+    }
+    & #fileTools button:hover { background:var(--ml-hover); color:var(--ml-ink); }
+    & #fileTools button[aria-pressed=true] {
+      background:var(--ml-paper); color:var(--ml-accent); font-weight:600; box-shadow:0 1px 3px #172a2330;
+    }
+    & #fileDownload { grid-area:1/4; }
+    & #fileClose { grid-area:1/5; margin-right:6px; }
+    & #fileView,& #fileFoot { grid-column:1/-1; align-self:stretch; }
+    & #fileView { border-top:1px solid var(--ml-line); }
+  }
+}
+@media(max-width:480px) {
+  #server.previewing .file-heading { padding-inline:6px; gap:5px; }
+  #server.previewing #fileDownload { padding-inline:7px; }
 }

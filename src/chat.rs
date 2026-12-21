@@ -1,4 +1,4 @@
-//! Stateless model relay. Callers supply the exact context and credentials for this request.
+//! Stateless model relay. The caller resolves stored credentials before making a request.
 use super::{bad, field, json_response, Problem, Response, Result, StatusCode};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -118,14 +118,14 @@ fn extract(data: &Value, ollama: bool, listing: bool) -> Result<Value> {
     Ok(json!({"reply": reply}))
 }
 
-pub(super) fn handle(path: &str, obj: &Value) -> Result<Response> {
+pub(super) fn handle(path: &str, obj: &Value, stored: Option<&str>) -> Result<Response> {
     let ollama = match obj["provider"].as_str() {
         Some("ollama") => true,
         Some("openai") => false,
         _ => return Err(bad("请选择支持的模型服务类型")),
     };
     let base = checked_url(field(obj, "base_url", 2000, false)?)?;
-    let key = field(obj, "api_key", 4096, true)?;
+    let key = stored.unwrap_or(field(obj, "api_key", 4096, true)?);
     let listing = path == "/api/chat/models";
     let suffix = match (ollama, listing) {
         (true, true) => "/api/tags",
@@ -169,5 +169,12 @@ pub(super) fn handle(path: &str, obj: &Value) -> Result<Response> {
     }
     let bytes = response.body_mut().with_config().limit(BODY_LIMIT).read_to_vec().map_err(network_error)?;
     let data = serde_json::from_slice(&bytes).map_err(|_| upstream(BAD_RESPONSE))?;
-    Ok(json_response(StatusCode::OK, extract(&data, ollama, listing)?))
+    let result = extract(&data, ollama, listing)?;
+    // Never pass a reflected bearer token to the WebView or chat archive.
+    if !key.is_empty() && (result["reply"].as_str().is_some_and(|r| r.contains(key))
+        || result["models"].as_array().is_some_and(|items| items.iter().any(|item|
+            item.as_str().is_some_and(|name| name.contains(key))))) {
+        return Err(upstream("服务返回了密钥内容，已拦截。请检查服务地址并更换密钥。"));
+    }
+    Ok(json_response(StatusCode::OK, result))
 }

@@ -5,11 +5,14 @@
 <style>
 :root{font-family:"DM Sans","Microsoft YaHei",system-ui,sans-serif;color:#223c2e;background:#f5f6f0;font-size:15px}*{box-sizing:border-box}body{margin:0}header{background:#fffefa;color:#223e32;border-bottom:1px solid #cdd5c8;padding:8px max(5vw,20px);display:flex;align-items:center;gap:14px}header img{display:block;width:150px;height:auto}header span{font-size:14px;border-left:1px solid #779184;padding-left:14px}main{max-width:1130px;margin:auto;padding:35px 24px 64px}.project,.topline,.actions,.palette{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.project{padding-bottom:18px;border-bottom:1px solid #c8d1c4}.project select{width:auto;max-width:100%;flex:0 1 280px}h1{font-family:Georgia,"Songti SC",serif;font-weight:500;font-size:clamp(32px,4.6vw,51px);margin:28px 0 20px;letter-spacing:-.04em}h2{font-size:19px;margin:0 0 15px}button,.download{font:inherit;border:1px solid #9bada0;border-radius:6px;padding:8px 14px;color:#254734;background:white;cursor:pointer;text-decoration:none}button:hover,.download:hover{background:#edf3e9}.primary{color:white;background:#305b43;border-color:#305b43;padding:10px 17px}.primary:hover{background:#204530}.sheet{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,.82fr);border:1px solid #cdd5c8;border-radius:12px;background:#fffefa;overflow:hidden}.editor,.preview{padding:clamp(18px,3vw,32px)}.preview{background:#edf1e8}.hint,small{color:#506456;font-size:13px;line-height:1.6}label{display:block;font-weight:600;font-size:14px;margin:14px 0 5px}input,textarea,select{width:100%;border:1px solid #b6c3b6;border-radius:5px;padding:8px 10px;background:white;font:inherit;color:inherit}textarea{resize:vertical}.palette input{width:56px;height:31px;padding:2px}.actions{margin-top:18px}.chart{background:#fffefa;border-radius:8px;padding:24px 14px;border:1px solid #d2ddcf}.dots{display:grid;grid-template-columns:auto 1fr 1fr;align-items:center;justify-items:center;gap:12px 8px;margin:15px auto;max-width:310px}.dot{border-radius:50%}.fig{display:block;max-width:100%;max-height:170px;margin:12px 0}.fig[hidden], [hidden]{display:none}.topline{justify-content:space-between;margin-top:34px}.topline h2{margin:0}.card{border-bottom:1px solid #cad3c7;padding:16px 0;display:flex;justify-content:space-between;align-items:center;gap:15px}.card strong,.card small{display:block;overflow-wrap:anywhere}.card a{white-space:nowrap}dialog{max-width:min(420px,95vw);border:1px solid #ccd3c7;border-radius:12px;padding:25px}dialog::backdrop{background:#142c2180}#message{color:#174e32;font-weight:600}#message.error{color:#a33624}:focus-visible{outline:3px solid #db9b32;outline-offset:2px}@media(max-width:720px){.sheet{grid-template-columns:1fr}.card{align-items:flex-start}.project select{flex:1}.download{font-size:13px}}
 
-.files{margin:22px 0 30px;padding:20px 24px;background:#fffefa;border:1px solid #cdd5c8;border-radius:12px}.files-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.files-head h2{margin:0}.files button{font-size:14px}.location{font:13px/1.5 "DM Sans",monospace;color:#51675b;overflow-wrap:anywhere;margin:12px 0}.branches{margin-left:9px;padding-left:16px;border-left:1px solid #d6ded3}.files summary,.leaf{padding:5px 7px;overflow-wrap:anywhere}.files summary{cursor:pointer;font-weight:600;color:#305b43}.files summary:hover{background:#eff4eb}.leaf{font-family:ui-monospace,monospace;font-size:13px}.tree-note{display:block;color:#586958;font-size:13px}#tree{max-height:55vh;overflow:auto}#directoryDialog{width:410px}
+.files{margin:22px 0 30px;padding:20px 24px;background:#fffefa;border:1px solid #cdd5c8;border-radius:12px}.files button{font-size:14px}.branches{margin-left:9px;padding-left:16px;border-left:1px solid #d6ded3}.files summary,.leaf{padding:5px 7px;overflow-wrap:anywhere}.files summary{cursor:pointer;font-weight:600;color:#305b43}.files summary:hover{background:#eff4eb}.leaf{font-family:ui-monospace,monospace;font-size:13px}.tree-note{display:block;color:#586958;font-size:13px}#tree{max-height:55vh;overflow:auto}#directoryDialog{width:410px}
 </style>
 <link rel="stylesheet" href="/workbench.css">
 <link rel="stylesheet" href="/chat.css">
 <main id="landing" class="landing">
+  <button id="landingSettings" hidden class="settings-trigger" type="button" title="MossLab 设置" aria-label="MossLab 设置" aria-haspopup="dialog" aria-controls="appSettings">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.6 3 10 1.8h4l.9 2.7 2 .9 2.6-1.1 2 3.5-2.1 2v4.4l2.1 2-2 3.5-2.6-1.1-2 .9-.9 2.7h-4l-.9-2.7-2-.9-2.6 1.1-2-3.5 2.1-2V9.8l-2.1-2 2-3.5 2.6 1.1 2-.9Z"/><circle cx="12" cy="12" r="3.4"/></svg>
+  </button>
   <div class="start">
     <img src="/mosslab-logo.webp" width="576" height="240" alt="苔序 MossLab">
     <div class="start-actions">
@@ -50,42 +53,48 @@
 <div id="desk" hidden>
 <div class="desk-top">
 <header class="desk-header">
+<div class="desk-project">
   <button id="backHome" aria-label="返回开始页" title="返回课题首页">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
-    <span>课题首页</span>
   </button>
   <strong id="deskName"></strong>
+</div>
+<nav id="tabs" aria-label="课题工作区">
+  <button data-panel="chat" aria-current="page">
+    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 3V6a2 2 0 0 1 2-2ZM7 9h10M7 13h6"/></svg></span><span class="nav-label">对话</span>
+  </button>
+  <button data-panel="overview">
+    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 10h18M10 10v11"/></svg></span><span class="nav-label">概况</span>
+  </button>
+  <button data-panel="library" class="group-start">
+    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4c3 0 6 0 9 2 3-2 6-2 9-2v15c-3 0-6 0-9 2-3-2-6-2-9-2ZM12 6v15"/></svg></span><span class="nav-label">知识库</span>
+  </button>
+  <button data-panel="memory">
+    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="15" height="18" rx="2"/><path d="M3 8h4M3 16h4M12 3v9l2.5-2 2.5 2V3"/></svg></span><span class="nav-label">记忆</span>
+  </button>
+  <button data-panel="explore">
+    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="m16.5 7.5-3 6-6 3 3-6Z"/></svg></span><span class="nav-label">探索</span>
+  </button>
+  <button data-panel="server" class="group-start">
+    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h1M7 17.5h1"/></svg></span><span class="nav-label">服务器文件</span>
+  </button>
+  <button id="terminalTab" data-panel="terminal" hidden>
+    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="m7 9 3.5 3L7 15m6 0h4"/></svg></span><span class="nav-label">终端</span>
+  </button>
+  <button data-panel="templates">
+    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16M8 16v-5m5 5V5m5 11V8"/></svg></span><span class="nav-label">图表模板</span>
+  </button>
+</nav>
+<div class="desk-actions">
   <button id="storageButton" aria-label="课题文件夹" title="课题文件夹">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/></svg>
     <span>课题文件夹</span>
   </button>
+  <button id="deskSettings" hidden class="settings-trigger" type="button" title="MossLab 设置" aria-label="MossLab 设置" aria-haspopup="dialog" aria-controls="appSettings">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.6 3 10 1.8h4l.9 2.7 2 .9 2.6-1.1 2 3.5-2.1 2v4.4l2.1 2-2 3.5-2.6-1.1-2 .9-.9 2.7h-4l-.9-2.7-2-.9-2.6 1.1-2-3.5 2.1-2V9.8l-2.1-2 2-3.5 2.6 1.1 2-.9Z"/><circle cx="12" cy="12" r="3.4"/></svg>
+  </button>
+</div>
 </header>
-<nav id="tabs" aria-label="课题工作区">
-  <button data-panel="chat" aria-current="page">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 3V6a2 2 0 0 1 2-2ZM7 9h10M7 13h6"/></svg>课题对话
-  </button>
-  <button data-panel="overview">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 10h18M10 10v11"/></svg>课题概况
-  </button>
-  <button data-panel="library" class="group-start">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4c3 0 6 0 9 2 3-2 6-2 9-2v15c-3 0-6 0-9 2-3-2-6-2-9-2ZM12 6v15"/></svg>知识库
-  </button>
-  <button data-panel="memory">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="15" height="18" rx="2"/><path d="M3 8h4M3 16h4M12 3v9l2.5-2 2.5 2V3"/></svg>课题记忆
-  </button>
-  <button data-panel="explore">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="m16.5 7.5-3 6-6 3 3-6Z"/></svg>研究探索
-  </button>
-  <button data-panel="server" class="group-start">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h1M7 17.5h1"/></svg>服务器文件
-  </button>
-  <button id="terminalTab" data-panel="terminal" hidden>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="m7 9 3.5 3L7 15m6 0h4"/></svg>SSH 终端
-  </button>
-  <button data-panel="templates">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16M8 16v-5m5 5V5m5 11V8"/></svg>图表模板
-  </button>
-</nav>
 </div>
 <div id="storageWarning" role="alert" hidden></div>
 <main>
@@ -96,12 +105,22 @@
 <select id="project" hidden aria-label="当前课题"></select>
 <section id="chat" class="panel" aria-label="课题对话">
   <div class="chat-bar">
+    <div id="modelSwitcher">
     <button id="chatSettings" aria-label="模型设置" title="模型设置">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 12h11m4 0h3M3 18h5m4 0h9"/><circle cx="9" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></svg>
       <span id="chatModelName">设置模型</span>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
     </button>
-    <button id="clearChat" hidden>清空对话</button>
+    <div id="modelMenu" role="group" aria-label="切换模型" hidden></div>
+    </div>
+    <button id="chatLatest" aria-controls="chatScroll" aria-label="回到最新消息" title="回到最新消息" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-7-7 7 7 7-7"/></svg>
+      <span>最新消息</span>
+    </button>
+    <button id="clearChat" aria-label="清空对话" title="清空对话" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg>
+      <span>清空对话</span>
+    </button>
   </div>
   <div id="chatScroll">
     <div id="chatWelcome">
@@ -111,51 +130,123 @@
         <path d="M32 34C30 20 40 15 51 15c0 12-5 20-19 19Z" fill="#34634a"/>
         <path d="M32 49V35m0 6L21 30m11 5 12-13" fill="none" stroke="#28553b" stroke-width="2.4" stroke-linecap="round"/>
       </svg>
-      <h1>想先讨论课题的哪一部分？</h1>
+      <h1>今天想讨论什么？</h1>
       <p id="chatGuide"></p>
       <div class="questions">
-        <button type="button" data-prompt="请帮我把研究方向拆成几个可以验证的科学问题，并列出各自需要的证据。">梳理研究问题</button>
-        <button type="button" data-prompt="请审阅我的研究方案，指出关键假设、缺少的对照和可能的替代解释。">审阅研究方案</button>
-        <button type="button" data-prompt="请结合我的数据，按优先级建议下一步分析，并说明每一步可以回答什么问题。">规划数据分析</button>
+        <button type="button" data-prompt="请帮我把研究方向拆成几个可以验证的科学问题，并列出各自需要的证据。">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 18H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-7l-5 4zM9.6 8.5a2.5 2.5 0 1 1 4.3 1.7L12 12m0 2.5h.01"/></svg>
+          梳理研究问题
+        </button>
+        <button type="button" data-prompt="请审阅我的研究方案，指出关键假设、缺少的对照和可能的替代解释。">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="5" rx="1.5"/><path d="M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2m-8 10 3 3 5-6"/></svg>
+          审阅研究方案
+        </button>
+        <button type="button" data-prompt="请结合我的数据，按优先级建议下一步分析，并说明每一步可以回答什么问题。">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v17h18M8 16v-5m5 5V5m5 11V8"/></svg>
+          规划数据分析
+        </button>
       </div>
     </div>
     <button id="olderChat" hidden>查看更早的对话</button>
     <div id="chatMessages" role="log" aria-live="polite" aria-label="对话记录"></div>
   </div>
+  <template id="chatReplyActions">
+    <button type="button" class="copy-chat">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2"/></svg>
+      <span>复制</span>
+    </button>
+    <button type="button" class="copy-chat" title="加入记忆草稿，核对后再保存">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="15" height="18" rx="2"/><path d="M3 8h4M3 16h4M12 3v9l2.5-2 2.5 2V3"/></svg>
+      加入记忆
+    </button>
+  </template>
   <div class="chat-bottom">
     <div id="chatStatus" role="status"></div>
     <form id="chatForm">
-      <textarea id="chatInput" rows="2" maxlength="12000" aria-label="向模型提问" placeholder="输入课题问题，Shift + Enter 换行"></textarea>
+      <textarea id="chatInput" rows="1" maxlength="12000" aria-label="向模型提问" placeholder="输入问题，Shift + Enter 换行"></textarea>
       <div class="chat-controls">
-        <button type="button" id="chatContext">
+        <button type="button" id="chatContext" aria-describedby="chatIncluded" title="选择资料并预览发送内容">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 13 7-7a3 3 0 1 1 4 4L10 20A5 5 0 0 1 3 13L14 2"/></svg>
           <span>引用资料</span>
         </button>
         <span id="chatIncluded"></span>
-        <button class="primary" id="chatSend" type="submit">发送<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
-        <button id="chatStop" type="button" hidden>停止</button>
+        <button class="primary" id="chatSend" type="submit" title="发送 (Enter)">发送<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
+        <button id="chatStop" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg>停止</button>
       </div>
     </form>
     <small id="chatDestination"></small>
   </div>
 </section>
 <section id="overview" class="panel" hidden>
-  <h1>课题概况</h1>
-  <form id="briefForm" class="paper">
-    <label for="direction">研究方向</label><textarea id="direction" rows="2" maxlength="12000" placeholder="研究对象是什么？你最想回答哪个问题？"></textarea>
-    <label for="plan">已有方案与规划</label><textarea id="plan" rows="4" maxlength="30000" placeholder="记录已有假设、比较设计及下一步工作。"></textarea>
-    <label for="datasets">已有数据</label><textarea id="datasets" rows="3" maxlength="30000" placeholder="可记录材料、样本、重复数，以及数据文件所在目录。"></textarea>
-    <div class="actions"><button class="primary">保存课题概况</button><span id="briefStatus" role="status"></span></div>
+  <form id="briefForm">
+    <div class="brief-title">
+      <h1><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 10h18M10 10v11"/></svg>课题概况</h1>
+      <span id="briefStatus" role="status"></span>
+      <button class="primary" id="saveBrief" type="submit" title="保存课题概况 (Ctrl+S)" aria-keyshortcuts="Control+S Meta+S">保存课题概况<kbd aria-hidden="true">Ctrl+S</kbd></button>
+    </div>
+    <div class="brief-fields">
+      <div class="brief-field">
+        <div class="brief-label">
+          <label for="direction"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="13" r="9"/><circle cx="11" cy="13" r="4.5"/><path d="M11 13 21 3m0 4V3h-4"/></svg>研究方向</label>
+          <button type="button" data-expand="direction" aria-controls="direction"></button>
+        </div>
+        <textarea id="direction" rows="2" maxlength="12000" placeholder="研究对象是什么？最想回答哪个科学问题？"></textarea>
+      </div>
+      <div class="brief-field">
+        <div class="brief-label">
+          <label for="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 6 2 2 3-4m-5 9 2 2 3-4M12 6h9m-9 7h9M3 20h18"/></svg>已有方案与规划</label>
+          <button type="button" data-expand="plan" aria-controls="plan"></button>
+        </div>
+        <textarea id="plan" rows="5" maxlength="30000" placeholder="写下研究假设、比较分组、对照和下一步计划。"></textarea>
+      </div>
+      <div class="brief-field">
+        <div class="brief-label">
+          <label for="datasets"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/></svg>已有数据</label>
+          <button type="button" data-expand="datasets" aria-controls="datasets"></button>
+        </div>
+        <textarea id="datasets" rows="5" maxlength="30000" placeholder="记录数据类型、样本编号、生物学重复数和文件路径。"></textarea>
+      </div>
+    </div>
+    <template id="briefExpandIcon">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M14 4h6v6M20 4l-6 6M4 14v6h6M4 20l6-6"/>
+        <path d="M20 10h-6V4m0 6 6-6m-10 16v-6H4m6 0-6 6"/>
+      </svg>
+    </template>
   </form>
 </section>
 <section id="memory" class="panel" hidden>
-  <h1>课题记忆</h1>
-  <form id="memoryForm" class="paper">
-    <label for="memoryText">长期记忆</label>
-    <p class="hint">写下需要沿用的术语、已确认的结论和下一步计划。只有在对话中勾选「引用资料 → 课题记忆」后，模型才会收到这些内容。</p>
-    <textarea id="memoryText" rows="12" maxlength="24000" placeholder="例如，后续图表统一使用样品编号，待核对的结论单独列出。"></textarea>
-    <div class="actions"><button class="primary" id="saveMemory">保存记忆</button><span id="memoryStatus" role="status"></span></div>
-    <p class="hint">保存时同步到课题文件夹中的 memory/MEMORY.md。对话记录单独归档，清空对话会保留长期记忆。</p>
+  <form id="memoryForm">
+    <div class="memory-title">
+      <h1><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="15" height="18" rx="2"/><path d="M3 8h4M3 16h4M12 3v9l2.5-2 2.5 2V3"/></svg>课题记忆</h1>
+      <code title="保存时同步到课题文件夹">memory/MEMORY.md</code>
+      <button class="primary" id="saveMemory" type="submit" title="保存记忆 (Ctrl+S)" aria-keyshortcuts="Control+S Meta+S">保存记忆<kbd aria-hidden="true">Ctrl+S</kbd></button>
+    </div>
+    <div class="memory-paper">
+      <div class="memory-tools">
+        <div id="memoryMode" role="group" aria-label="记忆视图" hidden>
+          <button type="button" id="memoryEdit" aria-pressed="true" aria-controls="memoryText">编辑</button>
+          <button type="button" id="memoryRead" aria-pressed="false" aria-controls="memoryPreview">预览</button>
+        </div>
+        <div id="memoryHeadings" role="group" aria-label="插入小标题">
+          <span>插入标题</span>
+          <button type="button" data-heading="术语约定">术语约定</button>
+          <button type="button" data-heading="已确认结论">已确认结论</button>
+          <button type="button" data-heading="下一步">下一步</button>
+        </div>
+        <small id="memoryReadHint" hidden>Markdown 预览</small>
+      </div>
+      <textarea id="memoryText" rows="12" maxlength="24000" aria-label="长期记忆" aria-describedby="memoryTip" placeholder="记下需要沿用的约定、已确认的结论或下一步计划。支持 Markdown。"></textarea>
+      <article id="memoryPreview" class="remote-md" aria-label="记忆预览" tabindex="0" hidden></article>
+      <div class="memory-foot">
+        <span id="memoryStatus" role="status"></span>
+        <span id="memoryCount" aria-label="字符数">0 / 24,000</span>
+      </div>
+    </div>
+    <p id="memoryTip">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3M12 14v3"/></svg>
+      仅在对话中勾选「引用资料 → 课题记忆」后，才会将已保存的记忆发给模型。
+    </p>
   </form>
 </section>
 <section id="library" class="panel" hidden><h1>课题知识库</h1>
@@ -166,39 +257,114 @@
   <label for="kbQuery">检索当前课题的文献</label><input type="search" maxlength="300" id="kbQuery" placeholder="题名、来源或正文关键词">
   <div id="docList" class="records"></div>
 </section>
-<section id="explore" class="panel" hidden><h1>研究探索</h1>
-  <div class="paper"><h2>选择参考文献</h2><div id="evidenceList"></div>
-  <label for="expandQuery">背景文献检索式</label><input id="expandQuery" placeholder="可调整物种、方法与研究问题的关键词">
-  <div class="actions"><button id="suggestQuery">从课题与文献提取词项</button><button id="expandSearch" class="primary">检索背景文献</button></div>
-  <p id="expandStatus" role="status"></p><div id="expandResults"></div></div>
-  <div class="paper"><h2>下一步研究方向</h2>
-  <p class="hint">从已选文献定位相关段落，结合课题方案和已有数据形成待验证的问题。可用本机 Ollama 模型进一步推演。</p>
-  <div class="toolbar"><button id="evidenceQuestions">整理验证问题</button><button id="loadModels">连接 Ollama</button><select id="model" hidden aria-label="推演模型"></select><button hidden id="infer" class="primary">推演研究假设</button></div>
-  <p id="ideaStatus" role="status"></p><div id="ideaResults"></div><div id="savedIdeas"></div></div>
-</section>
-<section id="server" class="panel" hidden>
-<section class="files" aria-labelledby="filesTitle">
-  <div class="files-head">
-    <h2 id="filesTitle">项目文件树</h2>
-    <div id="fileSource" role="group" aria-label="文件来源" hidden>
-      <button id="useServer" aria-pressed="true">SSH 服务器</button>
-      <button id="useNas" aria-pressed="false">NAS</button>
-    </div>
-    <div class="file-actions">
-      <button id="refreshTree" hidden>刷新目录</button>
-      <button id="linkDirectory">关联服务器目录</button>
-      <button id="linkNas" hidden>连接 NAS</button>
-      <button id="unlinkNas" hidden>解除关联</button>
+<section id="explore" class="panel" hidden>
+  <div class="explore-heading">
+    <h1><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="m16.5 7.5-3 6-6 3 3-6Z"/></svg>研究探索</h1>
+    <button id="exploreBrief" class="subtle">查看课题概况 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+  </div>
+  <div class="explore-layout">
+    <aside class="paper" aria-labelledby="evidenceTitle">
+      <div class="explore-heading"><h2 id="evidenceTitle">参考文献</h2><span id="evidenceCount" role="status"></span></div>
+      <input id="evidenceFilter" type="search" placeholder="筛选标题或来源" aria-label="筛选参考文献" maxlength="300">
+      <div id="evidenceList"></div>
+      <div class="explore-tools">
+        <button id="exploreLibrary" class="subtle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>去知识库</button>
+        <button id="defaultEvidence" class="subtle" title="选中前 3 篇文献">恢复默认</button>
+        <button id="clearEvidence" class="subtle" title="清空所选参考文献">清空选择</button>
+      </div>
+    </aside>
+    <div class="paper">
+      <div role="tablist" aria-label="探索工具">
+        <button id="exploreSearchTab" role="tab" aria-selected="true" aria-controls="exploreSearch">文献检索</button>
+        <button id="exploreIdeasTab" role="tab" aria-selected="false" aria-controls="exploreIdeas" tabindex="-1">研究问题</button>
+        <button id="exploreSavedTab" role="tab" aria-selected="false" aria-controls="exploreSaved" tabindex="-1">已保存 <span id="savedCount">0</span></button>
+      </div>
+      <section id="exploreSearch" role="tabpanel" aria-labelledby="exploreSearchTab">
+        <div class="explore-heading">
+          <label for="expandQuery">背景文献检索式</label>
+          <button class="subtle" id="suggestQuery" title="从课题与文献提取词项" aria-label="从课题与文献提取词项">提取关键词</button>
+        </div>
+        <div class="search-line">
+          <input id="expandQuery" type="search" placeholder="关键词、标题、DOI 或检索式">
+          <button id="expandSearch" class="primary" aria-label="检索背景文献"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>检索</button>
+        </div>
+        <p class="hint">仅将检索式发送至 Europe PMC。留空时从课题概况和所选文献提取关键词。</p>
+        <p id="expandStatus" role="status"></p><div id="expandResults"></div>
+      </section>
+      <section id="exploreIdeas" role="tabpanel" aria-labelledby="exploreIdeasTab" hidden>
+        <h2>下一步研究方向</h2>
+        <p class="hint">结合已保存的课题概况和 1–8 篇参考文献整理问题，也可用本机 Ollama 推演假设。</p>
+        <div class="toolbar">
+          <button id="evidenceQuestions" class="primary">整理验证问题</button>
+          <button id="loadModels">连接 Ollama</button>
+          <select id="model" hidden aria-label="推演模型"></select><button hidden id="infer" class="primary">推演研究假设</button>
+        </div>
+        <p id="ideaStatus" role="status"></p><div id="ideaResults"></div>
+      </section>
+      <section id="exploreSaved" role="tabpanel" aria-labelledby="exploreSavedTab" hidden>
+        <p id="savedStatus" role="status"></p><div id="savedIdeas"></div>
+        <div id="savedEmpty">
+          <h2>还没有保存的研究问题</h2>
+          <p class="hint">核对文献依据后，可将问题和验证方法一起保存在本课题。</p>
+          <button id="goIdeas">前往研究问题</button>
+        </div>
+      </section>
     </div>
   </div>
-  <p id="treeLocation" class="location"></p>
-  <p id="fileHelp" hidden class="hint"></p>
+</section>
+<section id="server" class="panel" hidden>
+<section class="files" id="projectFiles" aria-label="项目文件">
+  <div class="files-head">
+    <div id="fileSource" role="group" aria-label="文件来源" hidden>
+      <button id="useServer" title="SSH 服务器" aria-label="SSH 服务器" aria-pressed="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h1M7 17.5h1"/></svg>SSH
+      </button>
+      <button id="useNas" title="NAS" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="12" width="18" height="8" rx="2"/><path d="m3 14 3-9q.4-1 1.5-1h9Q17.6 4 18 5l3 9M7 16h.1M11 16h.1"/></svg>NAS
+      </button>
+    </div>
+    <button id="treeLocation" hidden>
+      <span id="treeHost"></span>
+      <span class="tree-path"><span id="treeParent"><bdi dir="ltr"></bdi></span><span id="treeFolder"></span></span>
+    </button>
+    <div class="file-actions">
+      <button id="refreshTree" title="刷新目录" aria-label="刷新目录" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg>
+      </button>
+      <button id="linkDirectory" aria-haspopup="dialog" aria-controls="directoryDialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v1M3 18l3-7h16l-3 8q-.4 1-2 1H5q-2 0-2-2Z"/></svg>
+        <span>关联服务器目录</span>
+      </button>
+      <button id="linkNas" aria-haspopup="dialog" aria-controls="nasDialog" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v1M3 18l3-7h16l-3 8q-.4 1-2 1H5q-2 0-2-2Z"/></svg>
+        <span>连接 NAS</span>
+      </button>
+      <button id="unlinkNas" title="解除 NAS 关联" aria-label="解除 NAS 关联" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13 6 2-2a4 4 0 0 1 5.7 5.7L18 12M6 12l-2.7 2.7A4 4 0 0 0 9 20.3l2-2M4 4l16 16M9 2v3M2 9h3M19 15h3M15 19v3"/></svg>
+      </button>
+    </div>
+    <button id="fileTreeDismiss" type="button" title="收起文件树 (Esc)" aria-label="收起文件树" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+    </button>
+  </div>
+  <p id="treeNotice" role="status" hidden></p>
   <div id="tree" aria-label="项目目录"></div>
 </section>
+<div id="fileTreeShade" aria-hidden="true"></div>
 <section id="remotePreview" aria-labelledby="fileTitle" hidden>
   <div class="file-heading">
-    <span id="fileBadge" aria-hidden="true"></span>
-    <div class="file-identity"><h2 id="fileTitle"></h2><small id="filePath"></small></div>
+    <div class="file-leading">
+      <button id="fileTreeToggle" type="button" aria-controls="projectFiles" aria-expanded="true"
+              aria-keyshortcuts="Control+B" aria-label="收起文件树" title="收起文件树 (Ctrl+B)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/>
+          <path d="M9 4v16"/><path class="tree-chevron" d="m17 9-3 3 3 3"/></svg>
+      </button>
+      <span id="fileBadge" aria-hidden="true"></span>
+    </div>
+    <div class="file-identity">
+      <h2 id="fileTitle"></h2>
+      <button type="button" id="filePath" aria-label="查看路径" aria-haspopup="dialog" aria-controls="pathDialog"><span id="filePathText"></span></button>
+    </div>
     <button type="button" class="primary" id="fileDownload">下载原文件</button>
     <button type="button" id="fileClose" aria-label="关闭预览" title="关闭预览 (Esc)">×</button>
   </div>
@@ -208,6 +374,28 @@
 </section>
 </section>
 <div id="fileTransfer" hidden><span role="status"></span><button type="button">取消</button></div>
+<dialog id="pathDialog" aria-labelledby="pathHeading">
+  <div class="path-heading">
+    <h2 id="pathHeading">查看路径</h2>
+    <button type="button" id="pathClose" aria-label="关闭路径" title="关闭 (Esc)">×</button>
+  </div>
+  <div id="pathSource"></div>
+  <section aria-labelledby="absoluteLabel">
+    <div class="path-heading">
+      <h3 id="absoluteLabel">绝对路径</h3>
+      <button type="button" id="copyAbsolute" aria-label="复制绝对路径">复制</button>
+    </div>
+    <code id="pathAbsolute" tabindex="0" aria-labelledby="absoluteLabel"></code>
+  </section>
+  <section aria-labelledby="relativeLabel">
+    <div class="path-heading">
+      <h3 id="relativeLabel">相对路径</h3>
+      <button type="button" id="copyRelative" aria-label="复制相对路径">复制</button>
+    </div>
+    <code id="pathRelative" tabindex="0" aria-labelledby="relativeLabel"></code>
+  </section>
+  <div id="pathStatus" role="status"></div>
+</dialog>
 <dialog id="nasDialog" aria-labelledby="nasHeading">
   <form id="nasForm">
     <h2 id="nasHeading">连接 NAS</h2>
@@ -259,11 +447,6 @@
 <div class="topline"><h2>我的模板</h2><span id="count" class="hint"></span></div><section id="cards" aria-label="已保存模板"></section>
 </section></main>
 <section id="terminal" class="panel" aria-label="SSH 终端" hidden>
-  <button id="termPeek" type="button" hidden aria-controls="termLive" aria-expanded="false" title="展开终端 (Ctrl+&#96;)">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7m10 0h6"/></svg>
-    <strong id="termPeekLabel"></strong><span id="termPeekState" role="status"></span>
-    <kbd>Ctrl + &#96;</kbd><span class="peek-action">查看终端<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></span>
-  </button>
   <div id="termDivider" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="调整终端高度" aria-controls="termLive" title="拖动或按上下方向键调整高度，双击复原" hidden></div>
   <div id="termStart">
     <svg class="term-symbol" viewBox="0 0 56 56" aria-hidden="true">
@@ -276,9 +459,9 @@
       <strong id="termHost"></strong><code id="termPath"></code>
     </div>
     <div class="term-launch">
-      <button class="primary" id="termCodex">启动 Codex</button>
+      <button class="primary" id="termCodex" title="启动 Codex (Ctrl+Alt+C)" aria-keyshortcuts="Control+Alt+C">启动 Codex</button>
       <button id="termResume" title="从远端 Codex 的会话列表中选择">继续会话</button>
-      <button id="termShell">打开 Shell</button>
+      <button id="termShell" title="新建 Shell (Ctrl+Alt+T)" aria-keyshortcuts="Control+Alt+T">打开 Shell</button>
       <button id="termBind" class="primary" hidden>关联服务器目录</button>
     </div>
     <div id="termLast" hidden>
@@ -288,28 +471,47 @@
       </button>
     </div>
     <label id="termPreference" hidden title="仅对本课题生效。遇到错误或正在回看输出时，终端会保持展开。">
-      <input type="checkbox" id="termAutoCollapse">正常断开后自动收起
+      <input type="checkbox" id="termAutoCollapse">程序正常退出后自动收起输出
     </label>
     <small id="termTip"></small>
+    <button id="termStartSettings" aria-haspopup="dialog" aria-controls="termSettingsDialog">终端设置与快捷键</button>
     <div id="termError" class="error" role="alert"></div>
   </div>
   <div id="termLive" hidden>
     <div class="term-bar">
-      <div class="term-identity"><strong id="termLabel"></strong><span id="termRoot"></span></div>
+      <div id="termTabs" role="group" aria-label="SSH 会话">
+        <div id="termCodexGroup" class="session-tab">
+          <button id="termTabCodex" type="button" aria-pressed="false">Codex</button>
+        </div>
+        <button id="termTabResume" type="button" title="继续远端 Codex 会话" aria-label="继续远端 Codex 会话">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></svg>
+        </button>
+        <div id="termShellTabs"></div>
+        <button id="termNewShell" type="button" title="新建 Shell (Ctrl+Alt+T)" aria-label="新建 Shell" aria-keyshortcuts="Control+Alt+T">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button id="termSessions" type="button" title="全部会话与重命名" aria-label="全部会话与重命名" aria-haspopup="dialog" aria-controls="termSessionsDialog" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h1m4 0h11M4 12h1m4 0h11M4 19h1m4 0h11"/></svg>
+          <span id="termCapacity"></span>
+        </button>
+      </div>
+      <div class="term-identity"><strong id="termLabel"></strong><span id="termRoot"></span><span id="termInline"></span></div>
       <button id="termAlert" title="查看最新终端提醒 (Ctrl+Alt+J)" hidden>待查看</button>
       <button id="termPin" aria-pressed="false" aria-label="固定终端" title="固定终端，切换工作区时保持展开" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v3l-1 1v4l3 3v1H6v-1l3-3V7L8 6ZM12 15v6"/></svg><span>固定</span>
       </button>
-      <button id="termFind" title="查找输出 (Ctrl+Shift+F)" aria-label="查找终端输出">
+      <button id="termLiveSettings" title="快捷键与终端设置" aria-label="快捷键与终端设置" aria-haspopup="dialog" aria-controls="termSettingsDialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M6 12h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M9 15.5h6"/></svg>
+      </button>
+      <button id="termFind" title="查找输出 (Ctrl+Shift+F)" aria-label="查找终端输出" aria-keyshortcuts="Control+Shift+F">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
       </button>
-      <button id="termFocus" title="专注模式" aria-label="专注模式" aria-pressed="false">
+      <button id="termFocus" title="专注模式 (Ctrl+Shift+J)" aria-label="专注模式" aria-pressed="false" aria-keyshortcuts="Control+Shift+J">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg>
       </button>
-      <button id="termMinimize" title="收起终端，保留会话 (Ctrl+&#96;)" aria-label="收起终端">
+      <button id="termMinimize" title="收起终端，保留会话 (Ctrl+&#96;)" aria-label="收起终端" aria-keyshortcuts="Control+&#96;">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </button>
-      <button id="termStop">断开</button>
       <button id="termCollapse" hidden title="保留本次输出，返回连接选项" aria-controls="termLast">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 10 5-5 5 5"/></svg>收起输出
       </button>
@@ -325,15 +527,93 @@
       </div>
       <button id="termLatest" hidden>↓ 回到最新</button>
     </div>
-    <div class="term-status">
-      <span id="termState" role="status"></span>
-      <span id="termProgram" role="status"></span>
-      <span id="termShortcuts">Ctrl+Shift+F 查找　·　Ctrl+Shift+C 复制</span>
-      <span id="termSize"></span>
-    </div>
   </div>
+  <footer id="termStatusBar" aria-label="终端状态栏" hidden>
+    <button id="termPeek" type="button" aria-controls="termLive termStart" aria-expanded="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7m10 0h6"/></svg>
+      <strong id="termPeekLabel"></strong><span id="termCount" hidden></span><span id="termPeekState" role="status"></span>
+      <kbd id="termPeekKey"></kbd>
+      <span class="peek-action"><span id="termAction"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></span>
+    </button>
+    <div id="termDetails" hidden>
+      <span id="termConnection"><span id="termState" role="status"></span><span id="termProgram" role="status"></span></span>
+      <span id="termSize"></span>
+      <span id="termShortcuts">
+        <span id="termCycleHint" hidden><kbd>Ctrl+Alt+←/→</kbd> 切换 Shell</span>
+        <span><kbd>Ctrl+Shift+F</kbd> 查找</span>
+        <span><kbd>Ctrl+Shift+J</kbd> <span id="termFocusHint">专注</span></span>
+        <span><kbd>Ctrl+&#96;</kbd> 收起</span>
+      </span>
+    </div>
+    <button id="termSettings" aria-label="终端设置" title="终端设置与快捷键" aria-haspopup="dialog" aria-controls="termSettingsDialog">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.6 3 10 1.8h4l.9 2.7 2 .9 2.6-1.1 2 3.5-2.1 2v4.4l2.1 2-2 3.5-2.6-1.1-2 .9-.9 2.7h-4l-.9-2.7-2-.9-2.6 1.1-2-3.5 2.1-2V9.8l-2.1-2 2-3.5 2.6 1.1 2-.9Z"/><circle cx="12" cy="12" r="3.4"/></svg>
+    </button>
+  </footer>
 </section>
 </div>
+<div id="termLimitNotice" role="status" hidden></div>
+<template id="termTabControls">
+  <button type="button" class="tab-retry" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg>
+  </button>
+  <button type="button" class="tab-close">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
+  </button>
+</template>
+<template id="termEditIcon">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4"/></svg>
+</template>
+<dialog id="termSessionsDialog" aria-labelledby="termSessionsTitle">
+  <div class="term-settings-head">
+    <h2 id="termSessionsTitle">全部会话</h2>
+    <button id="termSessionsClose" type="button" aria-label="关闭会话列表">×</button>
+  </div>
+  <div id="termSessionList"></div>
+  <small>选择会话可切换到该标签。点击铅笔可给 Shell 改名。</small>
+</dialog>
+<dialog id="termRenameDialog" aria-labelledby="termRenameTitle">
+  <form id="termRenameForm">
+    <h2 id="termRenameTitle">重命名 Shell</h2>
+    <label for="termRenameInput">标签名称</label>
+    <input id="termRenameInput" maxlength="24" autocomplete="off" spellcheck="false" aria-describedby="termRenameHint">
+    <small id="termRenameHint"></small>
+    <div class="actions">
+      <button type="button" id="termRenameCancel">取消</button>
+      <button type="submit" class="primary">保存</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="termSettingsDialog" aria-labelledby="termSettingsTitle">
+  <div class="term-settings-head">
+    <h2 id="termSettingsTitle">终端设置</h2>
+    <button id="termSettingsClose" aria-label="关闭终端设置" title="关闭 (Esc)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
+    </button>
+  </div>
+  <label for="termShowStatus">
+    <span>显示底部状态栏<small>适用于本机所有课题，隐藏后仍可使用快捷键。</small></span>
+    <input type="checkbox" id="termShowStatus" role="switch" checked>
+  </label>
+  <div id="termSettingsError" role="alert" class="error"></div>
+  <h3>终端快捷键</h3>
+  <dl>
+    <div><dt>展开或收起终端</dt><dd><kbd>Ctrl</kbd> + <kbd>&#96;</kbd></dd></div>
+    <div><dt>上一个 / 下一个 Shell</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>←</kbd> / <kbd>→</kbd></dd></div>
+    <div><dt>按编号切换 Shell</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>1–5</kbd></dd></div>
+    <div><dt>启动或切回 Codex CLI</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>C</kbd></dd></div>
+    <div><dt>切换到已打开的 Codex</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>0</kbd></dd></div>
+    <div><dt>新建 Shell</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>T</kbd></dd></div>
+    <div><dt>重命名当前 Shell</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>R</kbd></dd></div>
+    <div><dt>关闭当前终端标签</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>W</kbd></dd></div>
+    <div><dt>切换已打开的会话</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>K</kbd></dd></div>
+    <div><dt>定位到终端提醒</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>J</kbd></dd></div>
+    <div><dt>切换专注模式</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>J</kbd></dd></div>
+    <div><dt>查找输出</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd></dd></div>
+    <div><dt>复制选中内容</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd></dd></div>
+    <div><dt>粘贴到终端</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>V</kbd></dd></div>
+  </dl>
+  <small>双击 Shell 标签可改名。× 只关闭对应标签，收起终端会保留所有连接。</small>
+</dialog>
 <dialog id="onlineDialog"><h2>导入在线文献</h2>
 <form id="paperSearch"><label for="onlineQuery">DOI、PMID、论文标题或链接</label><input id="onlineQuery" required placeholder="在 Europe PMC 中查找"><button class="primary">查找文献</button></form>
 <p id="onlineStatus" role="status"></p><div id="onlineResults"></div>
@@ -341,10 +621,21 @@
 <label for="webTitle">文献或文档标题</label><input id="webTitle" required maxlength="1000"><label for="webUrl">来源网址</label><input id="webUrl" type="url" required>
 <label for="webText">正文或摘录</label><textarea id="webText" rows="5" required></textarea><button>保存摘录</button></form></details>
 <button class="closeDialog" type="button">关闭</button></dialog>
+<!--native-settings-->
 <dialog id="modelDialog" aria-labelledby="modelTitle">
   <form id="modelForm" autocomplete="off">
     <h2 id="modelTitle">模型设置</h2>
-    <p class="hint">仅用于当前课题的对话。获取模型列表时只发送连接信息，不发送课题内容。</p>
+    <p class="hint" id="editorHint">仅用于当前课题的对话。获取模型列表时只发送连接信息，不发送课题内容。</p>
+    <div id="servicePicker" hidden>
+      <label for="chatService">服务连接</label>
+      <select id="chatService"></select>
+      <small id="serviceDetail"></small>
+    </div>
+    <div id="newConnection">
+    <div id="serviceNameRow" hidden>
+      <label for="serviceName">连接名称（可选）</label>
+      <input id="serviceName" maxlength="120" placeholder="例如 DeepSeek 或实验室服务">
+    </div>
     <label for="chatProvider">接口类型</label>
     <select id="chatProvider">
       <option value="ollama">Ollama</option>
@@ -355,6 +646,12 @@
     <small id="chatBaseHint"></small>
     <label for="chatKey">API 密钥（按需填写）</label>
     <input id="chatKey" type="password" autocomplete="new-password" maxlength="4096" placeholder="仅本次运行有效，不写入课题数据库">
+    <small class="credentialPolicy"></small>
+    </div>
+    <div id="aliasRow" hidden>
+      <label for="modelAlias">显示名称（可选）</label>
+      <input id="modelAlias" maxlength="256" placeholder="留空时显示模型 ID">
+    </div>
     <div class="model-row">
       <label for="chatModel">模型名称</label>
       <button id="listChatModels" type="button">获取模型列表</button>
@@ -363,7 +660,9 @@
     <datalist id="modelChoices"></datalist>
     <p id="modelStatus" role="status"></p>
     <div class="actions">
+      <button id="removeModel" class="pref-danger" type="button" hidden>移除模型</button>
       <button id="saveChatSettings" class="primary">保存设置</button>
+      <button id="saveModelOnly" type="submit" hidden>仅保存</button>
       <button type="button" class="closeDialog">取消</button>
     </div>
   </form>
@@ -371,7 +670,7 @@
 <dialog id="contextDialog" aria-labelledby="contextTitle">
   <h2 id="contextTitle">引用课题资料</h2>
   <p class="hint">选择要随问题发送的资料。仅在本次打开的课题内有效，切换模型后重置。</p>
-  <label class="pick"><input id="includeHistory" type="checkbox">附带当前模型最近的对话（最多 6 轮）</label>
+  <label class="pick"><input id="includeHistory" type="checkbox"><span id="chatLimitHint">附带当前模型最近的对话（最多 6 轮）</span></label>
   <label class="pick"><input id="includeBrief" type="checkbox"><span id="briefLabel">已保存的课题概况</span></label>
   <label class="pick"><input id="includeMemory" type="checkbox"><span id="memoryLabel">课题记忆</span></label>
   <h3>知识库文献 <small>最多 4 篇</small></h3>
@@ -407,7 +706,7 @@
   </form>
 </dialog>
 <dialog id="storageDialog" aria-labelledby="storageTitle">
-  <div class="files-head">
+  <div class="storage-heading">
     <h2 id="storageTitle">课题文件夹</h2>
     <button type="button" class="closeDialog" aria-label="关闭">×</button>
   </div>
@@ -487,14 +786,59 @@ $('editor').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled
 function currentProject(){
   return workspace.projects.find(p=>p.id===Number($('project').value));
 }
-function locationText(project, names){
-  const windows=project.nas && project.root.includes('\\');
+function entryPaths(project, names, parts){
+  const windows=project.nas && /^(?:[a-zA-Z]:[\\/]|\\\\)/.test(project.root);
   const path=windows ? project.root.replaceAll('/','\\') : project.root;
   const base=windows ? path.replace(/\\+$/, '') : path.replace(/\/+$/, '');
-  $('treeLocation').textContent=project.host+' · '+(names.length ? [base,...names].join(windows?'\\':'/') : path);
+  const separator=windows?'\\':'/';
+  const relative=names.length ? names.join(separator) : '.';
+  // SSH replaces invalid UTF-8 with U+FFFD. Compare only ambiguous names
+  // with their original bytes, including every parent directory.
+  const lossy=names.some((name,i)=>name.includes('\uFFFD') &&
+    btoa(String.fromCharCode(...new TextEncoder().encode(name)))!==parts?.[i]);
+  return {host:project.host, nas:!!project.nas, absolute:names.length ? base+separator+relative : path, relative, lossy, separator};
+}
+function treeNotice(message=''){
+  $('treeNotice').hidden=!message;
+  $('treeNotice').textContent=message;
+}
+function resetLocation(message=''){
+  const button=$('treeLocation');
+  button.hidden=true;
+  button.onclick=null;
+  button.removeAttribute('title');
+  button.removeAttribute('aria-label');
+  $('treeHost').textContent=$('treeParent').firstElementChild.textContent=$('treeFolder').textContent='';
+  treeNotice(message);
+}
+function locationText(project, names, parts=[]){
+  const button=$('treeLocation'), paths=entryPaths(project,names,parts);
+  // Preserve the complete string for copying. Only the parent segment shrinks.
+  const {absolute:path, separator}=paths;
+  let end=path.length;
+  while(end>0 && path[end-1]===separator)end--;
+  const split=end ? path.lastIndexOf(separator,end-1)+1 : 0;
+  $('treeHost').textContent=paths.host;
+  $('treeParent').firstElementChild.textContent=path.slice(0,split);
+  $('treeFolder').textContent=path.slice(split);
+  button.hidden=false;
+  button.disabled=!window.remoteFiles;
+  button.title=paths.host+' · '+path+(button.disabled?'':'\n查看并复制路径');
+  button.setAttribute('aria-label',(button.disabled?'当前目录 ':'查看当前目录路径 ')+path);
+  if(!button.disabled){
+    button.setAttribute('aria-haspopup','dialog');
+    button.setAttribute('aria-controls','pathDialog');
+    button.onclick=()=>window.remoteFiles.showPaths(paths);
+  }
+}
+function directoryAction(button,bound,label){
+  button.classList.toggle('primary',!bound);
+  button.querySelector('span').textContent=button.title=label;
+  button.setAttribute('aria-label',label);
 }
 function folderNode(project, label, parts, names, initial){
   const node=document.createElement('details'), summary=textNode('summary',label);
+  if(window.remoteFiles)summary.append(window.remoteFiles.pathButton(entryPaths(project,names,parts),label));
   const children=document.createElement('div');
   children.className='branches';
   node.append(summary,children);
@@ -506,7 +850,7 @@ function folderNode(project, label, parts, names, initial){
       const query={project:project.id,parts,offset};
       const data=page || await (project.nas
         ? window.remoteFiles.nasRequest({...query,action:'list',nas:project.nas})
-        : request('/api/tree',query));
+        : request('/api/tree',{...query,host:project.host,root:project.root}));
       if(!node.isConnected)return;
       pending.remove();
       for(const entry of data.entries){
@@ -537,11 +881,11 @@ function folderNode(project, label, parts, names, initial){
   }
   node.ontoggle=()=>{
     if(!node.isConnected || !node.open)return;
-    locationText(project,names);
+    locationText(project,names,parts);
     if(!started){started=true;loadPage(0,initial)}
   };
   summary.onclick=()=>{
-    if(node.open)locationText(project,names.slice(0,-1));
+    if(node.open)locationText(project,names.slice(0,-1),parts.slice(0,-1));
   };
   return node;
 }
@@ -550,13 +894,13 @@ function renderTree(initial){
   window.nasPanel?.markServer();
   const project=currentProject(), tree=$('tree');
   tree.replaceChildren();
-  $('fileHelp').hidden=!project?.root || !window.remoteFiles;
   $('refreshTree').hidden=!project?.root;
-  $('linkDirectory').textContent=project?.root?'更改目录':'关联服务器目录';
+  directoryAction($('linkDirectory'),!!project?.root,project?.root?'更改目录':'关联服务器目录');
   if(!project?.root){
-    $('treeLocation').textContent='关联课题在服务器上的根目录，即可浏览文件。';
+    resetLocation('关联课题在服务器上的根目录，即可浏览文件。');
     return;
   }
+  treeNotice(window.remoteFiles && !window.remoteFiles.authorized ? '预览和下载请使用桌面版或 SSH 专用地址。' : '');
   locationText(project,[]);
   const root=folderNode(project,project.root.split('/').filter(Boolean).pop() || '/',[],[],initial);
   tree.append(root);root.open=true;
@@ -575,14 +919,14 @@ $('directoryForm').onsubmit=async e=>{
   e.preventDefault();
   const project=currentProject(), host=$('serverHost').value.trim(), root=$('serverRoot').value.trim();
   const change=host!==project.host || root!==project.root;
-  if(change && window.projectTerminal?.connected() && !confirm('更改服务器目录将断开当前 SSH 会话。继续？'))return;
+  if(change && window.projectTerminal?.connected() && !confirm('更改服务器目录将断开本课题的全部 SSH 会话。继续？'))return;
   $('bind').disabled=$('closeDirectory').disabled=true;
   $('directoryStatus').textContent='正在连接并读取项目目录…';
   try{
     const page=await request('/api/directory',{project:project.id,host,root});
     if(change)window.projectTerminal?.leave();
     Object.assign(project,{host,root});
-    if($('terminalTab').hasAttribute('aria-current'))window.projectTerminal?.show('terminal');
+    window.projectTerminal?.show();
     $('directoryDialog').close();renderTree(page);
   }catch(err){$('directoryStatus').textContent=err.message}
   finally{$('bind').disabled=$('closeDirectory').disabled=false}

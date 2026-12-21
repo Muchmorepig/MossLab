@@ -1,0 +1,147 @@
+"""Native model picker and settings, using a loopback service and disposable keys."""
+import os
+
+from playwright.sync_api import expect
+from chat_browser import model_server
+
+
+def check_shortcut_icons(page):
+    shortcuts = page.locator("#navShortcuts")
+    expect(shortcuts.locator("svg[aria-hidden=true]:visible")).to_have_count(8)
+    assert shortcuts.evaluate("""list => {
+        const tabs = document.querySelectorAll('#tabs button[data-panel]');
+        return list.children.length === tabs.length && [...list.children].every((row, i) => {
+            const [icon, label, key] = row.children;
+            return icon.isEqualNode(tabs[i].querySelector('.nav-symbol svg'))
+                && label.textContent === tabs[i].getAttribute('aria-label')
+                && key.textContent === tabs[i].getAttribute('aria-keyshortcuts')
+                && row.scrollWidth <= row.clientWidth + 1;
+        });
+    }""")
+
+
+def check_workspace_shortcuts(page):
+    tabs = page.locator("#tabs button[data-panel]")
+    for index in (2, 3, 4, 5, 6, 7, 8, 1):
+        page.keyboard.press(f"Alt+{index}")
+        expect(tabs.nth(index-1)).to_have_attribute("aria-current", "page")
+        if index == 2:
+            # Ctrl+Alt+number belongs to SSH. It must not trigger Alt+number.
+            page.keyboard.press("Control+Alt+1")
+            expect(tabs.nth(1)).to_have_attribute("aria-current", "page")
+        if index == 7:
+            expect(page.locator("#termStart")).to_be_visible()
+            expect(page.locator("#termScreen .xterm")).to_have_count(0)
+    expect(page.locator("#chat")).to_be_visible()
+
+
+def check_settings(page, url):
+    # A plain page reload drops the private fragment. Reopen the launch URL.
+    page.goto("about:blank")
+    page.goto(url)
+    settings = page.locator("#appSettings")
+    page.locator("#landingSettings").click()
+    expect(settings).to_be_visible()
+    page.locator("[data-pref=general]").click()
+    page.locator("#appTheme").select_option("dark")
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    check_shortcut_icons(page)
+    page.locator("#appTheme").select_option("light")
+    expect(page.locator("html")).to_have_attribute("data-theme", "light")
+    icons = page.locator("#navIconsOnly")
+    expect(icons).not_to_be_checked()
+    icons.check()
+    expect(page.locator("html")).to_have_attribute("data-nav-icons", "true")
+    expect(icons).to_be_enabled()
+    page.locator("[data-pref=context]").click()
+    page.locator("#chatHistoryLimit").select_option("1")
+    expect(page.locator("#chatHistoryLimit")).to_be_enabled()
+    page.locator("#closeSettings").click()
+    # Reopen the app to verify that the history preference did not reset navigation.
+    page.goto("about:blank")
+    page.goto(url)
+    expect(page.locator("html")).to_have_attribute("data-nav-icons", "true")
+    page.locator("#savedProjects").get_by_role("button", name="我的目录", exact=True).click()
+    expect(page.locator("#chatSettings")).to_be_enabled()
+    labels = page.locator("#tabs .nav-label:visible")
+    expect(labels).to_have_count(0)
+    expect(page.locator("#tabs [data-panel] svg:visible")).to_have_count(8)
+    expect(page.locator("#terminalTab")).to_have_accessible_name("终端")
+    if os.name != "nt":
+        check_workspace_shortcuts(page)
+    gear = page.locator("#deskSettings")
+    expect(gear).to_have_accessible_name("MossLab 设置")
+    assert not gear.inner_text().strip()
+    gear.click()
+    page.locator("[data-pref=general]").click()
+    expect(icons).to_be_checked()
+    check_shortcut_icons(page)
+    if os.name != "nt":
+        page.keyboard.press("Alt+3")
+        expect(page.locator("#tabs [data-panel=chat]")).to_have_attribute("aria-current", "page")
+    icons.uncheck()
+    expect(icons).to_be_enabled()
+    expect(labels).to_have_count(8)
+    print("PASS icon-only navigation, saved preference and workspace shortcuts")
+    page.locator("[data-pref=ssh]").click()
+    page.locator("#settingsBar").uncheck()
+    expect(page.locator("#termStatusBar")).to_be_hidden()
+    page.locator("#settingsBar").check()
+    expect(page.locator("#termStatusBar")).to_be_visible()
+    page.locator("[data-pref=models]").click()
+    with model_server() as (base, calls):
+        page.locator("#addModel").click()
+        expect(page.locator("#modelDialog")).to_be_visible()
+        if page.locator("#chatService").is_visible():
+            page.locator("#chatService").select_option("")
+        page.locator("#serviceName").fill("实验室")
+        page.locator("#chatProvider").select_option("openai")
+        page.locator("#chatBase").fill(base + "/v1")
+        page.locator("#chatKey").fill("fixture-only-A")
+        page.locator("#listChatModels").click()
+        expect(page.locator("#chatModel")).to_have_value("api-model")
+        page.locator("#modelAlias").fill("日常对话")
+        page.locator("#saveChatSettings").click()
+        expect(page.locator("#chatModelName")).to_have_text("日常对话")
+        expect(page.locator("#chatKey")).to_have_value("")
+        page.locator("#chatInput").fill("第一条")
+        page.locator("#chatSend").click()
+        expect(page.locator("#chatMessages .answer")).to_have_count(1)
+        assert calls[-1][1] == "Bearer fixture-only-A"
+        page.locator("#chatInput").fill("保留草稿")
+        page.locator("#chatSettings").click()
+        page.locator("#quickAddModel").click()
+        expect(page.locator("#newConnection")).to_be_hidden()
+        page.locator("#chatModel").fill("second-model")
+        page.locator("#modelAlias").fill("推理")
+        page.locator("#saveModelOnly").click()
+        expect(page.locator("#modelDialog")).to_be_hidden()
+        page.locator("#chatSettings").click()
+        page.locator("#modelMenu button").filter(has_text="推理").click()
+        expect(page.locator("#chatModelName")).to_have_text("推理")
+        expect(page.locator("#chatInput")).to_have_value("保留草稿")
+        gear.click()
+        card = page.locator(".pref-service").filter(has_text="实验室")
+        card.locator(".keyBadge").click()
+        expect(page.locator("#keyModels")).to_contain_text("日常对话、推理")
+        expect(page.locator("#replacementKey")).to_have_value("")
+        page.locator("#replacementKey").fill("fixture-only-B")
+        page.locator("#saveKey").click()
+        expect(page.locator("#keyDialog")).to_be_hidden()
+        page.locator("#closeSettings").click()
+        page.locator("#chatSend").click()
+        expect(page.locator("#chatMessages .answer")).to_have_count(2)
+        _, auth, payload = calls[-1]
+        assert auth == "Bearer fixture-only-B" and payload["model"] == "second-model"
+        assert [m["content"] for m in payload["messages"][1:]] == ["保留草稿"]
+        gear.click()
+        card.locator(".keyBadge").click()
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.locator("#forgetKey").click()
+        expect(card.locator(".keyBadge")).to_have_text("待补充密钥")
+        page.locator("#closeSettings").click()
+        page.locator("#chatInput").fill("缺少密钥")
+        page.locator("#chatSend").click()
+        expect(page.locator("#keyDialog")).to_be_visible()
+        assert len(calls) == 2
+    print("PASS settings, shared credentials, switching, draft retention and history isolation")

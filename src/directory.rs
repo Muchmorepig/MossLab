@@ -117,6 +117,12 @@ pub(super) fn handle(db: &Connection, path: &str, obj: &Value) -> Result<Respons
         let (host, root): (String, String) = db.query_row(
             "SELECT host,root FROM project_directory WHERE project=?", [id], |r| Ok((r.get(0)?,r.get(1)?))
         ).optional()?.ok_or_else(|| bad("请先关联服务器目录"))?;
+        // A second window may have changed the project binding since this tree opened.
+        if (obj.get("host").is_some() && obj["host"] != host)
+            || (obj.get("root").is_some() && obj["root"] != root)
+        {
+            return Err(bad("服务器目录已更改，请重新打开课题"));
+        }
         let offset = obj.get("offset").map_or(Some(0), Value::as_u64).ok_or_else(|| bad("无效的分页位置"))?;
         read_page(&host, &root, &obj["parts"], offset)?
     };

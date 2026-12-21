@@ -54,11 +54,19 @@ async def serve(tmp):
             source = (ROOT / "mosslab/remote_pty.py").read_bytes()
             assert await process.stdin.readexactly(len(source)) == source
             config = json.loads(await process.stdin.readline())
-            assert config["root"] == REMOTE_ROOT and config["mode"] == "codex"
+            assert config["root"] == REMOTE_ROOT and config["mode"] in ("codex", "shell")
             def output(data):
                 process.stdout.write(len(data).to_bytes(4, "big") + data)
 
             process.stdout.write(b"MLPTY2\n")
+            if config["mode"] == "shell":
+                output(b"shell-ready\r\n")
+                while not (tmp / "finish-shells").exists():
+                    await asyncio.sleep(0.05)
+                output(b"")
+                await asyncio.wait_for(process.stdin.read(), timeout=10)
+                process.exit(0)
+                return
             output(b"codex-ready\r\n")
             # Synchronize with the actual file preview, with no timing assumptions.
             while not (tmp / "prompt-ready").exists():
@@ -228,6 +236,10 @@ def check_desktop(env):
         print("Confirmed native folder picker cancellation and persisted project location", flush=True)
         with model_server() as (url, calls):
             page.locator("#chatSettings").click()
+            # Earlier compatibility tests have already created model connections.
+            page.locator("#quickAddModel").click()
+            page.locator("#chatService").select_option("")
+            page.locator("#chatProvider").select_option("ollama")
             page.locator("#chatBase").fill(url)
             page.locator("#listChatModels").click()
             expect(page.locator("#chatModel")).to_have_value("local-model")
@@ -260,7 +272,7 @@ def check_desktop(env):
             expect(page.locator("#chatMessages .answer")).to_have_count(2, timeout=15000)
             assert len(calls) == 2
             print("Confirmed model configuration and native desktop chat", flush=True)
-        page.locator("#tabs").get_by_role("button", name="课题概况", exact=True).click()
+        page.locator("#tabs").get_by_role("button", name="概况", exact=True).click()
         page.locator("#direction").fill("地钱发育")
         expect(page.locator("#briefStatus")).to_have_text("尚未保存")
         close_window(app)
@@ -303,7 +315,7 @@ def check_desktop(env):
         desktop_project.click()
         expect(page.locator("#chat")).to_be_visible()
         expect(page.locator("#chatMessages .answer")).to_have_text(["本地回答", "本地回答"])
-        page.locator("#tabs").get_by_role("button", name="课题概况", exact=True).click()
+        page.locator("#tabs").get_by_role("button", name="概况", exact=True).click()
         expect(page.locator("#direction")).to_have_value("地钱发育")
         page.get_by_role("button", name="服务器文件").click()
         page.locator("summary", has_text="SQANTI3").click()
@@ -311,6 +323,22 @@ def check_desktop(env):
         expect(page.get_by_text("tama.filtered.gtf", exact=True)).to_be_visible()
         page.locator("#tree").get_by_role("button", name="tama.filtered.gtf", exact=True).click()
         expect(page.locator("#fileView")).to_contain_text("gene_id 地钱",timeout=15000)
+        tree_toggle = page.locator("#fileTreeToggle")
+        narrow = page.evaluate("matchMedia('(max-width:960px)').matches")
+        tree_toggle.click()
+        expect(page.locator("#projectFiles")).to_be_visible(visible=narrow)
+        page.locator("#fileTreeDismiss" if narrow else "#fileTreeToggle").click()
+        expect(page.locator("#projectFiles")).to_be_visible(visible=not narrow)
+        expect(page.locator("#fileView")).to_contain_text("gene_id 地钱")
+        print("PASS WebView2 preview tree toggle and restore", flush=True)
+        expect(page.locator("#deskSettings")).to_be_visible()
+        page.locator("#filePath").click()
+        relative = "SQANTI3/filter/tama.filtered.gtf"
+        expect(page.locator("#pathRelative")).to_have_text(relative)
+        expect(page.locator("#pathAbsolute")).to_have_text(REMOTE_ROOT + "/" + relative)
+        page.locator("#pathClose").click()
+        expect(page.locator("#fileView")).to_contain_text("gene_id 地钱")
+        print("PASS WebView2 absolute and relative SSH paths", flush=True)
         page.locator("#fileDownload").click(no_wait_after=True)
         close_window(app, "下载服务器文件")
         expect(page.locator("#fileTransfer")).to_contain_text("已取消下载",timeout=15000)

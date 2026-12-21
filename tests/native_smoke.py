@@ -11,6 +11,8 @@ import urllib.error
 import urllib.request
 import zipfile
 
+from model_settings import check_models
+
 ROOT = Path(__file__).resolve().parents[1]
 EXE = ROOT / "target/release" / ("mosslab.exe" if os.name == "nt" else "mosslab")
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6D5cAAAAASUVORK5CYII=")
@@ -78,6 +80,9 @@ def run():
         with sqlite3.connect(path) as db:
             db.executescript("""
             CREATE TABLE project(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+            CREATE TABLE app_preferences(id INTEGER PRIMARY KEY CHECK(id=1),
+              theme TEXT NOT NULL DEFAULT 'auto', history INTEGER NOT NULL DEFAULT 6);
+            INSERT INTO app_preferences VALUES(1,'dark',3);
             CREATE TABLE template(id INTEGER PRIMARY KEY, project INTEGER NOT NULL REFERENCES project(id),
               title TEXT NOT NULL, source TEXT NOT NULL, note TEXT NOT NULL, color TEXT NOT NULL,
               created TEXT NOT NULL, image BLOB, mime TEXT);
@@ -92,6 +97,26 @@ def run():
                 base = proc.stdout.readline().strip().split()[-1]
                 key = proc.stdout.readline().strip().split('#terminal=')[-1]
                 headers = {'Origin':base,'X-MossLab-SSH':key}
+                # Upgrade the old schema in place without losing the theme or chat settings.
+                def preferences(**fields):
+                    status, body = request(base, "/api/preferences", fields, headers)
+                    assert status == 200, body
+                    return json.loads(body)
+
+                prefs = preferences()
+                assert prefs["nav_icons_only"] is bool(attempt)
+                assert prefs["theme"] == "dark" and prefs["history"] == (1 if attempt else 3)
+                if not attempt:
+                    assert preferences(nav_icons_only=True) == dict(prefs, nav_icons_only=True)
+                    updated = preferences(history=1)
+                    assert updated == dict(prefs, nav_icons_only=True, history=1)
+                    for invalid in (1, "false", None):
+                        fields = dict(theme="light", nav_icons_only=invalid)
+                        assert request(base, "/api/preferences", fields, headers)[0] == 400
+                    assert preferences() == updated
+                else:
+                    assert preferences(nav_icons_only=False) == dict(prefs, nav_icons_only=False)
+                    print("PASS navigation preference upgrade, partial updates, validation and restart")
                 page = request(base, "/")[1]
                 assert "苔序".encode() in page and b'src="/mosslab-logo.webp"' in page
                 status, image = request(base, "/mosslab-logo.webp")
@@ -101,18 +126,31 @@ def run():
                 assert request(base, "/templates/9/image") == (200, PNG)
                 legacy = next(p for p in workspace["projects"] if p["id"] == 13)
                 assert legacy["terminal_auto_collapse"] is bool(attempt)
+                assert workspace["terminal_status_bar"] is (not attempt)
+                pref = "/api/research/terminal-settings"
                 if attempt:
                     assert any(t["id"] == record for t in workspace["templates"])
                     assert not next(p for p in workspace["projects"] if p["id"] == project)["terminal_auto_collapse"]
+                    status, result = request(base, pref, dict(project=project, status_bar=True))
+                    assert status == 200 and json.loads(result) == {"status_bar": True}
+                    updated = json.loads(request(base, "/api/workspace")[1])
+                    assert updated["terminal_status_bar"] is True
+                    assert updated["projects"] == workspace["projects"]
                     assert not legacy["has_nas"]
                     assert next(p for p in workspace["projects"] if p["id"] == project)["has_nas"]
                     nas = json.loads(request(base, "/api/remote/nas", dict(project=project,action='status'), headers)[1])
                     assert nas['location']['root'] == str(Path(folder)/'NAS 共享')
                     break
-                pref = "/api/research/terminal-settings"
-                assert request(base, pref, dict(project=13, auto_collapse="yes"))[0] == 400
                 assert request(base, pref, dict(project=-1, auto_collapse=True))[0] == 400
-                assert request(base, pref, dict(project=13, auto_collapse=True))[0] == 200
+                assert request(base, pref, dict(project=-1, status_bar=False))[0] == 400
+                status, result = request(base, pref, dict(project=13, status_bar=False))
+                assert status == 200 and json.loads(result) == {"status_bar": False}
+                status, result = request(base, pref, dict(project=13, auto_collapse=True))
+                assert status == 200 and json.loads(result) == {"auto_collapse": True}
+                for invalid in ({}, {"auto_collapse": "yes"}, {"status_bar": 1}, {"status_bar": None},
+                                {"auto_collapse": False, "status_bar": "on"},
+                                {"auto_collapse": 0, "status_bar": True}):
+                    assert request(base, pref, dict(project=13, **invalid))[0] == 400
                 assert request(base, "/api/projects", {"name": "unsafe"}, {"Origin": "https://example.org"})[0] == 403
                 assert request(base, "/", headers={"Host": "example.org"})[0] == 403
                 status, result = request(base, "/api/projects", {"name": "new"})
@@ -137,6 +175,7 @@ def run():
                 proc.terminate()
                 proc.wait(timeout=10)
                 proc.stdout.close()
+    check_models(EXE, launch, request)
     print("PASS native API, prior SQLite data, validation, export and restart")
 
 

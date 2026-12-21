@@ -1,33 +1,81 @@
 """Project navigation and NAS source switching on Chrome and native WebView2."""
 from playwright.sync_api import expect
 
-from remote_files_browser import workbook, tiny_pdf
+from remote_files_browser import check_file_toolbar, workbook, tiny_pdf
 
 
-def check_navigation(page):
+def check_navigation(page, has_settings):
+    # The plain HTTP compatibility page intentionally has no settings capability.
+    settings = page.locator("#deskSettings")
+    if has_settings:
+        expect(settings).to_be_visible()
+    else:
+        expect(settings).to_be_hidden()
     original = page.viewport_size
+    labels = ("对话", "概况", "知识库", "记忆", "探索", "服务器文件", "终端", "图表模板")
+    tabs = page.locator("#tabs button[data-panel]")
+    expect(tabs).to_have_count(len(labels))
+    for index, label in enumerate(labels):
+        tab = tabs.nth(index)
+        expect(tab).to_have_accessible_name(label)
+        expect(tab).to_have_attribute("aria-keyshortcuts", f"Alt+{index+1}")
+        expect(tab.locator(".nav-label")).to_be_visible()
     title = page.locator('#deskName')
     previous = title.inner_text()
     title.evaluate("n => n.textContent = '地钱发育与环境响应 · Mpoly '.repeat(18)")
     try:
-        for width in (1150, 990, 881, 720, 565, 375, 320):
+        for width in (1390, 1150, 990, 961, 947, 881, 880, 760, 736, 720, 680, 679, 565, 540, 539, 480, 375, 320):
             page.set_viewport_size(dict(width=width, height=720))
-            report = page.locator('.desk-top').evaluate("""top => {
-                const tabs = [...top.querySelectorAll('#tabs button:not([hidden])')];
-                const boxes = tabs.map(b=>b.getBoundingClientRect());
+            report = page.locator('.desk-top').evaluate("""(top,hasSettings) => {
+                const tabs = [...top.querySelectorAll('#tabs button[data-panel]')];
+                const fixed = ['#backHome','#storageButton','#terminalTab',...(hasSettings?['#deskSettings']:[])]
+                    .map(selector => top.querySelector(selector));
+                const center = top.querySelector('#backHome').getBoundingClientRect();
+                const y = center.top+center.height/2;
+                const onRow = b => {
+                    const box = b.getBoundingClientRect();
+                    return box.width>0 && box.top<y && box.bottom>y;
+                };
+                const reachable = b => {
+                    const box = b.getBoundingClientRect();
+                    return b.contains(document.elementFromPoint(box.left+box.width/2, y));
+                };
                 const heading = top.querySelector('#deskName');
-                return [tabs.length, new Set(boxes.map(box=>box.top)).size,
-                        top.scrollWidth <= innerWidth,
-                        tabs.every(b=>b.scrollWidth <= b.clientWidth+1),
-                        boxes.every((b,i)=>!i || b.top!==boxes[i-1].top || b.left>=boxes[i-1].right-0.1),
-                        heading.scrollWidth>heading.clientWidth && heading.clientWidth>80,
-                        top.querySelectorAll('[aria-current=page]').length];
-            }""")
-            assert report == [8, 1 if width>880 else 2, True, True, True, True, 1], (width,report)
+                return {
+                    singleRow: [...fixed,...tabs].every(onRow),
+                    withinWindow: top.scrollWidth<=innerWidth+1,
+                    buttonsFit: tabs.every(b=>b.scrollWidth<=b.clientWidth+1),
+                    accessible: fixed.every(reachable) && (innerWidth<=480 || tabs.every(reachable)),
+                    longName: innerWidth<947 || (onRow(heading) && heading.scrollWidth>heading.clientWidth),
+                    oneCurrent: top.querySelectorAll('#tabs [aria-current=page]').length===1
+                };
+            }""", has_settings)
+            assert all(report.values()), (width, report)
     finally:
         title.evaluate("(n,name)=>n.textContent=name",previous)
         page.set_viewport_size(original)
-    print("PASS project header with long names and eight tabs at 320–1150 px")
+    print("PASS single-row header, long project names and eight accessible tabs at 320–1390 px")
+
+
+def check_compact_preview(page):
+    original = page.viewport_size
+    title = page.locator('#fileTitle')
+    previous = title.inner_text()
+    title.evaluate("n => n.textContent = 'Results_academic_humanizer_'.repeat(10) + '.md'")
+    try:
+        for width in (540, 640, 641, 760, 947):
+            page.set_viewport_size(dict(width=width, height=640))
+            assert page.locator('#remotePreview').evaluate("""pane => {
+                const row = ['.file-identity','#fileTools','#fileDownload','#fileClose']
+                    .map(s => pane.querySelector(s).getBoundingClientRect());
+                const center = row[0].top + row[0].height/2;
+                return pane.scrollWidth <= pane.clientWidth && row[0].width >= 120 &&
+                    row.every((b,i) => b.top < center && center < b.bottom &&
+                        (!i || row[i-1].right <= b.left) && b.right <= innerWidth);
+            }"""), width
+    finally:
+        title.evaluate("(n,name)=>n.textContent=name",previous)
+        page.set_viewport_size(original)
 
 
 def check_nas(page, tmp, desktop_dialog=None):
@@ -53,7 +101,14 @@ def check_nas(page, tmp, desktop_dialog=None):
     page.locator('#nasRoot').fill(str(root))
     page.locator('#nasBind').click()
     expect(page.locator('#nasDialog')).to_be_hidden(timeout=15000)
-    expect(page.locator('#treeLocation')).to_contain_text(str(root))
+    location = page.locator('#treeLocation')
+    expect(location).to_contain_text(str(root))
+    if not desktop_dialog:
+        check_file_toolbar(page, nas=True)
+    location.click()
+    expect(page.locator('#pathAbsolute')).to_have_text(str(root))
+    expect(page.locator('#pathRelative')).to_have_text('.')
+    page.locator('#pathClose').click()
     expect(tree.get_by_text('@eaDir',exact=True)).to_have_count(0)
     expect(tree.get_by_text('.env',exact=True)).to_have_count(0)
 
@@ -62,6 +117,8 @@ def check_nas(page, tmp, desktop_dialog=None):
         expect(view.locator(selector).first).to_be_visible(timeout=15000)
         if text:
             expect(view).to_contain_text(text)
+        if name.endswith('.md') and not desktop_dialog:
+            check_compact_preview(page)
         page.locator('#fileClose').click()
 
     preview('项目.md','h1','课题进度')
@@ -69,7 +126,11 @@ def check_nas(page, tmp, desktop_dialog=None):
     preview('报告.pdf','canvas',None)
     tree.locator('summary',has_text=directory.name).click()
     preview(data.name,'table','合格')
-    expect(page.locator('#treeLocation')).to_contain_text(str(directory))
+    expect(location).to_contain_text(str(directory))
+    location.click()
+    expect(page.locator('#pathAbsolute')).to_have_text(str(directory))
+    expect(page.locator('#pathRelative')).to_have_text(directory.name)
+    page.locator('#pathClose').click()
     button = tree.get_by_role('button',name='下载 数据.csv',exact=True)
     if desktop_dialog:
         button.click(no_wait_after=True)
@@ -101,11 +162,13 @@ def check_nas(page, tmp, desktop_dialog=None):
         page.locator('#nasRoot').fill(str(directory))
         page.locator('#nasBind').click()
         expect(page.locator('#nasDialog')).to_be_hidden(timeout=15000)
-        expect(page.locator('#treeLocation')).to_contain_text('NAS · test-lab')
+        expect(location).to_contain_text('NAS · test-lab')
         preview(data.name,'table','合格')
     page.once('dialog',lambda dialog:dialog.accept())
     page.locator('#unlinkNas').click()
     expect(page.locator('#linkNas')).to_have_text('连接 NAS')
+    expect(location).to_be_hidden()
+    expect(page.locator('#pathDialog')).to_be_hidden()
     assert data.read_bytes() == '样品,质控\nTak-2,合格\n'.encode()
     page.locator('#useServer').click()
     expect(tree.locator('summary',has_text='SQANTI3')).to_be_visible(timeout=15000)

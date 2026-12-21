@@ -483,6 +483,15 @@ fn sync(db: &Connection, project: i64) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn update_default(db: &Connection, obj: &Value) -> Result<()> {
+    let base = Path::new(field(obj, "location", 4096, false)?);
+    directory(base, true)?;
+    let (probe, file) = temporary(base)?;
+    drop(file);
+    fs::remove_file(probe)?;
+    set_default(db, base)
+}
+
 pub(super) fn manage(db: &Connection, project: i64, path: &str, obj: &Value) -> Result<Value> {
     let mut warning = None;
     match path {
@@ -500,12 +509,7 @@ pub(super) fn manage(db: &Connection, project: i64, path: &str, obj: &Value) -> 
         }
         "/api/research/sync" => sync(db, project)?,
         "/api/research/default-location" => {
-            let base = Path::new(field(obj, "location", 4096, false)?);
-            directory(base, true)?;
-            let (probe, file) = temporary(base)?;
-            drop(file);
-            fs::remove_file(probe)?;
-            set_default(db, base)?;
+            update_default(db, obj)?;
         }
         _ => return Err(bad("未知存储操作")),
     }

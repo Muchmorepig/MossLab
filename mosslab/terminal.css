@@ -10,15 +10,18 @@
   border-radius:50%; background:#448656;
 }
 #terminalTab.attention::after { width:8px; height:8px; background:#e28718; }
-#terminal { display:flex; flex-direction:column; min-height:0; flex:none; width:100%; }
-#terminal[data-mode=page] { max-width:1480px; margin:0 auto; padding:14px 24px 16px; flex:1; }
+#terminal { --bar-height:38px; display:flex; flex-direction:column; min-height:0; flex:none; width:100%; }
+#terminal:has(#termStatusBar[hidden]) { --bar-height:0px; }
+#terminal[data-mode=page] { flex:1; }
+#terminal[data-mode=page] #termLive:not(.expanded) {
+  margin:14px auto; width:min(1432px,100% - 48px);
+}
 #terminal[data-mode=split] {
   height:clamp(172px,var(--split-size,35dvh),min(65dvh,100dvh - 325px));
   background:#111e1c;
 }
 #terminal[data-mode=split] #termLive { border-radius:0; }
 #terminal[data-mode=split] .term-bar { padding-block:4px; }
-#terminal[data-mode=split] .term-status { padding-block:4px; }
 #terminal[data-mode=split] #termScreen { top:6px; }
 #termDivider {
   flex:none; cursor:ns-resize; touch-action:none; height:8px; background:#20322e;
@@ -26,34 +29,50 @@
 }
 #termDivider::before {content:""; width:50px; height:3px; background:#728b80; border-radius:3px;}
 #termDivider:is(:hover,:focus-visible)::before { background:#d4eec5; }
-#termPeek {
-  display:flex; align-items:center; gap:12px; width:100%; background:#1d342e;
-  color:#e6f0eb; border:0; border-radius:0; padding:7px clamp(12px,2.5vw,32px);
-  font-size:14px; text-align:left; outline-offset:-3px;
+#termStatusBar {
+  display:flex; align-items:center; flex:none; height:var(--bar-height); width:100%; padding-inline:clamp(8px,2vw,24px);
+  gap:10px; background:#1d342e; color:#e6f0eb; font-size:13px; border-top:1px solid #355046;
 }
-#termPeek:hover { background:#244137; }
-#termPeek svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-linecap:round; stroke-width:1.8; flex:none; }
+#termStatusBar button {
+  display:flex; align-items:center; border:0; border-radius:5px; color:inherit; background:none;
+  padding:4px 6px; font-size:13px; text-align:left; outline-offset:-2px;
+}
+#termStatusBar button:enabled:hover { background:#28473d; }
+#termStatusBar button:disabled { cursor:default; opacity:1; }
+#termStatusBar button:focus-visible { outline-color:#d6ecca; }
+#termPeek, #termDetails { display:flex; align-items:center; gap:10px; min-width:0; flex:1; }
+#termStatusBar #termSettings { flex:none; color:#c5d7cd; padding:7px; }
+#termStatusBar svg, #termSettingsClose svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-linecap:round; stroke-linejoin:round; stroke-width:1.8; flex:none; }
 #termPeekLabel,#termPeekState { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
 #termPeekLabel { max-width:43%; font-weight:600; }
 #termPeekState { font-size:13px; color:#b4cabe; }
 #termPeekState::before { display:inline-block; content:""; width:7px; height:7px; margin:0 7px 1px 0; border-radius:50%; background:currentColor; }
 #termPeekState[data-state=ready] { color:#b4e5b9; }
 #termPeekState[data-state=error] { color:#ffb6a2; }
-#termPeek kbd { margin-left:auto; border:1px solid #537163; color:#c5d7cd; border-radius:4px; padding:2px 6px; font:12px Consolas,monospace; }
-#termPeek .peek-action { display:inline-flex; align-items:center; gap:6px; flex:none; border-radius:6px; padding:6px 10px; background:#345347; font-size:13px; }
+#termStatusBar kbd { white-space:nowrap; border:1px solid #506c61; color:#d3e3d8; border-radius:4px; padding:2px 5px; font:12px Consolas,monospace; }
+#termPeekKey, #termPeekKey[hidden] + .peek-action { margin-left:auto; }
+#termPeek .peek-action { display:inline-flex; align-items:center; gap:5px; flex:none; border-radius:5px; padding:4px 9px; background:#345347; font-size:13px; }
+#termPeek .peek-action svg { width:14px; height:14px; }
 #termPeek.attention #termPeekState { color:#ffcf84; font-weight:600; }
 #termPeek.attention .peek-action,#termLive #termAlert { color:#382409; background:#ffda95; }
 #termLive #termPin { display:inline-flex; align-items:center; gap:4px; }
 #termLive #termPin[aria-pressed=true] { background:#395548; color:#cbefb9; }
 #termLive #termPin[aria-pressed=true] svg { fill:currentColor; }
 @media(max-width:650px) {
-  #termPeek { gap:7px; padding:7px 10px; font-size:13px; }
+  #termStatusBar, #termPeek, #termDetails { gap:6px; }
   #termPeek kbd,#termPeek > svg,#termPin span { display:none; }
   #termPeek .peek-action { margin-left:auto; }
   #termPeekLabel { max-width:35%; }
   #termPeekState { font-size:12px; }
   #termLive .term-bar button { padding:5px; }
   #termLive .term-bar { flex-wrap:wrap; }
+}
+@media(max-width:460px) {
+  #termPeek .peek-action { padding:4px 6px; font-size:12px; }
+  #termPeek .peek-action svg {display:none;}
+  #termStatusBar { padding-inline:5px; gap:2px; }
+  #termStatusBar #termPeek { padding-inline:3px; }
+  #termPeekLabel { max-width:30%; }
 }
 #termStart {
   margin:auto; display:flex; width:min(100%,720px); align-items:center; flex-direction:column;
@@ -94,14 +113,19 @@
   width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round;
 }
 #termTip { max-width:500px; }
+#termStartSettings {
+  display:block; color:#365e4c; background:none; border:0; font-size:14px; padding:7px 10px; margin-top:8px;
+}
+#termStartSettings:hover { background:#e4ebdf; }
 #termError { margin-top:10px; font-size:14px; }
 #termLive {
   position:relative; display:flex; flex-direction:column; flex:1; min-width:0; min-height:0;
   background:#111e1c; color:#dce9e1; border-radius:12px; overflow:hidden; color-scheme:dark;
 }
-#termLive.expanded { position:fixed; inset:0; border-radius:0; z-index:10; }
+#termLive.expanded { position:fixed; inset:0 0 var(--bar-height); border-radius:0; z-index:10; }
+#termLive.expanded + #termStatusBar { position:fixed; inset:auto 0 0; z-index:10; }
 body:has(#termLive.expanded) { overflow:hidden; }
-.term-bar,.term-status,.term-identity,#termSearch {
+.term-bar,.term-identity,#termSearch {
   display:flex; align-items:center; gap:8px; min-width:0;
 }
 .term-bar { background:#20322e; border-bottom:1px solid #2f4741; padding:8px 12px 8px 18px; }
@@ -115,8 +139,7 @@ body:has(#termLive.expanded) { overflow:hidden; }
 }
 #termLive button:hover,#termFocus[aria-pressed=true] { background:#354c45; }
 #termLive button:focus-visible { outline:2px solid #addb92; }
-#termLive #termStop { border-color:#567267; }
-#termLive #termStop:hover { color:#ffd7ca; border-color:#955346; background:#503930; }
+#termLive .term-bar button:has(>svg:only-child) { padding:6px; }
 #termLive svg { width:17px; height:17px; display:block; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; }
 .term-stage { flex:1; position:relative; min-height:0; }
 #termScreen { position:absolute; inset:12px 6px 6px 17px; overflow:hidden; }
@@ -137,20 +160,21 @@ body:has(#termLive.expanded) { overflow:hidden; }
 #termQuery:focus-visible { outline:1px solid #9cc989; outline-offset:0; }
 #termResults { color:#f4cb97; font-size:12px; }
 #termSearch button { padding:3px 7px; font-size:18px; line-height:1; }
-.term-status { color:#b4cabe; font-size:12px; padding:7px 16px; background:#1b2f29; justify-content:space-between; }
-#termProgram { flex:none; color:#c3dacd; }
-#termProgram:empty { display:none; }
-#termState { display:flex; align-items:center; gap:8px; }
-#termState::before { content:""; width:7px; height:7px; background:#b1c0bb; border-radius:50%; flex:none; }
+#termInline { min-width:0; flex:0 0 auto; max-width:42%; }
+#termConnection { display:flex; align-items:center; min-width:0; gap:12px; font-size:13px; color:#c3dacd; }
+#termProgram { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#termProgram:empty, #termInline:empty { display:none; }
+#termState { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+#termState::before { display:inline-block; content:""; margin:0 7px 1px 0; width:7px; height:7px; background:#b1c0bb; border-radius:50%; }
 #termState[data-state=ready]::before { background:#97dc9e; }
 #termState[data-state=pending]::before { background:#ffd28c; }
 #termState[data-state=error] { color:#ffd2bd; }
 #termState[data-state=error]::before { background:#f3997e; }
-#termShortcuts { margin-left:auto; margin-right:12px; color:#96b1a6; white-space:nowrap; }
-#termSize { white-space:nowrap; font:12px Consolas,monospace; }
+#termShortcuts { display:flex; gap:18px; margin-left:auto; font-size:12px; color:#bdd2c6; white-space:nowrap; }
+#termSize { white-space:nowrap; font:12px Consolas,monospace; color:#a2bcb0; margin-left:6px; }
 @media(max-width:800px) {
-  #terminal[data-mode=page] { padding:10px; }
-  #termShortcuts,#termRoot { display:none; }
+  #terminal[data-mode=page] #termLive:not(.expanded) { width:calc(100% - 20px); margin:10px auto; }
+  #termShortcuts > span:not(:last-child),#termRoot { display:none; }
   #termLabel { max-width:100%; }
   #termScreen { left:10px; }
   .term-bar { gap:2px; padding:5px 7px 5px 12px; }
@@ -158,3 +182,164 @@ body:has(#termLive.expanded) { overflow:hidden; }
   #termDestination { flex-wrap:wrap; gap:4px 12px; }
   #termPath { padding:0; border:0; }
 }
+@media(max-width:520px) {
+  #termShortcuts, #termInline #termProgram { display:none; }
+  #termSize { margin-left:auto; }
+  #termInline:not(:empty) { flex:none; max-width:65%; }
+  #termLive .term-bar { padding-inline:7px; }
+}
+
+/* Settings remain reachable on the launcher and toolbar even with the footer off. */
+#termSettingsDialog { width:min(450px, 94vw); padding:22px; background:#fffefa; color:#1c372d; }
+.term-settings-head, #termSettingsDialog label, #termSettingsDialog dl div {
+  display:flex; align-items:center; justify-content:space-between; gap:14px;
+}
+.term-settings-head h2 { margin:0; }
+#termSettingsClose { border:none; padding:6px; background:transparent; }
+#termSettingsClose:hover { background:#e6eee5; }
+#termSettingsClose svg { display:block; }
+#termSettingsDialog label { padding:14px; border-radius:9px; background:#eff4ec; margin:16px 0 0; cursor:pointer; }
+#termSettingsDialog small { display:block; font-weight:400; color:#567060; line-height:1.6; }
+#termSettingsDialog label small { margin-top:4px; }
+#termShowStatus {
+  appearance:none; flex:none; cursor:pointer; border-radius:16px; margin:0; width:37px; height:22px;
+  background:#839088; border:0; padding:3px;
+}
+#termShowStatus::before { content:""; display:block; width:16px; height:16px; border-radius:50%; background:white; }
+#termShowStatus:checked { background:#296444; }
+#termShowStatus:checked::before { transform:translateX(15px); }
+#termShowStatus:disabled { opacity:.6; }
+#termSettingsDialog h3 { font-size:15px; margin:20px 0 6px; }
+#termSettingsDialog dl { margin:0 0 14px; }
+#termSettingsDialog dl div { flex-wrap:wrap; gap:6px; padding-block:9px; border-bottom:1px solid #e5eae2; font-size:14px; }
+#termSettingsDialog dd { margin:0; font-size:12px; color:#586c5d; white-space:nowrap; }
+#termSettingsDialog kbd { padding:2px 6px; font:12px Consolas,monospace; border:1px solid #ced8cd; border-radius:5px; background:#f6f8f3; color:#294535; }
+@media(forced-colors:active) { #termShowStatus { appearance:auto; } }
+
+/* One pinned Codex slot, a horizontally scrolling strip of independent shells,
+   and a stationary reminder. The PTY surfaces themselves never leave the DOM. */
+.term-surface { position:absolute; inset:0; }
+#termLive .term-bar { flex-wrap:nowrap; gap:5px; padding:5px 9px; }
+#termTabs,#termShellTabs { display:flex; gap:3px; align-items:center; min-width:0; }
+#termTabs { flex:0 1 auto; }
+#termShellTabs { overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; scrollbar-width:thin; scrollbar-color:#637e73 transparent; }
+#termShellTabs::-webkit-scrollbar { height:4px; }
+#termShellTabs::-webkit-scrollbar-thumb { background:#637e73; border-radius:4px; }
+#termLive #termTabs button {
+  white-space:nowrap; font-weight:500; color:#c0d5ca; padding:5px 9px; border:0;
+  min-height:30px; display:inline-flex; align-items:center; gap:6px; outline-offset:-2px;
+}
+#termLive #termTabs button:hover { background:#304a42; color:#fff; }
+.session-tab { display:flex; align-items:center; flex:none; border-radius:6px; }
+.shell-tab { max-width:100%; }
+#termLive #termTabs .shell-tab [data-kind=shell] { min-width:0; flex-shrink:1; }
+/* Never show an isolated close button beside the neighbouring tab. */
+.shell-tab.clipped :is(.tab-retry,.tab-close) { visibility:hidden; }
+.session-tab:hover { background:#304a42; }
+.session-tab:has([aria-pressed=true]) { background:#395949; box-shadow:inset 0 -2px #96d5a9; }
+#termLive #termTabs .session-tab button[aria-pressed=true] { color:#f5fff2; background:transparent; }
+#termLive #termTabs .session-tab button[aria-pressed] { padding-right:5px; }
+#termLive #termTabs .session-tab button span {
+  max-width:clamp(72px,15vw,156px); text-overflow:ellipsis; overflow:hidden;
+}
+#termLive #termTabs .session-tab small {
+  color:#c7e9d7; background:#162a23; font:11px/16px Consolas,monospace;
+  min-width:16px; border-radius:4px;
+}
+#termLive #termTabs .session-tab :is(.tab-close,.tab-retry) {
+  color:#bfd3c9; margin-right:3px; width:23px; min-height:24px; padding:4px;
+  justify-content:center; border-radius:5px;
+}
+#termLive #termTabs .session-tab svg { width:14px; height:14px; stroke-width:1.9; }
+#termLive #termTabs .session-tab .tab-close:hover { color:#fff; background:#9f4236; }
+#termLive #termTabs .session-tab .tab-retry { color:#b0e9be; }
+#termLive #termTabs .session-tab .tab-retry:hover { background:#446955; }
+#termTabs button:where([data-state]:not([data-state=""]))::before {
+  content:""; flex:none; width:6px; height:6px; background:#92cda4; border-radius:50%;
+}
+#termTabs button[data-state=closed]::before { background:#879994; }
+#termTabs button[data-state=pending]::before,#termTabs button[data-state=attention]::before { background:#ffbf56; }
+#termTabs button[data-state=unread]::before { background:#84cfff; }
+#termTabs button[data-state=error]::before { background:#ff9d8a; }
+#termLive #termTabs :is(#termNewShell,#termTabResume,#termSessions) { padding:5px; }
+#termTabResume { margin-left:-3px; }
+#termLive #termTabs button:disabled { cursor:not-allowed; opacity:.48; background:none; }
+#termLive #termTabs #termSessions { gap:4px; }
+#termCapacity { font:12px Consolas,monospace; color:#c7dfd3; }
+#termLimitNotice {
+  position:fixed; z-index:40; bottom:48px; left:50%; transform:translateX(-50%);
+  padding:10px 16px; width:max-content; max-width:94vw; border-radius:8px;
+  background:#ffda95; color:#382409; font-size:14px; box-shadow:0 3px 12px #0003;
+}
+@media(max-width:680px) {
+  #termSessions svg { display:none; }
+}
+#termLive .term-identity { flex:1 4 100px; gap:8px; margin-left:6px; color:#c1d4c9; font-size:12px; container-type:inline-size; }
+@container (max-width:60px) {
+  .term-identity :is(#termLabel,#termRoot) { display:none; }
+}
+@media(max-width:1000px) {
+  #termShortcuts > span:not(:last-child,#termCycleHint) { display:none; }
+}
+@media(min-width:600px) {
+  #termShortcuts > #termCycleHint { display:inline; }
+}
+#termLabel { font-weight:500; }
+#termRoot { font-size:12px; }
+#termCount { flex:none; border-radius:5px; font-size:12px; padding:2px 6px; background:#314c43; color:#d2e4d8; }
+#termLive #termAlert { white-space:nowrap; padding-inline:8px; font-weight:600; }
+#termLive #termCollapse { white-space:nowrap; }
+#termLive .term-bar button:has(>svg:only-child) { padding:5px; }
+#termLive #termInline:not(:empty) { max-width:100%; }
+#termLive .term-identity:has(#termInline:not(:empty)) #termRoot { display:none; }
+@media (max-width:960px), (max-height:700px) {
+  #terminal[data-mode=page] #termLive:not(.expanded) { margin:6px auto; width:calc(100% - 16px); border-radius:9px; }
+  #termLive .term-bar { gap:2px; padding:4px 6px; }
+  #termRoot { display:none; }
+  #termLabel { max-width:100%; }
+  #termScreen { inset:6px 5px 4px 10px; }
+  #terminal { --bar-height:33px; }
+  #termLive #termTabs button { padding-inline:7px; }
+  #termLive .term-identity:has(#termInline:not(:empty)) #termLabel { display:none; }
+}
+@media(max-width:700px) {
+  #termLive .term-bar { column-gap:1px; }
+  #termLive .term-identity { flex-basis:0; margin-left:0; }
+  #termLabel { display:none; }
+  #termLive #termTabs button { padding-inline:6px; }
+  #termAlert { font-size:12px; }
+  #termCount { display:none; }
+}
+@media(max-width:595px) {
+  #termLive .term-bar { flex-wrap:wrap; row-gap:1px; }
+  #termTabs { flex:1 1 100%; width:100%; }
+  #termLive .term-identity { order:1; margin-left:4px; }
+  #termLive .term-bar > button { order:2; }
+  #termLive #termAlert { order:0; margin-right:auto; padding-inline:5px; }
+  #termLive .term-bar button:has(>svg:only-child) { padding:4px; min-height:26px; }
+  #termLive .term-bar button { min-height:26px; }
+  #termLive .term-bar { padding-block:3px; }
+  #termLive #termCollapse { font-size:12px; padding:4px; }
+  #termLive .term-identity #termLabel { display:block; overflow:hidden; }
+  #termLive:has(#termAlert:not([hidden])) #termLabel { display:none; }
+  #terminal[data-mode=split] { height:clamp(215px,var(--split-size,35dvh),65dvh); }
+}
+
+#termSessionsDialog,#termRenameDialog {
+  width:min(408px,94vw); padding:20px; background:var(--ml-paper); color:var(--ml-ink);
+  border-color:var(--ml-line); max-height:90dvh;
+}
+#termRenameDialog .actions { justify-content:flex-end; gap:8px; }
+#termRenameDialog small,#termSessionsDialog small { display:block; margin-top:10px; }
+#termSessionsDialog h2 { margin:0; }
+#termSessionsClose { font-size:20px; padding:2px 8px; }
+#termSessionList { margin:14px 0; }
+#termSessionList > div { display:flex; gap:4px; margin-bottom:4px; }
+#termSessionsDialog button { border:0; background:none; color:var(--ml-ink); }
+#termSessionsDialog button:hover { background:var(--ml-hover); }
+#termSessionList button { padding:9px; display:flex; gap:10px; align-items:center; }
+#termSessionList [aria-pressed] { flex:1; min-width:0; justify-content:space-between; text-align:left; }
+#termSessionList [aria-pressed=true] { background:var(--ml-soft); color:var(--ml-accent); font-weight:600; }
+#termSessionList span { overflow-wrap:anywhere; }
+#termSessionList kbd { font:12px Consolas,monospace; color:var(--ml-muted); }
+#termSessionList svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.6; }

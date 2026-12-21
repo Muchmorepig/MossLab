@@ -55,9 +55,16 @@ def check_chat(page, folder):
     page.locator("#saveMemory").click()
     expect(page.locator("#memoryStatus")).to_have_text("已保存")
     assert (folder / "memory/MEMORY.md").read_text("utf-8") == memory
-    page.locator("#tabs").get_by_role("button", name="课题对话", exact=True).click()
+    page.locator("#tabs").get_by_role("button", name="对话", exact=True).click()
     answers = page.locator("#chatMessages .answer")
     brief = "地钱 Marchantia meristem development"
+    draft = page.locator("#chatInput")
+    suggestion = page.locator("#chatWelcome .questions button").first
+    draft.fill("保留这段草稿")
+    suggestion.click()
+    expect(draft).to_have_value("保留这段草稿\n" + suggestion.get_attribute("data-prompt"))
+    expect(answers).to_have_count(0)
+    draft.fill("")
 
     def configure(provider, url, model):
         page.locator("#chatSettings").click()
@@ -121,6 +128,15 @@ def check_chat(page, folder):
         transcript = (folder / "memory/对话记录.md").read_text("utf-8")
         assert all(text in transcript for text in ("本地首问", "本地回答", "仅讨论选定的文献", "外部回答"))
         assert "fixture-key" not in transcript and memory not in transcript
+        scroll = page.locator("#chatScroll")
+        latest = page.locator("#chatLatest")
+        # Keep the check independent of the window size and the host fonts.
+        scroll.evaluate("el=>{el.style.maxHeight='180px';el.scrollTop=0}")
+        expect(latest).to_be_visible()
+        latest.click()
+        expect(latest).to_be_hidden()
+        assert scroll.evaluate("el=>el.scrollHeight-el.scrollTop-el.clientHeight<2")
+        scroll.evaluate("el=>el.style.removeProperty('max-height')")
 
     page.reload()
     page.locator("#savedProjects").get_by_role("button", name="另一个课题", exact=True).click()

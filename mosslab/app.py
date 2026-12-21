@@ -178,6 +178,8 @@ class Handler(BaseHTTPRequestHandler):
                         loc = db.execute("SELECT host,root FROM project_directory WHERE project=?", (project,)).fetchone()
                         if loc is None:
                             raise ValueError("请先关联服务器目录")
+                        if obj.get("host", loc[0]) != loc[0] or obj.get("root", loc[1]) != loc[1]:
+                            raise ValueError("服务器目录已更改，请重新打开课题")
                         result = remote_tree.page(*loc, obj.get("parts"), obj.get("offset", 0))
                     return self.reply(200, result)
                 elif self.path == "/api/templates":

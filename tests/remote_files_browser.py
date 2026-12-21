@@ -11,6 +11,8 @@ from native_smoke import request, PNG
 from research_browser import tiny_pdf
 
 CSV = "样本 计数.csv"
+NESTED_DIR = "图表 结果"
+NESTED_FILE = "样本 记录.md"
 
 
 def workbook():
@@ -35,6 +37,8 @@ def workbook():
 
 
 def fixtures(folder):
+    (folder/NESTED_DIR).mkdir()
+    (folder/NESTED_DIR/NESTED_FILE).write_text("# 样本记录\n\n" + "正文段落\n\n"*100, encoding="utf-8")
     (folder/CSV).write_text('编号,组织,备注\r\n0001,叶状体,"a,b"\r\n0002,孢子,"跨行\n描述"\r\n' +
                             ''.join(f'{i:04d},Tak-2,测试行{i}\r\n' for i in range(3,1100)), encoding='utf-8-sig')
     (folder/"notes.md").write_text('# 课题记录\n\n**预览**\n\n<script>window.ran=true</script>\n\n'
@@ -50,6 +54,75 @@ def fixtures(folder):
     os.mkfifo(folder/"pipe.txt")
     with (folder/"large.pdf").open("wb") as f:
         f.truncate(65*1024*1024)
+
+
+def check_file_toolbar(page, *, nas):
+    toolbar = page.locator("#server .files-head")
+    expect(toolbar.get_by_text("项目文件树", exact=True)).to_be_hidden()
+    expect(page.locator("#fileHelp")).to_be_hidden()
+    expect(toolbar.locator("#fileSource button")).to_have_text(["SSH", "NAS"])
+    expect(toolbar.locator("#useNas")).to_have_attribute("aria-pressed", str(nas).lower())
+    expect(toolbar.locator("#useServer")).to_have_attribute("aria-pressed", str(not nas).lower())
+    actions = ["refreshTree", "linkNas", "unlinkNas"] if nas else ["refreshTree", "linkDirectory"]
+    for action in actions:
+        assert toolbar.locator("#"+action).get_attribute("title"), action
+    original = page.viewport_size
+    try:
+        for width in (320, 540, 760, 947, 1280):
+            page.set_viewport_size(dict(width=width, height=720))
+            toolbar.scroll_into_view_if_needed()
+            report = toolbar.evaluate("""(bar,actions) => {
+                const buttons = ['useServer','useNas','treeLocation',...actions].map(id=>bar.querySelector('#'+id));
+                const row = bar.getBoundingClientRect();
+                const center = row.top + row.height/2;
+                return {
+                    fits: row.left>=0 && row.right<=innerWidth+1 && bar.scrollWidth<=bar.clientWidth+1,
+                    sameRow: buttons.every(b=>{
+                        const box = b.getBoundingClientRect();
+                        return box.width>0 && box.top<center && box.bottom>center &&
+                            b.contains(document.elementFromPoint(box.left+box.width/2,center));
+                    })
+                };
+            }""", actions)
+            assert all(report.values()), (nas, width, report)
+    finally:
+        page.set_viewport_size(original)
+
+
+def check_preview_tree(page, view):
+    sidebar=page.locator("#projectFiles")
+    toggle=page.locator("#fileTreeToggle")
+    original=page.viewport_size
+    try:
+        page.set_viewport_size(dict(width=1280, height=720))
+        expect(sidebar).to_be_visible()
+        width=view.bounding_box()["width"]
+        toggle.click()
+        expect(toggle).to_have_attribute("aria-expanded","false")
+        expect(sidebar).to_be_hidden()
+        assert view.bounding_box()["width"] > width + 160
+        expect(view).to_have_js_property("scrollTop",360)
+        page.keyboard.press("Alt+4")
+        page.keyboard.press("Alt+6")
+        expect(sidebar).to_be_hidden()
+        for w in (947,540,320):
+            page.set_viewport_size(dict(width=w, height=650))
+            toggle.click()
+            expect(page.locator("#fileTreeDismiss")).to_be_visible()
+            expect(sidebar).to_be_visible()
+            expect(sidebar.locator(".remote-open[aria-current]")).to_have_text(NESTED_FILE)
+            assert sidebar.evaluate("b=>b.scrollWidth<=b.clientWidth && b.getBoundingClientRect().right<=innerWidth")
+            page.keyboard.press("Escape")
+            expect(sidebar).to_be_hidden()
+            expect(toggle).to_be_focused()
+            expect(view).to_be_visible()
+        page.set_viewport_size(dict(width=1280, height=720))
+        expect(sidebar).to_be_hidden()
+        page.keyboard.press("Control+b")
+        expect(sidebar).to_be_visible()
+        expect(toggle).to_have_attribute("aria-expanded","true")
+    finally:
+        page.set_viewport_size(original)
 
 
 def check_files(page, url, folder):
@@ -77,6 +150,66 @@ def check_files(page, url, folder):
         # A new transfer always requires a new authenticated request.
         assert request(url.split("/#")[0], urlsplit(item.url).path)[0]==400
 
+    dialog = page.locator("#pathDialog")
+    transfers = []
+
+    def record_transfer(req):
+        if req.url.endswith(("/api/remote/preview", "/api/remote/prepare")):
+            transfers.append(urlsplit(req.url).path)
+
+    def check_paths(button, relative):
+        button.click()
+        expect(dialog).to_be_visible()
+        for kind, label, expected in [("Absolute", "绝对路径", str(folder/relative)),
+                                      ("Relative", "相对路径", relative)]:
+            expect(dialog.locator("#path"+kind)).to_have_text(expected)
+            dialog.locator("#copy"+kind).click()
+            expect(dialog.locator("#pathStatus")).to_have_text("已复制"+label)
+            assert page.evaluate("navigator.clipboard.readText()") == expected
+        page.keyboard.press("Escape")
+        expect(dialog).to_be_hidden()
+
+    def path_button(name):
+        return tree.get_by_role("button", name="查看路径 "+name, exact=True)
+
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=url.split("/#")[0])
+    page.on("request", record_transfer)
+    try:
+        check_file_toolbar(page, nas=False)
+        check_paths(path_button(folder.name), ".")
+        expect(tree.locator(":scope > details")).to_have_js_property("open", True)
+        directory = tree.locator("summary", has_text=NESTED_DIR)
+        check_paths(path_button(NESTED_DIR), NESTED_DIR)
+        expect(directory.locator("..")).to_have_js_property("open", False)
+        directory.click()
+        location = page.locator("#treeLocation")
+        expect(location).to_contain_text(str(folder/NESTED_DIR))
+        check_paths(location, NESTED_DIR)
+        relative = f"{NESTED_DIR}/{NESTED_FILE}"
+        check_paths(path_button(NESTED_FILE), relative)
+        expect(modal).to_be_hidden()
+        assert not transfers, transfers
+
+        show(NESTED_FILE)
+        expect(view.locator("h1")).to_have_text("样本记录")
+        path = modal.locator("#filePath")
+        expect(path).to_contain_text(relative)
+        expect(path).to_have_attribute("title", str(folder/relative))
+        view.evaluate("v => v.scrollTop = 360")
+        check_preview_tree(page,view)
+        check_paths(path, relative)
+        expect(modal).to_be_visible()
+        expect(view).to_have_js_property("scrollTop", 360)
+        assert transfers == ["/api/remote/preview"], transfers
+        close()
+        directory.click()
+        expect(location).not_to_contain_text(NESTED_DIR)
+        check_paths(location, ".")
+    finally:
+        page.remove_listener("request", record_transfer)
+        page.context.clear_permissions()
+    print("PASS root, directory, file and preview paths, exact clipboard text and preserved reading position")
+
     show(CSV)
     expect(view.get_by_text("0001",exact=True)).to_be_visible()
     expect(view.get_by_text("a,b",exact=True)).to_be_visible()
@@ -86,9 +219,14 @@ def check_files(page, url, folder):
     expect(view.get_by_text("0051",exact=True)).to_be_visible()
     modal.get_by_role("searchbox").fill("测试行777")
     expect(view.get_by_text("0777",exact=True)).to_be_visible()
+    page.locator("#fileTreeToggle").click()
+    expect(modal.get_by_role("searchbox")).to_have_value("测试行777")
+    expect(view.get_by_text("0777",exact=True)).to_be_visible()
     download(page.locator("#fileDownload"),CSV)
     close()
     show("实验.xlsx")
+    expect(page.locator("#projectFiles")).to_be_hidden()
+    page.locator("#fileTreeToggle").click()
     expect(view).to_contain_text("Tak-1")
     modal.get_by_role("combobox").select_option(label="汇总")
     expect(view).to_contain_text("合计")
@@ -133,6 +271,9 @@ def check_access(url, folder):
     def query(*parts):
         return dict(project=project["id"],host=project["host"],root=project["root"],
                     parts=[base64.b64encode(name.encode()).decode() for name in parts])
+    for stale in [{"root": str(folder.parent)}, {"host": "old-lab"}]:
+        status, body = request(base, "/api/tree", {**query(), **stale}, headers)
+        assert status == 400 and "服务器目录已更改" in body.decode()
     target="/api/remote/prepare"
     assert request(base,target,query(CSV),{"Origin":base})[0]==403
     assert request(base,target,query(CSV),{**headers,"Origin":"https://example.org"})[0]==403
