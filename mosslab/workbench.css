@@ -104,15 +104,74 @@ body{background:#f6f6ef}
 @media (max-height: 660px) {
   .start:has(#savedProjects:not([hidden])) { width: min(100%, 460px); }
 }
-.desk-header{justify-content:flex-start}.desk-header strong{font:600 19px/1.4 "Microsoft YaHei",system-ui;overflow-wrap:anywhere}.desk-header button{border:none;background:none}.desk-header{padding-block:16px}.panel h1{font-size:clamp(29px,4vw,41px);letter-spacing:-.03em}#tabs{display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid #cfd9c9;padding-bottom:10px}#tabs button{background:none;border:0;padding:8px 13px}#tabs [aria-current=page]{background:#e1ebdd;font-weight:650}.paper{background:#fffefa;border:1px solid #cdd5c8;border-radius:12px;padding:clamp(18px,3vw,30px);max-width:900px;margin:16px 0}.paper>label:first-child{margin-top:0}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.toolbar select{width:auto}.records{margin-top:14px}.record,.idea{border-bottom:1px solid #cfdbce;padding:14px 0}.record h3,.idea h3{margin:0 0 7px;font-size:16px}.record p,.idea p{margin:6px 0;overflow-wrap:anywhere;white-space:pre-wrap}.record button,.record a,.idea button{margin:5px 8px 0 0}button:disabled{opacity:.55;cursor:wait}dialog{width:min(620px,94vw);max-width:94vw;max-height:86vh;overflow:auto}dialog summary{cursor:pointer;color:#315740;font-weight:600;padding:10px 0}dialog form>button,.closeDialog{margin-top:14px}#reader{width:800px}#readBody{white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.8 system-ui;max-height:55vh;overflow:auto}.pick{display:flex;align-items:baseline;gap:8px;font-weight:400}.pick input{width:auto}.paper .hint{margin-top:6px}.idea blockquote{border-left:3px solid #9bb598;padding:5px 12px;margin:10px 0;white-space:pre-wrap}.error{color:#903420}a{color:#285e42}[role=status]{white-space:pre-line;overflow-wrap:anywhere}@media(max-width:600px){#tabs{gap:2px}#tabs button{font-size:14px;padding:6px 8px}}
+.panel h1{font-size:clamp(29px,4vw,41px);letter-spacing:-.03em}.paper{background:#fffefa;border:1px solid #cdd5c8;border-radius:12px;padding:clamp(18px,3vw,30px);max-width:900px;margin:16px 0}.paper>label:first-child{margin-top:0}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.toolbar select{width:auto}.records{margin-top:14px}.record,.idea{border-bottom:1px solid #cfdbce;padding:14px 0}.record h3,.idea h3{margin:0 0 7px;font-size:16px}.record p,.idea p{margin:6px 0;overflow-wrap:anywhere;white-space:pre-wrap}.record button,.record a,.idea button{margin:5px 8px 0 0}button:disabled{opacity:.55;cursor:wait}dialog{width:min(620px,94vw);max-width:94vw;max-height:86vh;overflow:auto}dialog summary{cursor:pointer;color:#315740;font-weight:600;padding:10px 0}dialog form>button,.closeDialog{margin-top:14px}#reader{width:800px}#readBody{white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.8 system-ui;max-height:55vh;overflow:auto}.pick{display:flex;align-items:baseline;gap:8px;font-weight:400}.pick input{width:auto}.paper .hint{margin-top:6px}.idea blockquote{border-left:3px solid #9bb598;padding:5px 12px;margin:10px 0;white-space:pre-wrap}.error{color:#903420}a{color:#285e42}[role=status]{white-space:pre-line;overflow-wrap:anywhere}
 
-/* Local storage stays in the project window, separate from the remote file tree. */
-#storageButton {
-  margin-left:auto; display:inline-flex; gap:8px; align-items:center;
-  font-size:14px; color:#345c42; background:#f1f5ec; border-radius:9px;
+/* Keep the project identity and navigation stationary when the workspace changes. */
+.desk-top {
+  flex:none; background:#fffefa; border-bottom:1px solid #d7e0d6;
+  --gutter:24px; --nav-gap:clamp(12px,2.1vw,26px);
 }
-#storageButton:hover { background:#e3eddc; }
-#storageButton svg { width:19px; height:19px; stroke:currentColor; stroke-width:1.65; fill:none; }
+.desk-header,#tabs { width:100%; max-width:1130px; margin:auto; padding-inline:var(--gutter); }
+.desk-header { border:0; padding-block:12px 6px; gap:16px; }
+.desk-header button,#tabs button {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px;
+  font-size:14px; line-height:20px; border:0; white-space:nowrap; color:#4b6155; background:transparent;
+}
+.desk-header button { flex:none; border-radius:8px; padding:7px 10px; }
+.desk-header button:hover,#tabs button:hover { color:#20533b; background:#f0f5ed; }
+.desk-header span { border:0; padding:0; font-size:inherit; }
+.desk-top svg {
+  width:17px; height:17px; flex:none; stroke:currentColor; stroke-width:1.7;
+  stroke-linecap:round; stroke-linejoin:round; fill:none;
+}
+#backHome { margin-left:-9px; }
+#deskName {
+  border-left:1px solid #d3ddd2; padding-left:18px; min-width:0;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  font:650 20px/1.25 "DM Sans","Microsoft YaHei",system-ui,sans-serif; color:#1b392b;
+}
+#storageButton { margin-left:auto; color:#2d573f; background:#f3f7ef; border:1px solid #dae5d6; padding-inline:12px; }
+#storageButton:hover { background:#e6f0df; border-color:#c9d9c5; }
+#tabs { display:flex; align-items:stretch; gap:var(--nav-gap); }
+#tabs button {
+  position:relative; height:44px; padding:0 6px; border-radius:7px 7px 0 0;
+  font-weight:500; flex:1 0 auto;
+}
+#tabs .group-start::before {
+  content:""; position:absolute; width:1px; height:16px;
+  left:calc(var(--nav-gap) / -2); background:#dce4da;
+}
+#tabs button[aria-current=page] {
+  background:linear-gradient(#f4f8f1,#e9f2e5); color:#155b3b;
+  font-weight:650; box-shadow:inset 0 -3px #33744f;
+}
+#desk > main { padding-top:0; }
+@media(max-width:990px) {
+  .desk-top { --gutter:16px; --nav-gap:10px; }
+  #tabs button { gap:5px; padding:0 4px; }
+}
+@media(max-width:880px) {
+  .desk-header { padding-block:9px; gap:10px; }
+  #deskName { padding-left:14px; font-size:18px; }
+  #tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:3px; padding-bottom:7px; }
+  #tabs button { height:35px; border-radius:6px; }
+  #tabs button[aria-current=page] { box-shadow:inset 0 -2px #33744f; }
+  #tabs .group-start::before { display:none; }
+}
+@media(max-width:560px) {
+  .desk-top { --gutter:10px; }
+  #tabs svg,#backHome span { display:none; }
+  #tabs button { font-size:13px; padding:0; }
+  #backHome { margin-left:0; padding:8px; }
+  #storageButton { padding:8px; font-size:13px; }
+}
+@media(max-width:430px) {
+  #storageButton span { display:none; }
+}
+@media(max-width:340px) {
+  #tabs { gap:1px; }
+  #tabs button { font-size:12px; }
+}
 #storageWarning { padding:10px 5vw; color:#833b17; background:#fff0d6; font-size:14px; overflow-wrap:anywhere; }
 #storageWarning button { margin-left:8px; color:inherit; background:none; border:0; text-decoration:underline; padding:4px; }
 #dialog,#storageDialog { color:#203d2b; background:#fffefa; width:min(530px,94vw); padding:clamp(18px,3vw,30px); }
@@ -138,10 +197,6 @@ body{background:#f6f6ef}
 #memory .hint:last-child { margin:18px 0 0; }
 #memory .paper { margin-bottom:0; }
 @media(max-width:560px) {
-  .desk-header { gap:8px; padding:12px; }
-  .desk-header button { padding:7px; font-size:13px; }
-  .desk-header strong { font-size:16px; }
-  #storageButton { font-size:13px; gap:5px; }
   .folder-row button { padding:7px; font-size:13px; }
   #storageDialog .actions { gap:8px; }
   #storageDialog .actions button { font-size:14px; padding:9px; }

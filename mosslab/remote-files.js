@@ -1,0 +1,423 @@
+'use strict';
+
+// The desktop and the SSH launch link share the existing one-launch capability.
+// terminal.js removes the fragment and deletes the temporary global immediately after this script.
+window.remoteFiles = (() => {
+  const key = window.mossTerminalKey || new URLSearchParams(location.hash.slice(1)).get('terminal');
+  const dialog = $('remotePreview'), view = $('fileView'), tools = $('fileTools');
+  const notice = $('fileTransfer'), hint = $('fileHint'), downloadButton = $('fileDownload');
+  const libraries = new Map();
+  const native = !!window.ipc?.postMessage;
+  let current, transferJob, noticeTimer;
+  $('fileHelp').textContent = key
+    ? '点击文件名可预览，或直接下载原文件。'
+    : '预览和下载需要从桌面版或本次启动时显示的 SSH 专用地址进入。';
+
+  function node(tag, text='', cls='') {
+    const el = textNode(tag, text);
+    if (cls) el.className = cls;
+    return el;
+  }
+  function button(label, handler, title) {
+    const b = node('button',label);
+    b.type = 'button';
+    b.onclick = handler;
+    if (title) { b.title = title; b.setAttribute('aria-label',title); }
+    return b;
+  }
+  function icon(path) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.setAttribute('viewBox','0 0 24 24');
+    svg.setAttribute('aria-hidden','true');
+    const line = document.createElementNS(svg.namespaceURI,'path');
+    line.setAttribute('d',path);
+    svg.append(line);
+    return svg;
+  }
+  const down = () => icon('M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5');
+  downloadButton.prepend(down());
+  function formatSize(size) {
+    let unit = 0;
+    while (size >= 1024 && unit < 4) { unit++; size /= 1024; }
+    return (unit ? size.toFixed(1) : size) + ' ' + ['B','KiB','MiB','GiB','TiB'][unit];
+  }
+  function library(name) {
+    if (!libraries.has(name)) libraries.set(name, new Promise((ok, fail) => {
+      const script = node('script');
+      script.src = '/'+name+'.js';
+      script.onload = ok;
+      script.onerror = () => { libraries.delete(name); fail(Error('无法加载预览组件。')); };
+      document.head.append(script);
+    }));
+    return libraries.get(name);
+  }
+  function row(project, entry, parts, names) {
+    const ext = entry.name.includes('.') ? entry.name.split('.').pop().toLowerCase() : '';
+    const file = {
+      name:entry.name, ext, path:[project.host,...names,entry.name].join(' / '),
+      body:project.nas
+        ? {project:project.id,nas:project.nas,parts:[...parts,entry.key]}
+        : {project:project.id,root:project.root,host:project.host,parts:[...parts,entry.key]}
+    };
+    const line = node('div','','remote-row');
+    const open = button(entry.name,() => preview(file));
+    open.title = '预览 '+entry.name;
+    open.className = 'remote-open';
+    const tag = node('span',ext && /^[a-z0-9]{1,5}$/.test(ext) ? ext.toUpperCase() : 'FILE','file-type');
+    tag.setAttribute('aria-hidden','true');
+    tag.dataset.format = ext;
+    const save = button('下载',()=>download(file),'下载 '+entry.name);
+    save.prepend(down());
+    save.className = 'remote-save';
+    save.disabled = open.disabled = !key;
+    line.append(tag, open, save);
+    return line;
+  }
+  async function fetchFile(file, action, signal) {
+    const res = await fetch('/api/remote/'+action,{
+      method:'POST', signal, body:JSON.stringify(file.body),
+      headers:{'Content-Type':'application/json','X-MossLab-SSH':key}
+    });
+    if (!res.ok) throw Error((await res.json()).error || '无法读取文件。');
+    return res;
+  }
+  function message(text, error=false) {
+    clearTimeout(noticeTimer);
+    (dialog.open ? dialog : document.body).append(notice);
+    notice.hidden = false;
+    notice.classList.toggle('failed',error);
+    notice.querySelector('span').textContent = text;
+    notice.querySelector('button').textContent = transferJob ? '取消' : '关闭';
+    if (!transferJob) noticeTimer=setTimeout(()=>{notice.hidden=true;}, error?10000:5000);
+  }
+  function transfer(ticket, data) {
+    if (!transferJob || transferJob.ticket!==ticket) return;
+    const name = transferJob.name;
+    if (!data.done) {
+      message('正在下载 '+name+' · '+formatSize(data.bytes)+' / '+formatSize(data.total));
+      return;
+    }
+    transferJob = null;
+    message(data.error || (data.canceled ? '已取消下载' : '已保存 '+name),!!data.error);
+  }
+  notice.querySelector('button').onclick = ()=>{
+    if (!transferJob) {notice.hidden=true;return;}
+    if (transferJob.ticket) window.ipc.postMessage(JSON.stringify({action:'cancel-remote',ticket:transferJob.ticket}));
+    else transferJob.controller.abort();
+  };
+  async function download(file) {
+    if (transferJob) {message('正在下载 '+transferJob.name+'，请稍后再试。');return;}
+    const controller = new AbortController();
+    transferJob = {name:file.name,controller};
+    message('正在准备下载 '+file.name);
+    try {
+      const res = await fetchFile(file,'prepare',controller.signal);
+      const {ticket,name,size} = await res.json();
+      if (native) {
+        transferJob.ticket = ticket;
+        message('正在下载 '+name+' · '+formatSize(size));
+        window.ipc.postMessage(JSON.stringify({action:'save-remote',ticket}));
+      } else {
+        const a = node('a');
+        a.href = '/api/remote/download/'+encodeURIComponent(ticket);
+        a.download = name;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        transferJob = null;
+        message('已交给浏览器下载 '+name);
+      }
+    } catch (err) {
+      transferJob = null;
+      message(controller.signal.aborted?'已取消下载':err.message,!controller.signal.aborted);
+    }
+  }
+
+  function cleanup() {
+    const old = current;
+    current = null;
+    if (old) {
+      old.controller.abort();
+      old.dispose?.();
+    }
+    view.replaceChildren();
+    tools.replaceChildren();
+    tools.hidden = true;
+    hint.textContent = $('fileSize').textContent = '';
+    view.className = '';
+    view.removeAttribute('aria-busy');
+    view.scrollTo(0,0);
+    document.body.append(notice);
+  }
+  $('fileClose').onclick = () => dialog.close();
+  dialog.onclose = cleanup;
+  downloadButton.onclick = () => { if(current) download(current.file); };
+  function error(s, reason) {
+    if (s!==current) return;
+    view.className='file-empty';
+    view.replaceChildren(node('strong','无法预览'),node('p',reason),button('重新读取',()=>preview(s.file)));
+    hint.textContent = '可点击右上角的「下载原文件」。';
+    tools.hidden = true;
+  }
+  async function preview(file) {
+    cleanup();
+    const s = current = {file, controller:new AbortController()};
+    $('fileTitle').textContent = file.name;
+    $('filePath').textContent = $('filePath').title = file.path;
+    $('fileBadge').textContent = /^[a-z0-9]{1,5}$/.test(file.ext) ? file.ext.toUpperCase() : 'FILE';
+    $('fileBadge').dataset.format = file.ext;
+    view.className='file-empty';
+    view.setAttribute('aria-busy','true');
+    view.append(node('span',file.body.nas?'正在读取 NAS 文件…':'正在通过 SSH 读取文件…'));
+    if (!dialog.open) dialog.showModal();
+    if (!notice.hidden) dialog.append(notice);
+    try {
+      const res = await fetchFile(file,'preview',s.controller.signal);
+      const kind = res.headers.get('X-Preview-Kind'), size = Number(res.headers.get('X-File-Size'));
+      const data = kind==='xlsx' ? await res.json() : await res.arrayBuffer();
+      if (current!==s) return;
+      $('fileSize').textContent = formatSize(size);
+      view.replaceChildren();
+      view.className = '';
+      if (kind==='pdf') await pdfPreview(s,data);
+      else if (kind==='image') await imagePreview(s,data);
+      else if (kind==='xlsx') tablePreview(data);
+      else {
+        const cut = data.byteLength < size;
+        const text = decode(data,cut);
+        if (kind==='table') {
+          await library('papaparse');
+          if (current!==s) return;
+          const table = parseTable(text,file.ext,cut);
+          tablePreview({sheets:[table], total:1});
+        } else if (kind==='md') {
+          await library('markdown-it');
+          if (current===s) markdownPreview(text,cut);
+        } else textPreview(text,cut);
+      }
+    } catch (err) {
+      error(s,err.name==='TypeError'?'读取中断，请检查连接或刷新目录。':err.message);
+    } finally {
+      if (s===current) view.removeAttribute('aria-busy');
+    }
+  }
+  function decode(data,cut) {
+    const bytes=new Uint8Array(data);
+    let encoding='utf-8';
+    if (bytes[0]===255 && bytes[1]===254) encoding='utf-16le';
+    else if (bytes[0]===254 && bytes[1]===255) encoding='utf-16be';
+    else if (bytes.includes(0)) throw Error('文件包含二进制内容，无法作为文本显示。');
+    try { return new TextDecoder(encoding,{fatal:true}).decode(bytes,{stream:cut}); }
+    catch { return new TextDecoder('gb18030').decode(bytes,{stream:cut}); }
+  }
+  function textPreview(text,cut) {
+    const lines=text.split('\n',10001);
+    if (lines.length>10000) {
+      text=lines.slice(0,10000).join('\n');
+      cut=true;
+    }
+    const pre = node('pre',text,'remote-text');
+    const wrap = button('自动换行',()=>{
+      wrap.setAttribute('aria-pressed',String(pre.classList.toggle('wrap')));
+    });
+    wrap.setAttribute('aria-pressed','false');
+    tools.append(wrap);
+    tools.hidden = false;
+    view.append(pre);
+    hint.textContent = cut ? '仅预览开头部分（最多 1 MiB 或 10,000 行），下载可获得完整文件。' : text ? '只读文本' : '空文件';
+  }
+  function markdownPreview(text,cut) {
+    const md = window.markdownit({html:false,linkify:false,typographer:false});
+    // Keep the document inert. No remote images, scripts, or active links.
+    md.renderer.rules.link_open = md.renderer.rules.link_close = ()=>'';
+    md.renderer.rules.image = (tokens,i)=>md.utils.escapeHtml(tokens[i].content);
+    const article=node('article','','remote-md');
+    const source=node('pre',text,'remote-text wrap');
+    const rendered=button('阅读',()=>show(false)), raw=button('源码',()=>show(true));
+    let ready=false;
+    function show(code) {
+      if (!code && !ready) {article.innerHTML=md.render(text);ready=true;}
+      rendered.setAttribute('aria-pressed',String(!code));
+      raw.setAttribute('aria-pressed',String(code));
+      view.replaceChildren(code ? source : article);
+      view.scrollTo(0,0);
+    }
+    tools.append(rendered,raw);tools.hidden=false;
+    hint.textContent = cut ? '仅预览开头 512 KiB，下载可获得完整文件。' : '只读预览 · 未加载外部资源';
+    show(false);
+  }
+  function parseTable(text,ext,cut) {
+    let delimiter=ext==='csv'?'':'\t';
+    const parsed=window.Papa.parse(text,{delimiter,delimitersToGuess:[',','\t',';','|'],preview:1002,
+      dynamicTyping:false,skipEmptyLines:false});
+    let rows=parsed.data;
+    if (cut || (rows.at(-1)?.length===1 && rows.at(-1)[0]==='')) rows.pop();
+    let truncated=cut || rows.length>1000;
+    rows=rows.slice(0,1000).map(r=>{
+      if (r.length>100) truncated=true;
+      return r.slice(0,100).map(t=>{
+        if (t.length<=4096) return t;
+        truncated=true;
+        return t.slice(0,4096)+'…';
+      });
+    });
+    return {rows,truncated,warning:parsed.errors.some(e=>e.type==='Quotes')};
+  }
+  function tablePreview(book) {
+    const table=node('table','','remote-table'), scroller=view;
+    const tabs=node('select'), search=node('input'), count=node('span','','file-count');
+    const first=node('input'), label=node('label','首行表头');
+    first.type='checkbox';first.checked=true;label.prepend(first);
+    tabs.setAttribute('aria-label','切换工作表');
+    search.type='search';search.placeholder='在预览行中查找';search.setAttribute('aria-label',search.placeholder);
+    const prev=button('上一页',()=>{page--;draw();});
+    const next=button('下一页',()=>{page++;draw();});
+    const pageSize=50;
+    let sheet,columns,page,matches;
+    book.sheets.forEach((s,i)=>{const opt=node('option',s.name||'表格');opt.value=String(i);tabs.append(opt);});
+    if (book.sheets[0].name) tools.append(tabs);
+    tools.append(search,label,count,prev,next);
+    tools.hidden=false;
+    scroller.className='file-grid';scroller.append(table);
+    function select() {
+      sheet=book.sheets[Number(tabs.value)||0];
+      columns=Math.max(0,...sheet.rows.map(r=>r.length));
+      search.value='';
+      const detail = [sheet.rows.length+' 行 × '+columns+' 列'];
+      if (sheet.truncated) detail.push('预览已截取，下载可获得完整内容');
+      if (sheet.warning) detail.push('部分引号无法匹配');
+      if (book.total>book.sheets.length) detail.push('显示前 '+book.sheets.length+' 张工作表');
+      if (sheet.name) detail.push('公式仅显示已保存的结果');
+      hint.textContent=detail.join(' · ');
+      filter();
+    }
+    function filter() {
+      const q=search.value.toLowerCase();
+      page=0;matches=[];
+      sheet.rows.forEach((r,i)=>{
+        if ((!i && first.checked) || (q && !r.some(t=>t.toLowerCase().includes(q)))) return;
+        matches.push(i);
+      });
+      draw();
+    }
+    function draw() {
+      const start=page*pageSize, shown=matches.slice(start,start+pageSize);
+      const head=node('thead'),body=node('tbody'),hr=node('tr');
+      hr.append(node('th','#'));
+      for(let i=0;i<columns;i++) {
+        const col=String.fromCharCode(65+i%26);
+        const key=i<26 ? col : String.fromCharCode(64+Math.floor(i/26))+col;
+        const th=node('th',(first.checked && sheet.rows[0]?.[i]) || key);
+        th.scope='col';hr.append(th);
+      }
+      head.append(hr);
+      for (const i of shown) {
+        const tr=node('tr'),row=sheet.rows[i];
+        tr.append(node('th',String(i+1)));
+        for(let j=0;j<columns;j++) tr.append(node('td',row[j]??''));
+        body.append(tr);
+      }
+      table.replaceChildren(head,body);
+      if (!shown.length) {
+        const td=node('td',search.value?'没有匹配行':'没有数据行');
+        td.colSpan=columns+1;
+        body.insertRow().append(td);
+      }
+      prev.disabled=!page;
+      next.disabled=start+pageSize>=matches.length;
+      count.textContent=matches.length?(start+1)+'–'+(start+shown.length)+' / '+matches.length:'0 行';
+      scroller.scrollTo(0,0);
+    }
+    tabs.onchange=select;first.onchange=search.oninput=filter;select();
+  }
+  async function pdfPreview(s,data) {
+    const pdf=await import('/pdf.mjs');
+    if (current!==s) return;
+    pdf.GlobalWorkerOptions.workerSrc='/pdf.worker.mjs';
+    const loading=pdf.getDocument({data,isEvalSupported:false,useSystemFonts:true,enableXfa:false,
+      maxImageSize:32000000,stopAtErrors:true});
+    let render,seq=0,timer,zoom=1,index=1;
+    const observer = new ResizeObserver(()=>{
+      clearTimeout(timer);
+      timer=setTimeout(paint,130);
+    });
+    s.dispose=()=>{
+      clearTimeout(timer);
+      observer.disconnect();
+      render?.cancel();
+      loading.destroy().catch(()=>{});
+    };
+    let doc;
+    try { doc = await loading.promise; }
+    catch(err) {throw Error(err.name==='PasswordException'?'加密 PDF 请下载后使用本机阅读器打开。':'PDF 内容不完整或不受支持。');}
+    if (current!==s) return;
+    const prev=button('上一页',()=>go(index-1)), next=button('下一页',()=>go(index+1));
+    const page=node('input');
+    page.type='number';page.value='1';page.min='1';page.max=String(doc.numPages);
+    page.setAttribute('aria-label','PDF 页码');
+    const minus=button('−',()=>scale(zoom/1.25),'缩小');
+    const plus=button('＋',()=>scale(zoom*1.25),'放大');
+    const fit=button('适应宽度',()=>scale(1));
+    const ratio=node('span');
+    function go(n) {
+      index=Math.max(1,Math.min(doc.numPages,Math.round(n)||index));
+      page.value=String(index);
+      paint();
+    }
+    function scale(n) {zoom=Math.min(3.1,Math.max(.4,n));paint();}
+    page.onchange=()=>go(Number(page.value));
+    page.onkeydown=e=>{if(e.key==='Enter')page.blur();};
+    tools.append(prev,page,node('span','/ '+doc.numPages),next,node('span','','tool-spacer'),minus,ratio,plus,fit);
+    tools.hidden=false;
+    view.className='file-pdf';
+    async function paint(){
+      if (s!==current) return;
+      render?.cancel();
+      const token=++seq;
+      prev.disabled=index<=1;next.disabled=index>=doc.numPages;
+      ratio.textContent=Math.round(zoom*100)+'%';
+      hint.textContent='正在渲染第 '+index+' 页…';
+      try {
+        const pdfPage=await doc.getPage(index);
+        if (token!==seq || current!==s) return;
+        const normal=pdfPage.getViewport({scale:1});
+        const width=Math.max(200,view.clientWidth-44)*zoom;
+        const height=width*normal.height/normal.width;
+        const density=Math.min(2,window.devicePixelRatio||1,Math.sqrt(12000000/(width*height)),8000/Math.max(width,height));
+        const viewport=pdfPage.getViewport({scale:width/normal.width*density});
+        const canvas=node('canvas');
+        canvas.width=Math.ceil(viewport.width);
+        canvas.height=Math.ceil(viewport.height);
+        canvas.style.width=width+'px';
+        canvas.setAttribute('aria-label','第 '+index+' 页');
+        render=pdfPage.render({canvasContext:canvas.getContext('2d'),viewport});
+        await render.promise;
+        if (token!==seq || current!==s) return;
+        view.replaceChildren(canvas);
+        view.scrollTo(0,0);
+        hint.textContent='第 '+index+' 页，共 '+doc.numPages+' 页';
+        pdfPage.cleanup();
+      }catch(err){
+        if (token===seq && s===current && err.name!=='RenderingCancelledException') error(s,'此页无法显示，请下载原文件查看。');
+      }
+    }
+    observer.observe(view);
+  }
+  async function imagePreview(s,data) {
+    const url=URL.createObjectURL(new Blob([data],{type:'image/'+(s.file.ext==='jpg'?'jpeg':s.file.ext)}));
+    s.dispose=()=>URL.revokeObjectURL(url);
+    const img=node('img');img.alt=s.file.name;img.src=url;
+    try {await img.decode();} catch {throw Error('图片损坏或无法解码。');}
+    if (s!==current) return;
+    view.className='file-image';view.append(img);
+    const buttonSize=button('原始大小',()=>{
+      buttonSize.textContent=img.classList.toggle('original')?'适应窗口':'原始大小';
+    });
+    tools.append(buttonSize);tools.hidden=false;
+    hint.textContent=img.naturalWidth+' × '+img.naturalHeight+' px';
+  }
+  async function nasRequest(body) {
+    return (await fetchFile({body},'nas')).json();
+  }
+  return {row,transfer,busy:()=>!!transferJob,nasRequest,authorized:!!key};
+})();

@@ -25,6 +25,8 @@ from chat_browser import model_server
 from native_smoke import PNG
 from research_browser import tiny_pdf
 from tree_browser import ROOT, available_port, check_browser
+from terminal_browser import check_windows_terminal
+from nas_browser import check_nas
 
 EXE = ROOT / "target/release/mosslab.exe"
 REMOTE_ROOT = "/data/地钱 课题"
@@ -48,12 +50,42 @@ async def serve(tmp):
     # The Linux CI job executes the production directory reader. Here the SSH
     # peer models its reply so the Windows job can exercise the actual client.
     async def directory(process):
-        script = await process.stdin.read()
+        if process.command and process.command.startswith("python3 -I -u -c "):
+            source = (ROOT / "mosslab/remote_pty.py").read_bytes()
+            assert await process.stdin.readexactly(len(source)) == source
+            config = json.loads(await process.stdin.readline())
+            assert config["root"] == REMOTE_ROOT and config["mode"] == "codex"
+            def output(data):
+                process.stdout.write(len(data).to_bytes(4, "big") + data)
+
+            process.stdout.write(b"MLPTY2\n")
+            output(b"codex-ready\r\n")
+            received = bytearray()
+            while b"\r" not in received:
+                length = int.from_bytes(await process.stdin.readexactly(4), "big")
+                frame = await process.stdin.readexactly(length or 4)
+                if length:
+                    received.extend(frame)
+            assert received == b"probe\r"
+            output(b"remote-echo-ok\r\n")
+            output(b"")
+            await asyncio.wait_for(process.stdin.read(), timeout=10)
+            print("Confirmed Windows OpenSSH input closed after final output", file=sys.stderr, flush=True)
+            process.exit(0)
+            return
+        script = (await process.stdin.read()).decode()
         match = re.search(r"\nrun\('([A-Za-z0-9+/=]+)'\)\s*\Z", script)
         if process.command != "python3 -I -" or not match:
             process.exit(1)
             return
         query = json.loads(base64.b64decode(match[1]))
+        if "limit" in query:
+            assert query["root"] == REMOTE_ROOT
+            assert [base64.b64decode(k).decode() for k in query["parts"]] == ["SQANTI3", "filter", "tama.filtered.gtf"]
+            content = "chr1\ttest\tgene\t1\t60\t.\t+\t.\tgene_id 地钱".encode()
+            process.stdout.write(f"MLFILE1 {len(content)}\n".encode()+content)
+            process.exit(0)
+            return
         assert query["root"] == REMOTE_ROOT and query["offset"] == 0
         parts = tuple(base64.b64decode(k).decode() for k in query["parts"])
         tree = {(): [("SQANTI3", "dir"), ("empty", "dir")],
@@ -61,13 +93,13 @@ async def serve(tmp):
                 ("SQANTI3", "filter"): [("tama.filtered.gtf", "file")]}
         entries = [dict(name=name, kind=kind, key=base64.b64encode(name.encode()).decode())
                    for name, kind in tree[parts]]
-        process.stdout.write(json.dumps(dict(entries=entries, next=None)) + "\n")
+        process.stdout.write((json.dumps(dict(entries=entries, next=None)) + "\n").encode())
         process.exit(0)
 
     logging.basicConfig(level=logging.INFO)
     client = asyncssh.read_public_key(tmp / "client.pub")
     listener = await asyncssh.create_server(lambda: KeyLogin(client), "127.0.0.1", 0,
-                                            server_host_keys=[str(tmp / "host")], process_factory=directory)
+                                            server_host_keys=[str(tmp / "host")], process_factory=directory, encoding=None)
     print(listener.get_port(), flush=True)
     await listener.wait_closed()
 
@@ -268,6 +300,15 @@ def check_desktop(env):
         page.locator("summary", has_text="SQANTI3").click()
         page.locator("summary", has_text="filter").click()
         expect(page.get_by_text("tama.filtered.gtf", exact=True)).to_be_visible()
+        page.locator("#tree").get_by_role("button", name="tama.filtered.gtf", exact=True).click()
+        expect(page.locator("#fileView")).to_contain_text("gene_id 地钱",timeout=15000)
+        page.locator("#fileDownload").click(no_wait_after=True)
+        close_window(app, "下载服务器文件")
+        expect(page.locator("#fileTransfer")).to_contain_text("已取消下载",timeout=15000)
+        page.locator("#fileClose").click()
+        print("PASS desktop SSH file preview and native Save As cancellation", flush=True)
+        check_nas(page, Path(env["MOSSLAB_DATA_DIR"]).parent, lambda title: close_window(app, title))
+        check_windows_terminal(page)
         print("Confirmed WebView2 project persistence, unsaved-close cancellation and SSH", flush=True)
         close_window(app)
         assert app.wait(timeout=15) == 0, "Closing MossLab failed"

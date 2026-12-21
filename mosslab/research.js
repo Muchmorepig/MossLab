@@ -32,7 +32,10 @@ function choosePanel(section){
     $(b.dataset.panel).hidden=!selected;
     if(selected)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
   }
-  if(section==='server')renderTree();
+  if(section==='terminal')window.projectTerminal?.show();
+  if(section==='server'){
+    if(window.nasPanel)window.nasPanel.show();else renderTree();
+  }
   if(section==='templates')cards();
   if(section==='chat')projectChat.scrollToLatest();
 }
@@ -63,18 +66,22 @@ window.mossFolderPicked=(id,path)=>{
   const {button,input,generation}=picker;
   picker=null;button.disabled=false;
   if(path && generation===epoch && input.closest('dialog').open){
+    if(input.id==='nasRoot'){
+      // A Windows folder picker may return a verbatim UNC or drive path.
+      path=path.replace(/^\\\\\?\\UNC\\/i,'\\\\').replace(/^\\\\\?\\(?=[a-z]:\\)/i,'');
+    }
     input.value=path;input.focus();
   }
 };
 if(window.ipc?.postMessage){
-  for(const [key,target] of [['chooseNewLocation','newLocation'],['chooseLocation','locationInput']]){
+  for(const [key,target] of [['chooseNewLocation','newLocation'],['chooseLocation','locationInput'],['chooseNas','nasRoot']]){
     const button=$(key);
     button.hidden=false;
     button.onclick=()=>{
       if(picker)return;
       button.disabled=true;
       picker={id:++pickerId,button,input:$(target),generation:epoch};
-      window.ipc.postMessage(JSON.stringify({action:'pick-folder',id:picker.id}));
+      window.ipc.postMessage(JSON.stringify({action:'pick-folder',id:picker.id,nas:key==='chooseNas'}));
     };
   }
   $('openFolder').hidden=false;
@@ -182,7 +189,7 @@ async function openProject(id){
   brief=result.brief||{...blankBrief};dirty=false;
   for(const k of ['direction','plan','datasets'])$(k).value=brief[k];
   documents=result.documents;hypotheses=result.hypotheses;picked=new Set(documents.slice(0,3).map(d=>d.id));
-  $('deskName').textContent=currentProject().name;
+  $('deskName').textContent=$('deskName').title=currentProject().name;
   for(const key of ['briefStatus','importStatus','expandStatus','ideaStatus','onlineStatus','expandQuery','kbQuery']) {
     if('value' in $(key))$(key).value='';else stat(key);
   }
@@ -228,18 +235,26 @@ async function loadProjects(){
 loadProjects();
 $('backHome').onclick=()=>{
   if((dirty||memoryDirty)&&!confirm('课题还有未保存的修改。返回首页并放弃这些修改？'))return;
+  if(window.projectTerminal?.connected()&&!confirm('返回首页将断开 SSH，会话中的程序可能停止。继续？'))return;
+  window.projectTerminal?.leave();
   projectChat.leave();
   epoch++;active=0;dirty=memoryDirty=false;projectMemory='';$('memoryText').value='';$('desk').hidden=true;$('landing').hidden=false;
   stat('startStatus');renderProjects(workspace.projects);$('createStart').focus();
 };
 function confirmDesktopClose(){
-  if(!dirty&&!memoryDirty)return true;
+  const live=window.projectTerminal?.connected();
+  const downloading=window.remoteFiles?.busy();
+  if(!dirty&&!memoryDirty&&!live&&!downloading)return true;
+  stat('closeHeading',downloading?'取消下载并退出？':live?'断开 SSH 并退出？':'课题有未保存的修改');
+  stat('closeDetails',(downloading?'退出将中断当前文件下载。':'')+(live?'SSH 会话中的程序可能停止。':'')+
+       (dirty||memoryDirty?'退出后会丢失本次修改。可以返回课题保存后再退出。':''));
+  stat('discardAndClose',dirty||memoryDirty?'放弃修改并退出':downloading?'取消下载并退出':'断开并退出');
   if(!$('desktopClose').open)$('desktopClose').showModal();
   return false;
 }
 $('keepEditing').onclick=()=>$('desktopClose').close();
 $('discardAndClose').onclick=()=>window.ipc.postMessage('discard-and-close');
-window.addEventListener('beforeunload',e=>{if(dirty||memoryDirty){e.preventDefault();e.returnValue=''}});
+window.addEventListener('beforeunload',e=>{if(dirty||memoryDirty||window.projectTerminal?.connected()){e.preventDefault();e.returnValue=''}});
 $('createStart').onclick=()=>{
   $('projectForm').reset();$('newLocation').value=workspace.default_location||'';$('registerServer').open=false;stat('projectError');$('dialog').showModal();
 };

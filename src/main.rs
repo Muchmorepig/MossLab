@@ -6,8 +6,12 @@ mod desktop;
 
 mod chat;
 mod directory;
+mod nas;
 mod research;
+mod remote_files;
+mod workbook;
 mod storage;
+mod terminal;
 
 use axum::{
     body::{to_bytes, Body}, extract::{Request, State},
@@ -45,6 +49,11 @@ struct App {
     db: Arc<PathBuf>,
     port: u16,
     slots: Arc<Semaphore>,
+    terminals: Arc<Semaphore>,
+    transfers: Arc<Semaphore>,
+    nas_slots: Arc<Semaphore>,
+    tickets: remote_files::Tickets,
+    terminal_key: Arc<str>,
 }
 
 struct Problem(StatusCode, &'static str);
@@ -111,10 +120,15 @@ fn package(meta: &Value) -> Result<Vec<u8>> {
     Ok(writer.finish().map_err(internal)?.into_inner())
 }
 fn list_workspace(db: &Connection) -> Result<Value> {
-    let mut project_query = db.prepare("SELECT p.id,p.name,d.host,d.root FROM project p LEFT JOIN project_directory d ON d.project=p.id ORDER BY p.id")?;
+    let mut project_query = db.prepare(
+        "SELECT p.id,p.name,d.host,d.root,COALESCE(t.auto_collapse,0),
+                EXISTS(SELECT 1 FROM project_nas n WHERE n.project=p.id) FROM project p
+         LEFT JOIN project_directory d ON d.project=p.id
+         LEFT JOIN project_terminal_settings t ON t.project=p.id ORDER BY p.id")?;
     let projects = project_query.query_map([], |r| Ok(json!({
         "id":r.get::<_,i64>(0)?, "name":r.get::<_,String>(1)?,
-        "host":r.get::<_,Option<String>>(2)?, "root":r.get::<_,Option<String>>(3)?
+        "host":r.get::<_,Option<String>>(2)?, "root":r.get::<_,Option<String>>(3)?,
+        "terminal_auto_collapse":r.get::<_,bool>(4)?, "has_nas":r.get::<_,bool>(5)?
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut template_query = db.prepare("SELECT id,project,title,source,note,color,created,image IS NOT NULL FROM template ORDER BY id DESC")?;
     let templates = template_query.query_map([], |r| Ok(json!({
@@ -192,13 +206,20 @@ fn store_record(db: &Connection, path: &str, obj: &Value) -> Result<Response> {
 fn local_request(headers: &HeaderMap, port: u16) -> bool {
     let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
     (host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}"))
-        && headers.get(header::ORIGIN).map_or(true, |h| h.as_bytes() == format!("http://{host}").as_bytes())
+        && headers.get(header::ORIGIN).is_none_or(|h| h.as_bytes() == format!("http://{host}").as_bytes())
 }
 async fn handle(app: App, request: Request) -> Result<Response> {
     if !local_request(request.headers(), app.port) { return Err(Problem(StatusCode::FORBIDDEN,"仅限本机访问")); }
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
-    if method == Method::GET && path == "/" { return Ok(response(StatusCode::OK,"text/html; charset=utf-8",PAGE)); }
+    if method == Method::GET && path == "/" {
+        let mut page = response(StatusCode::OK, "text/html; charset=utf-8", PAGE.replace(
+            "<!--native-terminal-->", r#"<link rel="stylesheet" href="/remote-files.css"><script src="/remote-files.js"></script><script src="/nas.js"></script><script src="/terminal.js"></script>"#));
+        let csp = page.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap()
+            .replace("connect-src 'self'", &format!("connect-src 'self' ws://127.0.0.1:{0} ws://localhost:{0}", app.port));
+        page.headers_mut().insert(header::CONTENT_SECURITY_POLICY, csp.parse().unwrap());
+        return Ok(page);
+    }
     if method == Method::GET && path == "/mosslab-logo.webp" {
         return Ok(response(StatusCode::OK, "image/webp", LOGO));
     }
@@ -213,9 +234,24 @@ async fn handle(app: App, request: Request) -> Result<Response> {
             "/jszip.js" => Some(("text/javascript",include_bytes!("../target/mosslab-web/jszip.js"))),
             "/pdfjs-LICENSE.txt" => Some(("text/plain",include_bytes!("../target/mosslab-web/pdfjs-LICENSE.txt"))),
             "/jszip-LICENSE.txt" => Some(("text/plain",include_bytes!("../target/mosslab-web/jszip-LICENSE.txt"))),
-            _ => None,
+            _ => terminal::asset(&path).or_else(|| remote_files::asset(&path)),
         };
         if let Some((mime,bytes)) = asset { return Ok(response(StatusCode::OK,mime,bytes)); }
+    }
+    if method == Method::GET {
+        if let Some(id) = path.strip_prefix("/api/remote/download/") {
+            return remote_files::browser_download(&app.tickets, id).await;
+        }
+    }
+    if method == Method::POST && matches!(path.as_str(), "/api/remote/preview" | "/api/remote/prepare" | "/api/remote/nas") {
+        if !request.headers().contains_key(header::ORIGIN)
+            || request.headers().get("X-MossLab-SSH").map(|v| v.as_bytes()) != Some(app.terminal_key.as_bytes()) {
+            return Err(Problem(StatusCode::FORBIDDEN,"请从桌面版或本次启动的 SSH 专用地址打开。"));
+        }
+        let body = tokio::time::timeout(Duration::from_secs(15), to_bytes(request.into_body(), 128 * 1024))
+            .await.map_err(|_| bad("请求超时"))?.map_err(|_| bad("文件请求过大"))?;
+        if path == "/api/remote/nas" { return nas::handle(app, &body).await; }
+        return remote_files::handle(app, &body, path == "/api/remote/prepare").await;
     }
     let slot = app.slots.clone().try_acquire_owned().map_err(|_| Problem(StatusCode::SERVICE_UNAVAILABLE, "请稍后重试"))?;
     let chat_request = matches!(path.as_str(), "/api/chat/models" | "/api/chat/complete");
@@ -293,19 +329,32 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let listener = runtime.block_on(TcpListener::bind((Ipv4Addr::LOCALHOST, port)))?;
     let port = listener.local_addr()?.port();
-    let state = App { db:Arc::new(path.clone()), port, slots:Arc::new(Semaphore::new(8)) };
+    // Only the desktop WebView or a browser opened with this launch's private
+    // fragment can start an SSH session. Never return the key from a local API.
+    let mut random = [0u8; 32];
+    getrandom::fill(&mut random)?;
+    let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random);
+    let state = App {
+        db:Arc::new(path.clone()), port, slots:Arc::new(Semaphore::new(8)),
+        nas_slots:Arc::new(Semaphore::new(4)),
+        transfers:Arc::new(Semaphore::new(4)), tickets:Default::default(),
+        terminals:Arc::new(Semaphore::new(4)), terminal_key:Arc::from(key.as_str()),
+    };
+    #[cfg(windows)]
+    let tickets = state.tickets.clone();
     let service = async move {
-        axum::serve(listener, Router::new().fallback(dispatch).with_state(state)).await
+        axum::serve(listener, Router::new().route("/api/terminal", axum::routing::get(terminal::upgrade)).fallback(dispatch).with_state(state)).await
     };
     #[cfg(windows)]
     if args.is_empty() {
         let server = runtime.spawn(service);
-        let result = desktop::run(port, &dir);
+        let result = desktop::run(port, &dir, &key, tickets, runtime.handle().clone());
         server.abort();
         runtime.shutdown_background();
         return result;
     }
     println!("MossLab http://127.0.0.1:{port}");
+    println!("SSH http://127.0.0.1:{port}/#terminal={key}");
     println!("SQLite: {}", path.display());
     io::stdout().flush()?;
     runtime.block_on(service)?;

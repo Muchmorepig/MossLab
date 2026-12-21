@@ -17,6 +17,10 @@ fn valid_host_part(part: &str) -> bool {
         && part.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
 }
 
+pub(super) fn valid_host(host: &str) -> bool {
+    host.len() <= 250 && host.split('@').count() <= 2 && host.split('@').all(valid_host_part)
+}
+
 fn ssh_client() -> Command {
     #[cfg(windows)]
     {
@@ -32,7 +36,18 @@ fn ssh_client() -> Command {
     { Command::new("ssh") }
 }
 
-fn read_page(host: &str, root: &str, parts: &Value, offset: u64) -> Result<Value> {
+pub(super) fn ssh_connection(host: &str) -> Command {
+    let mut ssh = ssh_client();
+    if let Some(config) = std::env::var_os("MOSSLAB_SSH_CONFIG") {
+        ssh.arg("-F").arg(config);
+    }
+    ssh.args(["-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oClearAllForwardings=yes",
+              "-oForwardAgent=no", "-oForwardX11=no", "-oConnectTimeout=8", "-oServerAliveInterval=20",
+              "-oServerAliveCountMax=3", "-oEscapeChar=none", host]);
+    ssh
+}
+
+pub(super) fn read_page(host: &str, root: &str, parts: &Value, offset: u64) -> Result<Value> {
     let parts = parts.as_array().ok_or_else(|| bad("无效的目录层级"))?;
     if parts.len() > 256 || parts.iter().any(|k| !k.as_str().is_some_and(|s| s.len() <= 400))
         || offset > i32::MAX as u64 {
@@ -40,13 +55,8 @@ fn read_page(host: &str, root: &str, parts: &Value, offset: u64) -> Result<Value
     }
     let payload = STANDARD.encode(json!({"root":root,"parts":parts,"offset":offset}).to_string());
     let script = format!("{SCRIPT}\nrun('{payload}')\n");
-    let mut ssh = ssh_client();
-    if let Some(config) = std::env::var_os("MOSSLAB_SSH_CONFIG") {
-        ssh.arg("-F").arg(config);
-    }
-    let mut child = ssh
-        .args(["-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oClearAllForwardings=yes",
-               "-oForwardAgent=no", "-oConnectTimeout=8", host, "python3 -I -"])
+    let mut child = ssh_connection(host)
+        .arg("python3 -I -")
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit())
         .spawn().map_err(|_| bad("无法启动本机 OpenSSH 客户端"))?;
 
@@ -84,7 +94,7 @@ fn read_page(host: &str, root: &str, parts: &Value, offset: u64) -> Result<Value
 pub(super) fn verified_root(obj: &Value) -> Result<(&str,&str,Value)> {
     let host = field(obj, "host", 250, false)?;
     let root = field(obj, "root", 4096, false)?;
-    if host.split('@').count() > 2 || !host.split('@').all(valid_host_part) {
+    if !valid_host(host) {
         return Err(bad("请填写 SSH 别名或 用户名@主机"));
     }
     if !root.starts_with('/') || root.contains('\0') { return Err(bad("请填写服务器上的绝对目录")); }

@@ -24,7 +24,10 @@ enum Action {
     Read(Url),
     Follow(WindowId, Url),
     Export(i64),
-    PickFolder(i64),
+    Download(String),
+    CancelDownload(String),
+    Transfer(String, serde_json::Value),
+    PickFolder(i64, bool),
     OpenFolder(i64),
     Exit,
 }
@@ -122,10 +125,10 @@ fn save_template(window: &Window, data_dir: &Path, id: i64) -> DesktopResult<()>
     Ok(())
 }
 
-fn pick_folder(window: &Window, view: &WebView, id: i64) -> DesktopResult<()> {
+fn pick_folder(window: &Window, view: &WebView, id: i64, nas: bool) -> DesktopResult<()> {
     let folder = FileDialog::new()
         .set_parent(window)
-        .set_title("选择课题的本地保存位置")
+        .set_title(if nas { "选择 NAS 共享目录" } else { "选择课题的本地保存位置" })
         .pick_folder();
     let path = serde_json::to_string(&folder.as_deref().and_then(Path::to_str))?;
     view.evaluate_script(&format!("window.mossFolderPicked({id}, {path})"))?;
@@ -148,7 +151,8 @@ fn open_folder(data_dir: &Path, project: i64) -> DesktopResult<()> {
     Ok(())
 }
 
-pub fn run(port: u16, data_dir: &Path) -> DesktopResult<()> {
+pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
+           tickets: super::remote_files::Tickets, runtime: tokio::runtime::Handle) -> DesktopResult<()> {
     wry::webview_version().map_err(|_| {
         "启动 MossLab 需要 Microsoft Edge WebView2 Runtime。请安装或修复该运行时，再重新打开工作台。"
     })?;
@@ -161,6 +165,9 @@ pub fn run(port: u16, data_dir: &Path) -> DesktopResult<()> {
     let export = events.create_proxy();
     let allowed = origin.clone();
     let workbench = WebViewBuilder::new_with_web_context(&mut context)
+        .with_initialization_script(format!(
+            "if (location.href === '{origin}' && window === top) window.mossTerminalKey = '{terminal_key}';"
+        ))
         .with_url(&origin)
         .with_devtools(false)
         .with_default_context_menus(false)
@@ -194,8 +201,11 @@ pub fn run(port: u16, data_dir: &Path) -> DesktopResult<()> {
             }
             let Ok(message) = serde_json::from_str::<serde_json::Value>(request.body()) else { return };
             let positive = |key: &str| message[key].as_i64().filter(|&n| n > 0);
+            let ticket = || message["ticket"].as_str().filter(|s| s.len()==32).map(str::to_owned);
             let action = match message["action"].as_str() {
-                Some("pick-folder") => positive("id").map(Action::PickFolder),
+                Some("save-remote") => ticket().map(Action::Download),
+                Some("cancel-remote") => ticket().map(Action::CancelDownload),
+                Some("pick-folder") => positive("id").map(|id| Action::PickFolder(id, message["nas"] == true)),
                 Some("open-folder") => positive("project").map(Action::OpenFolder),
                 _ => None,
             };
@@ -204,6 +214,7 @@ pub fn run(port: u16, data_dir: &Path) -> DesktopResult<()> {
         .build(window.as_ref())?;
     window.set_visible(true);
     let mut readers = HashMap::new();
+    let mut downloads = HashMap::<String, tokio::sync::oneshot::Sender<()>>::new();
     let actions = events.create_proxy();
     events.run_return(|event, target, flow| {
         *flow = ControlFlow::Wait;
@@ -242,8 +253,46 @@ pub fn run(port: u16, data_dir: &Path) -> DesktopResult<()> {
                     report_error(error.as_ref());
                 }
             }
-            Event::UserEvent(Action::PickFolder(id)) => {
-                if let Err(error) = pick_folder(&window, &workbench, id) {
+            Event::UserEvent(Action::Download(id)) => {
+                let proxy = actions.clone();
+                let ticket = id.clone();
+                let report = move |data| { let _ = proxy.send_event(Action::Transfer(ticket.clone(), data)); };
+                match super::remote_files::take(&tickets, &id) {
+                    Err(e) => report(serde_json::json!({"done":true, "error":e.1})),
+                    Ok(source) => {
+                        let path = FileDialog::new().set_parent(window.as_ref())
+                            .set_title("下载服务器文件").set_file_name(&source.name).save_file();
+                        if let Some(path) = path {
+                            let (stop, canceled) = tokio::sync::oneshot::channel();
+                            downloads.insert(id, stop);
+                            runtime.spawn(async move {
+                                let result = tokio::select! {
+                                    _ = canceled => serde_json::json!({"done":true,"canceled":true}),
+                                    saved = super::remote_files::save(source,path,|bytes,total|{
+                                        report(serde_json::json!({"bytes":bytes,"total":total}));
+                                    }) => match saved {
+                                        Ok(()) => serde_json::json!({"done":true}),
+                                        Err(e) => serde_json::json!({"done":true, "error":e.1}),
+                                    }
+                                };
+                                report(result);
+                            });
+                        } else {
+                            report(serde_json::json!({"done":true, "canceled":true}));
+                        }
+                    }
+                }
+            }
+            Event::UserEvent(Action::CancelDownload(id)) => {
+                if let Some(stop) = downloads.remove(&id) { let _ = stop.send(()); }
+            }
+            Event::UserEvent(Action::Transfer(id,data)) => {
+                if data["done"]==true { downloads.remove(&id); }
+                let arg = serde_json::json!([id,data]);
+                let _ = workbench.evaluate_script(&format!("window.remoteFiles?.transfer(...{arg})"));
+            }
+            Event::UserEvent(Action::PickFolder(id, nas)) => {
+                if let Err(error) = pick_folder(&window, &workbench, id, nas) {
                     report_error(error.as_ref());
                 }
             }

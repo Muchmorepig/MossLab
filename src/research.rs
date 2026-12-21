@@ -108,6 +108,13 @@ pub(super) fn handle(db: &Connection, path: &str, obj: &Value) -> Result<Respons
             }
             json!({"revision":revision+1})
         }
+        "/api/research/terminal-settings" => {
+            let auto = obj["auto_collapse"].as_bool().ok_or_else(|| bad("无效的终端收起设置"))?;
+            db.execute("INSERT INTO project_terminal_settings(project,auto_collapse) VALUES(?,?)
+                        ON CONFLICT(project) DO UPDATE SET auto_collapse=excluded.auto_collapse",
+                       params![project,auto])?;
+            json!({"auto_collapse":auto})
+        }
         "/api/research/chat-history" => chat_history(db, project, obj)?,
         "/api/research/chat-settings" => {
             let (provider, base_url, model) = chat_settings(obj)?;

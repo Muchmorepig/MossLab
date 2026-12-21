@@ -1,0 +1,142 @@
+"""File rendering, downloads and negative tests over a disposable local SSH connection."""
+import base64
+import io
+import json
+import os
+import zipfile
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect
+from native_smoke import request, PNG
+from research_browser import tiny_pdf
+
+CSV = "样本 计数.csv"
+
+
+def workbook():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+        rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        z.writestr("xl/workbook.xml", f'<workbook xmlns="{ns}" xmlns:r="{rel}"><sheets>'
+                   '<sheet name="样本" sheetId="1" r:id="rId1"/><sheet name="汇总" sheetId="2" r:id="rId2"/>'
+                   '</sheets></workbook>')
+        z.writestr("xl/_rels/workbook.xml.rels",
+                   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   + ''.join(f'<Relationship Id="rId{i}" Type="{rel}/worksheet" Target="worksheets/sheet{i}.xml"/>'
+                             for i in [1, 2]) + '</Relationships>')
+        z.writestr("xl/sharedStrings.xml",f'<sst xmlns="{ns}"><si><t>编号</t></si><si><t>Tak-1</t></si></sst>')
+        for i, data in enumerate([
+            '<row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="2"><c r="A2" t="s"><v>1</v></c></row>',
+            '<row r="1"><c r="A1" t="inlineStr"><is><t>合计</t></is></c></row>'
+            '<row r="2"><c r="A2"><f>2+3</f><v>5</v></c><c r="C2" t="b"><v>1</v></c></row>'],1):
+            z.writestr(f'xl/worksheets/sheet{i}.xml', f'<worksheet xmlns="{ns}"><sheetData>{data}</sheetData></worksheet>')
+    return buf.getvalue()
+
+
+def fixtures(folder):
+    (folder/CSV).write_text('编号,组织,备注\r\n0001,叶状体,"a,b"\r\n0002,孢子,"跨行\n描述"\r\n' +
+                            ''.join(f'{i:04d},Tak-2,测试行{i}\r\n' for i in range(3,1100)), encoding='utf-8-sig')
+    (folder/"notes.md").write_text('# 课题记录\n\n**预览**\n\n<script>window.ran=true</script>\n\n'
+                                  '![image](https://example.org/blocked)\n\n|编号|样本|\n|---|---|\n|01|Tak-1|', encoding="utf-8")
+    (folder/"plot.pdf").write_bytes(tiny_pdf())
+    (folder/"实验.xlsx").write_bytes(workbook())
+    (folder/"preview.png").write_bytes(PNG)
+    (folder/"bad.xlsx").write_bytes(b"broken")
+    (folder/"raw.bin").write_bytes(bytes(range(256))*12288)
+    (folder/"large.log").write_bytes(b'a\n'*650000)
+    (folder/"link.csv").symlink_to(folder/CSV)
+    (folder/"outside").symlink_to(folder.parent)
+    os.mkfifo(folder/"pipe.txt")
+    with (folder/"large.pdf").open("wb") as f:
+        f.truncate(65*1024*1024)
+
+
+def check_files(page, url, folder):
+    errors = []
+    page.on("pageerror",lambda e: errors.append(str(e)))
+    tree = page.locator("#tree")
+    view = page.locator("#fileView")
+    modal = page.locator("#remotePreview")
+
+    def show(name):
+        tree.get_by_role("button",name=name,exact=True).click()
+        expect(modal).to_be_visible()
+        expect(view).not_to_have_attribute("aria-busy","true",timeout=20000)
+
+    def close():
+        page.keyboard.press("Escape")
+        expect(modal).to_be_hidden()
+
+    def download(locator, filename):
+        with page.expect_download(timeout=18000) as received:
+            locator.click()
+        item = received.value
+        assert item.suggested_filename == filename, item.suggested_filename
+        assert item.path().read_bytes()==(folder/filename).read_bytes()
+        # A new transfer always requires a new authenticated request.
+        assert request(url.split("/#")[0], urlsplit(item.url).path)[0]==400
+
+    show(CSV)
+    expect(view.get_by_text("0001",exact=True)).to_be_visible()
+    expect(view.get_by_text("a,b",exact=True)).to_be_visible()
+    expect(view.get_by_text("跨行 描述",exact=True)).to_be_visible()
+    expect(page.locator("#fileHint")).to_contain_text("截取")
+    modal.get_by_role("button", name="下一页").click()
+    expect(view.get_by_text("0051",exact=True)).to_be_visible()
+    modal.get_by_role("searchbox").fill("测试行777")
+    expect(view.get_by_text("0777",exact=True)).to_be_visible()
+    download(page.locator("#fileDownload"),CSV)
+    close()
+    show("实验.xlsx")
+    expect(view).to_contain_text("Tak-1")
+    modal.get_by_role("combobox").select_option(label="汇总")
+    expect(view).to_contain_text("合计")
+    expect(view.locator("tbody td")).to_have_text(["5","","true"])
+    close()
+    show("notes.md")
+    expect(view.locator("h1")).to_have_text("课题记录")
+    expect(view.locator("table")).to_contain_text("Tak-1")
+    assert view.locator("script,img,iframe,a").count()==0 and not page.evaluate("!!window.ran")
+    modal.get_by_text("源码",exact=True).click()
+    expect(view.locator("pre")).to_contain_text("# 课题记录")
+    close()
+    show("plot.pdf")
+    canvas=view.locator("canvas")
+    expect(canvas).to_be_visible(timeout=15000)
+    old = canvas.bounding_box()["width"]
+    modal.get_by_role("button",name="放大").click()
+    expect(modal.locator("#fileTools")).to_contain_text("125%")
+    page.wait_for_function("w => document.querySelector('#fileView canvas').clientWidth>w+20",arg=old,timeout=7000)
+    close()
+    show("preview.png")
+    expect(view.locator("img")).to_have_attribute("alt","preview.png")
+    close()
+    for name,expected in [("large.pdf","大小限制"),("bad.xlsx","工作簿"),("raw.bin","不支持预览")]:
+        show(name)
+        expect(view).to_contain_text(expected)
+        close()
+    show("large.log")
+    expect(page.locator("#fileHint")).to_contain_text("开头")
+    close()
+    download(tree.get_by_role("button",name="下载 raw.bin",exact=True),"raw.bin")
+    expect(tree.get_by_role("button",name="下载 link.csv",exact=True)).to_have_count(0)
+    assert not errors,errors
+    print("PASS PDF zoom, CSV quotes/paging/search, multi-sheet XLSX, inert Markdown, image, limits and byte-exact downloads")
+
+
+def check_access(url, folder):
+    base=url.split("/#")[0]
+    key=urlsplit(url).fragment.removeprefix("terminal=")
+    headers={"Origin":base,"X-MossLab-SSH":key}
+    project=json.loads(request(base,"/api/workspace")[1])["projects"][0]
+    def query(*parts):
+        return dict(project=project["id"],host=project["host"],root=project["root"],
+                    parts=[base64.b64encode(name.encode()).decode() for name in parts])
+    target="/api/remote/prepare"
+    assert request(base,target,query(CSV),{"Origin":base})[0]==403
+    assert request(base,target,query(CSV),{**headers,"Origin":"https://example.org"})[0]==403
+    assert request(base,target,{**query(CSV),"root":str(folder.parent)},headers)[0]==400
+    for parts in [("..","file"),("a/b",),(".env",),("link.csv",),("outside","file"),("pipe.txt",),("empty",)]:
+        assert request(base,target,query(*parts),headers)[0]==400,parts
+    print("PASS launch key, project binding, hidden path, symlink, FIFO and directory protections")
