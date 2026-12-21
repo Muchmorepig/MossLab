@@ -27,13 +27,28 @@ def check_access(url):
             client.close()
 
 
+def check_fold(page, marker):
+    rows = page.locator("#termScreen .xterm-rows")
+    expect(rows).to_contain_text(marker)
+    page.locator("#termCollapse").click()
+    expect(page.locator("#termLive")).to_be_hidden()
+    expect(page.locator("#termLastStatus")).to_have_text("会话已结束")
+    expect(page.locator("#termShell")).to_be_visible()
+    page.locator("#termRestore").click()
+    expect(rows).to_contain_text(marker)
+    expect(page.locator("#termStop")).to_be_hidden()
+
+
 def check_scrollback(page, directory):
     """Linux runner. Use the real PTY, shell, xterm renderer and input path."""
     page.locator("#terminalTab").click()
     expect(page.locator("#termPath")).to_have_text(directory)
+    auto = page.locator("#termAutoCollapse")
+    expect(auto).not_to_be_checked()
     page.locator("#termShell").click()
     status = page.locator("#termState")
     expect(status).to_have_text("已连接", timeout=25000)
+    expect(page.locator("#termCollapse")).to_be_hidden()
     rows = page.locator("#termScreen .xterm-rows")
 
     def command(text):
@@ -86,6 +101,53 @@ def check_scrollback(page, directory):
     expect(rows).to_contain_text("interrupt-34")
     expect(status).to_have_text("会话已结束")
     print(f"PASS OpenSSH PTY, interrupt, resize and search in 45000 output lines with {count} DOM rows")
+    check_fold(page, "interrupt-34")
+    page.locator("#termFind").click()
+    query.fill("row-020000")
+    query.press("Enter")
+    expect(rows).to_contain_text("row-020000")
+    check_fold(page, "row-020000")
+    expect(query).to_have_value("row-020000")
+    query.press("Escape")
+    page.locator("#termCollapse").click()
+    with page.expect_response(lambda r: r.url.endswith("/api/research/terminal-settings")) as saved:
+        auto.check()
+    assert saved.value.ok
+
+    def launch():
+        page.locator("#termShell").click()
+        expect(status).to_have_text("已连接", timeout=25000)
+        expect(page.locator("#termRestore")).to_be_hidden()
+        expect(rows).not_to_contain_text("row-020000")
+
+    launch()
+    page.locator("#termFocus").click()
+    command("printf 'done-%d\\n' 41; exit 0")
+    expect(page.locator("#termRestore")).to_be_visible()
+    expect(page.locator("#termFocus")).to_have_attribute("aria-pressed", "false")
+    page.locator("#termRestore").click()
+    expect(rows).to_contain_text("done-41")
+    page.locator("#termCollapse").click()
+    launch()
+    command("exit 9")
+    expect(status).to_have_text("会话已结束，退出码 9")
+    page.locator("#termCollapse").click()
+    expect(page.locator("#termLastStatus")).to_contain_text("退出码 9")
+    launch()
+    command("seq -f 'read-%04g' 1 900")
+    expect(rows).to_contain_text("read-0900")
+    page.locator("#termScreen .xterm-screen").hover()
+    page.mouse.wheel(0, -1500)
+    expect(latest).to_be_visible()
+    command("exit 0")
+    expect(status).to_have_text("会话已结束")
+    expect(latest).to_be_visible()
+    page.locator("#termCollapse").click()
+    launch()
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.locator("#termStop").click()
+    expect(page.locator("#termLastStatus")).to_have_text("已断开")
+    print("PASS restore long output, search, manual disconnect, focus mode and exceptions to automatic collapse")
 
 
 def check_windows_terminal(page):
@@ -98,5 +160,5 @@ def check_windows_terminal(page):
     page.keyboard.type("probe")
     page.keyboard.press("Enter")
     expect(rows).to_contain_text("remote-echo-ok")
-    expect(page.locator("#termRestart")).to_be_visible()
+    check_fold(page, "remote-echo-ok")
     print("PASS WebView2 terminal, desktop authorization and two-way Windows OpenSSH")

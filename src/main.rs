@@ -114,10 +114,14 @@ fn package(meta: &Value) -> Result<Vec<u8>> {
     Ok(writer.finish().map_err(internal)?.into_inner())
 }
 fn list_workspace(db: &Connection) -> Result<Value> {
-    let mut project_query = db.prepare("SELECT p.id,p.name,d.host,d.root FROM project p LEFT JOIN project_directory d ON d.project=p.id ORDER BY p.id")?;
+    let mut project_query = db.prepare(
+        "SELECT p.id,p.name,d.host,d.root,COALESCE(t.auto_collapse,0) FROM project p
+         LEFT JOIN project_directory d ON d.project=p.id
+         LEFT JOIN project_terminal_settings t ON t.project=p.id ORDER BY p.id")?;
     let projects = project_query.query_map([], |r| Ok(json!({
         "id":r.get::<_,i64>(0)?, "name":r.get::<_,String>(1)?,
-        "host":r.get::<_,Option<String>>(2)?, "root":r.get::<_,Option<String>>(3)?
+        "host":r.get::<_,Option<String>>(2)?, "root":r.get::<_,Option<String>>(3)?,
+        "terminal_auto_collapse":r.get::<_,bool>(4)?
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut template_query = db.prepare("SELECT id,project,title,source,note,color,created,image IS NOT NULL FROM template ORDER BY id DESC")?;
     let templates = template_query.query_map([], |r| Ok(json!({

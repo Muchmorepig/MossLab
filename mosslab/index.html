@@ -160,6 +160,15 @@
       <button id="termShell">打开 Shell</button>
       <button id="termBind" class="primary" hidden>关联服务器目录</button>
     </div>
+    <div id="termLast" hidden>
+      <div><strong id="termLastLabel"></strong><span id="termLastStatus" role="status"></span></div>
+      <button id="termRestore" aria-controls="termLive">
+        展开输出<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg>
+      </button>
+    </div>
+    <label id="termPreference" hidden title="仅对本课题生效。遇到错误或正在回看输出时，终端会保持展开。">
+      <input type="checkbox" id="termAutoCollapse">正常断开后自动收起
+    </label>
     <small id="termTip"></small>
     <div id="termError" class="error" role="alert"></div>
   </div>
@@ -173,7 +182,9 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg>
       </button>
       <button id="termStop">断开</button>
-      <button id="termRestart" hidden>新连接</button>
+      <button id="termCollapse" hidden title="保留本次输出，返回连接选项" aria-controls="termLast">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 10 5-5 5 5"/></svg>收起输出
+      </button>
     </div>
     <div class="term-stage">
       <div id="termScreen"></div>

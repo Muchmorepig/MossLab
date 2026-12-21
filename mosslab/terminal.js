@@ -15,6 +15,7 @@ window.projectTerminal = (() => {
   const searchBar = $('termSearch');
   const query = $('termQuery');
   const latest = $('termLatest');
+  const autoCollapse = $('termAutoCollapse');
   const starts = [$('termShell'), $('termCodex'), $('termResume')];
 
   function loadFile(url) {
@@ -31,7 +32,7 @@ window.projectTerminal = (() => {
   loadFile('/terminal.css').catch(err => $('termError').textContent = err.message);
 
   function show() {
-    if (session) {
+    if (session && !session.collapsed) {
       fitScreen();
       if (searchBar.hidden) session.term?.focus();
       else query.focus();
@@ -43,15 +44,41 @@ window.projectTerminal = (() => {
     $('termPath').textContent = p?.root || '';
     $('termDestination').hidden = !bound;
     $('termBind').hidden = bound;
+    $('termLast').hidden = !session?.collapsed;
+    $('termPreference').hidden = !bound || !key;
+    autoCollapse.checked = !!p?.terminal_auto_collapse;
     for (const b of starts) b.hidden = !bound || !key;
     $('termIntro').textContent = !bound
       ? '关联服务器上的课题目录，之后就能在这里运行 Codex 或使用 Shell。'
+      : session?.collapsed ? '可回看上次输出，或在当前课题目录中开启新会话。'
       : '在课题目录中启动远程会话。上翻查看历史时，新输出会留在下方。';
     $('termTip').textContent = !bound
       ? '沿用本机 OpenSSH 的主机别名、密钥或 agent。'
       : !key ? '请使用 MossLab 启动时打印的 SSH 专用地址打开终端。'
+      : session?.collapsed ? '启动新会话或离开课题会清空上次输出。'
       : '保留最近 50,000 行。离开课题后清空本机终端记录。';
   }
+
+  autoCollapse.onchange = async () => {
+    const project = currentProject();
+    const value = autoCollapse.checked;
+    autoCollapse.disabled = true;
+    $('termError').textContent = '';
+    try {
+      await request('/api/research/terminal-settings', {project:project.id, auto_collapse:value});
+      if (currentProject()?.id === project.id) {
+        currentProject().terminal_auto_collapse = value;
+        autoCollapse.checked = value;
+      }
+    } catch {
+      if (currentProject()?.id === project.id) {
+        autoCollapse.checked = !!currentProject().terminal_auto_collapse;
+        $('termError').textContent = '自动收起设置未保存，请重试。';
+      }
+    } finally {
+      autoCollapse.disabled = false;
+    }
+  };
 
   function connected() { return !!session && !session.ended; }
 
@@ -100,7 +127,7 @@ window.projectTerminal = (() => {
     $('termFocus').setAttribute('aria-label', label);
     $('termFocus').querySelector('path').setAttribute('d', on
       ? 'M4 9h5V4m6 0v5h5m0 6h-5v5m-6 0v-5H4' : 'M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5');
-    session?.term?.focus();
+    if (!$('termLive').hidden) session?.term?.focus();
   }
 
   function leave() {
@@ -112,26 +139,61 @@ window.projectTerminal = (() => {
     expand(false);
     screen.replaceChildren();
     $('termStart').hidden = false;
-    $('termLive').hidden = true;
+    $('termLive').hidden = $('termLast').hidden = true;
     $('terminalTab').classList.remove('live');
     latest.hidden = searchBar.hidden = true;
     query.value = '';
     $('termRoot').title = '';
-    for (const id of ['termLabel','termRoot','termState','termSize','termResults','termError','termHost','termPath']) {
+    for (const id of ['termLabel','termRoot','termState','termSize','termResults','termError','termHost','termPath',
+                      'termLastLabel','termLastStatus']) {
       $(id).textContent = '';
     }
   }
 
+  // Hide the existing xterm instance in place. Disposing or replaying its buffer
+  // would lose the viewport, search selection and any output still being parsed.
+  function collapse() {
+    if (!session?.ended || session.collapsed) return;
+    const moveFocus = $('termLive').contains(document.activeElement);
+    session.collapsed = true;
+    $('termLive').hidden = true;
+    expand(false);
+    $('termLastLabel').textContent = $('termLabel').textContent;
+    $('termLastStatus').textContent = session.message;
+    $('termLast').classList.toggle('failed', session.failed);
+    $('termStart').hidden = false;
+    show();
+    if (moveFocus) $('termRestore').focus({preventScroll:true});
+  }
+
+  $('termCollapse').onclick = collapse;
+  $('termRestore').onclick = () => {
+    if (!session?.collapsed) return;
+    session.collapsed = false;
+    $('termStart').hidden = true;
+    $('termLive').hidden = false;
+    show();
+  };
+
   function end(s, type, message) {
     if (session !== s || s.ended) return;
+    const buffer = s.term?.buffer.active;
+    const reading = !searchBar.hidden || s.term?.hasSelection() ||
+      (buffer && buffer.viewportY < buffer.baseY);
     s.ready = false;
     s.ended = true;
-    if (s.term) s.term.options.disableStdin = true;
+    s.failed = type === 'error';
+    s.message = message;
+    if (s.term) {
+      s.term.options.disableStdin = true;
+      s.term.options.cursorBlink = false;
+    }
     s.socket?.close();
     $('terminalTab').classList.remove('live');
     $('termStop').hidden = true;
-    $('termRestart').hidden = false;
+    $('termCollapse').hidden = false;
     state(type, message);
+    if (autoCollapse.checked && !s.failed && !reading) collapse();
   }
 
   function openSearch() {
@@ -213,11 +275,12 @@ window.projectTerminal = (() => {
   }
 
   async function start(mode) {
+    if (session?.collapsed) leave();
     if (session || !key) return;
     const {id, host, root} = currentProject();
     if (!root) return;
-    const s = session = {ready:false, ended:false, scrollFrame:0, unread:false};
-    $('termStart').hidden = $('termRestart').hidden = true;
+    const s = session = {ready:false, ended:false, collapsed:false, scrollFrame:0, unread:false};
+    $('termStart').hidden = $('termCollapse').hidden = true;
     $('termLive').hidden = $('termStop').hidden = false;
     $('termLabel').textContent = (mode === 'shell' ? 'Shell' : 'Codex') + ' · ' + host;
     $('termRoot').textContent = $('termRoot').title = root;
@@ -251,7 +314,8 @@ window.projectTerminal = (() => {
           state('ready', '已连接');
           if (!$('terminal').hidden && searchBar.hidden) s.term.focus();
         } else if (result.error) end(s, 'error', result.error);
-        else end(s, 'closed', result.exit ? '会话已结束，退出码 ' + result.exit : '会话已结束');
+        else if (result.exit === 0) end(s, 'closed', '会话已结束');
+        else end(s, 'error', '会话已结束，退出码 ' + result.exit);
       };
       ws.onclose = () => end(s, 'error', '连接已中断，请重新连接。');
     } catch (err) {
@@ -279,11 +343,10 @@ window.projectTerminal = (() => {
   };
   $('termFocus').onclick = () => expand(!$('termLive').classList.contains('expanded'));
   $('termStop').onclick = () => {
-    if (connected() && (!session.ready || confirm('断开 SSH 后，前台程序可能停止。确认断开？'))) {
-      end(session, 'closed', '已断开');
-    }
+    if (!connected()) return;
+    if (!session.ready) { leave(); show(); return; }
+    if (confirm('断开 SSH 后，前台程序可能停止。确认断开？')) end(session, 'closed', '已断开');
   };
-  $('termRestart').onclick = () => { leave(); show(); };
   latest.onclick = () => {
     session?.term?.scrollToBottom();
     session?.term?.focus();

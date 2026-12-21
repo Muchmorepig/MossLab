@@ -56,9 +56,16 @@ def run():
                 workspace = json.loads(request(base, "/api/workspace")[1])
                 assert any(t["id"] == 9 and t["project"] == 13 for t in workspace["templates"])
                 assert request(base, "/templates/9/image") == (200, PNG)
+                legacy = next(p for p in workspace["projects"] if p["id"] == 13)
+                assert legacy["terminal_auto_collapse"] is bool(attempt)
                 if attempt:
                     assert any(t["id"] == record for t in workspace["templates"])
+                    assert not next(p for p in workspace["projects"] if p["id"] == project)["terminal_auto_collapse"]
                     break
+                pref = "/api/research/terminal-settings"
+                assert request(base, pref, dict(project=13, auto_collapse="yes"))[0] == 400
+                assert request(base, pref, dict(project=-1, auto_collapse=True))[0] == 400
+                assert request(base, pref, dict(project=13, auto_collapse=True))[0] == 200
                 assert request(base, "/api/projects", {"name": "unsafe"}, {"Origin": "https://example.org"})[0] == 403
                 assert request(base, "/", headers={"Host": "example.org"})[0] == 403
                 status, result = request(base, "/api/projects", {"name": "new"})
