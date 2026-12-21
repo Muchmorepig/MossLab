@@ -16,7 +16,6 @@ window.projectTerminal = (() => {
   const query = $('termQuery');
   const latest = $('termLatest');
   const autoCollapse = $('termAutoCollapse');
-  const starts = [$('termShell'), $('termCodex'), $('termResume')];
 
   function loadFile(url) {
     return new Promise((resolve, reject) => {
@@ -35,10 +34,18 @@ window.projectTerminal = (() => {
   // project tab is active. An ended, archived session is separate from a live
   // terminal whose screen has simply been tucked away.
   const panel = $('terminal'), live = $('termLive'), peek = $('termPeek');
+  const bar = $('termStatusBar'), details = $('termDetails'), connection = $('termConnection');
+  const settings = $('termSettingsDialog'), showStatus = $('termShowStatus');
   const divider = $('termDivider'), pin = $('termPin'), alert = $('termAlert');
   const onPage = () => $('terminalTab').hasAttribute('aria-current');
   let previous = 'chat', split = false, pinned = false, ratio = 35;
   let returnFocus = null, returnToBar = false;
+  // A deliberate close keeps only the launch choice in this project. Never
+  // keep a WebSocket, terminal buffer or queued input for the next connection.
+  let closedMode = null;
+  const launchButtons = {shell:$('termShell'), codex:$('termCodex'), resume:$('termResume')};
+  const launchLabels = {shell:'打开 Shell',codex:'启动 Codex',resume:'继续会话'};
+  const reconnectLabels = {shell:'重新连接 Shell', codex:'重新连接 Codex', resume:'重新选择会话'};
 
   // Only enum values from OSC 7501 reach the UI. A startup dialog has its
   // own lifecycle and can block an otherwise idle foreground Codex process.
@@ -72,12 +79,26 @@ window.projectTerminal = (() => {
     alert.hidden = !pending;
     alert.textContent = report?.blocked ? report.label : '待查看';
     $('termProgram').textContent = report && !report.blocked ? 'Codex · ' + report.label : '';
-    $('termPeekLabel').textContent = $('termLabel').textContent;
+    const p = currentProject();
+    const label = $('termPeekLabel'), indicator = $('termPeekState');
+    const action = $('termAction'), hint = $('termPeekKey');
+    label.textContent = session ? $('termLabel').textContent : p?.host ? 'SSH · ' + p.host : 'SSH 终端';
+    label.title = label.textContent;
     const status = $('termState');
-    $('termPeekState').dataset.state = report?.state==='error'
+    indicator.dataset.state = report?.state==='error'
       ? 'error' : status.dataset.state || '';
     const activity = session?.backgroundOutput && status.dataset.state==='ready' ? ' · 有新输出' : '';
-    $('termPeekState').textContent = pending ? alert.textContent : report?.label || status.textContent + activity;
+    const idle = !p?.root ? '未关联服务器' : closedMode ? '已关闭' : '未连接';
+    indicator.textContent = pending ? alert.textContent : report?.label || (session ? status.textContent + activity : idle);
+    indicator.title = indicator.textContent;
+    peek.disabled = onPage() && live.hidden && !closedMode;
+    action.parentElement.hidden = peek.disabled;
+    action.textContent = closedMode ? reconnectLabels[closedMode] : session?.collapsed ? '连接选项' : session?.ended ? '查看输出'
+      : session ? '查看终端' : '打开终端';
+    hint.hidden = peek.disabled || !!closedMode;
+    hint.textContent = pending ? 'Ctrl+Alt+J' : 'Ctrl+`';
+    peek.title = peek.disabled ? '请在上方选择连接方式' :
+      action.textContent + (hint.hidden ? '' : ' (' + hint.textContent + ')');
   }
 
   function attention(s) {
@@ -97,20 +118,54 @@ window.projectTerminal = (() => {
     const page = onPage();
     const available = session && !session.collapsed;
     const mode = page ? 'page' : split ? 'split' : 'bar';
-    panel.hidden = !page && !available;
+    bar.hidden = workspace.terminal_status_bar === false;
+    panel.hidden = mode === 'bar' && bar.hidden;
     panel.dataset.mode = mode;
     $('termStart').hidden = !page || !!available;
     live.hidden = !available || mode === 'bar';
-    peek.hidden = !available || mode !== 'bar';
+    peek.hidden = !live.hidden;
+    details.hidden = live.hidden;
+    // When the bottom strip is disabled, keep connection errors and program
+    // status visible in the toolbar without duplicating live regions.
+    const target = bar.hidden ? $('termInline') : details;
+    if (connection.parentElement !== target) target.prepend(connection);
     if (!live.hidden) session.backgroundOutput = false;
     peek.setAttribute('aria-expanded', String(!live.hidden));
-    divider.hidden = pin.hidden = mode !== 'split' || !available;
+    divider.hidden = pin.hidden = mode !== 'split' || !available || live.classList.contains('expanded');
     pin.setAttribute('aria-pressed', String(pinned));
     pin.querySelector('span').textContent = pinned ? '已固定' : '固定';
     pin.title = pinned ? '取消固定' : '固定终端，切换工作区时保持展开';
     updateStatus();
     if (!live.hidden) fitScreen();
   }
+
+  function openSettings() {
+    showStatus.checked = workspace.terminal_status_bar !== false;
+    $('termSettingsError').textContent = '';
+    settings.showModal();
+  }
+  for (const id of ['termStartSettings','termLiveSettings','termSettings']) $(id).onclick = openSettings;
+  $('termSettingsClose').onclick = () => settings.close();
+  settings.onclose = () => {
+    if (!live.hidden) focusTerminal();
+    else if (!onPage()) restoreWorkFocus();
+    else $('termStartSettings').focus({preventScroll:true});
+  };
+  showStatus.onchange = async () => {
+    const project = currentProject();
+    $('termSettingsError').textContent = '';
+    showStatus.disabled = true;
+    try {
+      const result = await request('/api/research/terminal-settings', {project:project.id, status_bar:showStatus.checked});
+      workspace.terminal_status_bar = result.status_bar;
+      layout();
+    } catch {
+      showStatus.checked = workspace.terminal_status_bar !== false;
+      $('termSettingsError').textContent = '状态栏设置未保存，请重试。';
+    } finally {
+      showStatus.disabled = false;
+    }
+  };
 
   function focusTerminal(reveal = false) {
     if (live.hidden || document.querySelector('dialog:modal')) return;
@@ -133,17 +188,18 @@ window.projectTerminal = (() => {
     }
     focusTerminal(true);
   }
+  function restoreWorkFocus() {
+    const dest = returnFocus?.isConnected && returnFocus.getClientRects().length ? returnFocus :
+      !$('server').hidden && !$('remotePreview').hidden ? $('fileView') :
+      bar.hidden ? $('terminalTab') : peek;
+    dest.focus({preventScroll:true});
+  }
   function minimize(restore=true) {
-    const target = returnFocus;
     split = pinned = returnToBar = false;
     expand(false);
     if (onPage()) choosePanel(previous);
     else layout();
-    if (restore) {
-      const dest = target?.isConnected && target.getClientRects().length ? target :
-        !$('server').hidden && !$('remotePreview').hidden ? $('fileView') : peek;
-      dest.focus({preventScroll:true});
-    }
+    if (restore) restoreWorkFocus();
   }
 
   function toggleFocus() {
@@ -156,7 +212,11 @@ window.projectTerminal = (() => {
     if (!entering && returnToBar) minimize();
     else focusTerminal(entering);
   }
-  peek.onclick = openSplit;
+  peek.onclick = () => {
+    if (closedMode) start(closedMode);
+    else if (!session || session.collapsed) choosePanel('terminal');
+    else openSplit();
+  };
   alert.onclick = () => focusTerminal(true);
   pin.onclick = () => { pinned = !pinned; layout(); focusTerminal(); };
   $('termMinimize').onclick = () => minimize();
@@ -192,16 +252,18 @@ window.projectTerminal = (() => {
   // Reserve only the workbench shortcuts. All other keys, including Escape
   // and Ctrl+C, still belong to the focused terminal application.
   document.addEventListener('keydown', e => {
-    if (!session || session.collapsed || !e.ctrlKey || e.metaKey || e.isComposing ||
+    if ($('desk').hidden || !e.ctrlKey || e.metaKey || e.isComposing ||
         e.getModifierState('AltGraph') || document.querySelector('dialog:modal')) return;
     const toggle = e.code==='Backquote' && !e.shiftKey && !e.altKey;
     const focus = e.code==='KeyJ' && e.shiftKey && !e.altKey;
     const jump = e.code==='KeyJ' && e.altKey && !e.shiftKey;
-    if (!toggle && !focus && !jump) return;
+    const available = session && !session.collapsed;
+    if (!toggle && (!available || (!focus && !jump))) return;
     e.preventDefault();
     e.stopPropagation();
     if (e.repeat) return;
-    if (focus) toggleFocus();
+    if (!available) choosePanel(onPage() ? previous : 'terminal');
+    else if (focus) toggleFocus();
     else if (jump || live.hidden) openSplit();
     else minimize();
   }, true);
@@ -228,9 +290,14 @@ window.projectTerminal = (() => {
     $('termLast').hidden = !session?.collapsed;
     $('termPreference').hidden = !bound || !key;
     autoCollapse.checked = !!p?.terminal_auto_collapse;
-    for (const b of starts) b.hidden = !bound || !key;
+    for (const [mode,button] of Object.entries(launchButtons)) {
+      button.hidden = !bound || !key;
+      button.classList.toggle('primary', mode === (closedMode || 'codex'));
+      button.textContent = mode === closedMode ? reconnectLabels[mode] : launchLabels[mode];
+    }
     $('termIntro').textContent = !bound
       ? '关联服务器上的课题目录，之后就能在这里运行 Codex 或使用 Shell。'
+      : closedMode ? '会话已关闭。重新连接将在当前课题目录中开启新会话。'
       : session?.collapsed ? '可回看上次输出，或在当前课题目录中开启新会话。'
       : '在课题目录中启动远程会话。上翻查看历史时，新输出会留在下方。';
     $('termTip').textContent = !bound
@@ -265,7 +332,7 @@ window.projectTerminal = (() => {
 
   function state(kind, text) {
     $('termState').dataset.state = kind;
-    $('termState').textContent = text;
+    $('termState').textContent = $('termState').title = text;
     updateStatus();
   }
 
@@ -305,6 +372,7 @@ window.projectTerminal = (() => {
     $('termLive').classList.toggle('expanded', on);
     $('termFocus').setAttribute('aria-pressed', String(on));
     const label = on ? '退出专注模式' : '专注模式';
+    $('termFocusHint').textContent = on ? '退出专注' : '专注';
     $('termFocus').title = label + ' (Ctrl+Shift+J)';
     $('termFocus').setAttribute('aria-label', label);
     $('termFocus').querySelector('path').setAttribute('d', on
@@ -314,12 +382,10 @@ window.projectTerminal = (() => {
     divider.hidden = pin.hidden = on || panel.dataset.mode !== 'split';
   }
 
-  function leave() {
+  function release() {
     const s = session;
     session = null;
     split = pinned = returnToBar = false;
-    returnFocus = null;
-    setHeight(35);
     s?.socket?.close();
     s?.term?.dispose();
     if (s?.scrollFrame) cancelAnimationFrame(s.scrollFrame);
@@ -331,11 +397,32 @@ window.projectTerminal = (() => {
     query.value = '';
     $('termRoot').title = '';
     $('termState').removeAttribute('data-state');
+    $('termState').title = '';
     for (const id of ['termLabel','termRoot','termState','termSize','termResults','termError','termHost','termPath',
                       'termLastLabel','termLastStatus']) {
       $(id).textContent = '';
     }
+  }
+
+  function leave() {
+    closedMode = returnFocus = null;
+    setHeight(35);
+    release();
     layout();
+  }
+
+  function closeSession() {
+    if (!connected()) return;
+    const s = session;
+    if (s.ready && !confirm('关闭 SSH 会话将清空本次输出，远程前台程序可能停止。确定关闭？')) {
+      focusTerminal();
+      return;
+    }
+    closedMode = s.mode;
+    release();
+    show();
+    if (onPage()) launchButtons[closedMode].focus({preventScroll:true});
+    else restoreWorkFocus();
   }
 
   // Hide the existing xterm instance in place. Disposing or replaying its buffer
@@ -381,6 +468,7 @@ window.projectTerminal = (() => {
     s.socket?.close();
     $('terminalTab').classList.remove('live');
     $('termStop').hidden = true;
+    $('termRetry').hidden = false;
     $('termCollapse').hidden = false;
     state(type, message);
     if (autoCollapse.checked && !s.failed && !reading) collapse();
@@ -474,16 +562,20 @@ window.projectTerminal = (() => {
     term.onScroll(() => markPosition(s));
     term.onWriteParsed(() => markPosition(s, true));
     fitScreen();
-    if (!live.hidden && onPage()) focusTerminal();
+    if (!live.hidden && (onPage() || document.activeElement === document.body)) focusTerminal();
   }
 
   async function start(mode) {
-    if (session?.collapsed) leave();
+    if (session?.ended) release();
     if (session || !key) return;
     const {id, host, root} = currentProject();
     if (!root) return;
-    const s = session = {ready:false, ended:false, collapsed:false, scrollFrame:0, unread:false};
+    closedMode = null;
+    split = !onPage();
+    autoCollapse.checked = !!currentProject().terminal_auto_collapse;
+    const s = session = {mode, ready:false, ended:false, collapsed:false, scrollFrame:0, unread:false};
     $('termCollapse').hidden = true;
+    $('termRetry').hidden = true;
     $('termStop').hidden = false;
     layout();
     $('termLabel').textContent = (mode === 'shell' ? 'Shell' : 'Codex') + ' · ' + host;
@@ -517,7 +609,7 @@ window.projectTerminal = (() => {
           send(s, JSON.stringify({cols:s.term.cols, rows:s.term.rows}));
           state('ready', '已连接');
           if (!live.hidden && searchBar.hidden && (panel.contains(document.activeElement) ||
-              (onPage() && document.activeElement === document.body))) focusTerminal();
+              document.activeElement === document.body)) focusTerminal();
         } else if (result.error) end(s, 'error', result.error);
         else if (result.exit === 0) end(s, 'closed', '会话已结束');
         else end(s, 'error', '会话已结束，退出码 ' + result.exit);
@@ -533,9 +625,8 @@ window.projectTerminal = (() => {
   }
 
   $('termBind').onclick = () => $('linkDirectory').click();
-  $('termCodex').onclick = () => start('codex');
-  $('termShell').onclick = () => start('shell');
-  $('termResume').onclick = () => start('resume');
+  for (const [mode,button] of Object.entries(launchButtons)) button.onclick = () => start(mode);
+  $('termRetry').onclick = () => { if (session?.ended) start(session.mode); };
   $('termFind').onclick = openSearch;
   $('termPrev').onclick = () => find(true);
   $('termNext').onclick = () => find(false);
@@ -548,11 +639,7 @@ window.projectTerminal = (() => {
   };
   $('termFocus').title = '专注模式 (Ctrl+Shift+J)';
   $('termFocus').onclick = toggleFocus;
-  $('termStop').onclick = () => {
-    if (!connected()) return;
-    if (!session.ready) { leave(); show(); return; }
-    if (confirm('断开 SSH 后，前台程序可能停止。确认断开？')) end(session, 'closed', '已断开');
-  };
+  $('termStop').onclick = closeSession;
   latest.onclick = () => {
     session?.term?.scrollToBottom();
     session?.term?.focus();

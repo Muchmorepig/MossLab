@@ -137,7 +137,10 @@ fn list_workspace(db: &Connection) -> Result<Value> {
         "note":r.get::<_,String>(4)?, "color":r.get::<_,String>(5)?,
         "created":r.get::<_,String>(6)?, "has_image":r.get::<_,i64>(7)?
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(json!({"projects":projects, "templates":templates, "default_location":storage::default_location(db)?}))
+    let status_bar = db.query_row("SELECT status_bar FROM terminal_settings WHERE id=1", [],
+        |r| r.get::<_,bool>(0)).optional()?.unwrap_or(true);
+    Ok(json!({"projects":projects, "templates":templates, "default_location":storage::default_location(db)?,
+              "terminal_status_bar":status_bar}))
 }
 fn template_archive(db: &Connection, id: i64) -> Result<Vec<u8>> {
     let meta = db.query_row("SELECT title,source,note,color,created FROM template WHERE id=?", [id],

@@ -39,6 +39,33 @@ def check_fold(page, marker):
     expect(page.locator("#termStop")).to_be_hidden()
 
 
+def set_status_bar(page, opener, visible):
+    page.locator(opener).click()
+    dialog = page.locator("#termSettingsDialog")
+    expect(dialog).to_be_visible()
+    expect(dialog).to_contain_text(re.compile("Ctrl", re.I))
+    toggle = dialog.locator("#termShowStatus")
+    expect(toggle).to_be_checked(checked=not visible)
+    with page.expect_response(lambda r: r.url.endswith("/api/research/terminal-settings")) as saved:
+        toggle.set_checked(visible)
+    assert saved.value.ok
+    expect(toggle).to_be_enabled()
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    expect(page.locator("#termStatusBar")).to_be_visible(visible=visible)
+
+
+def close_session(page):
+    stop = page.locator("#termStop")
+    expect(stop).to_have_attribute("aria-label", "关闭会话")
+    expect(stop).not_to_contain_text("断开")
+    page.once("dialog", lambda dialog: dialog.accept())
+    stop.click()
+    expect(page.locator("#termScreen .xterm")).to_have_count(0)
+    expect(page.locator("#termRestore")).to_be_hidden()
+    expect(page.locator("#termStatusBar")).to_be_visible()
+
+
 def check_dock(page, directory, command):
     """A real shell waits for input while a long Markdown file stays readable."""
     from pathlib import Path
@@ -59,6 +86,13 @@ def check_dock(page, directory, command):
     expect(view.locator("h1")).to_have_text("Review", timeout=15000)
     view.evaluate("v => {v.scrollTop=450; window.reviewArticle=v.firstChild; v.focus()}")
     expect(peek).to_be_visible()
+    # Hiding the status bar must not close the waiting shell or disable shortcuts.
+    set_status_bar(page, "#termSettings", False)
+    page.keyboard.press("Control+Backquote")
+    expect(term).to_be_visible()
+    set_status_bar(page, "#termLiveSettings", True)
+    page.locator("#termMinimize").click()
+    view.focus()
     (project/".signal").touch()
     expect(page.locator("#termPeekState")).to_have_text("待查看", timeout=10000)
     expect(view).to_be_focused()
@@ -95,6 +129,16 @@ def check_dock(page, directory, command):
     page.locator("#termMinimize").click()
     expect(view).to_be_focused()
     assert view.evaluate("v=>v.firstChild===window.reviewArticle && v.scrollTop===450")
+    peek.click()
+    close_session(page)
+    expect(server).to_have_attribute("aria-current", "page")
+    expect(view).to_be_visible()
+    assert view.evaluate("v=>v.firstChild===window.reviewArticle && v.scrollTop===450")
+    page.locator("#terminalTab").click()
+    expect(page.locator("#termStart")).to_be_visible()
+    page.locator("#termShell").click()
+    expect(page.locator("#termState")).to_have_text("已连接", timeout=25000)
+    server.click()
     page.locator("#fileClose").click()
     tree.get_by_role("button", name="plot.pdf", exact=True).click()
     expect(view.locator("canvas")).to_be_visible(timeout=15000)
@@ -157,13 +201,17 @@ def check_dock(page, directory, command):
 
 def check_scrollback(page, directory):
     """Linux runner. Use the real PTY, shell, xterm renderer and input path."""
+    expect(page.locator("#termStatusBar")).to_be_visible()
     page.locator("#terminalTab").click()
     expect(page.locator("#termPath")).to_have_text(directory)
+    set_status_bar(page, "#termSettings", False)
+    set_status_bar(page, "#termStartSettings", True)
     auto = page.locator("#termAutoCollapse")
     expect(auto).not_to_be_checked()
     page.locator("#termShell").click()
     status = page.locator("#termState")
     expect(status).to_have_text("已连接", timeout=25000)
+    expect(page.locator("#termStatusBar")).to_be_visible()
     expect(page.locator("#termCollapse")).to_be_hidden()
     rows = page.locator("#termScreen .xterm-rows")
 
@@ -270,6 +318,13 @@ def check_scrollback(page, directory):
     page.locator("#termCollapse").click()
     expect(page.locator("#termLastStatus")).to_contain_text("退出码 9")
     launch()
+    command("printf 'retry-%d\\n' 42; exit 1")
+    expect(status).to_have_text("会话已结束，退出码 1")
+    expect(rows).to_contain_text("retry-42")
+    page.locator("#termRetry").click()
+    expect(status).to_have_text("已连接", timeout=25000)
+    expect(rows).not_to_contain_text("retry-42")
+    expect(page.locator("#termRetry")).to_be_hidden()
     command("seq -f 'read-%04g' 1 900")
     expect(rows).to_contain_text("read-0900")
     page.locator("#termScreen .xterm-screen").hover()
@@ -280,10 +335,24 @@ def check_scrollback(page, directory):
     expect(latest).to_be_visible()
     page.locator("#termCollapse").click()
     launch()
-    page.once("dialog", lambda dialog: dialog.accept())
+    # Cancel preserves the running shell. Confirm discards it even with
+    # automatic folding enabled. The next launch must get a fresh PTY.
+    command("ML_OLD_SHELL=running; printf 'before-%s\\n' \"$ML_OLD_SHELL\"")
+    expect(rows).to_contain_text("before-running")
+    page.once("dialog", lambda dialog: dialog.dismiss())
     page.locator("#termStop").click()
-    expect(page.locator("#termLastStatus")).to_have_text("已断开")
-    print("PASS restore long output, search, manual disconnect, focus mode and exceptions to automatic collapse")
+    page.locator("#termScreen textarea").focus()
+    command("printf 'cancel-%s\\n' \"$ML_OLD_SHELL\"")
+    expect(rows).to_contain_text("cancel-running")
+    close_session(page)
+    expect(page.locator("#terminalTab")).to_have_attribute("aria-current", "page")
+    expect(page.locator("#termStart")).to_be_visible()
+    launch()
+    command("printf 'reopen-%s\\n' \"${ML_OLD_SHELL-fresh}\"")
+    expect(rows).to_contain_text("reopen-fresh")
+    expect(rows).not_to_contain_text("cancel-running")
+    close_session(page)
+    print("PASS status bar, close and reconnect, output restore, search, focus and automatic collapse")
 
 
 def check_windows_terminal(page, tmp):
@@ -296,11 +365,13 @@ def check_windows_terminal(page, tmp):
 
     page.on("websocket", observe)
     page.locator("#terminalTab").click()
+    expect(page.locator("#termStatusBar")).to_be_visible()
     page.locator("#termCodex").click()
     status = page.locator("#termState")
     expect(status).to_have_text("已连接", timeout=25000)
     rows = page.locator("#termScreen .xterm-rows")
     expect(rows).to_contain_text("codex-ready")
+    expect(page.locator("#termStop")).to_have_attribute("aria-label", "关闭会话")
     page.locator('[data-panel="server"]').click()
     page.locator("#tree").get_by_role("button", name="review.md", exact=True).click()
     view = page.locator("#fileView")

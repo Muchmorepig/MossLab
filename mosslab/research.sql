@@ -23,6 +23,10 @@ CREATE TABLE IF NOT EXISTS project_terminal_settings(
  project INTEGER PRIMARY KEY REFERENCES project(id) ON DELETE CASCADE,
  auto_collapse INTEGER NOT NULL DEFAULT 0 CHECK(auto_collapse IN (0,1))
 );
+CREATE TABLE IF NOT EXISTS terminal_settings(
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ status_bar INTEGER NOT NULL CHECK(status_bar IN (0,1))
+);
 CREATE TABLE IF NOT EXISTS project_chat_turn(
  id INTEGER PRIMARY KEY, project INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
  provider TEXT NOT NULL, base_url TEXT NOT NULL, model TEXT NOT NULL,

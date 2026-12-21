@@ -101,18 +101,31 @@ def run():
                 assert request(base, "/templates/9/image") == (200, PNG)
                 legacy = next(p for p in workspace["projects"] if p["id"] == 13)
                 assert legacy["terminal_auto_collapse"] is bool(attempt)
+                assert workspace["terminal_status_bar"] is (not attempt)
+                pref = "/api/research/terminal-settings"
                 if attempt:
                     assert any(t["id"] == record for t in workspace["templates"])
                     assert not next(p for p in workspace["projects"] if p["id"] == project)["terminal_auto_collapse"]
+                    status, result = request(base, pref, dict(project=project, status_bar=True))
+                    assert status == 200 and json.loads(result) == {"status_bar": True}
+                    updated = json.loads(request(base, "/api/workspace")[1])
+                    assert updated["terminal_status_bar"] is True
+                    assert updated["projects"] == workspace["projects"]
                     assert not legacy["has_nas"]
                     assert next(p for p in workspace["projects"] if p["id"] == project)["has_nas"]
                     nas = json.loads(request(base, "/api/remote/nas", dict(project=project,action='status'), headers)[1])
                     assert nas['location']['root'] == str(Path(folder)/'NAS 共享')
                     break
-                pref = "/api/research/terminal-settings"
-                assert request(base, pref, dict(project=13, auto_collapse="yes"))[0] == 400
                 assert request(base, pref, dict(project=-1, auto_collapse=True))[0] == 400
-                assert request(base, pref, dict(project=13, auto_collapse=True))[0] == 200
+                assert request(base, pref, dict(project=-1, status_bar=False))[0] == 400
+                status, result = request(base, pref, dict(project=13, status_bar=False))
+                assert status == 200 and json.loads(result) == {"status_bar": False}
+                status, result = request(base, pref, dict(project=13, auto_collapse=True))
+                assert status == 200 and json.loads(result) == {"auto_collapse": True}
+                for invalid in ({}, {"auto_collapse": "yes"}, {"status_bar": 1}, {"status_bar": None},
+                                {"auto_collapse": False, "status_bar": "on"},
+                                {"auto_collapse": 0, "status_bar": True}):
+                    assert request(base, pref, dict(project=13, **invalid))[0] == 400
                 assert request(base, "/api/projects", {"name": "unsafe"}, {"Origin": "https://example.org"})[0] == 403
                 assert request(base, "/", headers={"Host": "example.org"})[0] == 403
                 status, result = request(base, "/api/projects", {"name": "new"})

@@ -259,11 +259,6 @@
 <div class="topline"><h2>我的模板</h2><span id="count" class="hint"></span></div><section id="cards" aria-label="已保存模板"></section>
 </section></main>
 <section id="terminal" class="panel" aria-label="SSH 终端" hidden>
-  <button id="termPeek" type="button" hidden aria-controls="termLive" aria-expanded="false" title="展开终端 (Ctrl+&#96;)">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7m10 0h6"/></svg>
-    <strong id="termPeekLabel"></strong><span id="termPeekState" role="status"></span>
-    <kbd>Ctrl + &#96;</kbd><span class="peek-action">查看终端<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></span>
-  </button>
   <div id="termDivider" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="调整终端高度" aria-controls="termLive" title="拖动或按上下方向键调整高度，双击复原" hidden></div>
   <div id="termStart">
     <svg class="term-symbol" viewBox="0 0 56 56" aria-hidden="true">
@@ -288,28 +283,37 @@
       </button>
     </div>
     <label id="termPreference" hidden title="仅对本课题生效。遇到错误或正在回看输出时，终端会保持展开。">
-      <input type="checkbox" id="termAutoCollapse">正常断开后自动收起
+      <input type="checkbox" id="termAutoCollapse">程序正常退出后自动收起输出
     </label>
     <small id="termTip"></small>
+    <button id="termStartSettings" aria-haspopup="dialog" aria-controls="termSettingsDialog">终端设置与快捷键</button>
     <div id="termError" class="error" role="alert"></div>
   </div>
   <div id="termLive" hidden>
     <div class="term-bar">
-      <div class="term-identity"><strong id="termLabel"></strong><span id="termRoot"></span></div>
+      <div class="term-identity"><strong id="termLabel"></strong><span id="termRoot"></span><span id="termInline"></span></div>
       <button id="termAlert" title="查看最新终端提醒 (Ctrl+Alt+J)" hidden>待查看</button>
       <button id="termPin" aria-pressed="false" aria-label="固定终端" title="固定终端，切换工作区时保持展开" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v3l-1 1v4l3 3v1H6v-1l3-3V7L8 6ZM12 15v6"/></svg><span>固定</span>
       </button>
-      <button id="termFind" title="查找输出 (Ctrl+Shift+F)" aria-label="查找终端输出">
+      <button id="termLiveSettings" title="快捷键与终端设置" aria-label="快捷键与终端设置" aria-haspopup="dialog" aria-controls="termSettingsDialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M6 12h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M9 15.5h6"/></svg>
+      </button>
+      <button id="termFind" title="查找输出 (Ctrl+Shift+F)" aria-label="查找终端输出" aria-keyshortcuts="Control+Shift+F">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
       </button>
-      <button id="termFocus" title="专注模式" aria-label="专注模式" aria-pressed="false">
+      <button id="termFocus" title="专注模式 (Ctrl+Shift+J)" aria-label="专注模式" aria-pressed="false" aria-keyshortcuts="Control+Shift+J">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg>
       </button>
-      <button id="termMinimize" title="收起终端，保留会话 (Ctrl+&#96;)" aria-label="收起终端">
+      <button id="termMinimize" title="收起终端，保留会话 (Ctrl+&#96;)" aria-label="收起终端" aria-keyshortcuts="Control+&#96;">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </button>
-      <button id="termStop">断开</button>
+      <button id="termStop" title="关闭会话，下次使用需重新连接" aria-label="关闭会话">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
+      </button>
+      <button id="termRetry" title="重新连接并清空上次输出" aria-label="重新连接" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg>
+      </button>
       <button id="termCollapse" hidden title="保留本次输出，返回连接选项" aria-controls="termLast">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 10 5-5 5 5"/></svg>收起输出
       </button>
@@ -325,15 +329,52 @@
       </div>
       <button id="termLatest" hidden>↓ 回到最新</button>
     </div>
-    <div class="term-status">
-      <span id="termState" role="status"></span>
-      <span id="termProgram" role="status"></span>
-      <span id="termShortcuts">Ctrl+Shift+F 查找　·　Ctrl+Shift+C 复制</span>
-      <span id="termSize"></span>
-    </div>
   </div>
+  <footer id="termStatusBar" aria-label="终端状态栏" hidden>
+    <button id="termPeek" type="button" aria-controls="termLive termStart" aria-expanded="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7m10 0h6"/></svg>
+      <strong id="termPeekLabel"></strong><span id="termPeekState" role="status"></span>
+      <kbd id="termPeekKey"></kbd>
+      <span class="peek-action"><span id="termAction"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></span>
+    </button>
+    <div id="termDetails" hidden>
+      <span id="termConnection"><span id="termState" role="status"></span><span id="termProgram" role="status"></span></span>
+      <span id="termSize"></span>
+      <span id="termShortcuts">
+        <span><kbd>Ctrl+Shift+F</kbd> 查找</span>
+        <span><kbd>Ctrl+Shift+J</kbd> <span id="termFocusHint">专注</span></span>
+        <span><kbd>Ctrl+&#96;</kbd> 收起</span>
+      </span>
+    </div>
+    <button id="termSettings" aria-label="终端设置" title="终端设置与快捷键" aria-haspopup="dialog" aria-controls="termSettingsDialog">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.6 3 10 1.8h4l.9 2.7 2 .9 2.6-1.1 2 3.5-2.1 2v4.4l2.1 2-2 3.5-2.6-1.1-2 .9-.9 2.7h-4l-.9-2.7-2-.9-2.6 1.1-2-3.5 2.1-2V9.8l-2.1-2 2-3.5 2.6 1.1 2-.9Z"/><circle cx="12" cy="12" r="3.4"/></svg>
+    </button>
+  </footer>
 </section>
 </div>
+<dialog id="termSettingsDialog" aria-labelledby="termSettingsTitle">
+  <div class="term-settings-head">
+    <h2 id="termSettingsTitle">终端设置</h2>
+    <button id="termSettingsClose" aria-label="关闭终端设置" title="关闭 (Esc)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
+    </button>
+  </div>
+  <label for="termShowStatus">
+    <span>显示底部状态栏<small>适用于本机所有课题，隐藏后仍可使用快捷键。</small></span>
+    <input type="checkbox" id="termShowStatus" role="switch" checked>
+  </label>
+  <div id="termSettingsError" role="alert" class="error"></div>
+  <h3>终端快捷键</h3>
+  <dl>
+    <div><dt>展开或收起终端</dt><dd><kbd>Ctrl</kbd> + <kbd>&#96;</kbd></dd></div>
+    <div><dt>定位到终端提醒</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>J</kbd></dd></div>
+    <div><dt>切换专注模式</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>J</kbd></dd></div>
+    <div><dt>查找输出</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd></dd></div>
+    <div><dt>复制选中内容</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd></dd></div>
+    <div><dt>粘贴到终端</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>V</kbd></dd></div>
+  </dl>
+  <small>收起终端会保留连接。点 × 关闭会话并清空本次输出。</small>
+</dialog>
 <dialog id="onlineDialog"><h2>导入在线文献</h2>
 <form id="paperSearch"><label for="onlineQuery">DOI、PMID、论文标题或链接</label><input id="onlineQuery" required placeholder="在 Europe PMC 中查找"><button class="primary">查找文献</button></form>
 <p id="onlineStatus" role="status"></p><div id="onlineResults"></div>
@@ -582,7 +623,7 @@ $('directoryForm').onsubmit=async e=>{
     const page=await request('/api/directory',{project:project.id,host,root});
     if(change)window.projectTerminal?.leave();
     Object.assign(project,{host,root});
-    if($('terminalTab').hasAttribute('aria-current'))window.projectTerminal?.show('terminal');
+    window.projectTerminal?.show();
     $('directoryDialog').close();renderTree(page);
   }catch(err){$('directoryStatus').textContent=err.message}
   finally{$('bind').disabled=$('closeDirectory').disabled=false}

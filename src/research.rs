@@ -109,11 +109,23 @@ pub(super) fn handle(db: &Connection, path: &str, obj: &Value) -> Result<Respons
             json!({"revision":revision+1})
         }
         "/api/research/terminal-settings" => {
-            let auto = obj["auto_collapse"].as_bool().ok_or_else(|| bad("无效的终端收起设置"))?;
-            db.execute("INSERT INTO project_terminal_settings(project,auto_collapse) VALUES(?,?)
-                        ON CONFLICT(project) DO UPDATE SET auto_collapse=excluded.auto_collapse",
-                       params![project,auto])?;
-            json!({"auto_collapse":auto})
+            // The status bar is shared across projects. Only update the supplied preferences.
+            let auto = obj.get("auto_collapse").map(|v| v.as_bool().ok_or_else(|| bad("无效的终端收起设置"))).transpose()?;
+            let bar = obj.get("status_bar").map(|v| v.as_bool().ok_or_else(|| bad("无效的终端状态栏设置"))).transpose()?;
+            if auto.is_none() && bar.is_none() { return Err(bad("缺少终端设置")); }
+            let mut saved = json!({});
+            if let Some(auto) = auto {
+                db.execute("INSERT INTO project_terminal_settings(project,auto_collapse) VALUES(?,?)
+                            ON CONFLICT(project) DO UPDATE SET auto_collapse=excluded.auto_collapse",
+                           params![project,auto])?;
+                saved["auto_collapse"] = Value::Bool(auto);
+            }
+            if let Some(bar) = bar {
+                db.execute("INSERT INTO terminal_settings(id,status_bar) VALUES(1,?)
+                            ON CONFLICT(id) DO UPDATE SET status_bar=excluded.status_bar", [bar])?;
+                saved["status_bar"] = Value::Bool(bar);
+            }
+            saved
         }
         "/api/research/chat-history" => chat_history(db, project, obj)?,
         "/api/research/chat-settings" => {
