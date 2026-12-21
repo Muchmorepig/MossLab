@@ -53,11 +53,39 @@
 <div id="desk" hidden>
 <div class="desk-top">
 <header class="desk-header">
+<div class="desk-project">
   <button id="backHome" aria-label="返回开始页" title="返回课题首页">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
-    <span>课题首页</span>
   </button>
   <strong id="deskName"></strong>
+</div>
+<nav id="tabs" aria-label="课题工作区">
+  <button data-panel="chat" aria-current="page">
+    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 3V6a2 2 0 0 1 2-2ZM7 9h10M7 13h6"/></svg></span><span class="nav-label">对话</span>
+  </button>
+  <button data-panel="overview">
+    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 10h18M10 10v11"/></svg></span><span class="nav-label">概况</span>
+  </button>
+  <button data-panel="library" class="group-start">
+    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4c3 0 6 0 9 2 3-2 6-2 9-2v15c-3 0-6 0-9 2-3-2-6-2-9-2ZM12 6v15"/></svg></span><span class="nav-label">知识库</span>
+  </button>
+  <button data-panel="memory">
+    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="15" height="18" rx="2"/><path d="M3 8h4M3 16h4M12 3v9l2.5-2 2.5 2V3"/></svg></span><span class="nav-label">记忆</span>
+  </button>
+  <button data-panel="explore">
+    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="m16.5 7.5-3 6-6 3 3-6Z"/></svg></span><span class="nav-label">探索</span>
+  </button>
+  <button data-panel="server" class="group-start">
+    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h1M7 17.5h1"/></svg></span><span class="nav-label">服务器文件</span>
+  </button>
+  <button id="terminalTab" data-panel="terminal" hidden>
+    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="m7 9 3.5 3L7 15m6 0h4"/></svg></span><span class="nav-label">终端</span>
+  </button>
+  <button data-panel="templates">
+    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16M8 16v-5m5 5V5m5 11V8"/></svg></span><span class="nav-label">图表模板</span>
+  </button>
+</nav>
+<div class="desk-actions">
   <button id="storageButton" aria-label="课题文件夹" title="课题文件夹">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/></svg>
     <span>课题文件夹</span>
@@ -65,33 +93,8 @@
   <button id="deskSettings" hidden class="settings-trigger" type="button" title="MossLab 设置" aria-label="MossLab 设置" aria-haspopup="dialog" aria-controls="appSettings">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.6 3 10 1.8h4l.9 2.7 2 .9 2.6-1.1 2 3.5-2.1 2v4.4l2.1 2-2 3.5-2.6-1.1-2 .9-.9 2.7h-4l-.9-2.7-2-.9-2.6 1.1-2-3.5 2.1-2V9.8l-2.1-2 2-3.5 2.6 1.1 2-.9Z"/><circle cx="12" cy="12" r="3.4"/></svg>
   </button>
+</div>
 </header>
-<nav id="tabs" aria-label="课题工作区">
-  <button data-panel="chat" aria-current="page">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 3V6a2 2 0 0 1 2-2ZM7 9h10M7 13h6"/></svg>课题对话
-  </button>
-  <button data-panel="overview">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 10h18M10 10v11"/></svg>课题概况
-  </button>
-  <button data-panel="library" class="group-start">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4c3 0 6 0 9 2 3-2 6-2 9-2v15c-3 0-6 0-9 2-3-2-6-2-9-2ZM12 6v15"/></svg>知识库
-  </button>
-  <button data-panel="memory">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="15" height="18" rx="2"/><path d="M3 8h4M3 16h4M12 3v9l2.5-2 2.5 2V3"/></svg>课题记忆
-  </button>
-  <button data-panel="explore">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="m16.5 7.5-3 6-6 3 3-6Z"/></svg>研究探索
-  </button>
-  <button data-panel="server" class="group-start">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h1M7 17.5h1"/></svg>服务器文件
-  </button>
-  <button id="terminalTab" data-panel="terminal" hidden>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="m7 9 3.5 3L7 15m6 0h4"/></svg>SSH 终端
-  </button>
-  <button data-panel="templates">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16M8 16v-5m5 5V5m5 11V8"/></svg>图表模板
-  </button>
-</nav>
 </div>
 <div id="storageWarning" role="alert" hidden></div>
 <main>
@@ -207,7 +210,10 @@
 <section id="remotePreview" aria-labelledby="fileTitle" hidden>
   <div class="file-heading">
     <span id="fileBadge" aria-hidden="true"></span>
-    <div class="file-identity"><h2 id="fileTitle"></h2><small id="filePath"></small></div>
+    <div class="file-identity">
+      <h2 id="fileTitle"></h2>
+      <button type="button" id="filePath" aria-label="查看路径" aria-haspopup="dialog" aria-controls="pathDialog"><span id="filePathText"></span></button>
+    </div>
     <button type="button" class="primary" id="fileDownload">下载原文件</button>
     <button type="button" id="fileClose" aria-label="关闭预览" title="关闭预览 (Esc)">×</button>
   </div>
@@ -217,6 +223,28 @@
 </section>
 </section>
 <div id="fileTransfer" hidden><span role="status"></span><button type="button">取消</button></div>
+<dialog id="pathDialog" aria-labelledby="pathHeading">
+  <div class="path-heading">
+    <h2 id="pathHeading">查看路径</h2>
+    <button type="button" id="pathClose" aria-label="关闭路径" title="关闭 (Esc)">×</button>
+  </div>
+  <div id="pathSource"></div>
+  <section aria-labelledby="absoluteLabel">
+    <div class="path-heading">
+      <h3 id="absoluteLabel">绝对路径</h3>
+      <button type="button" id="copyAbsolute" aria-label="复制绝对路径">复制</button>
+    </div>
+    <code id="pathAbsolute" tabindex="0" aria-labelledby="absoluteLabel"></code>
+  </section>
+  <section aria-labelledby="relativeLabel">
+    <div class="path-heading">
+      <h3 id="relativeLabel">相对路径</h3>
+      <button type="button" id="copyRelative" aria-label="复制相对路径">复制</button>
+    </div>
+    <code id="pathRelative" tabindex="0" aria-labelledby="relativeLabel"></code>
+  </section>
+  <div id="pathStatus" role="status"></div>
+</dialog>
 <dialog id="nasDialog" aria-labelledby="nasHeading">
   <form id="nasForm">
     <h2 id="nasHeading">连接 NAS</h2>
@@ -607,14 +635,24 @@ $('editor').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled
 function currentProject(){
   return workspace.projects.find(p=>p.id===Number($('project').value));
 }
-function locationText(project, names){
-  const windows=project.nas && project.root.includes('\\');
+function entryPaths(project, names, parts){
+  const windows=project.nas && /^(?:[a-zA-Z]:[\\/]|\\\\)/.test(project.root);
   const path=windows ? project.root.replaceAll('/','\\') : project.root;
   const base=windows ? path.replace(/\\+$/, '') : path.replace(/\/+$/, '');
-  $('treeLocation').textContent=project.host+' · '+(names.length ? [base,...names].join(windows?'\\':'/') : path);
+  const separator=windows?'\\':'/';
+  const relative=names.length ? names.join(separator) : '.';
+  // SSH replaces invalid UTF-8 with U+FFFD. Compare only ambiguous names
+  // with their original bytes, including every parent directory.
+  const lossy=names.some((name,i)=>name.includes('\uFFFD') &&
+    btoa(String.fromCharCode(...new TextEncoder().encode(name)))!==parts?.[i]);
+  return {host:project.host, nas:!!project.nas, absolute:names.length ? base+separator+relative : path, relative, lossy};
+}
+function locationText(project, names){
+  $('treeLocation').textContent=project.host+' · '+entryPaths(project,names).absolute;
 }
 function folderNode(project, label, parts, names, initial){
   const node=document.createElement('details'), summary=textNode('summary',label);
+  if(window.remoteFiles)summary.append(window.remoteFiles.pathButton(entryPaths(project,names,parts),label));
   const children=document.createElement('div');
   children.className='branches';
   node.append(summary,children);
@@ -626,7 +664,7 @@ function folderNode(project, label, parts, names, initial){
       const query={project:project.id,parts,offset};
       const data=page || await (project.nas
         ? window.remoteFiles.nasRequest({...query,action:'list',nas:project.nas})
-        : request('/api/tree',query));
+        : request('/api/tree',{...query,host:project.host,root:project.root}));
       if(!node.isConnected)return;
       pending.remove();
       for(const entry of data.entries){

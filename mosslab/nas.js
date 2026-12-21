@@ -26,6 +26,9 @@ window.nasPanel = (() => {
     mounted = null;
   }
   function render(project, location, initial) {
+    // Only called after checking the source version. A path or preview may
+    // have been opened while the old binding was being disconnected.
+    window.remoteFiles.closePreview();
     mounted = location;
     project.has_nas = !!mounted;
     $('linkNas').hidden = false;

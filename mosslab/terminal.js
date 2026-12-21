@@ -258,6 +258,7 @@ window.projectTerminal = (() => {
     peek.classList.toggle('attention', !!pending);
     alert.hidden = !pending;
     const attentionText = report?.blocked ? report.label : '待查看';
+    $('terminalTab').title = '终端 · Alt+7'+(pending ? ' · '+attentionText+' (Ctrl+Alt+J)' : connected() ? ' · 已连接' : '');
     alert.textContent = (pending && pending!==session ? defaultName(pending.slot)+' · ' : '') + attentionText;
     if (pending) alert.title = tabName(pending)+' · '+attentionText+' (Ctrl+Alt+J)';
     $('termProgram').textContent = activeReport && !activeReport.blocked ? 'Codex · ' + activeReport.label : '';

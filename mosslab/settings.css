@@ -3,11 +3,11 @@
   --ml-muted:#536d5d; --ml-accent:#246141; --ml-hover:#e7f0e3;
 }
 #landingSettings { position:absolute; right:22px; top:18px; }
-#deskSettings { margin-left:-7px; }
 #landingSettings,#deskSettings,#closeSettings {
   width:36px; height:36px; padding:8px; border-radius:9px; background:transparent;
   display:grid; place-items:center; border:0; color:var(--ml-muted);
 }
+#deskSettings { width:var(--action); height:var(--action); padding:4px; }
 #landingSettings:hover,#deskSettings:hover,#closeSettings:hover { color:var(--ml-accent); background:var(--ml-hover); }
 .settings-trigger svg,#closeSettings svg {
   width:20px; height:20px; stroke:currentColor; stroke-width:1.7;
@@ -45,6 +45,18 @@
 .pref-line select { max-width:47%; width:210px; text-overflow:ellipsis; }
 .pref-line input { min-width:0; }
 #defaultFolderForm label { margin:0; }
+#pref-general label.pref-card { flex-wrap:nowrap; cursor:pointer; }
+#navIconsOnly {
+  appearance:none; width:36px; height:21px; border:1px solid transparent;
+  padding:2px; margin:0; background:var(--ml-muted); border-radius:13px; flex:none; cursor:pointer;
+}
+#navIconsOnly::before { content:""; display:block; background:white; width:15px; height:15px; border-radius:50%; }
+#navIconsOnly:checked { background:#33754f; }
+#navIconsOnly:checked::before { transform:translateX(15px); }
+#navIconsOnly:focus-visible { outline:2px solid var(--ml-accent); outline-offset:3px; }
+#navShortcuts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr)); gap:8px 36px; margin-top:14px; }
+#navShortcuts div { display:flex; justify-content:space-between; align-items:center; }
+#navShortcuts kbd { background:var(--ml-soft); border:1px solid var(--ml-line); border-radius:5px; padding:2px 6px; font:13px Consolas,monospace; }
 #defaultFolderForm .pref-line,#pref-context .pref-card div.pref-line { margin-top:16px; }
 #settingsBar { accent-color:#315b43; width:18px; height:18px; }
 #settingsShortcuts dl { margin-bottom:0; }
@@ -109,7 +121,6 @@
   #landingSettings { top:8px; right:8px; }
 }
 @media (max-width:405px) {
-  #backHome span { display:none; }
   #appSettings .settings-side button { font-size:12px; }
   #modelMenu { max-width:87vw; }
   #modelDialog .actions button { padding:8px 9px; }

@@ -1,6 +1,23 @@
 """Native model picker and settings, using a loopback service and disposable keys."""
+import os
+
 from playwright.sync_api import expect
 from chat_browser import model_server
+
+
+def check_workspace_shortcuts(page):
+    tabs = page.locator("#tabs button[data-panel]")
+    for index in (2, 3, 4, 5, 6, 7, 8, 1):
+        page.keyboard.press(f"Alt+{index}")
+        expect(tabs.nth(index-1)).to_have_attribute("aria-current", "page")
+        if index == 2:
+            # Ctrl+Alt+number belongs to SSH. It must not trigger Alt+number.
+            page.keyboard.press("Control+Alt+1")
+            expect(tabs.nth(1)).to_have_attribute("aria-current", "page")
+        if index == 7:
+            expect(page.locator("#termStart")).to_be_visible()
+            expect(page.locator("#termScreen .xterm")).to_have_count(0)
+    expect(page.locator("#chat")).to_be_visible()
 
 
 def check_settings(page, url):
@@ -15,16 +32,40 @@ def check_settings(page, url):
     expect(page.locator("html")).to_have_attribute("data-theme", "dark")
     page.locator("#appTheme").select_option("light")
     expect(page.locator("html")).to_have_attribute("data-theme", "light")
+    icons = page.locator("#navIconsOnly")
+    expect(icons).not_to_be_checked()
+    icons.check()
+    expect(page.locator("html")).to_have_attribute("data-nav-icons", "true")
+    expect(icons).to_be_enabled()
     page.locator("[data-pref=context]").click()
     page.locator("#chatHistoryLimit").select_option("1")
     expect(page.locator("#chatHistoryLimit")).to_be_enabled()
     page.locator("#closeSettings").click()
+    # Reopen the app to verify that the history preference did not reset navigation.
+    page.goto("about:blank")
+    page.goto(url)
+    expect(page.locator("html")).to_have_attribute("data-nav-icons", "true")
     page.locator("#savedProjects").get_by_role("button", name="我的目录", exact=True).click()
     expect(page.locator("#chatSettings")).to_be_enabled()
+    labels = page.locator("#tabs .nav-label:visible")
+    expect(labels).to_have_count(0)
+    expect(page.locator("#tabs [data-panel] svg:visible")).to_have_count(8)
+    expect(page.locator("#terminalTab")).to_have_accessible_name("终端")
+    if os.name != "nt":
+        check_workspace_shortcuts(page)
     gear = page.locator("#deskSettings")
     expect(gear).to_have_accessible_name("MossLab 设置")
     assert not gear.inner_text().strip()
     gear.click()
+    page.locator("[data-pref=general]").click()
+    expect(icons).to_be_checked()
+    if os.name != "nt":
+        page.keyboard.press("Alt+3")
+        expect(page.locator("#tabs [data-panel=chat]")).to_have_attribute("aria-current", "page")
+    icons.uncheck()
+    expect(icons).to_be_enabled()
+    expect(labels).to_have_count(8)
+    print("PASS icon-only navigation, saved preference and workspace shortcuts")
     page.locator("[data-pref=ssh]").click()
     page.locator("#settingsBar").uncheck()
     expect(page.locator("#termStatusBar")).to_be_hidden()

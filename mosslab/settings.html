@@ -31,12 +31,20 @@
             <option value="auto">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option>
           </select>
         </div>
+        <label for="navIconsOnly" class="pref-card pref-line">
+          <span><strong>导航栏只显示图标</strong><small>悬停查看名称和快捷键。窗口过窄时会自动收起文字。</small></span>
+          <input id="navIconsOnly" type="checkbox" role="switch">
+        </label>
         <form id="defaultFolderForm" class="pref-card">
           <label for="defaultFolder">新课题的默认保存位置</label>
           <small>已有课题的文件保留在原位置。</small>
           <div class="pref-line"><input id="defaultFolder" maxlength="4096" required spellcheck="false">
             <button type="button" id="chooseDefault" hidden>浏览</button><button class="primary">保存</button></div>
         </form>
+        <div class="pref-card">
+          <strong>工作区快捷键</strong><small>在课题中按住 Alt 查看导航编号，配合键盘上排数字切换。</small>
+          <div id="navShortcuts"></div>
+        </div>
       </section>
       <section id="pref-context" hidden>
         <h2>对话与资料</h2>

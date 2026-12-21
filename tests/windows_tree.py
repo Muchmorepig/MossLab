@@ -272,7 +272,7 @@ def check_desktop(env):
             expect(page.locator("#chatMessages .answer")).to_have_count(2, timeout=15000)
             assert len(calls) == 2
             print("Confirmed model configuration and native desktop chat", flush=True)
-        page.locator("#tabs").get_by_role("button", name="课题概况", exact=True).click()
+        page.locator("#tabs").get_by_role("button", name="概况", exact=True).click()
         page.locator("#direction").fill("地钱发育")
         expect(page.locator("#briefStatus")).to_have_text("尚未保存")
         close_window(app)
@@ -315,7 +315,7 @@ def check_desktop(env):
         desktop_project.click()
         expect(page.locator("#chat")).to_be_visible()
         expect(page.locator("#chatMessages .answer")).to_have_text(["本地回答", "本地回答"])
-        page.locator("#tabs").get_by_role("button", name="课题概况", exact=True).click()
+        page.locator("#tabs").get_by_role("button", name="概况", exact=True).click()
         expect(page.locator("#direction")).to_have_value("地钱发育")
         page.get_by_role("button", name="服务器文件").click()
         page.locator("summary", has_text="SQANTI3").click()

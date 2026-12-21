@@ -80,6 +80,9 @@ def run():
         with sqlite3.connect(path) as db:
             db.executescript("""
             CREATE TABLE project(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+            CREATE TABLE app_preferences(id INTEGER PRIMARY KEY CHECK(id=1),
+              theme TEXT NOT NULL DEFAULT 'auto', history INTEGER NOT NULL DEFAULT 6);
+            INSERT INTO app_preferences VALUES(1,'dark',3);
             CREATE TABLE template(id INTEGER PRIMARY KEY, project INTEGER NOT NULL REFERENCES project(id),
               title TEXT NOT NULL, source TEXT NOT NULL, note TEXT NOT NULL, color TEXT NOT NULL,
               created TEXT NOT NULL, image BLOB, mime TEXT);
@@ -94,6 +97,26 @@ def run():
                 base = proc.stdout.readline().strip().split()[-1]
                 key = proc.stdout.readline().strip().split('#terminal=')[-1]
                 headers = {'Origin':base,'X-MossLab-SSH':key}
+                # Upgrade the old schema in place without losing the theme or chat settings.
+                def preferences(**fields):
+                    status, body = request(base, "/api/preferences", fields, headers)
+                    assert status == 200, body
+                    return json.loads(body)
+
+                prefs = preferences()
+                assert prefs["nav_icons_only"] is bool(attempt)
+                assert prefs["theme"] == "dark" and prefs["history"] == (1 if attempt else 3)
+                if not attempt:
+                    assert preferences(nav_icons_only=True) == dict(prefs, nav_icons_only=True)
+                    updated = preferences(history=1)
+                    assert updated == dict(prefs, nav_icons_only=True, history=1)
+                    for invalid in (1, "false", None):
+                        fields = dict(theme="light", nav_icons_only=invalid)
+                        assert request(base, "/api/preferences", fields, headers)[0] == 400
+                    assert preferences() == updated
+                else:
+                    assert preferences(nav_icons_only=False) == dict(prefs, nav_icons_only=False)
+                    print("PASS navigation preference upgrade, partial updates, validation and restart")
                 page = request(base, "/")[1]
                 assert "苔序".encode() in page and b'src="/mosslab-logo.webp"' in page
                 status, image = request(base, "/mosslab-logo.webp")

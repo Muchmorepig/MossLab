@@ -55,7 +55,7 @@ def check_chat(page, folder):
     page.locator("#saveMemory").click()
     expect(page.locator("#memoryStatus")).to_have_text("已保存")
     assert (folder / "memory/MEMORY.md").read_text("utf-8") == memory
-    page.locator("#tabs").get_by_role("button", name="课题对话", exact=True).click()
+    page.locator("#tabs").get_by_role("button", name="对话", exact=True).click()
     answers = page.locator("#chatMessages .answer")
     brief = "地钱 Marchantia meristem development"
 

@@ -106,89 +106,94 @@ body{background:#f6f6ef}
 }
 .panel h1{font-size:clamp(29px,4vw,41px);letter-spacing:-.03em}.paper{background:#fffefa;border:1px solid #cdd5c8;border-radius:12px;padding:clamp(18px,3vw,30px);max-width:900px;margin:16px 0}.paper>label:first-child{margin-top:0}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.toolbar select{width:auto}.records{margin-top:14px}.record,.idea{border-bottom:1px solid #cfdbce;padding:14px 0}.record h3,.idea h3{margin:0 0 7px;font-size:16px}.record p,.idea p{margin:6px 0;overflow-wrap:anywhere;white-space:pre-wrap}.record button,.record a,.idea button{margin:5px 8px 0 0}button:disabled{opacity:.55;cursor:wait}dialog{width:min(620px,94vw);max-width:94vw;max-height:86vh;overflow:auto}dialog summary{cursor:pointer;color:#315740;font-weight:600;padding:10px 0}dialog form>button,.closeDialog{margin-top:14px}#reader{width:800px}#readBody{white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.8 system-ui;max-height:55vh;overflow:auto}.pick{display:flex;align-items:baseline;gap:8px;font-weight:400}.pick input{width:auto}.paper .hint{margin-top:6px}.idea blockquote{border-left:3px solid #9bb598;padding:5px 12px;margin:10px 0;white-space:pre-wrap}.error{color:#903420}a{color:#285e42}[role=status]{white-space:pre-line;overflow-wrap:anywhere}
 
-/* Keep the project identity and navigation stationary when the workspace changes. */
+/* One steady row. Equal side columns keep the workspace tabs centred even
+   when the project name changes or the local folder label is abbreviated. */
 .desk-top {
+  --row:55px; --tab-pad:11px; --tab-gap:6px; --symbol:17px; --font:14px;
+  --gutter:18px; --side-gap:14px; --action:36px; --divider-gap:10px;
   flex:none; background:#fffefa; border-bottom:1px solid #d7e0d6;
-  --gutter:24px; --nav-gap:clamp(12px,2.1vw,26px);
 }
-.desk-header,#tabs { width:100%; max-width:1130px; margin:auto; padding-inline:var(--gutter); }
-.desk-header { border:0; padding-block:12px 6px; gap:16px; }
-.desk-header button,#tabs button {
-  display:inline-flex; align-items:center; justify-content:center; gap:7px;
-  font-size:14px; line-height:20px; border:0; white-space:nowrap; color:#4b6155; background:transparent;
+.desk-header {
+  max-width:1560px; margin:auto; padding:0 var(--gutter); height:var(--row);
+  display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+  gap:var(--side-gap); align-items:center; border:0;
 }
-.desk-header button { flex:none; border-radius:8px; padding:7px 10px; }
-.desk-header button:hover,#tabs button:hover { color:#20533b; background:#f0f5ed; }
+.desk-project,.desk-actions,#tabs { display:flex; align-items:center; min-width:0; gap:var(--tab-gap); }
+.desk-actions { justify-content:flex-end; }
+.desk-header button {
+  display:inline-flex; flex:none; align-items:center; justify-content:center;
+  gap:6px; border-radius:8px; padding:0; font-size:var(--font); line-height:20px;
+  border:0; white-space:nowrap; color:#496153; background:transparent;
+}
+.desk-header button:hover { color:#20533b; background:#eff4ed; }
 .desk-header span { border:0; padding:0; font-size:inherit; }
 .desk-top svg {
-  width:17px; height:17px; flex:none; stroke:currentColor; stroke-width:1.7;
+  width:var(--symbol); height:var(--symbol); flex:none; stroke:currentColor; stroke-width:1.75;
   stroke-linecap:round; stroke-linejoin:round; fill:none;
 }
-#backHome { margin-left:-9px; }
+.desk-project svg,.desk-actions svg { width:19px; height:19px; }
+#backHome,#storageButton { width:var(--action); height:var(--action); }
 #deskName {
-  border-left:1px solid #d3ddd2; padding-left:18px; min-width:0;
-  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
-  font:650 20px/1.25 "DM Sans","Microsoft YaHei",system-ui,sans-serif; color:#1b392b;
+  min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  font:650 19px/1.3 "DM Sans","Microsoft YaHei",system-ui,sans-serif; color:#1b392b;
 }
-#storageButton { margin-left:auto; color:#2d573f; background:#f3f7ef; border:1px solid #dae5d6; padding-inline:12px; }
-#storageButton:hover { background:#e6f0df; border-color:#c9d9c5; }
-#tabs { display:flex; align-items:stretch; gap:var(--nav-gap); }
+#storageButton span { display:none; }
+#tabs { justify-content:center; }
 #tabs button {
-  position:relative; height:44px; padding:0 6px; border-radius:7px 7px 0 0;
-  font-weight:500; flex:1 0 auto;
+  position:relative; height:calc(var(--row) - 15px); padding:0 var(--tab-pad);
+  font-weight:500; gap:var(--item-gap,6px);
 }
+#tabs .nav-symbol { position:relative; display:inline-flex; flex:none; }
+#tabs .group-start { margin-left:var(--divider-gap); }
 #tabs .group-start::before {
   content:""; position:absolute; width:1px; height:16px;
-  left:calc(var(--nav-gap) / -2); background:#dce4da;
+  left:calc((var(--tab-gap) + var(--divider-gap)) / -2); background:#dce4da;
 }
 #tabs button[aria-current=page] {
-  background:linear-gradient(#f4f8f1,#e9f2e5); color:#155b3b;
-  font-weight:650; box-shadow:inset 0 -3px #33744f;
+  background:#e6f1e6; color:#16593a; font-weight:650; box-shadow:inset 0 -2px #33744f;
 }
+#tabs #terminalTab::after { top:3px; right:2px; }
+#tabs.show-keys .nav-symbol::before {
+  content:attr(data-key); position:absolute; inset:-1px; display:grid; place-items:center;
+  border:1px solid currentColor; border-radius:5px; font:600 12px/1 Consolas,monospace;
+}
+#tabs.show-keys .nav-symbol svg { visibility:hidden; }
 #desk > main { padding-top:0; }
-@media(max-width:990px) {
-  .desk-top { --gutter:16px; --nav-gap:10px; }
-  #tabs button { gap:5px; padding:0 4px; }
+@media(min-width:1110px) {
+  :root:not([data-nav-icons=true]) #storageButton { width:auto; padding-inline:10px; }
+  :root:not([data-nav-icons=true]) #storageButton span { display:inline; }
 }
-/* Keep all eight destinations in one row on a narrow desktop. Let the
-   labels size each button, so 服务器文件 has room without a fixed-width grid. */
-@media(max-width:960px), (max-height:700px) {
-  .desk-header { padding-block:5px 3px; gap:10px; }
-  #deskName { padding-left:12px; font-size:18px; }
-  #storageButton { padding:6px 10px; }
-  #tabs button { height:36px; }
-  #tabs button[aria-current=page] { box-shadow:inset 0 -2px #33744f; }
-  #tabs #terminalTab { padding-right:11px; }
-  #tabs #terminalTab::after { right:1px; top:2px; }
+@media(max-width:1109px) {
+  .desk-top { --row:51px; --tab-pad:8px; --tab-gap:4px; --divider-gap:6px; --side-gap:9px; --gutter:12px; }
 }
-@media(max-width:880px) {
-  .desk-top { --gutter:12px; --nav-gap:4px; }
-  #tabs button { font-size:13px; padding-inline:3px; gap:4px; }
-  #tabs svg { width:15px; height:15px; }
+@media(max-width:940px) {
+  .desk-top { --row:47px; --tab-pad:6px; --tab-gap:3px; --font:13px; --item-gap:4px; --symbol:16px; --action:32px; }
+  #deskName { font-size:17px; }
+}
+@media(max-width:810px) {
+  .desk-top { --tab-pad:4px; --tab-gap:2px; --side-gap:5px; --divider-gap:0px; --gutter:8px; }
   #tabs .group-start::before { display:none; }
 }
-@media(max-width:735px) {
-  .desk-top { --gutter:10px; --nav-gap:2px; }
-  #tabs button { padding-inline:2px; gap:3px; }
+/* The saved preference forces icon mode. Very narrow windows only switch
+   temporarily, leaving the user's setting unchanged. */
+:root[data-nav-icons=true] #tabs .nav-label { display:none; }
+:root[data-nav-icons=true] #tabs button { width:var(--icon-width,46px); padding-inline:0; }
+:root[data-nav-icons=true] #tabs svg { width:var(--icon-size,19px); height:var(--icon-size,19px); }
+@media(max-width:745px) {
+  .desk-top { --icon-width:clamp(30px,6.1vw,42px); --icon-size:18px; --tab-gap:3px; }
+  #tabs .nav-label { display:none; }
+  #tabs button { width:var(--icon-width); padding-inline:0; }
+  #tabs svg { width:var(--icon-size); height:var(--icon-size); }
 }
-@media(max-width:679px) {
-  #tabs svg { display:none; }
+@media(max-width:540px) {
+  .desk-top { --icon-width:clamp(25px,6.5vw,32px); --icon-size:16px; --action:29px; --tab-gap:1px; --gutter:5px; --side-gap:2px; }
+  #deskName { font-size:15px; }
 }
-@media(max-width:560px) {
-  #backHome span { display:none; }
-  #backHome { margin-left:0; padding:8px; }
-  #storageButton { padding:6px 8px; font-size:13px; }
-}
-@media(max-width:539px) {
-  #tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); padding-bottom:4px; }
-  #tabs button { height:32px; border-radius:6px; padding:0; }
-}
-@media(max-width:430px) {
-  #storageButton span { display:none; }
-}
-@media(max-width:340px) {
-  #tabs { gap:1px; }
-  #tabs button { font-size:12px; }
+@media(max-width:440px) {
+  .desk-header { grid-template-columns:auto minmax(0,1fr) auto; }
+  .desk-top { --icon-width:clamp(25px,calc((100vw - 118px) / 8),32px); }
+  #deskName { display:none; }
+  #tabs #terminalTab::after { top:2px; right:0; }
 }
 #storageWarning { padding:10px 5vw; color:#833b17; background:#fff0d6; font-size:14px; overflow-wrap:anywhere; }
 #storageWarning button { margin-left:8px; color:inherit; background:none; border:0; text-decoration:underline; padding:4px; }

@@ -10,7 +10,7 @@ window.remoteFiles = (() => {
   const native = !!window.ipc?.postMessage;
   let current, transferJob, noticeTimer;
   $('fileHelp').textContent = key
-    ? '点击文件名可预览，或直接下载原文件。'
+    ? '点击文件名预览，点击路径图标查看并复制绝对路径或相对路径。'
     : '预览和下载需要从桌面版或本次启动时显示的 SSH 专用地址进入。';
 
   function node(tag, text='', cls='') {
@@ -36,6 +36,59 @@ window.remoteFiles = (() => {
   }
   const down = () => icon('M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5');
   downloadButton.prepend(down());
+  const pathIcon = () => icon('M7 5h10a4 4 0 0 1 0 8H7a3 3 0 0 0 0 6h10M7 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0M21 19a2 2 0 1 1-4 0 2 2 0 1 1 4 0');
+  const pathDialog = $('pathDialog'), pathStatus = $('pathStatus');
+  let copyRequest = 0;
+  function showPaths(paths) {
+    $('pathSource').textContent = paths.host;
+    $('pathAbsolute').textContent = paths.absolute;
+    $('pathRelative').textContent = paths.relative;
+    $('copyAbsolute').disabled = $('copyRelative').disabled = paths.lossy;
+    pathStatus.textContent = paths.lossy
+      ? '文件或目录名包含无法用 UTF-8 显示的字符。路径仅供查看，已停用复制。'
+      : '相对路径以课题关联的 '+(paths.nas?'NAS':'SSH')+' 根目录为起点，点号（.）表示根目录本身。';
+    pathDialog.showModal();
+  }
+  function pathButton(paths, label) {
+    const b = button('',event => {
+      // A directory's path button lives inside its expandable summary.
+      event.preventDefault();
+      event.stopPropagation();
+      showPaths(paths);
+    },'查看路径 '+label);
+    b.className = 'remote-path';
+    b.setAttribute('aria-haspopup','dialog');
+    b.setAttribute('aria-controls','pathDialog');
+    b.append(pathIcon());
+    return b;
+  }
+  async function copyPath(field, label) {
+    const request = ++copyRequest;
+    try {
+      await navigator.clipboard.writeText(field.textContent);
+      if (request===copyRequest) pathStatus.textContent = '已复制'+label;
+    } catch {
+      if (request!==copyRequest || !pathDialog.open) return;
+      // The clipboard API may be unavailable in a browser or WebView.
+      field.focus();
+      const range = document.createRange();
+      range.selectNodeContents(field);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      pathStatus.textContent = '已选中'+label+'，请按 '+(navigator.platform.startsWith('Mac')?'⌘':'Ctrl')+'+C 手动复制。';
+    }
+  }
+  $('copyAbsolute').onclick = () => copyPath($('pathAbsolute'),'绝对路径');
+  $('copyRelative').onclick = () => copyPath($('pathRelative'),'相对路径');
+  $('pathClose').onclick = () => pathDialog.close();
+  pathDialog.onclose = () => {
+    if (pathDialog.open) return;
+    ++copyRequest;
+    $('pathSource').textContent = $('pathAbsolute').textContent = $('pathRelative').textContent = pathStatus.textContent = '';
+  };
+  $('filePath').prepend(pathIcon());
+  $('filePath').onclick = () => { if (current) showPaths(current.file.paths); };
   function formatSize(size) {
     let unit = 0;
     while (size >= 1024 && unit < 4) { unit++; size /= 1024; }
@@ -53,11 +106,12 @@ window.remoteFiles = (() => {
   }
   function row(project, entry, parts, names) {
     const ext = entry.name.includes('.') ? entry.name.split('.').pop().toLowerCase() : '';
+    const keys = [...parts,entry.key];
     const file = {
-      name:entry.name, ext, path:[project.host,...names,entry.name].join(' / '),
+      name:entry.name, ext, paths:entryPaths(project,[...names,entry.name],keys),
       body:project.nas
-        ? {project:project.id,nas:project.nas,parts:[...parts,entry.key]}
-        : {project:project.id,root:project.root,host:project.host,parts:[...parts,entry.key]}
+        ? {project:project.id,nas:project.nas,parts:keys}
+        : {project:project.id,root:project.root,host:project.host,parts:keys}
     };
     const line = node('div','','remote-row');
     const open = button(entry.name,() => preview(file,open));
@@ -70,7 +124,7 @@ window.remoteFiles = (() => {
     save.prepend(down());
     save.className = 'remote-save';
     save.disabled = open.disabled = !key;
-    line.append(tag, open, save);
+    line.append(tag, open, save, pathButton(file.paths,entry.name));
     return line;
   }
   async function fetchFile(file, action, signal) {
@@ -151,12 +205,13 @@ window.remoteFiles = (() => {
   }
 
   function closePreview(restoreFocus=false) {
+    if (pathDialog.open) pathDialog.close();
     if (!current) return;
     const origin = current.origin;
     cleanup();
     pane.hidden = true;
     $('server').classList.remove('previewing');
-    $('fileTitle').textContent = $('fileTitle').title = $('filePath').textContent = $('filePath').title = '';
+    $('fileTitle').textContent = $('fileTitle').title = $('filePathText').textContent = $('filePath').title = '';
     $('fileBadge').textContent = '';
     if (restoreFocus && origin.isConnected) origin.focus();
   }
@@ -181,7 +236,8 @@ window.remoteFiles = (() => {
     const s = current = {file, origin, controller:new AbortController()};
     origin.setAttribute('aria-current','true');
     $('fileTitle').textContent = $('fileTitle').title = file.name;
-    $('filePath').textContent = $('filePath').title = file.path;
+    $('filePathText').textContent = file.paths.relative;
+    $('filePath').title = file.paths.absolute;
     $('fileBadge').textContent = /^[a-z0-9]{1,5}$/.test(file.ext) ? file.ext.toUpperCase() : 'FILE';
     $('fileBadge').dataset.format = file.ext;
     view.className='file-empty';
@@ -449,5 +505,5 @@ window.remoteFiles = (() => {
   async function nasRequest(body) {
     return (await fetchFile({body},'nas')).json();
   }
-  return {row,transfer,closePreview,previewing:()=>!!current,busy:()=>!!transferJob,nasRequest,authorized:!!key};
+  return {row,pathButton,transfer,closePreview,previewing:()=>!!current,busy:()=>!!transferJob,nasRequest,authorized:!!key};
 })();

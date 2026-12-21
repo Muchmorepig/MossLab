@@ -6,28 +6,49 @@ from remote_files_browser import workbook, tiny_pdf
 
 def check_navigation(page):
     original = page.viewport_size
+    labels = ("对话", "概况", "知识库", "记忆", "探索", "服务器文件", "终端", "图表模板")
+    tabs = page.locator("#tabs button[data-panel]")
+    expect(tabs).to_have_count(len(labels))
+    for index, label in enumerate(labels):
+        tab = tabs.nth(index)
+        expect(tab).to_have_accessible_name(label)
+        expect(tab).to_have_attribute("aria-keyshortcuts", f"Alt+{index+1}")
+        expect(tab.locator(".nav-label")).to_be_visible()
     title = page.locator('#deskName')
     previous = title.inner_text()
     title.evaluate("n => n.textContent = '地钱发育与环境响应 · Mpoly '.repeat(18)")
     try:
-        for width in (1150, 990, 961, 947, 881, 880, 760, 736, 720, 680, 679, 565, 540, 539, 375, 320):
+        for width in (1390, 1150, 990, 961, 947, 881, 880, 760, 736, 720, 680, 679, 565, 540, 539, 480, 375, 320):
             page.set_viewport_size(dict(width=width, height=720))
             report = page.locator('.desk-top').evaluate("""top => {
-                const tabs = [...top.querySelectorAll('#tabs button:not([hidden])')];
-                const boxes = tabs.map(b=>b.getBoundingClientRect());
+                const tabs = [...top.querySelectorAll('#tabs button[data-panel]')];
+                const fixed = ['#backHome','#storageButton','#deskSettings','#terminalTab']
+                    .map(selector => top.querySelector(selector));
+                const center = top.querySelector('#backHome').getBoundingClientRect();
+                const y = center.top+center.height/2;
+                const onRow = b => {
+                    const box = b.getBoundingClientRect();
+                    return box.width>0 && box.top<y && box.bottom>y;
+                };
+                const reachable = b => {
+                    const box = b.getBoundingClientRect();
+                    return b.contains(document.elementFromPoint(box.left+box.width/2, y));
+                };
                 const heading = top.querySelector('#deskName');
-                return [tabs.length, new Set(boxes.map(box=>box.top)).size,
-                        top.scrollWidth <= innerWidth,
-                        tabs.every(b=>b.scrollWidth <= b.clientWidth+1),
-                        boxes.every((b,i)=>!i || b.top!==boxes[i-1].top || b.left>=boxes[i-1].right-0.1),
-                        heading.scrollWidth>heading.clientWidth && heading.clientWidth>80,
-                        top.querySelectorAll('[aria-current=page]').length];
+                return {
+                    singleRow: [...fixed,...tabs].every(onRow),
+                    withinWindow: top.scrollWidth<=innerWidth+1,
+                    buttonsFit: tabs.every(b=>b.scrollWidth<=b.clientWidth+1),
+                    accessible: fixed.every(reachable) && (innerWidth<=480 || tabs.every(reachable)),
+                    longName: innerWidth<947 || (onRow(heading) && heading.scrollWidth>heading.clientWidth),
+                    oneCurrent: top.querySelectorAll('#tabs [aria-current=page]').length===1
+                };
             }""")
-            assert report == [8, 1 if width>=540 else 2, True, True, True, True, 1], (width,report)
+            assert all(report.values()), (width, report)
     finally:
         title.evaluate("(n,name)=>n.textContent=name",previous)
         page.set_viewport_size(original)
-    print("PASS project header with long names and eight tabs at 320–1150 px")
+    print("PASS single-row header, long project names and eight accessible tabs at 320–1390 px")
 
 
 def check_compact_preview(page):

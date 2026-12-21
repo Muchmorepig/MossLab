@@ -341,6 +341,8 @@ window.mossSettings = (() => {
     applyTheme();
     projectChat.setHistory(prefs.history);
     $('appTheme').value=prefs.theme;
+    $('navIconsOnly').checked=!!prefs.nav_icons_only;
+    document.documentElement.dataset.navIcons=String(!!prefs.nav_icons_only);
     $('chatHistoryLimit').value=prefs.history;
     $('settingsBar').checked=prefs.status_bar;
     $('defaultFolder').value=prefs.default_location;
@@ -364,6 +366,7 @@ window.mossSettings = (() => {
       notice(e.message,true);
     }finally{control.disabled=false}
   }
+  $('navIconsOnly').onchange=e=>savePrefs({nav_icons_only:e.target.checked},e.target);
   $('appTheme').onchange=e=>savePrefs({theme:e.target.value},e.target);
   $('chatHistoryLimit').onchange=e=>savePrefs({history:Number(e.target.value)},e.target);
   $('settingsBar').onchange=e=>savePrefs({status_bar:e.target.checked},e.target);

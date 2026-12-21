@@ -40,7 +40,46 @@ function choosePanel(section){
   if(section==='templates')cards();
   if(section==='chat')projectChat.scrollToLatest();
 }
-panels.forEach(b=>b.onclick=()=>choosePanel(b.dataset.panel));
+// Workspace navigation. Keep the key numbers stable even in clients without SSH.
+panels.forEach((button,index)=>{
+  const digit=String(index+1), key='Alt+'+digit;
+  const name=button.querySelector('.nav-label').textContent;
+  button.title=name+' · '+key;
+  button.setAttribute('aria-label',name);
+  button.setAttribute('aria-keyshortcuts',key);
+  button.querySelector('.nav-symbol').dataset.key=digit;
+  button.onclick=()=>choosePanel(button.dataset.panel);
+  const shortcuts=$('navShortcuts');
+  if(shortcuts){
+    const row=document.createElement('div');
+    row.append(textNode('span',name),textNode('kbd',key));
+    shortcuts.append(row);
+  }
+});
+function hideNavKeys(){ $('tabs').classList.remove('show-keys') }
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Alt')hideNavKeys();
+  if($('desk').hidden || e.defaultPrevented || e.isComposing || !e.altKey ||
+     e.ctrlKey || e.shiftKey || e.metaKey || e.getModifierState('AltGraph') ||
+     document.querySelector('dialog:modal'))return;
+  if(e.key==='Alt'){
+    $('tabs').classList.add('show-keys');
+    return;
+  }
+  // Leave the numeric keypad to Windows Alt codes, and Ctrl+Alt to terminal sessions.
+  if(!/^Digit[1-8]$/.test(e.code))return;
+  const button=panels[Number(e.code.slice(-1))-1];
+  if(!button || button.hidden || button.disabled)return;
+  e.preventDefault();
+  e.stopPropagation();
+  if(e.repeat)return;
+  button.focus({preventScroll:true});
+  choosePanel(button.dataset.panel);
+  if(button.dataset.panel==='chat')$('chatInput').focus({preventScroll:true});
+},true);
+document.addEventListener('keyup',e=>{if(!e.altKey)hideNavKeys()},true);
+window.addEventListener('blur',hideNavKeys);
+document.addEventListener('visibilitychange',hideNavKeys);
 // File locations are independent of the SSH tree. The desktop bridge accepts a
 // project number when opening Explorer, never an arbitrary path from the page.
 function showStorageWarning(message=''){
@@ -57,7 +96,7 @@ function renderStorage(data){
   workspace.default_location=data.default_location;
   stat('folderPath',projectFolder||'未能创建课题文件夹');
   stat('defaultPath','当前默认位置　'+data.default_location);
-  $('storageButton').title=projectFolder||'设置本地保存位置';
+  $('storageButton').title=projectFolder?'课题文件夹 · '+projectFolder:'设置本地保存位置';
   $('openFolder').disabled=!projectFolder;
   showStorageWarning(data.storage_warning);
 }

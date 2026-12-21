@@ -2,7 +2,25 @@
 use super::{
     bad, field, json_response, storage, Connection, OptionalExtension, Response, Result, StatusCode,
 };
+use rusqlite::{Transaction, TransactionBehavior};
 use serde_json::{json, Value};
+
+pub(super) fn migrate(db: &Connection) -> rusqlite::Result<()> {
+    // Serialize the column check and upgrade if two windows start together.
+    let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
+    let has_icons = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('app_preferences') WHERE name='nav_icons_only')",
+        [],
+        |row| row.get::<_, bool>(0),
+    )?;
+    if !has_icons {
+        tx.execute_batch(
+            "ALTER TABLE app_preferences ADD COLUMN nav_icons_only INTEGER NOT NULL
+             DEFAULT 0 CHECK(nav_icons_only IN (0,1))",
+        )?;
+    }
+    tx.commit()
+}
 
 pub(super) fn handle(db: &Connection, obj: &Value) -> Result<Response> {
     let tx = db.unchecked_transaction()?;
@@ -31,6 +49,14 @@ pub(super) fn handle(db: &Connection, obj: &Value) -> Result<Response> {
             [turns],
         )?;
     }
+    if let Some(icons) = obj.get("nav_icons_only") {
+        let icons = icons.as_bool().ok_or_else(|| bad("无效的导航栏显示设置"))?;
+        tx.execute(
+            "INSERT INTO app_preferences(id,nav_icons_only) VALUES(1,?)
+                    ON CONFLICT(id) DO UPDATE SET nav_icons_only=excluded.nav_icons_only",
+            [icons],
+        )?;
+    }
     if let Some(show) = obj.get("status_bar") {
         let bar = show.as_bool().ok_or_else(|| bad("无效的终端状态栏设置"))?;
         tx.execute(
@@ -39,14 +65,14 @@ pub(super) fn handle(db: &Connection, obj: &Value) -> Result<Response> {
             [bar],
         )?;
     }
-    let (theme, history) = tx
+    let (theme, history, nav_icons_only) = tx
         .query_row(
-            "SELECT theme,history FROM app_preferences WHERE id=1",
+            "SELECT theme,history,nav_icons_only FROM app_preferences WHERE id=1",
             [],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, bool>(2)?)),
         )
         .optional()?
-        .unwrap_or(("auto".into(), 6));
+        .unwrap_or(("auto".into(), 6, false));
     let bar = tx
         .query_row(
             "SELECT status_bar FROM terminal_settings WHERE id=1",
@@ -59,6 +85,7 @@ pub(super) fn handle(db: &Connection, obj: &Value) -> Result<Response> {
     tx.commit()?;
     Ok(json_response(
         StatusCode::OK,
-        json!({"theme":theme,"history":history,"status_bar":bar,"default_location":default}),
+        json!({"theme":theme,"history":history,"nav_icons_only":nav_icons_only,
+               "status_bar":bar,"default_location":default}),
     ))
 }

@@ -11,6 +11,8 @@ from native_smoke import request, PNG
 from research_browser import tiny_pdf
 
 CSV = "样本 计数.csv"
+NESTED_DIR = "图表 结果"
+NESTED_FILE = "样本 记录.md"
 
 
 def workbook():
@@ -35,6 +37,8 @@ def workbook():
 
 
 def fixtures(folder):
+    (folder/NESTED_DIR).mkdir()
+    (folder/NESTED_DIR/NESTED_FILE).write_text("# 样本记录\n\n" + "正文段落\n\n"*100, encoding="utf-8")
     (folder/CSV).write_text('编号,组织,备注\r\n0001,叶状体,"a,b"\r\n0002,孢子,"跨行\n描述"\r\n' +
                             ''.join(f'{i:04d},Tak-2,测试行{i}\r\n' for i in range(3,1100)), encoding='utf-8-sig')
     (folder/"notes.md").write_text('# 课题记录\n\n**预览**\n\n<script>window.ran=true</script>\n\n'
@@ -76,6 +80,58 @@ def check_files(page, url, folder):
         assert item.path().read_bytes()==(folder/filename).read_bytes()
         # A new transfer always requires a new authenticated request.
         assert request(url.split("/#")[0], urlsplit(item.url).path)[0]==400
+
+    dialog = page.locator("#pathDialog")
+    transfers = []
+
+    def record_transfer(req):
+        if req.url.endswith(("/api/remote/preview", "/api/remote/prepare")):
+            transfers.append(urlsplit(req.url).path)
+
+    def check_paths(button, relative):
+        button.click()
+        expect(dialog).to_be_visible()
+        for kind, label, expected in [("Absolute", "绝对路径", str(folder/relative)),
+                                      ("Relative", "相对路径", relative)]:
+            expect(dialog.locator("#path"+kind)).to_have_text(expected)
+            dialog.locator("#copy"+kind).click()
+            expect(dialog.locator("#pathStatus")).to_have_text("已复制"+label)
+            assert page.evaluate("navigator.clipboard.readText()") == expected
+        page.keyboard.press("Escape")
+        expect(dialog).to_be_hidden()
+
+    def path_button(name):
+        return tree.get_by_role("button", name="查看路径 "+name, exact=True)
+
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=url.split("/#")[0])
+    page.on("request", record_transfer)
+    try:
+        check_paths(path_button(folder.name), ".")
+        expect(tree.locator(":scope > details")).to_have_js_property("open", True)
+        directory = tree.locator("summary", has_text=NESTED_DIR)
+        check_paths(path_button(NESTED_DIR), NESTED_DIR)
+        expect(directory.locator("..")).to_have_js_property("open", False)
+        directory.click()
+        relative = f"{NESTED_DIR}/{NESTED_FILE}"
+        check_paths(path_button(NESTED_FILE), relative)
+        expect(modal).to_be_hidden()
+        assert not transfers, transfers
+
+        show(NESTED_FILE)
+        expect(view.locator("h1")).to_have_text("样本记录")
+        path = modal.locator("#filePath")
+        expect(path).to_contain_text(relative)
+        expect(path).to_have_attribute("title", str(folder/relative))
+        view.evaluate("v => v.scrollTop = 360")
+        check_paths(path, relative)
+        expect(modal).to_be_visible()
+        expect(view).to_have_js_property("scrollTop", 360)
+        assert transfers == ["/api/remote/preview"], transfers
+        close()
+    finally:
+        page.remove_listener("request", record_transfer)
+        page.context.clear_permissions()
+    print("PASS root, directory, file and preview paths, exact clipboard text and preserved reading position")
 
     show(CSV)
     expect(view.get_by_text("0001",exact=True)).to_be_visible()
@@ -133,6 +189,9 @@ def check_access(url, folder):
     def query(*parts):
         return dict(project=project["id"],host=project["host"],root=project["root"],
                     parts=[base64.b64encode(name.encode()).decode() for name in parts])
+    for stale in [{"root": str(folder.parent)}, {"host": "old-lab"}]:
+        status, body = request(base, "/api/tree", {**query(), **stale}, headers)
+        assert status == 400 and "服务器目录已更改" in body.decode()
     target="/api/remote/prepare"
     assert request(base,target,query(CSV),{"Origin":base})[0]==403
     assert request(base,target,query(CSV),{**headers,"Origin":"https://example.org"})[0]==403

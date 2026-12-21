@@ -40,7 +40,8 @@ CREATE TABLE IF NOT EXISTS project_directory(
  project INTEGER PRIMARY KEY REFERENCES project(id), host TEXT NOT NULL, root TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS app_preferences(
- id INTEGER PRIMARY KEY CHECK(id=1), theme TEXT NOT NULL DEFAULT 'auto', history INTEGER NOT NULL DEFAULT 6
+ id INTEGER PRIMARY KEY CHECK(id=1), theme TEXT NOT NULL DEFAULT 'auto', history INTEGER NOT NULL DEFAULT 6,
+ nav_icons_only INTEGER NOT NULL DEFAULT 0 CHECK(nav_icons_only IN (0,1))
 );
 CREATE TABLE IF NOT EXISTS template(
  id INTEGER PRIMARY KEY, project INTEGER NOT NULL REFERENCES project(id), title TEXT NOT NULL,
@@ -350,6 +351,7 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let db = connection(&path)?;
     db.execute_batch(SCHEMA)?;
     db.execute_batch(include_str!("../mosslab/research.sql"))?;
+    preferences::migrate(&db)?;
     models::migrate(&db)?;
     drop(db);
     #[cfg(windows)]
