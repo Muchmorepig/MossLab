@@ -122,7 +122,26 @@ def check_scrollback(page, directory):
 
     launch()
     page.locator("#termFocus").click()
+    # Delay only the parser's final acknowledgement. The backend must not
+    # announce exit (and fold the UI) before the renderer has consumed it.
+    page.evaluate("""() => {
+        const send = WebSocket.prototype.send;
+        const deferred = [];
+        WebSocket.prototype.send = function (data) {
+            if (typeof data === 'string' && JSON.parse(data).ack) {
+                deferred.push(() => send.call(this, data));
+            } else send.call(this, data);
+        };
+        window.releaseAcks = () => {
+            WebSocket.prototype.send = send;
+            deferred.forEach(ack => ack());
+            return deferred.length;
+        };
+    }""")
     command("printf 'done-%d\\n' 41; exit 0")
+    expect(rows).to_contain_text("done-41")
+    expect(status).to_have_text("已连接")
+    assert page.evaluate("releaseAcks()") > 0
     expect(page.locator("#termRestore")).to_be_visible()
     expect(page.locator("#termFocus")).to_have_attribute("aria-pressed", "false")
     page.locator("#termRestore").click()
@@ -152,13 +171,25 @@ def check_scrollback(page, directory):
 
 def check_windows_terminal(page):
     """Windows WebView2 talks to the local AsyncSSH test peer in windows_tree."""
+    frames = []
+
+    def observe(ws):
+        # Record frame sizes only, never the connection URL or terminal data.
+        ws.on("framereceived", lambda data: frames.append((type(data).__name__, len(data))))
+
+    page.on("websocket", observe)
     page.locator("#terminalTab").click()
     page.locator("#termCodex").click()
-    expect(page.locator("#termState")).to_have_text("已连接", timeout=25000)
+    status = page.locator("#termState")
+    expect(status).to_have_text("已连接", timeout=25000)
     rows = page.locator("#termScreen .xterm-rows")
     expect(rows).to_contain_text("codex-ready")
     page.keyboard.type("probe")
     page.keyboard.press("Enter")
-    expect(rows).to_contain_text("remote-echo-ok")
-    check_fold(page, "remote-echo-ok")
+    try:
+        expect(status).to_have_text("会话已结束", timeout=25000)
+        check_fold(page, "remote-echo-ok")
+    finally:
+        print("WebView2 SSH frames:", frames, "state:", ascii(status.inner_text()), flush=True)
+        page.remove_listener("websocket", observe)
     print("PASS WebView2 terminal, desktop authorization and two-way Windows OpenSSH")

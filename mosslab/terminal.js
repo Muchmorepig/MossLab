@@ -173,6 +173,9 @@ window.projectTerminal = (() => {
     $('termStart').hidden = true;
     $('termLive').hidden = false;
     show();
+    // The final rows may have been parsed while the panel was hidden.
+    const term = session.term;
+    if (term) term.refresh(0, term.rows - 1);
   };
 
   function end(s, type, message) {

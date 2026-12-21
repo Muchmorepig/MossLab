@@ -14,7 +14,7 @@ use std::{path::Path, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::{ChildStdin, ChildStdout, Command},
-    time::timeout,
+    time::{sleep, timeout, Instant},
 };
 
 const PTY: &[u8] = include_bytes!("../mosslab/remote_pty.py");
@@ -210,12 +210,25 @@ async fn pump(socket: &mut WebSocket, tx: &mut ChildStdin, rx: &mut ChildStdout)
     // accepting keystrokes, resizes and disconnects.
     let mut pending = 0;
     let mut buf = [0u8; 32768];
+    let mut eof = false;
+    let drain = sleep(Duration::ZERO);
+    tokio::pin!(drain);
     loop {
+        if eof && pending == 0 {
+            return Ok(());
+        }
         let limit = buf.len().min(WINDOW - pending);
         tokio::select! {
-            part = rx.read(&mut buf[..limit]), if limit > 0 => {
+            _ = &mut drain, if eof => return Ok(()),
+            part = rx.read(&mut buf[..limit]), if !eof && limit > 0 => {
                 let n = part.map_err(|_| LOST)?;
-                if n == 0 { return Ok(()) }
+                if n == 0 {
+                    // Let xterm parse the last batch before announcing exit and
+                    // folding the view. Bound the wait for a suspended WebView.
+                    eof = true;
+                    drain.as_mut().reset(Instant::now() + Duration::from_secs(3));
+                    continue;
+                }
                 let data = Message::Binary(buf[..n].to_vec().into());
                 timeout(WAIT, socket.send(data)).await.map_err(|_| LOST)?.map_err(|_| LOST)?;
                 pending += n;
@@ -243,7 +256,9 @@ async fn pump(socket: &mut WebSocket, tx: &mut ChildStdin, rx: &mut ChildStdout)
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
                     _ => return Err(LOST),
                 };
-                timeout(WAIT, tx.write_all(&frame)).await.map_err(|_| LOST)?.map_err(|_| LOST)?;
+                if !eof {
+                    timeout(WAIT, tx.write_all(&frame)).await.map_err(|_| LOST)?.map_err(|_| LOST)?;
+                }
             }
         }
     }
