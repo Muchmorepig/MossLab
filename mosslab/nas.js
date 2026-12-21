@@ -13,6 +13,7 @@ window.nasPanel = (() => {
   $('fileSource').hidden = false;
 
   function select(nas) {
+    window.remoteFiles.closePreview();
     version++;
     const project = currentProject();
     if (project) sources.set(project.id,nas);

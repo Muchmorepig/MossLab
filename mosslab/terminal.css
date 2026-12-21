@@ -2,14 +2,59 @@
   display:flex; flex-direction:column; height:100dvh; min-height:460px;
 }
 #desk:has(#terminal:not([hidden])) > main {
-  display:flex; flex-direction:column; min-height:0; flex:1; width:100%;
-  max-width:1480px; margin:0 auto; padding-block:0 16px;
+  width:100%; flex:1; min-height:0; margin:0 auto; overflow:auto;
 }
-#terminalTab.live::after {
+#desk:has(#terminal[data-mode=page]:not([hidden])) > main { display:none; }
+#terminalTab.live::after,#terminalTab.attention::after {
   content:""; position:absolute; right:4px; top:4px; width:6px; height:6px;
   border-radius:50%; background:#448656;
 }
-#terminal { display:flex; min-height:0; flex:1; padding-top:14px; }
+#terminalTab.attention::after { width:8px; height:8px; background:#e28718; }
+#terminal { display:flex; flex-direction:column; min-height:0; flex:none; width:100%; }
+#terminal[data-mode=page] { max-width:1480px; margin:0 auto; padding:14px 24px 16px; flex:1; }
+#terminal[data-mode=split] {
+  height:clamp(172px,var(--split-size,35dvh),min(65dvh,100dvh - 325px));
+  background:#111e1c;
+}
+#terminal[data-mode=split] #termLive { border-radius:0; }
+#terminal[data-mode=split] .term-bar { padding-block:4px; }
+#terminal[data-mode=split] .term-status { padding-block:4px; }
+#terminal[data-mode=split] #termScreen { top:6px; }
+#termDivider {
+  flex:none; cursor:ns-resize; touch-action:none; height:8px; background:#20322e;
+  display:grid; place-items:center; outline-offset:-2px;
+}
+#termDivider::before {content:""; width:50px; height:3px; background:#728b80; border-radius:3px;}
+#termDivider:is(:hover,:focus-visible)::before { background:#d4eec5; }
+#termPeek {
+  display:flex; align-items:center; gap:12px; width:100%; background:#1d342e;
+  color:#e6f0eb; border:0; border-radius:0; padding:7px clamp(12px,2.5vw,32px);
+  font-size:14px; text-align:left; outline-offset:-3px;
+}
+#termPeek:hover { background:#244137; }
+#termPeek svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-linecap:round; stroke-width:1.8; flex:none; }
+#termPeekLabel,#termPeekState { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+#termPeekLabel { max-width:43%; font-weight:600; }
+#termPeekState { font-size:13px; color:#b4cabe; }
+#termPeekState::before { display:inline-block; content:""; width:7px; height:7px; margin:0 7px 1px 0; border-radius:50%; background:currentColor; }
+#termPeekState[data-state=ready] { color:#b4e5b9; }
+#termPeekState[data-state=error] { color:#ffb6a2; }
+#termPeek kbd { margin-left:auto; border:1px solid #537163; color:#c5d7cd; border-radius:4px; padding:2px 6px; font:12px Consolas,monospace; }
+#termPeek .peek-action { display:inline-flex; align-items:center; gap:6px; flex:none; border-radius:6px; padding:6px 10px; background:#345347; font-size:13px; }
+#termPeek.attention #termPeekState { color:#ffcf84; font-weight:600; }
+#termPeek.attention .peek-action,#termLive #termAlert { color:#382409; background:#ffda95; }
+#termLive #termPin { display:inline-flex; align-items:center; gap:4px; }
+#termLive #termPin[aria-pressed=true] { background:#395548; color:#cbefb9; }
+#termLive #termPin[aria-pressed=true] svg { fill:currentColor; }
+@media(max-width:650px) {
+  #termPeek { gap:7px; padding:7px 10px; font-size:13px; }
+  #termPeek kbd,#termPeek > svg,#termPin span { display:none; }
+  #termPeek .peek-action { margin-left:auto; }
+  #termPeekLabel { max-width:35%; }
+  #termPeekState { font-size:12px; }
+  #termLive .term-bar button { padding:5px; }
+  #termLive .term-bar { flex-wrap:wrap; }
+}
 #termStart {
   margin:auto; display:flex; width:min(100%,720px); align-items:center; flex-direction:column;
   padding:22px 12px; text-align:center; max-height:100%; overflow:auto;
@@ -102,7 +147,7 @@ body:has(#termLive.expanded) { overflow:hidden; }
 #termShortcuts { margin-left:auto; margin-right:12px; color:#96b1a6; white-space:nowrap; }
 #termSize { white-space:nowrap; font:12px Consolas,monospace; }
 @media(max-width:800px) {
-  #desk:has(#terminal:not([hidden])) > main { padding:10px; }
+  #terminal[data-mode=page] { padding:10px; }
   #termShortcuts,#termRoot { display:none; }
   #termLabel { max-width:100%; }
   #termScreen { left:10px; }

@@ -201,3 +201,20 @@ body{background:#f6f6ef}
   #storageDialog .actions { gap:8px; }
   #storageDialog .actions button { font-size:14px; padding:9px; }
 }
+
+/* Stored literature occupies the same work area as a remote file. */
+#desk:has(#reader[open]:not([hidden])) { display:flex; flex-direction:column; height:100dvh; min-height:460px; }
+#desk:has(#reader[open]:not([hidden])) > main {
+  flex:1; min-height:0; display:flex; width:100%; padding:14px; margin:0 auto;
+}
+#reader[open]:not([hidden]) ~ .panel { display:none; }
+#reader[open] {
+  display:flex; flex-direction:column; flex:1; position:static; margin:0 auto; width:100%;
+  min-width:0; max-width:900px; max-height:none; padding:18px 22px;
+  background:#fffefa; color:#203d2b; overflow:auto;
+}
+.reader-heading {display:flex; gap:12px; align-items:center; justify-content:space-between;}
+#readTitle {margin:0; font-size:18px; overflow-wrap:anywhere;}
+#reader .closeDialog {margin:0; flex:none; padding:6px 12px;}
+#readSource {margin:8px 0; overflow-wrap:anywhere; color:#506456;}
+#reader #readBody {max-height:none; min-height:70px; margin:0; padding:12px 4px; border-top:1px solid #d7e0d6;}

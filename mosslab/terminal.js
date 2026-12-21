@@ -31,11 +31,164 @@ window.projectTerminal = (() => {
   }
   loadFile('/terminal.css').catch(err => $('termError').textContent = err.message);
 
-  function show() {
+  // One persistent screen. Only its layout changes when the reader or another
+  // project tab is active. An ended, archived session is separate from a live
+  // terminal whose screen has simply been tucked away.
+  const panel = $('terminal'), live = $('termLive'), peek = $('termPeek');
+  const divider = $('termDivider'), pin = $('termPin'), alert = $('termAlert');
+  const onPage = () => $('terminalTab').hasAttribute('aria-current');
+  let previous = 'chat', split = false, pinned = false, ratio = 35;
+  let returnFocus = null, returnToBar = false;
+
+  function updateStatus() {
+    const pending = !!session?.attention;
+    $('terminalTab').classList.toggle('attention', pending);
+    peek.classList.toggle('attention', pending);
+    alert.hidden = !pending;
+    $('termPeekLabel').textContent = $('termLabel').textContent;
+    const status = $('termState');
+    $('termPeekState').dataset.state = status.dataset.state || '';
+    const activity = session?.backgroundOutput && status.dataset.state==='ready' ? ' · 有新输出' : '';
+    $('termPeekState').textContent = pending ? '待查看' : status.textContent + activity;
+  }
+
+  function attention(s) {
+    if (s !== session || s.ended || s.attention) return;
+    if (document.hasFocus() && screen.contains(document.activeElement) && latest.hidden) return;
+    s.attention = true;
+    updateStatus();
+  }
+
+  function acknowledge() {
+    if (!session?.attention) return;
+    session.attention = false;
+    updateStatus();
+  }
+
+  function layout() {
+    const page = onPage();
+    const available = session && !session.collapsed;
+    const mode = page ? 'page' : split ? 'split' : 'bar';
+    panel.hidden = !page && !available;
+    panel.dataset.mode = mode;
+    $('termStart').hidden = !page || !!available;
+    live.hidden = !available || mode === 'bar';
+    peek.hidden = !available || mode !== 'bar';
+    if (!live.hidden) session.backgroundOutput = false;
+    peek.setAttribute('aria-expanded', String(!live.hidden));
+    divider.hidden = pin.hidden = mode !== 'split' || !available;
+    pin.setAttribute('aria-pressed', String(pinned));
+    pin.querySelector('span').textContent = pinned ? '已固定' : '固定';
+    pin.title = pinned ? '取消固定' : '固定终端，切换工作区时保持展开';
+    updateStatus();
+    if (!live.hidden) fitScreen();
+  }
+
+  function focusTerminal(reveal = false) {
+    if (live.hidden || document.querySelector('dialog:modal')) return;
+    const term = session?.term;
+    if (reveal && session?.attention) {
+      // Only explicit navigation to a notification can jump past scrollback.
+      if (!searchBar.hidden) closeSearch();
+      term?.scrollToBottom();
+      acknowledge();
+    }
+    if (searchBar.hidden) term?.focus();
+    else query.focus({preventScroll:true});
+  }
+
+  function openSplit() {
+    if (!session || session.collapsed) return;
+    if (!onPage() && live.hidden) {
+      split = true;
+      layout();
+    }
+    focusTerminal(true);
+  }
+  function minimize(restore=true) {
+    const target = returnFocus;
+    split = pinned = returnToBar = false;
+    expand(false);
+    if (onPage()) choosePanel(previous);
+    else layout();
+    if (restore) {
+      const dest = target?.isConnected && target.getClientRects().length ? target :
+        !$('server').hidden && !$('remotePreview').hidden ? $('fileView') : peek;
+      dest.focus({preventScroll:true});
+    }
+  }
+
+  function toggleFocus() {
+    const entering = !live.classList.contains('expanded');
+    if (entering) {
+      returnToBar = live.hidden;
+      if (live.hidden) openSplit();
+    }
+    expand(entering);
+    if (!entering && returnToBar) minimize();
+    else focusTerminal(entering);
+  }
+  peek.onclick = openSplit;
+  alert.onclick = () => focusTerminal(true);
+  pin.onclick = () => { pinned = !pinned; layout(); focusTerminal(); };
+  $('termMinimize').onclick = () => minimize();
+  const work = document.querySelector('#desk > main');
+  work.addEventListener('focusin', e => { returnFocus = e.target; });
+  work.addEventListener('click', () => {
+    if (split && !pinned && !onPage() && !live.classList.contains('expanded')) minimize(false);
+  });
+
+  function setHeight(value) {
+    ratio = Math.max(20, Math.min(65, Math.round(value)));
+    panel.style.setProperty('--split-size',ratio+'dvh');
+    divider.setAttribute('aria-valuenow',String(ratio));
+    divider.setAttribute('aria-valuetext',ratio+'%');
+  }
+  divider.setAttribute('aria-valuemin','20');
+  divider.setAttribute('aria-valuemax','65');
+  setHeight(ratio);
+  divider.onpointerdown = e => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    divider.setPointerCapture(e.pointerId);
+  };
+  divider.onpointermove = e => {
+    if (divider.hasPointerCapture(e.pointerId)) setHeight(100 * (1 - e.clientY / innerHeight));
+  };
+  divider.ondblclick = () => setHeight(35);
+  divider.onkeydown = e => {
+    if (!['ArrowUp','ArrowDown','Home','End'].includes(e.key)) return;
+    e.preventDefault();
+    setHeight(e.key==='Home' ? 20 : e.key==='End' ? 65 : ratio + (e.key==='ArrowUp' ? 5 : -5));
+  };
+
+  // Reserve only the workbench shortcuts. All other keys, including Escape
+  // and Ctrl+C, still belong to the focused terminal application.
+  document.addEventListener('keydown', e => {
+    if (!session || session.collapsed || !e.ctrlKey || e.metaKey || e.isComposing ||
+        e.getModifierState('AltGraph') || document.querySelector('dialog:modal')) return;
+    const toggle = e.code==='Backquote' && !e.shiftKey && !e.altKey;
+    const focus = e.code==='KeyJ' && e.shiftKey && !e.altKey;
+    const jump = e.code==='KeyJ' && e.altKey && !e.shiftKey;
+    if (!toggle && !focus && !jump) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.repeat) return;
+    if (focus) toggleFocus();
+    else if (jump || live.hidden) openSplit();
+    else minimize();
+  }, true);
+
+  function show(section) {
+    if (section && section!=='terminal') {
+      previous = section;
+      split = pinned;
+      returnToBar = false;
+      expand(false);
+    }
+    layout();
+    if (!onPage()) return;
     if (session && !session.collapsed) {
-      fitScreen();
-      if (searchBar.hidden) session.term?.focus();
-      else query.focus();
+      focusTerminal();
       return;
     }
     const p = currentProject();
@@ -85,6 +238,7 @@ window.projectTerminal = (() => {
   function state(kind, text) {
     $('termState').dataset.state = kind;
     $('termState').textContent = text;
+    updateStatus();
   }
 
   function send(s, data) {
@@ -123,31 +277,37 @@ window.projectTerminal = (() => {
     $('termLive').classList.toggle('expanded', on);
     $('termFocus').setAttribute('aria-pressed', String(on));
     const label = on ? '退出专注模式' : '专注模式';
-    $('termFocus').title = label;
+    $('termFocus').title = label + ' (Ctrl+Shift+J)';
     $('termFocus').setAttribute('aria-label', label);
     $('termFocus').querySelector('path').setAttribute('d', on
       ? 'M4 9h5V4m6 0v5h5m0 6h-5v5m-6 0v-5H4' : 'M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5');
-    if (!$('termLive').hidden) session?.term?.focus();
+    work.inert = on;
+    document.querySelector('.desk-top').inert = on;
+    divider.hidden = pin.hidden = on || panel.dataset.mode !== 'split';
   }
 
   function leave() {
     const s = session;
     session = null;
+    split = pinned = returnToBar = false;
+    returnFocus = null;
+    setHeight(35);
     s?.socket?.close();
     s?.term?.dispose();
     if (s?.scrollFrame) cancelAnimationFrame(s.scrollFrame);
     expand(false);
     screen.replaceChildren();
-    $('termStart').hidden = false;
-    $('termLive').hidden = $('termLast').hidden = true;
+    $('termLast').hidden = true;
     $('terminalTab').classList.remove('live');
     latest.hidden = searchBar.hidden = true;
     query.value = '';
     $('termRoot').title = '';
+    $('termState').removeAttribute('data-state');
     for (const id of ['termLabel','termRoot','termState','termSize','termResults','termError','termHost','termPath',
                       'termLastLabel','termLastStatus']) {
       $(id).textContent = '';
     }
+    layout();
   }
 
   // Hide the existing xterm instance in place. Disposing or replaying its buffer
@@ -156,22 +316,19 @@ window.projectTerminal = (() => {
     if (!session?.ended || session.collapsed) return;
     const moveFocus = $('termLive').contains(document.activeElement);
     session.collapsed = true;
-    $('termLive').hidden = true;
+    split = pinned = returnToBar = false;
     expand(false);
     $('termLastLabel').textContent = $('termLabel').textContent;
     $('termLastStatus').textContent = session.message;
     $('termLast').classList.toggle('failed', session.failed);
-    $('termStart').hidden = false;
     show();
-    if (moveFocus) $('termRestore').focus({preventScroll:true});
+    if (moveFocus) (onPage() ? $('termRestore') : $('terminalTab')).focus({preventScroll:true});
   }
 
   $('termCollapse').onclick = collapse;
   $('termRestore').onclick = () => {
     if (!session?.collapsed) return;
     session.collapsed = false;
-    $('termStart').hidden = true;
-    $('termLive').hidden = false;
     show();
     // The final rows may have been parsed while the panel was hidden.
     const term = session.term;
@@ -185,6 +342,7 @@ window.projectTerminal = (() => {
       (buffer && buffer.viewportY < buffer.baseY);
     s.ready = false;
     s.ended = true;
+    s.attention = false;
     s.failed = type === 'error';
     s.message = message;
     if (s.term) {
@@ -237,6 +395,10 @@ window.projectTerminal = (() => {
 
   function markPosition(s, output = false) {
     if (session !== s) return;
+    if (output && !s.ended && !peek.hidden && !s.backgroundOutput) {
+      s.backgroundOutput = true;
+      updateStatus();
+    }
     if (output && !latest.hidden) s.unread = true;
     if (s.scrollFrame) return;
     s.scrollFrame = requestAnimationFrame(() => {
@@ -268,13 +430,21 @@ window.projectTerminal = (() => {
     term.loadAddon(s.fit);
     term.loadAddon(s.search);
     term.open(screen);
+    // The remote process controls these bytes. Do not render the payload,
+    // infer commands, synthesize keystrokes or interpret OSC 9;4 progress.
+    term.parser.registerOscHandler(9, data => {
+      if (data && !/^\d+;/.test(data)) attention(s);
+      return true;
+    });
+    term.onBell(() => attention(s));
+    term.onKey(() => { if (s === session) acknowledge(); });
     term.onData(text => input(s, encoder.encode(text)));
     term.onBinary(text => input(s, Uint8Array.from(text, c => c.charCodeAt(0))));
     term.attachCustomKeyEventHandler(e => shortcut(s, e));
     term.onScroll(() => markPosition(s));
     term.onWriteParsed(() => markPosition(s, true));
     fitScreen();
-    if (!$('terminal').hidden) term.focus();
+    if (!live.hidden && onPage()) focusTerminal();
   }
 
   async function start(mode) {
@@ -283,8 +453,9 @@ window.projectTerminal = (() => {
     const {id, host, root} = currentProject();
     if (!root) return;
     const s = session = {ready:false, ended:false, collapsed:false, scrollFrame:0, unread:false};
-    $('termStart').hidden = $('termCollapse').hidden = true;
-    $('termLive').hidden = $('termStop').hidden = false;
+    $('termCollapse').hidden = true;
+    $('termStop').hidden = false;
+    layout();
     $('termLabel').textContent = (mode === 'shell' ? 'Shell' : 'Codex') + ' · ' + host;
     $('termRoot').textContent = $('termRoot').title = root;
     $('termError').textContent = '';
@@ -315,7 +486,8 @@ window.projectTerminal = (() => {
           s.term.options.disableStdin = false;
           send(s, JSON.stringify({cols:s.term.cols, rows:s.term.rows}));
           state('ready', '已连接');
-          if (!$('terminal').hidden && searchBar.hidden) s.term.focus();
+          if (!live.hidden && searchBar.hidden && (panel.contains(document.activeElement) ||
+              (onPage() && document.activeElement === document.body))) focusTerminal();
         } else if (result.error) end(s, 'error', result.error);
         else if (result.exit === 0) end(s, 'closed', '会话已结束');
         else end(s, 'error', '会话已结束，退出码 ' + result.exit);
@@ -344,7 +516,8 @@ window.projectTerminal = (() => {
     if (e.key === 'Enter') { e.preventDefault(); find(e.shiftKey); }
     if (e.key === 'Escape') { e.preventDefault(); closeSearch(); }
   };
-  $('termFocus').onclick = () => expand(!$('termLive').classList.contains('expanded'));
+  $('termFocus').title = '专注模式 (Ctrl+Shift+J)';
+  $('termFocus').onclick = toggleFocus;
   $('termStop').onclick = () => {
     if (!connected()) return;
     if (!session.ready) { leave(); show(); return; }
