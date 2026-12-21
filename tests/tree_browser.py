@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 from chat_browser import check_chat
+from settings_browser import check_settings
 from nas_browser import check_navigation, check_nas
 from terminal_browser import check_access, check_scrollback
 from research_browser import check_research
@@ -40,7 +41,10 @@ def check_browser(url, project_path, tmp):
         page.goto(url)
         saved = page.locator("#savedProjects")
         expect(saved).to_be_hidden()
-        expect(page.locator("#landing").get_by_role("button")).to_have_count(1)
+        expect(page.locator("#landing").get_by_role("button")).to_have_count(2 if "#terminal=" in url else 1)
+        if "#terminal=" in url:
+            expect(page.locator("#landingSettings")).to_have_accessible_name("MossLab 设置")
+            assert not page.locator("#landingSettings").inner_text().strip()
         expect(page.get_by_role("button", name="添加已有课题")).to_have_count(0)
         # Measure the artwork rather than the transparent padding in the asset.
         left_ink, right_ink = page.locator(".start img").evaluate("""async img => {
@@ -147,6 +151,8 @@ def check_browser(url, project_path, tmp):
         expect(page.get_by_text("还没有导入文献。")).to_be_visible()
         page.get_by_role("button", name="服务器文件").click()
         expect(sqanti).to_be_visible()
+        if "#terminal=" in url:
+            check_settings(page, url)
         browser.close()
 
 

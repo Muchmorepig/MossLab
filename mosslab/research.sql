@@ -33,6 +33,30 @@ CREATE TABLE IF NOT EXISTS project_chat_turn(
  question TEXT NOT NULL, reply TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS project_chat_page ON project_chat_turn(project,id);
+-- Service addresses are immutable. Only a random Windows credential identifier
+-- is stored here. Never reuse a deleted ID for messages in an old conversation.
+CREATE TABLE IF NOT EXISTS chat_service(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+ provider TEXT NOT NULL, base_url TEXT NOT NULL, credential_id TEXT UNIQUE,
+ needs_key INTEGER NOT NULL DEFAULT 0 CHECK(needs_key IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS chat_model(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ service_id INTEGER NOT NULL REFERENCES chat_service(id),
+ model TEXT NOT NULL, label TEXT NOT NULL, UNIQUE(service_id,model)
+);
+CREATE TABLE IF NOT EXISTS project_chat_model(
+ project INTEGER PRIMARY KEY REFERENCES project_chat_settings(project) ON DELETE CASCADE,
+ model_id INTEGER NOT NULL REFERENCES chat_model(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS chat_default(
+ id INTEGER PRIMARY KEY CHECK(id=1), model_id INTEGER NOT NULL REFERENCES chat_model(id) ON DELETE CASCADE
+);
+-- The originating service ID belongs to the turn, even after deleting the account.
+CREATE TABLE IF NOT EXISTS chat_turn_service(
+ turn INTEGER PRIMARY KEY REFERENCES project_chat_turn(id) ON DELETE CASCADE,
+ service_id INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS storage_setting(
  id INTEGER PRIMARY KEY CHECK(id=1), base TEXT NOT NULL
 );

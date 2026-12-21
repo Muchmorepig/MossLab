@@ -1,0 +1,82 @@
+<dialog id="appSettings" aria-labelledby="settingsHeading">
+  <div class="settings-frame">
+    <div class="settings-side">
+      <h2 id="settingsHeading">MossLab 设置</h2>
+      <nav aria-label="设置分类">
+        <button data-pref="general">通用</button>
+        <button data-pref="models" aria-current="page">模型与密钥</button>
+        <button data-pref="context">对话与资料</button>
+        <button data-pref="ssh">SSH 终端</button>
+      </nav>
+    </div>
+    <div id="settingsMain">
+      <button class="closeDialog" id="closeSettings" aria-label="关闭设置" title="关闭 (Esc)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
+      </button>
+      <section id="pref-models">
+        <h2>模型与密钥</h2>
+        <div class="pref-line"><small id="modelScope"></small><button id="addModel" class="primary">添加模型</button></div>
+        <div id="modelGroups"></div>
+        <div class="pref-card pref-line">
+          <div><strong>新课题默认模型</strong><small>已有课题保持原选择。</small></div>
+          <select id="defaultModel" aria-label="新课题默认模型"></select>
+        </div>
+        <small class="credentialPolicy"></small>
+      </section>
+      <section id="pref-general" hidden>
+        <h2>通用</h2>
+        <div class="pref-card pref-line">
+          <div><strong>外观</strong><small>应用于本机所有课题。</small></div>
+          <select id="appTheme" aria-label="外观">
+            <option value="auto">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option>
+          </select>
+        </div>
+        <form id="defaultFolderForm" class="pref-card">
+          <label for="defaultFolder">新课题的默认保存位置</label>
+          <small>已有课题的文件保留在原位置。</small>
+          <div class="pref-line"><input id="defaultFolder" maxlength="4096" required spellcheck="false">
+            <button type="button" id="chooseDefault" hidden>浏览</button><button class="primary">保存</button></div>
+        </form>
+      </section>
+      <section id="pref-context" hidden>
+        <h2>对话与资料</h2>
+        <div class="pref-card pref-line">
+          <div><strong>附带最近对话</strong><small>只发送同一课题、连接和模型下连续的问答。</small></div>
+          <select id="chatHistoryLimit" aria-label="附带最近对话">
+            <option value="0">不附带</option><option value="1">最多 1 轮</option>
+            <option value="3">最多 3 轮</option><option value="6">最多 6 轮</option>
+          </select>
+        </div>
+        <div class="pref-card">
+          <strong>切换模型</strong><small>保留草稿和对话记录。先前勾选的课题资料需要重新选择。</small>
+          <div class="pref-line"><div><strong>引用课题资料</strong><small>发送前可预览课题概况、记忆和文献片段。</small></div>
+            <button id="toChat">去对话</button></div>
+        </div>
+      </section>
+      <section id="pref-ssh" hidden>
+        <h2>SSH 终端</h2>
+        <label class="pref-card pref-line">
+          <span>显示底部状态栏<small>适用于本机所有课题，隐藏后仍可使用快捷键。</small></span>
+          <input type="checkbox" role="switch" id="settingsBar">
+        </label>
+        <div id="settingsShortcuts" class="pref-card"><strong>终端快捷键</strong></div>
+      </section>
+      <p role="status" id="settingsNotice"></p>
+    </div>
+  </div>
+</dialog>
+<dialog id="keyDialog" aria-labelledby="keyHeading">
+  <h2 id="keyHeading">API 密钥</h2>
+  <strong id="keyName"></strong><small id="keyHost"></small>
+  <div class="pref-card"><strong>共用此密钥的模型</strong><small id="keyModels"></small></div>
+  <form id="keyForm" autocomplete="off">
+    <label for="replacementKey" id="keyPrompt">添加密钥</label>
+    <input id="replacementKey" type="password" autocomplete="new-password" maxlength="4096" required spellcheck="false">
+    <small class="credentialPolicy"></small>
+    <p id="keyNotice" role="alert"></p>
+    <div class="actions">
+      <button type="button" id="forgetKey" class="pref-danger">移除密钥</button>
+      <button type="button" class="closeDialog">取消</button><button class="primary" id="saveKey">保存密钥</button>
+    </div>
+  </form>
+</dialog>

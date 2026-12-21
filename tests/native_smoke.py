@@ -11,6 +11,8 @@ import urllib.error
 import urllib.request
 import zipfile
 
+from model_settings import check_models
+
 ROOT = Path(__file__).resolve().parents[1]
 EXE = ROOT / "target/release" / ("mosslab.exe" if os.name == "nt" else "mosslab")
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6D5cAAAAASUVORK5CYII=")
@@ -150,6 +152,7 @@ def run():
                 proc.terminate()
                 proc.wait(timeout=10)
                 proc.stdout.close()
+    check_models(EXE, launch, request)
     print("PASS native API, prior SQLite data, validation, export and restart")
 
 

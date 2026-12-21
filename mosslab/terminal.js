@@ -645,5 +645,5 @@ window.projectTerminal = (() => {
     session?.term?.focus();
   };
   window.addEventListener('pagehide', leave);
-  return {show, leave, connected};
+  return {show, leave, connected, layout};
 })();

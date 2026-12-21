@@ -1,10 +1,13 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
 mod desktop;
 
 mod chat;
+mod credentials;
+mod models;
+mod preferences;
 mod directory;
 mod nas;
 mod research;
@@ -35,6 +38,9 @@ const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS project(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
 CREATE TABLE IF NOT EXISTS project_directory(
  project INTEGER PRIMARY KEY REFERENCES project(id), host TEXT NOT NULL, root TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS app_preferences(
+ id INTEGER PRIMARY KEY CHECK(id=1), theme TEXT NOT NULL DEFAULT 'auto', history INTEGER NOT NULL DEFAULT 6
 );
 CREATE TABLE IF NOT EXISTS template(
  id INTEGER PRIMARY KEY, project INTEGER NOT NULL REFERENCES project(id), title TEXT NOT NULL,
@@ -186,6 +192,7 @@ fn store_record(db: &Connection, path: &str, obj: &Value) -> Result<Response> {
         if let Some((host,root,_)) = location {
             tx.execute("INSERT INTO project_directory VALUES(?,?,?)",params![id,host,root])?;
         }
+        models::init_project(&tx, id)?;
         storage::create(&tx, id, obj)?;
         tx.commit()?;
         return Ok(json_response(StatusCode::CREATED,json!({"id":id})));
@@ -216,8 +223,8 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
     if method == Method::GET && path == "/" {
-        let mut page = response(StatusCode::OK, "text/html; charset=utf-8", PAGE.replace(
-            "<!--native-terminal-->", r#"<link rel="stylesheet" href="/remote-files.css"><script src="/remote-files.js"></script><script src="/nas.js"></script><script src="/terminal.js"></script>"#));
+        let mut page = response(StatusCode::OK, "text/html; charset=utf-8", PAGE.replace("<!--native-settings-->", include_str!("../mosslab/settings.html")).replace(
+            "<!--native-terminal-->", r#"<link rel="stylesheet" href="/remote-files.css"><link rel="stylesheet" href="/settings.css"><link rel="stylesheet" href="/theme.css"><script src="/settings.js"></script><script src="/remote-files.js"></script><script src="/nas.js"></script><script src="/terminal.js"></script>"#));
         let csp = page.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap()
             .replace("connect-src 'self'", &format!("connect-src 'self' ws://127.0.0.1:{0} ws://localhost:{0}", app.port));
         page.headers_mut().insert(header::CONTENT_SECURITY_POLICY, csp.parse().unwrap());
@@ -231,6 +238,9 @@ async fn handle(app: App, request: Request) -> Result<Response> {
             "/research.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/research.js"))),
             "/workbench.css" => Some(("text/css",include_bytes!("../mosslab/workbench.css"))),
             "/chat.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/chat.js"))),
+            "/settings.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/settings.js"))),
+            "/settings.css" => Some(("text/css",include_bytes!("../mosslab/settings.css"))),
+            "/theme.css" => Some(("text/css",include_bytes!("../mosslab/theme.css"))),
             "/chat.css" => Some(("text/css",include_bytes!("../mosslab/chat.css"))),
             "/pdf.mjs" => Some(("text/javascript",include_bytes!("../target/mosslab-web/pdf.mjs"))),
             "/pdf.worker.mjs" => Some(("text/javascript",include_bytes!("../target/mosslab-web/pdf.worker.mjs"))),
@@ -246,9 +256,10 @@ async fn handle(app: App, request: Request) -> Result<Response> {
             return remote_files::browser_download(&app.tickets, id).await;
         }
     }
+    let launched = request.headers().contains_key(header::ORIGIN)
+        && request.headers().get("X-MossLab-SSH").map(|v| v.as_bytes()) == Some(app.terminal_key.as_bytes());
     if method == Method::POST && matches!(path.as_str(), "/api/remote/preview" | "/api/remote/prepare" | "/api/remote/nas") {
-        if !request.headers().contains_key(header::ORIGIN)
-            || request.headers().get("X-MossLab-SSH").map(|v| v.as_bytes()) != Some(app.terminal_key.as_bytes()) {
+        if !launched {
             return Err(Problem(StatusCode::FORBIDDEN,"请从桌面版或本次启动的 SSH 专用地址打开。"));
         }
         let body = tokio::time::timeout(Duration::from_secs(15), to_bytes(request.into_body(), 128 * 1024))
@@ -257,7 +268,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
         return remote_files::handle(app, &body, path == "/api/remote/prepare").await;
     }
     let slot = app.slots.clone().try_acquire_owned().map_err(|_| Problem(StatusCode::SERVICE_UNAVAILABLE, "请稍后重试"))?;
-    let chat_request = matches!(path.as_str(), "/api/chat/models" | "/api/chat/complete");
+    let chat_request = matches!(path.as_str(), "/api/chat/models" | "/api/chat/complete" | "/api/chat/settings" | "/api/preferences");
     let data = if method == Method::POST && (chat_request || path.starts_with("/api/research/") || matches!(path.as_str(), "/api/projects"|"/api/templates"|"/api/directory"|"/api/tree")) {
         let mime = request.headers().get(header::CONTENT_TYPE).and_then(|h|h.to_str().ok()).unwrap_or("");
         if !mime.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json") {
@@ -277,7 +288,20 @@ async fn handle(app: App, request: Request) -> Result<Response> {
         let data = data.map(|bytes| serde_json::from_slice::<Value>(&bytes))
             .transpose().map_err(|_| bad("无效 JSON"))?;
         if let Some(obj) = data.as_ref().filter(|_| chat_request) {
-            return chat::handle(&path, obj);
+            // The unprivileged compatibility API can only use credentials supplied
+            // by its caller. Stored connections require this launch's capability.
+            if matches!(path.as_str(), "/api/chat/settings" | "/api/preferences") || obj.get("service_id").is_some() {
+                if !launched {
+                    return Err(Problem(StatusCode::FORBIDDEN, "请使用桌面版或本次启动的 SSH 专用地址管理模型与密钥。"));
+                }
+                let db = connection(&app.db)?;
+                if path == "/api/chat/settings" { return models::handle(&db, obj); }
+                if path == "/api/preferences" { return preferences::handle(&db, obj); }
+                let key = models::resolve(&db, obj)?.map(zeroize::Zeroizing::new);
+                drop(db);
+                return chat::handle(&path, obj, key.as_ref().map(|value| value.as_str()));
+            }
+            return chat::handle(&path, obj, None);
         }
         let db = connection(&app.db)?;
         match data {
@@ -325,6 +349,7 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let db = connection(&path)?;
     db.execute_batch(SCHEMA)?;
     db.execute_batch(include_str!("../mosslab/research.sql"))?;
+    models::migrate(&db)?;
     drop(db);
     #[cfg(windows)]
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
@@ -333,7 +358,7 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let listener = runtime.block_on(TcpListener::bind((Ipv4Addr::LOCALHOST, port)))?;
     let port = listener.local_addr()?.port();
     // Only the desktop WebView or a browser opened with this launch's private
-    // fragment can start an SSH session. Never return the key from a local API.
+    // fragment can use SSH and saved model connections. Never return the key from a local API.
     let mut random = [0u8; 32];
     getrandom::fill(&mut random)?;
     let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random);

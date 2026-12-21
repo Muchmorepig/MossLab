@@ -4,7 +4,7 @@ use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::{json, Value};
 
 // Keep credentials out of SQLite by selecting only the public configuration fields.
-fn chat_settings(obj: &Value) -> Result<(&str, &str, &str)> {
+pub(super) fn chat_settings(obj: &Value) -> Result<(&str, &str, &str)> {
     let provider = field(obj, "provider", 16, false)?;
     if !matches!(provider, "ollama" | "openai") {
         return Err(bad("不支持的模型服务"));
@@ -24,15 +24,19 @@ fn chat_history(db: &Connection, project: i64, obj: &Value) -> Result<Value> {
         Some(value) => value.as_i64().filter(|&id| id > 0).ok_or_else(|| bad("无效的对话位置"))? - 1,
     };
     let settings = db.query_row(
-        "SELECT provider,base_url,model FROM project_chat_settings WHERE project=?", [project],
+        "SELECT c.provider,c.base_url,c.model,m.service_id FROM project_chat_settings c
+         LEFT JOIN project_chat_model a ON a.project=c.project
+         LEFT JOIN chat_model m ON m.id=a.model_id WHERE c.project=?", [project],
         |r| Ok(json!({"provider":r.get::<_, String>(0)?, "base_url":r.get::<_, String>(1)?,
-                      "model":r.get::<_, String>(2)?})),
+                      "model":r.get::<_, String>(2)?, "service_id":r.get::<_, Option<i64>>(3)?})),
     ).optional()?;
-    let mut stmt = db.prepare("SELECT id,provider,base_url,model,question,reply FROM project_chat_turn
-        WHERE project=? AND id<=? ORDER BY id DESC LIMIT 51")?;
+    let mut stmt = db.prepare("SELECT t.id,t.provider,t.base_url,t.model,t.question,t.reply,s.service_id
+        FROM project_chat_turn t LEFT JOIN chat_turn_service s ON s.turn=t.id
+        WHERE t.project=? AND t.id<=? ORDER BY t.id DESC LIMIT 51")?;
     let mut turns = stmt.query_map(params![project, last], |r| Ok(json!({
         "id":r.get::<_, i64>(0)?, "provider":r.get::<_, String>(1)?, "base_url":r.get::<_, String>(2)?,
-        "model":r.get::<_, String>(3)?, "question":r.get::<_, String>(4)?, "reply":r.get::<_, String>(5)?
+        "model":r.get::<_, String>(3)?, "question":r.get::<_, String>(4)?, "reply":r.get::<_, String>(5)?,
+        "service_id":r.get::<_,Option<i64>>(6)?
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let more = turns.len() > 50;
     turns.truncate(50);
@@ -133,6 +137,7 @@ pub(super) fn handle(db: &Connection, path: &str, obj: &Value) -> Result<Respons
             db.execute("INSERT INTO project_chat_settings(project,provider,base_url,model) VALUES(?,?,?,?)
                 ON CONFLICT(project) DO UPDATE SET provider=excluded.provider,base_url=excluded.base_url,model=excluded.model",
                 params![project, provider, base_url, model])?;
+            super::models::import_legacy(db)?;
             json!({"saved":true})
         }
         "/api/research/chat-turn" => {
@@ -140,7 +145,14 @@ pub(super) fn handle(db: &Connection, path: &str, obj: &Value) -> Result<Respons
             db.execute("INSERT INTO project_chat_turn(project,provider,base_url,model,question,reply) VALUES(?,?,?,?,?,?)",
                 params![project, provider, base_url, model, field(obj, "question", 12000, false)?,
                         field(obj, "reply", 100000, false)?])?;
-            json!({"id":db.last_insert_rowid()})
+            let turn = db.last_insert_rowid();
+            if let Some(service) = obj.get("service_id").filter(|s| !s.is_null()) {
+                let service = service.as_i64().ok_or_else(|| bad("无效的服务编号"))?;
+                db.execute("INSERT INTO chat_turn_service(turn,service_id)
+                    SELECT ?,id FROM chat_service WHERE id=? AND provider=? AND base_url=?",
+                    params![turn,service,provider,base_url])?;
+            }
+            json!({"id":turn})
         }
         "/api/research/chat-clear" => {
             db.execute("DELETE FROM project_chat_turn WHERE project=?", [project])?;

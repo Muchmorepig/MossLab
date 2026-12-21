@@ -75,8 +75,9 @@ window.mossFolderPicked=(id,path)=>{
   }
 };
 if(window.ipc?.postMessage){
-  for(const [key,target] of [['chooseNewLocation','newLocation'],['chooseLocation','locationInput'],['chooseNas','nasRoot']]){
+  for(const [key,target] of [['chooseNewLocation','newLocation'],['chooseLocation','locationInput'],['chooseDefault','defaultFolder'],['chooseNas','nasRoot']]){
     const button=$(key);
+    if(!button)continue;
     button.hidden=false;
     button.onclick=()=>{
       if(picker)return;

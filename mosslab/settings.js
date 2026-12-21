@@ -1,0 +1,417 @@
+'use strict';
+// Only desktop windows and this launch's private URL can access saved connections.
+// The plain HTTP and Python clients keep their existing manual configuration.
+window.mossSettings = (() => {
+  const token = window.mossTerminalKey || new URLSearchParams(location.hash.slice(1)).get('terminal');
+  if (!token) return null;
+  const dialog = $('appSettings'), menu = $('modelMenu'), trigger = $('chatSettings');
+  const editor = $('modelDialog'), keyDialog = $('keyDialog');
+  const temporary = new Map(); // Non-Windows compatibility only, never written to storage.
+  let catalog, prefs, editing, keyService, listing, busy = false;
+  const service = id => catalog.services.find(s => s.id===id);
+  const model = id => catalog.models.find(m => m.id===id);
+  const choices = id => catalog.models.filter(m => m.service_id===id);
+  const hasKey = s => s.has_key || temporary.has(s.id);
+  const ready = s => !s.needs_key || hasKey(s);
+  const badge = s => s.key_error?'密钥不可用':s.has_key?'密钥已保存':temporary.has(s.id)?'本次已填写':s.needs_key?'待补充密钥':s.provider==='ollama'?'无需密钥':'添加密钥';
+  const sessionAuth = id => temporary.has(id)?{api_key:temporary.get(id)}:{};
+  const endpoint = s => ({provider:s.provider,base_url:s.base_url,service_id:s.id});
+  const policy = () => catalog.persistent?
+    'API 密钥保存在本机 Windows 凭据管理器。同一连接下的模型共用密钥。':
+    '当前平台仅在此窗口中使用密钥。Windows 桌面版支持重启后自动读取。';
+  const notice = (message,failed=false) => {
+    stat('settingsNotice',message);
+    $('settingsNotice').classList.toggle('pref-danger',failed);
+  };
+  function item(tag,cls,text=''){
+    const node = textNode(tag,text);
+    node.className = cls;
+    return node;
+  }
+  function info(label,detail){
+    const box = item('div','pref-info');
+    box.append(textNode('strong',label),textNode('small',detail));
+    return box;
+  }
+  function mark(s){
+    return item('span','pref-mark '+s.provider,s.provider==='ollama'?'PC':'API');
+  }
+  async function post(route,body,signal){
+    const response = await fetch('/api/'+route,{
+      method:'POST',headers:{'Content-Type':'application/json','X-MossLab-SSH':token},
+      body:JSON.stringify(body),signal
+    });
+    const data=await response.json();
+    if(!response.ok)throw Error(data.error||'请重试。');
+    return data;
+  }
+  function selection(){
+    const m=model(catalog.selected);
+    return m?{...endpoint(service(m.service_id)),model:m.model,label:m.label}:null;
+  }
+  function accept(data){
+    catalog=data;
+    for(const id of temporary.keys())if(!service(id))temporary.delete(id);
+    for(const el of document.querySelectorAll('.credentialPolicy'))el.textContent=policy();
+  }
+  async function load(project){
+    const [data] = await Promise.all([post('chat/settings',{action:'list',project}),initial]);
+    if(project!==active)return null;
+    accept(data);
+    return selection();
+  }
+  async function change(action,fields={},key=''){
+    const project=active;
+    if(busy)throw Error('正在保存设置，请稍候。');
+    if(project && trigger.disabled)throw Error('请在当前对话完成后再修改模型。');
+    busy=true;
+    if(project)$('chatSend').disabled=true;
+    try{
+      if(key && catalog.persistent && key.length>2560)throw Error('Windows 凭据管理器最多可保存 2560 字节的 API 密钥。');
+      if(key && !/^[!-~]+$/.test(key))throw Error('API 密钥不能包含空格或非英文符号。');
+      const auth=key?(catalog.persistent?{api_key:key}:{needs_key:true}):{};
+      const data=await post('chat/settings',{action,project:project||null,...fields,...auth});
+      if(project!==active)return;
+      accept(data);
+      if(key && !catalog.persistent)temporary.set(fields.service_id||model(data.saved_id).service_id,key);
+      if(action==='forget')temporary.delete(fields.service_id);
+      if(project)projectChat.setModel(project,selection());
+      if(dialog.open)renderModels();
+    }finally{busy=false;if(project && project===active)$('chatSend').disabled=false}
+  }
+  function complete(config,messages,signal){
+    if(busy)throw Error('正在保存模型，请稍后再发送。');
+    const s=service(config.service_id);
+    if(!s||!ready(s)){
+      if(s)openKey(s);
+      throw Error('请先在“模型与密钥”中补充此连接的 API 密钥。');
+    }
+    return post('chat/complete',{...endpoint(s),model:config.model,messages,...sessionAuth(s.id)},signal);
+  }
+  function renderModels(){
+    stat('modelScope',active?'所有课题共用模型列表，'+currentProject().name+' 单独记住上次选择。':'添加服务后，可为新课题指定默认模型。');
+    const groups=$('modelGroups');
+    groups.replaceChildren();
+    if(!catalog.models.length){
+      const empty=info('还没有添加模型','添加一个 OpenAI 兼容 API 或本机 Ollama 连接，即可在对话中选择模型。');
+      empty.classList.add('pref-card');
+      groups.append(empty);
+    }
+    for(const s of catalog.services){
+      const card=item('div','pref-card pref-service');
+      const head=item('div','pref-line pref-head');
+      const manage=btn(badge(s),()=>openKey(s));
+      manage.className='keyBadge';
+      manage.title='管理 '+s.name+' 的 API 密钥';
+      if(!ready(s))manage.classList.add('pref-danger');
+      head.append(mark(s),info(s.name,s.base_url),manage);
+      card.append(head);
+      for(const m of choices(s.id)){
+        const row=item('div','pref-line pref-model');
+        row.append(info(m.label,m.model));
+        if(active){
+          if(m.id===catalog.selected)row.append(item('span','pref-current','使用中'));
+          else row.append(btn('使用',()=>select(m)));
+        }
+        const edit=btn('编辑',()=>openEditor(m));
+        edit.className='editModel';
+        row.append(edit);
+        card.append(row);
+      }
+      groups.append(card);
+    }
+    $('defaultModel').replaceChildren(new Option('手动选择',''),...catalog.models.map(m=>
+      new Option(m.label+' · '+service(m.service_id).name,m.id)));
+    $('defaultModel').value=catalog.default_id??'';
+  }
+  $('defaultModel').onchange=async e=>{
+    try{
+      await change('default',{id:Number(e.target.value)||null});
+      notice('已更新新课题默认模型。');
+    }catch(error){renderModels();notice(error.message,true)}
+  };
+  function closeMenu(){
+    menu.hidden=true;
+    trigger.setAttribute('aria-expanded','false');
+  }
+  async function select(m){
+    const s=service(m.service_id);
+    closeMenu();
+    if(!ready(s)){openKey(s,m);return}
+    try{
+      await change('select',{id:m.id});
+      if(dialog.open)dialog.close();
+      if(tab==='chat')$('chatInput').focus();
+    }catch(error){if(dialog.open)notice(error.message,true);else stat('chatStatus',error.message)}
+  }
+  function toggleMenu(){
+    if(!menu.hidden){closeMenu();return}
+    if(!catalog.models.length){openEditor();return}
+    menu.replaceChildren();
+    for(const m of catalog.models){
+      const s=service(m.service_id), option=btn('',()=>select(m));
+      option.dataset.modelId=m.id;
+      option.append(mark(s),info(m.label,s.name+' · '+m.model+(!ready(s)?' · 待补充密钥':'')));
+      if(m.id===catalog.selected){
+        option.setAttribute('aria-current','true');
+        option.append(textNode('span','✓'));
+      }
+      menu.append(option);
+    }
+    const add=btn('＋ 添加模型',()=>{closeMenu();openEditor()});
+    add.id='quickAddModel';
+    menu.append(add,btn('管理模型与密钥',()=>openSettings('models')));
+    menu.hidden=false;
+    trigger.setAttribute('aria-expanded','true');
+    menu.querySelector('[aria-current]')?.scrollIntoView({block:'nearest'});
+  }
+  trigger.onclick=toggleMenu;
+  trigger.setAttribute('aria-controls','modelMenu');
+  closeMenu();
+  for(const name of ['pointerdown','focusin'])document.addEventListener(name,e=>{
+    if(!menu.hidden&&!$('modelSwitcher').contains(e.target))closeMenu();
+  });
+  $('modelSwitcher').onkeydown=e=>{
+    if(e.key==='Escape'&&!menu.hidden){closeMenu();trigger.focus();e.preventDefault();return}
+    if(!['ArrowDown','ArrowUp'].includes(e.key))return;
+    e.preventDefault();
+    if(menu.hidden)toggleMenu();
+    if(menu.hidden)return;
+    const options=[...menu.children], start=options.indexOf(document.activeElement);
+    options[start<0?(e.key==='ArrowDown'?0:options.length-1):
+      (start+(e.key==='ArrowDown'?1:-1)+options.length)%options.length].focus();
+  };
+  function resetList(){
+    listing?.abort();listing=null;
+    $('listChatModels').disabled=false;
+    $('modelChoices').replaceChildren();
+    stat('modelStatus');
+  }
+  function changeService(){
+    resetList();
+    const s=service(Number($('chatService').value));
+    $('newConnection').hidden=!!s;
+    $('chatBase').required=!s;
+    $('chatKey').value='';
+    $('chatModel').value='';
+    $('chatProvider').value=s?.provider||'openai';
+    changeProvider();
+    if(s){
+      $('chatBase').value=s.base_url;
+      stat('serviceDetail',s.base_url+' · '+badge(s));
+    }else stat('serviceDetail','');
+  }
+  function changeProvider(){
+    resetList();
+    const local=$('chatProvider').value==='ollama';
+    $('chatBase').value=local?'http://127.0.0.1:11434':'';
+    $('chatBase').placeholder=local?'http://127.0.0.1:11434':'https://api.example.org/v1';
+    stat('chatBaseHint',local?'不含 /api/chat。远端请使用 HTTPS 或 SSH 隧道。':'仅填写基础地址，不含 /chat/completions。远端请使用 HTTPS。');
+    $('chatKey').value='';
+    $('chatModel').value='';
+  }
+  function openEditor(m){
+    editing=m;
+    $('modelForm').reset();
+    $('servicePicker').hidden=!catalog.services.length;
+    editor.querySelector('label[for=chatModel]').textContent='模型 ID';
+    $('aliasRow').hidden=$('serviceNameRow').hidden=false;
+    $('chatService').replaceChildren(...catalog.services.map(s=>new Option(s.name+' · '+s.base_url,s.id)),new Option('＋ 新建服务连接',''));
+    $('chatService').disabled=!!m;
+    $('chatService').value=m?.service_id||model(catalog.selected)?.service_id||catalog.services[0]?.id||'';
+    changeService();
+    stat('modelTitle',m?'编辑模型':'添加模型');
+    stat('editorHint',m?'编辑将对所有使用该模型的课题生效。更换服务地址请新建连接。':'可以直接填写模型 ID。获取模型列表不会发送课题内容。');
+    $('chatKey').placeholder='无需鉴权的服务可留空';
+    $('chatKey').maxLength=4096;
+    $('chatModel').value=m?.model||'';
+    $('modelAlias').value=m?.label===m?.model?'':m?.label||'';
+    $('removeModel').hidden=!m;
+    $('saveModelOnly').hidden=!active;
+    stat('saveChatSettings',active?'保存并使用':'保存模型');
+    editor.showModal();
+    editor.scrollTop=0;
+  }
+  function readConnection(){
+    const s=service(Number($('chatService').value));
+    if(s)return endpoint(s);
+    const config={provider:$('chatProvider').value,base_url:$('chatBase').value.trim().replace(/\/+$/,'')};
+    projectChat.checkBase(config);
+    return config;
+  }
+  $('chatService').onchange=changeService;
+  $('chatProvider').onchange=changeProvider;
+  $('chatBase').oninput=()=>{resetList();$('chatKey').value='';$('chatModel').value=''};
+  $('chatKey').oninput=resetList;
+  editor.onclose=()=>{resetList();$('chatKey').value=''};
+  $('listChatModels').onclick=async()=>{
+    resetList();
+    const controller=listing=new AbortController();
+    $('listChatModels').disabled=true;
+    stat('modelStatus','正在读取模型列表…');
+    try{
+      const c=readConnection();
+      const auth=c.service_id?sessionAuth(c.service_id):{api_key:$('chatKey').value.trim()};
+      const {models}=await post('chat/models',{...c,...auth},controller.signal);
+      if(listing!==controller)return;
+      $('modelChoices').replaceChildren(...models.map(m=>new Option(m,m)));
+      if(models.length&&!$('chatModel').value.trim())$('chatModel').value=models[0];
+      stat('modelStatus',models.length?'找到 '+models.length+' 个模型，可在模型名称中选择或直接输入。':'未找到模型，请直接输入模型 ID。');
+    }catch(e){if(listing===controller)stat('modelStatus',e.message+' 也可直接输入模型 ID。')}
+    finally{if(listing===controller){listing=null;$('listChatModels').disabled=false}}
+  };
+  $('modelForm').onsubmit=async e=>{
+    e.preventDefault();
+    resetList();
+    const form=e.target;
+    form.inert=true;
+    try{
+      const c=readConnection(),use=!!active&&e.submitter!==$('saveModelOnly');
+      const fields={...c,id:editing?.id,model:$('chatModel').value.trim(),label:$('modelAlias').value.trim(),use};
+      if(!c.service_id){
+        fields.name=$('serviceName').value.trim();
+        if(catalog.services.some(s=>s.name===(fields.name||new URL(c.base_url).hostname))){
+          throw Error('已有同名连接，请使用不同的连接名称或复用原连接。');
+        }
+      }
+      await change('save',fields,$('chatKey').value.trim());
+      editor.close();
+      if(use){
+        if(dialog.open)dialog.close();
+        if(tab==='chat')$('chatInput').focus();
+      }else if(dialog.open)notice('模型已保存。');
+      else stat('chatStatus','模型已保存，可在左上角切换。');
+    }catch(err){stat('modelStatus',err.message)}
+    finally{form.inert=false}
+  };
+  $('removeModel').onclick=async()=>{
+    const last=choices(editing.service_id).length===1;
+    const warning=last?'这是此连接的最后一个模型，连接和本机密钥也会移除。':'同一连接的其他模型和密钥会保留。';
+    if(!confirm('从所有课题移除“'+editing.label+'”？'+warning+' 已有问答会保留。'))return;
+    try{await change('delete',{id:editing.id});editor.close();notice('已移除模型，原有对话记录已保留。')}
+    catch(e){stat('modelStatus',e.message)}
+  };
+  $('addModel').onclick=()=>openEditor();
+
+  let pendingModel;
+  function openKey(s,next){
+    keyService=s;
+    pendingModel=next;
+    stat('keyName',s.name);
+    stat('keyHost',s.base_url);
+    stat('keyModels',choices(s.id).map(m=>m.label).join('、'));
+    stat('keyPrompt',hasKey(s)?'更换密钥':'添加密钥');
+    stat('keyNotice',s.key_error||'');
+    $('forgetKey').hidden=!hasKey(s);
+    $('replacementKey').value='';
+    $('replacementKey').placeholder=hasKey(s)?'已保存 · 输入新密钥进行替换':'请输入 API 密钥';
+    $('saveKey').textContent=catalog.persistent?'保存密钥':'本次使用';
+    keyDialog.showModal();
+    $('replacementKey').focus();
+  }
+  keyDialog.onclose=()=>{$('replacementKey').value=''};
+  $('keyForm').onsubmit=async e=>{
+    e.preventDefault();
+    const key=$('replacementKey').value.trim();
+    if(!key){stat('keyNotice','请填写有效密钥。');return}
+    try{
+      await change('key',{service_id:keyService.id},key);
+      keyDialog.close();
+      if(pendingModel)await select(pendingModel);
+      else notice(catalog.persistent?'已保存，新密钥会在下一次请求时生效。':'密钥已在本窗口生效。');
+    }catch(err){stat('keyNotice',err.message)}
+  };
+  $('forgetKey').onclick=async()=>{
+    if(!confirm('移除此连接的密钥？所有共用此连接的模型都需要重新填写密钥。此操作不会在服务商处注销密钥。'))return;
+    try{
+      await change('forget',{service_id:keyService.id});
+      keyDialog.close();
+      notice('已移除密钥，保留连接和模型。');
+    }catch(err){stat('keyNotice',err.message)}
+  };
+  for(const d of [dialog,editor,keyDialog])d.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
+
+  const media=matchMedia('(prefers-color-scheme: dark)');
+  function applyTheme(){
+    document.documentElement.dataset.theme=prefs.theme==='auto'?(media.matches?'dark':'light'):prefs.theme;
+  }
+  media.addEventListener('change',()=>{if(prefs)applyTheme()});
+  function preferences(data){
+    prefs=data;
+    applyTheme();
+    projectChat.setHistory(prefs.history);
+    $('appTheme').value=prefs.theme;
+    $('chatHistoryLimit').value=prefs.history;
+    $('settingsBar').checked=prefs.status_bar;
+    $('defaultFolder').value=prefs.default_location;
+    workspace.default_location=prefs.default_location;
+    if(workspace.terminal_status_bar!==prefs.status_bar){
+      workspace.terminal_status_bar=prefs.status_bar;
+      if(window.projectTerminal&&!$('desk').hidden)window.projectTerminal.layout();
+    }
+  }
+  const initial=post('preferences',{}).then(preferences).catch(()=>{});
+  async function savePrefs(fields,control){
+    control.disabled=true;
+    try{
+      preferences(await post('preferences',fields));
+      if(fields.location)stat('defaultPath','当前默认位置　'+prefs.default_location);
+      notice('设置已保存。');
+    }catch(e){
+      const path=$('defaultFolder').value;
+      preferences(prefs);
+      if(fields.location)$('defaultFolder').value=path;
+      notice(e.message,true);
+    }finally{control.disabled=false}
+  }
+  $('appTheme').onchange=e=>savePrefs({theme:e.target.value},e.target);
+  $('chatHistoryLimit').onchange=e=>savePrefs({history:Number(e.target.value)},e.target);
+  $('settingsBar').onchange=e=>savePrefs({status_bar:e.target.checked},e.target);
+  $('defaultFolderForm').onsubmit=e=>{
+    e.preventDefault();
+    savePrefs({location:$('defaultFolder').value.trim()},e.submitter||$('defaultFolder'));
+  };
+  $('toChat').onclick=()=>{dialog.close();choosePanel('chat');$('chatInput').focus()};
+  $('settingsShortcuts').append($('termSettingsDialog').querySelector('dl').cloneNode(true));
+  function panel(section){
+    notice('');
+    for(const b of dialog.querySelectorAll('[data-pref]')){
+      const current=b.dataset.pref===section;
+      $('pref-'+b.dataset.pref).hidden=!current;
+      if(current)b.setAttribute('aria-current','page');
+      else b.removeAttribute('aria-current');
+    }
+    $('settingsMain').scrollTop=0;
+  }
+  for(const b of dialog.querySelectorAll('[data-pref]'))b.onclick=()=>panel(b.dataset.pref);
+  async function openSettings(section='models'){
+    closeMenu();
+    $('toChat').hidden=!active;
+    panel(section);
+    dialog.showModal();
+    dialog.querySelector('.settings-frame').inert=true;
+    try{
+      const [data,settings]=await Promise.all([
+        post('chat/settings',{action:'list',project:active||null}),post('preferences',{})
+      ]);
+      if(!dialog.open)return;
+      accept(data);
+      $('addModel').disabled=$('defaultModel').disabled=false;
+      preferences(settings);
+      renderModels();
+    }catch(e){
+      notice(e.message,true);
+      $('addModel').disabled=!catalog;
+      $('defaultModel').disabled=!catalog;
+    }finally{
+      dialog.querySelector('.settings-frame').inert=false;
+      if(dialog.open)dialog.querySelector('[aria-current=page]').focus();
+    }
+  }
+  for(const button of [$('deskSettings'),$('landingSettings')]){
+    button.hidden=false;
+    button.onclick=()=>openSettings();
+  }
+  const label = t => choices(t.service_id).find(m=>m.model===t.model)?.label;
+  return {load,complete,closeMenu,label};
+})();

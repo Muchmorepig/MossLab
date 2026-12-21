@@ -228,6 +228,10 @@ def check_desktop(env):
         print("Confirmed native folder picker cancellation and persisted project location", flush=True)
         with model_server() as (url, calls):
             page.locator("#chatSettings").click()
+            # Earlier compatibility tests have already created model connections.
+            page.locator("#quickAddModel").click()
+            page.locator("#chatService").select_option("")
+            page.locator("#chatProvider").select_option("ollama")
             page.locator("#chatBase").fill(url)
             page.locator("#listChatModels").click()
             expect(page.locator("#chatModel")).to_have_value("local-model")

@@ -1,14 +1,14 @@
 'use strict';
-// Dialogs, model credentials and in-flight requests belong to one project window.
+// The legacy browser/Python client uses session-only keys. Native connections resolve secrets in Rust.
 const projectChat = (() => {
   const keys = new Map(), drafts = new Map();
   const input = $('chatInput'), log = $('chatMessages'), scroller = $('chatScroll');
   const defaults = {ollama:'http://127.0.0.1:11434', openai:''};
   const emptySelection = () => ({history:true, brief:false, memory:false, docs:[], text:''});
-  let session, listRequest, previewSerial = 0;
-  const channel = s => JSON.stringify([s.provider,s.base_url,s.model]);
+  let session, listRequest, previewSerial = 0, historyLimit = 6;
+  const channel = s => JSON.stringify([s.provider,s.base_url,s.service_id,s.model]);
   const credential = (id,s) => JSON.stringify([id,s.provider,s.base_url]);
-  const modelName = c => (c.provider==='ollama'?'Ollama':'API')+' · '+c.model;
+  const modelName = c => c.label || (c.provider==='ollama'?'Ollama':'API')+' · '+c.model;
   const scrollToLatest = () => {scroller.scrollTop=scroller.scrollHeight};
   const status = message => stat('chatStatus',message);
   const same = s => session===s;
@@ -24,11 +24,11 @@ const projectChat = (() => {
     return data;
   }
   function history(s,include){
-    if(!s.config||!include)return [];
+    if(!s.config||!include||!historyLimit)return [];
     const messages=[];
     let remaining=24000;
     // Only send consecutive recent turns from the exact same service and model.
-    for(const t of s.turns.slice(-6).reverse()){
+    for(const t of s.turns.slice(-historyLimit).reverse()){
       if(channel(t)!==channel(s.config))break;
       remaining-=t.question.length+t.reply.length;
       if(remaining<0)break;
@@ -53,7 +53,11 @@ const projectChat = (() => {
     $('clearChat').hidden=!s.turns.length;
     $('olderChat').hidden=!s.more;
     $('olderChat').disabled=locked;
-    $('chatModelName').textContent=c?modelName(c):'设置模型';
+    $('chatModelName').textContent=c?modelName(c):window.mossSettings?'选择模型':'设置模型';
+    if(window.mossSettings){
+      $('chatSettings').title=c?c.model+' · '+c.base_url:'选择或添加模型';
+      $('chatSettings').setAttribute('aria-label',c?'切换模型，当前为 '+modelName(c):'选择或添加模型');
+    }
     $('chatGuide').textContent=c?'输入问题，或从下方选择一个起点。':'先在左上角设置模型，再输入问题或选择下方的提示。';
     const info=[];
     if(sel.brief)info.push('课题概况');
@@ -79,7 +83,9 @@ const projectChat = (() => {
     copy.className='copy-chat';
     const remember=btn('加入记忆',()=>rememberReply(t.reply));
     remember.className='copy-chat';
-    info.append(textNode('strong',modelName(t)),copy,remember);
+    const author=textNode('strong',modelName(t));
+    author.title=t.model+' · '+t.base_url;
+    info.append(author,copy,remember);
     const answer=textNode('div','');answer.className='answer';
     // Render model output as text. Only style fenced code and paired emphasis.
     t.reply.split('```').forEach((part,i)=>{
@@ -101,10 +107,12 @@ const projectChat = (() => {
     log.replaceChildren();status('');input.value=drafts.get(project)||'';
     update(s);resize();
     try{
-      const data=await store(s,'history');
+      const [data,config]=await Promise.all([store(s,'history'),window.mossSettings?.load(project)]);
       if(!same(s))return;
-      s.config=data.settings;
+      s.config=window.mossSettings?config:data.settings;
+      if(!window.mossSettings && s.config)delete s.config.service_id;
       s.turns=data.turns;
+      if(window.mossSettings)for(const t of s.turns)t.label=window.mossSettings.label(t);
       s.more=data.more;
       log.append(...s.turns.map(turnElement));
     }catch(e){
@@ -119,6 +127,7 @@ const projectChat = (() => {
     if(!session)return;
     if(input.value)drafts.set(session.project,input.value);
     else drafts.delete(session.project);
+    window.mossSettings?.closeMenu();
     session.controller?.abort();
     listRequest?.abort();previewSerial++;
     session=null;log.replaceChildren();input.value='';
@@ -131,6 +140,7 @@ const projectChat = (() => {
       const page=await store(s,'history',{before:s.turns[0].id});
       if(!same(s))return;
       const before=scroller.scrollHeight;
+      if(window.mossSettings)for(const t of page.turns)t.label=window.mossSettings.label(t);
       s.turns.unshift(...page.turns);s.more=page.more;
       log.prepend(...page.turns.map(turnElement));
       scroller.scrollTop+=scroller.scrollHeight-before;
@@ -256,7 +266,9 @@ const projectChat = (() => {
   }
   $('chatContext').onclick=()=>{
     const sel=session.selection;
-    $('includeHistory').checked=sel.history;
+    $('includeHistory').disabled=!historyLimit;
+    $('includeHistory').checked=!!historyLimit&&sel.history;
+    stat('chatLimitHint',historyLimit?'附带当前模型最近的对话（最多 '+historyLimit+' 轮）':'已在“对话与资料”中关闭历史对话');
     $('includeBrief').disabled=!(brief.direction||brief.plan||brief.datasets);
     $('includeBrief').checked=sel.brief&&!$('includeBrief').disabled;
     stat('briefLabel',$('includeBrief').disabled?'课题概况（请先填写并保存）':dirty?'已保存的课题概况（不含未保存的修改）':'已保存的课题概况');
@@ -312,7 +324,9 @@ const projectChat = (() => {
     const pending=turnElement({question});
     log.append(pending);status('');update(s);scrollToLatest();
     try{
-      const {reply}=await relay('complete',{...c,messages,api_key:keys.get(credential(s.project,c))||''},controller.signal);
+      const {reply}=window.mossSettings?
+        await window.mossSettings.complete(c,messages,controller.signal):
+        await relay('complete',{...c,messages,api_key:keys.get(credential(s.project,c))||''},controller.signal);
       if(!same(s))return;
       controller.signal.throwIfAborted();
       const record={...c,question,reply};
@@ -337,5 +351,19 @@ const projectChat = (() => {
       }
     }
   };
-  return {open,leave,sourceSaved,scrollToLatest};
+  function setModel(project,config){
+    const s=session;
+    if(!s||s.project!==project||s.controller||s.loading)return;
+    const changed=s.config && (!config || channel(config)!==channel(s.config));
+    const hadSources=s.selection.brief||s.selection.memory||s.selection.docs.length;
+    if(changed)s.selection=emptySelection();
+    s.config=config;
+    update(s);
+    status(changed && hadSources?'已切换模型，先前引用的资料已取消，请按需重新勾选。':'');
+  }
+  function setHistory(limit){
+    historyLimit=limit;
+    if(session)update(session);
+  }
+  return {open,leave,sourceSaved,scrollToLatest,setModel,setHistory,checkBase};
 })();
