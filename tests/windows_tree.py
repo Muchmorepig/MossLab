@@ -26,6 +26,7 @@ from native_smoke import PNG
 from research_browser import tiny_pdf
 from tree_browser import ROOT, available_port, check_browser
 from terminal_browser import check_windows_terminal
+from nas_browser import check_nas
 
 EXE = ROOT / "target/release/mosslab.exe"
 REMOTE_ROOT = "/data/地钱 课题"
@@ -306,6 +307,7 @@ def check_desktop(env):
         expect(page.locator("#fileTransfer")).to_contain_text("已取消下载",timeout=15000)
         page.locator("#fileClose").click()
         print("PASS desktop SSH file preview and native Save As cancellation", flush=True)
+        check_nas(page, Path(env["MOSSLAB_DATA_DIR"]).parent, lambda title: close_window(app, title))
         check_windows_terminal(page)
         print("Confirmed WebView2 project persistence, unsaved-close cancellation and SSH", flush=True)
         close_window(app)

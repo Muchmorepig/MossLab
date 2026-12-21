@@ -1,4 +1,4 @@
-//! Read-only, project-bound remote files. Never put an SSH key, a remote path
+//! Read-only, project-bound SSH and NAS files. Never put an SSH key, a remote path
 //! or a user-supplied local destination in a download URL.
 use super::{bad, directory, internal, json_response, response, terminal, App, Result};
 use axum::{
@@ -37,6 +37,7 @@ pub(super) type Tickets = Arc<Mutex<HashMap<String, Source>>>;
 pub(super) fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     let js = "text/javascript; charset=utf-8";
     Some(match path {
+        "/nas.js" => (js, include_bytes!("../mosslab/nas.js")),
         "/remote-files.js" => (js, include_bytes!("../mosslab/remote-files.js")),
         "/remote-files.css" => ("text/css", include_bytes!("../mosslab/remote-files.css")),
         "/markdown-it.js" => (js, include_bytes!("../target/mosslab-web/markdown-it.js")),
@@ -126,9 +127,19 @@ fn preview_options(name: &str) -> Result<(&'static str, u64, bool)> {
     })
 }
 
+enum Reader {
+    Ssh {
+        child: Child,
+        output: BufReader<ChildStdout>,
+    },
+    Share {
+        file: tokio::fs::File,
+        modified: Option<std::time::SystemTime>,
+    },
+}
+
 pub(super) struct Source {
-    child: Child,
-    output: BufReader<ChildStdout>,
+    reader: Reader,
     _permit: OwnedSemaphorePermit,
     pub(super) name: String,
     pub(super) size: u64,
@@ -139,7 +150,7 @@ pub(super) struct Source {
 async fn timed<T>(op: impl std::future::Future<Output = io::Result<T>>) -> Result<T> {
     timeout(WAIT, op)
         .await
-        .map_err(|_| bad("连接或读取超时，请检查 SSH 后重试。"))?
+        .map_err(|_| bad("连接或读取超时，请检查网络和文件来源后重试。"))?
         .map_err(|_| bad(LOST))
 }
 
@@ -152,13 +163,52 @@ impl Source {
             .map_err(|_| bad("正在读取多个文件，请稍后重试。"))?;
         let db = app.db.clone();
         let query = obj.clone();
-        let (host, root) = tokio::task::spawn_blocking(move || terminal::target(&db, &query))
-            .await
-            .map_err(internal)?
-            .map_err(bad)?;
+        use super::nas::{self, Target};
+        let target = if obj.get("nas").is_some() {
+            nas::blocking(app, move || nas::target(&db, &query)).await?
+        } else {
+            let (host, root) = tokio::task::spawn_blocking(move || terminal::target(&db, &query))
+                .await
+                .map_err(internal)?
+                .map_err(bad)?;
+            Target::Ssh(host, root)
+        };
+        let (reader, size) = match target {
+            Target::Ssh(host, root) => Self::ssh(&host, &root, obj, limit, prefix).await?,
+            Target::Share(handle, meta) => {
+                let file = tokio::fs::File::from_std(handle);
+                (
+                    Reader::Share {
+                        file,
+                        modified: meta.modified().ok(),
+                    },
+                    meta.len(),
+                )
+            }
+        };
+        if !prefix && limit > 0 && size > limit {
+            return Err(bad(LARGE));
+        }
+        Ok(Self {
+            reader,
+            _permit: permit,
+            name: suggested(&name),
+            size,
+            remaining: if limit == 0 { size } else { size.min(limit) },
+            finished: false,
+        })
+    }
+
+    async fn ssh(
+        host: &str,
+        root: &str,
+        obj: &Value,
+        limit: u64,
+        prefix: bool,
+    ) -> Result<(Reader, u64)> {
         let request = json!({"root":root,"parts":obj["parts"],"limit":limit,"prefix":prefix});
         let payload = STANDARD.encode(request.to_string());
-        let mut child = Command::from(directory::ssh_connection(&host))
+        let mut child = Command::from(directory::ssh_connection(host))
             .arg("python3 -I -")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -182,37 +232,38 @@ impl Source {
             .and_then(|s| s.strip_suffix('\n'))
             .and_then(|s| s.parse::<u64>().ok())
             .ok_or_else(|| bad("读取文件失败，请检查 SSH 连接和远端 Python 3。"))?;
-        if !prefix && limit > 0 && size > limit {
-            return Err(bad(LARGE));
-        }
-        Ok(Self {
-            child,
-            output,
-            _permit: permit,
-            name: suggested(&name),
-            size,
-            remaining: if limit == 0 { size } else { size.min(limit) },
-            finished: false,
-        })
+        Ok((Reader::Ssh { child, output }, size))
     }
 
-    // Withhold the last bytes until SSH has confirmed a successful exit. A
-    // failed transfer must not be mistaken for a complete local file.
+    // Publish the last bytes only after verifying the underlying stream.
     async fn next(&mut self) -> Result<Option<Vec<u8>>> {
         if self.finished {
             return Ok(None);
         }
         let mut bytes = vec![0; self.remaining.min(128 * 1024) as usize];
         if !bytes.is_empty() {
-            timed(self.output.read_exact(&mut bytes)).await?;
+            match &mut self.reader {
+                Reader::Ssh { output, .. } => timed(output.read_exact(&mut bytes)).await?,
+                Reader::Share { file, .. } => timed(file.read_exact(&mut bytes)).await?,
+            };
             self.remaining -= bytes.len() as u64;
         }
         if self.remaining == 0 {
-            let mut test = [0u8; 1];
-            if timed(self.output.read(&mut test)).await? != 0
-                || !timed(self.child.wait()).await?.success()
-            {
-                return Err(bad(LOST));
+            match &mut self.reader {
+                Reader::Ssh { output, child } => {
+                    let mut test = [0u8; 1];
+                    if timed(output.read(&mut test)).await? != 0
+                        || !timed(child.wait()).await?.success()
+                    {
+                        return Err(bad(LOST));
+                    }
+                }
+                Reader::Share { file, modified } => {
+                    let info = timed(file.metadata()).await?;
+                    if info.len() != self.size || info.modified().ok() != *modified {
+                        return Err(bad(LOST));
+                    }
+                }
             }
             self.finished = true;
         }
@@ -358,8 +409,7 @@ mod transfer_tests {
             .unwrap();
         let output = BufReader::new(child.stdout.take().unwrap());
         Source {
-            child,
-            output,
+            reader: Reader::Ssh { child, output },
             _permit: Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap(),
             name: "样本".into(),
             size: length,

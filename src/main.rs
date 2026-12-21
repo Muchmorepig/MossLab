@@ -6,6 +6,7 @@ mod desktop;
 
 mod chat;
 mod directory;
+mod nas;
 mod research;
 mod remote_files;
 mod workbook;
@@ -50,6 +51,7 @@ struct App {
     slots: Arc<Semaphore>,
     terminals: Arc<Semaphore>,
     transfers: Arc<Semaphore>,
+    nas_slots: Arc<Semaphore>,
     tickets: remote_files::Tickets,
     terminal_key: Arc<str>,
 }
@@ -119,13 +121,14 @@ fn package(meta: &Value) -> Result<Vec<u8>> {
 }
 fn list_workspace(db: &Connection) -> Result<Value> {
     let mut project_query = db.prepare(
-        "SELECT p.id,p.name,d.host,d.root,COALESCE(t.auto_collapse,0) FROM project p
+        "SELECT p.id,p.name,d.host,d.root,COALESCE(t.auto_collapse,0),
+                EXISTS(SELECT 1 FROM project_nas n WHERE n.project=p.id) FROM project p
          LEFT JOIN project_directory d ON d.project=p.id
          LEFT JOIN project_terminal_settings t ON t.project=p.id ORDER BY p.id")?;
     let projects = project_query.query_map([], |r| Ok(json!({
         "id":r.get::<_,i64>(0)?, "name":r.get::<_,String>(1)?,
         "host":r.get::<_,Option<String>>(2)?, "root":r.get::<_,Option<String>>(3)?,
-        "terminal_auto_collapse":r.get::<_,bool>(4)?
+        "terminal_auto_collapse":r.get::<_,bool>(4)?, "has_nas":r.get::<_,bool>(5)?
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut template_query = db.prepare("SELECT id,project,title,source,note,color,created,image IS NOT NULL FROM template ORDER BY id DESC")?;
     let templates = template_query.query_map([], |r| Ok(json!({
@@ -211,7 +214,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     let path = request.uri().path().to_owned();
     if method == Method::GET && path == "/" {
         let mut page = response(StatusCode::OK, "text/html; charset=utf-8", PAGE.replace(
-            "<!--native-terminal-->", r#"<link rel="stylesheet" href="/remote-files.css"><script src="/remote-files.js"></script><script src="/terminal.js"></script>"#));
+            "<!--native-terminal-->", r#"<link rel="stylesheet" href="/remote-files.css"><script src="/remote-files.js"></script><script src="/nas.js"></script><script src="/terminal.js"></script>"#));
         let csp = page.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap()
             .replace("connect-src 'self'", &format!("connect-src 'self' ws://127.0.0.1:{0} ws://localhost:{0}", app.port));
         page.headers_mut().insert(header::CONTENT_SECURITY_POLICY, csp.parse().unwrap());
@@ -240,13 +243,14 @@ async fn handle(app: App, request: Request) -> Result<Response> {
             return remote_files::browser_download(&app.tickets, id).await;
         }
     }
-    if method == Method::POST && matches!(path.as_str(), "/api/remote/preview" | "/api/remote/prepare") {
+    if method == Method::POST && matches!(path.as_str(), "/api/remote/preview" | "/api/remote/prepare" | "/api/remote/nas") {
         if !request.headers().contains_key(header::ORIGIN)
             || request.headers().get("X-MossLab-SSH").map(|v| v.as_bytes()) != Some(app.terminal_key.as_bytes()) {
             return Err(Problem(StatusCode::FORBIDDEN,"请从桌面版或本次启动的 SSH 专用地址打开。"));
         }
         let body = tokio::time::timeout(Duration::from_secs(15), to_bytes(request.into_body(), 128 * 1024))
             .await.map_err(|_| bad("请求超时"))?.map_err(|_| bad("文件请求过大"))?;
+        if path == "/api/remote/nas" { return nas::handle(app, &body).await; }
         return remote_files::handle(app, &body, path == "/api/remote/prepare").await;
     }
     let slot = app.slots.clone().try_acquire_owned().map_err(|_| Problem(StatusCode::SERVICE_UNAVAILABLE, "请稍后重试"))?;
@@ -332,6 +336,7 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random);
     let state = App {
         db:Arc::new(path.clone()), port, slots:Arc::new(Semaphore::new(8)),
+        nas_slots:Arc::new(Semaphore::new(4)),
         transfers:Arc::new(Semaphore::new(4)), tickets:Default::default(),
         terminals:Arc::new(Semaphore::new(4)), terminal_key:Arc::from(key.as_str()),
     };

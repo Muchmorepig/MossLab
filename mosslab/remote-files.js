@@ -55,7 +55,9 @@ window.remoteFiles = (() => {
     const ext = entry.name.includes('.') ? entry.name.split('.').pop().toLowerCase() : '';
     const file = {
       name:entry.name, ext, path:[project.host,...names,entry.name].join(' / '),
-      body:{project:project.id,root:project.root,host:project.host,parts:[...parts,entry.key]}
+      body:project.nas
+        ? {project:project.id,nas:project.nas,parts:[...parts,entry.key]}
+        : {project:project.id,root:project.root,host:project.host,parts:[...parts,entry.key]}
     };
     const line = node('div','','remote-row');
     const open = button(entry.name,() => preview(file));
@@ -166,7 +168,7 @@ window.remoteFiles = (() => {
     $('fileBadge').dataset.format = file.ext;
     view.className='file-empty';
     view.setAttribute('aria-busy','true');
-    view.append(node('span','正在通过 SSH 读取文件…'));
+    view.append(node('span',file.body.nas?'正在读取 NAS 文件…':'正在通过 SSH 读取文件…'));
     if (!dialog.open) dialog.showModal();
     if (!notice.hidden) dialog.append(notice);
     try {
@@ -194,7 +196,7 @@ window.remoteFiles = (() => {
         } else textPreview(text,cut);
       }
     } catch (err) {
-      error(s,err.name==='TypeError'?'读取中断，请检查 SSH 连接或刷新目录。':err.message);
+      error(s,err.name==='TypeError'?'读取中断，请检查连接或刷新目录。':err.message);
     } finally {
       if (s===current) view.removeAttribute('aria-busy');
     }
@@ -414,5 +416,8 @@ window.remoteFiles = (() => {
     tools.append(buttonSize);tools.hidden=false;
     hint.textContent=img.naturalWidth+' × '+img.naturalHeight+' px';
   }
-  return {row,transfer,busy:()=>!!transferJob};
+  async function nasRequest(body) {
+    return (await fetchFile({body},'nas')).json();
+  }
+  return {row,transfer,busy:()=>!!transferJob,nasRequest,authorized:!!key};
 })();

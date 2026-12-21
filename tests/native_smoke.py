@@ -31,6 +31,47 @@ def request(base, path, data=None, headers=None):
         return error.code, error.read()
 
 
+def check_nas(base, headers, tmp, project):
+    root = tmp / 'NAS 共享'
+    root.mkdir()
+    (root/'.secret').touch()
+    (root/'#recycle').mkdir()
+    (root/'@eaDir').mkdir()
+    for i in range(202):
+        (root/f'{i:03}.txt').write_bytes(b'contents')
+    if os.name != 'nt':
+        (root/'external').symlink_to(tmp)
+        (root/'link.txt').symlink_to(root/'001.txt')
+    route = '/api/remote/nas'
+    setup = dict(action='connect', project=project, mode='share', root=str(root))
+    assert request(base,route,setup,{'Origin':base})[0] == 403
+    assert request(base,route,setup,{**headers,'Origin':'https://example.org'})[0] == 403
+    status, body = request(base,route,setup,headers)
+    assert status == 200, body
+    saved = json.loads(body)
+    token = saved['location']['binding']
+    page = saved['page']
+    assert page['next'] == 200 and len(page['entries']) == 200
+    query = dict(project=project,nas=token,parts=[],action='list',offset=200)
+    rest = json.loads(request(base,route,query,headers)[1])
+    assert rest['next'] is None
+    assert [e['name'] for e in page['entries'] + rest['entries'] if e['kind']=='file'] == [
+        f'{i:03}.txt' for i in range(202)]
+    assert request(base,route,dict(query,project=13),headers)[0] == 400
+    assert request(base,route,dict(query,nas='old'),headers)[0] == 400
+    def preview(*parts):
+        keys = [base64.b64encode(s.encode()).decode() for s in parts]
+        return request(base,'/api/remote/preview',dict(project=project,nas=token,parts=keys),headers)
+    assert preview('001.txt') == (200,b'contents')
+    for parts in [('..','001.txt'), ('.secret',), ('link.txt',), ('external','file.txt'),
+                  ('#recycle','a.txt'), ('dir\\file.txt',), ('a/b.txt',)]:
+        assert preview(*parts)[0] == 400
+    assert request(base,route,dict(setup,nas=token),headers)[0] == 200
+    assert preview('001.txt')[0] == 400
+    assert request(base,route,dict(query,action='disconnect'),headers)[0] == 400
+    print("PASS NAS authorization, paging, project boundaries and stale binding rejection")
+
+
 def run():
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "workspace.sqlite3"
@@ -49,6 +90,8 @@ def run():
             proc = launch(EXE, folder)
             try:
                 base = proc.stdout.readline().strip().split()[-1]
+                key = proc.stdout.readline().strip().split('#terminal=')[-1]
+                headers = {'Origin':base,'X-MossLab-SSH':key}
                 page = request(base, "/")[1]
                 assert "苔序".encode() in page and b'src="/mosslab-logo.webp"' in page
                 status, image = request(base, "/mosslab-logo.webp")
@@ -61,6 +104,10 @@ def run():
                 if attempt:
                     assert any(t["id"] == record for t in workspace["templates"])
                     assert not next(p for p in workspace["projects"] if p["id"] == project)["terminal_auto_collapse"]
+                    assert not legacy["has_nas"]
+                    assert next(p for p in workspace["projects"] if p["id"] == project)["has_nas"]
+                    nas = json.loads(request(base, "/api/remote/nas", dict(project=project,action='status'), headers)[1])
+                    assert nas['location']['root'] == str(Path(folder)/'NAS 共享')
                     break
                 pref = "/api/research/terminal-settings"
                 assert request(base, pref, dict(project=13, auto_collapse="yes"))[0] == 400
@@ -71,6 +118,7 @@ def run():
                 status, result = request(base, "/api/projects", {"name": "new"})
                 assert status == 201
                 project = json.loads(result)["id"]
+                check_nas(base,headers,Path(folder),project)
                 assert request(base, "/api/projects", {"name": "new"})[0] == 409
                 template = dict(project=project, title="Demo", source="Fig 2", color="#223344",
                                 note="remark", image="data:image/png;base64," + base64.b64encode(PNG).decode())

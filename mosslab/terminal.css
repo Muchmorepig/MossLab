@@ -3,10 +3,10 @@
 }
 #desk:has(#terminal:not([hidden])) > main {
   display:flex; flex-direction:column; min-height:0; flex:1; width:100%;
-  max-width:1480px; margin:0 auto; padding-block:16px;
+  max-width:1480px; margin:0 auto; padding-block:0 16px;
 }
 #terminalTab.live::after {
-  content:""; display:inline-block; width:7px; height:7px; margin:0 0 2px 7px;
+  content:""; position:absolute; right:4px; top:4px; width:6px; height:6px;
   border-radius:50%; background:#448656;
 }
 #terminal { display:flex; min-height:0; flex:1; padding-top:14px; }

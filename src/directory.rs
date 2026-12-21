@@ -47,7 +47,7 @@ pub(super) fn ssh_connection(host: &str) -> Command {
     ssh
 }
 
-fn read_page(host: &str, root: &str, parts: &Value, offset: u64) -> Result<Value> {
+pub(super) fn read_page(host: &str, root: &str, parts: &Value, offset: u64) -> Result<Value> {
     let parts = parts.as_array().ok_or_else(|| bad("无效的目录层级"))?;
     if parts.len() > 256 || parts.iter().any(|k| !k.as_str().is_some_and(|s| s.len() <= 400))
         || offset > i32::MAX as u64 {

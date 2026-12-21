@@ -27,7 +27,7 @@ enum Action {
     Download(String),
     CancelDownload(String),
     Transfer(String, serde_json::Value),
-    PickFolder(i64),
+    PickFolder(i64, bool),
     OpenFolder(i64),
     Exit,
 }
@@ -125,10 +125,10 @@ fn save_template(window: &Window, data_dir: &Path, id: i64) -> DesktopResult<()>
     Ok(())
 }
 
-fn pick_folder(window: &Window, view: &WebView, id: i64) -> DesktopResult<()> {
+fn pick_folder(window: &Window, view: &WebView, id: i64, nas: bool) -> DesktopResult<()> {
     let folder = FileDialog::new()
         .set_parent(window)
-        .set_title("选择课题的本地保存位置")
+        .set_title(if nas { "选择 NAS 共享目录" } else { "选择课题的本地保存位置" })
         .pick_folder();
     let path = serde_json::to_string(&folder.as_deref().and_then(Path::to_str))?;
     view.evaluate_script(&format!("window.mossFolderPicked({id}, {path})"))?;
@@ -205,7 +205,7 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
             let action = match message["action"].as_str() {
                 Some("save-remote") => ticket().map(Action::Download),
                 Some("cancel-remote") => ticket().map(Action::CancelDownload),
-                Some("pick-folder") => positive("id").map(Action::PickFolder),
+                Some("pick-folder") => positive("id").map(|id| Action::PickFolder(id, message["nas"] == true)),
                 Some("open-folder") => positive("project").map(Action::OpenFolder),
                 _ => None,
             };
@@ -291,8 +291,8 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
                 let arg = serde_json::json!([id,data]);
                 let _ = workbench.evaluate_script(&format!("window.remoteFiles?.transfer(...{arg})"));
             }
-            Event::UserEvent(Action::PickFolder(id)) => {
-                if let Err(error) = pick_folder(&window, &workbench, id) {
+            Event::UserEvent(Action::PickFolder(id, nas)) => {
+                if let Err(error) = pick_folder(&window, &workbench, id, nas) {
                     report_error(error.as_ref());
                 }
             }

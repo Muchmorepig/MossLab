@@ -1,9 +1,7 @@
 #desk:has(#chat:not([hidden])) { display:flex; flex-direction:column; height:100dvh; min-height:520px; }
 #desk:has(#chat:not([hidden])) > main {
-  display:flex; flex-direction:column; min-height:0; width:100%; flex:1; margin:0 auto; padding-block:16px 12px;
+  display:flex; flex-direction:column; min-height:0; width:100%; flex:1; margin:0 auto; padding-block:4px 12px;
 }
-.desk-header strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.desk-header button { flex-shrink:0; }
 #chat {
   display:flex; flex:1; flex-direction:column; min-height:0; width:min(100%,880px); margin:auto;
 }
@@ -60,9 +58,6 @@
 #modelStatus,#contextStatus { font-size:14px; color:#5b6347; }
 @media(max-width:640px),(max-height:620px) {
   #desk:has(#chat:not([hidden])) > main { padding:6px 14px; }
-  .desk-header { padding:7px 10px; gap:5px; }
-  #tabs { gap:2px; padding-block:3px; }
-  #tabs button { padding:6px; font-size:14px; }
   .chat-bar { padding:5px 0; }
   #chatWelcome { padding-block:10px; }
   .sprout { width:42px; height:42px; }

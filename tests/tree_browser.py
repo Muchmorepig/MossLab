@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 from chat_browser import check_chat
+from nas_browser import check_navigation, check_nas
 from terminal_browser import check_access, check_scrollback
 from research_browser import check_research
 from playwright.sync_api import expect, sync_playwright
@@ -82,6 +83,7 @@ def check_browser(url, project_path, tmp):
             page.get_by_role("button", name="创建", exact=True).click()
         assert bind.value.ok, (bind.value.status, bind.value.text().encode("unicode_escape"))
         expect(page.locator("#chat")).to_be_visible()
+        check_navigation(page)
         first = project_folder(page)
         assert first.parent.samefile(local)
         page.get_by_role("button", name="服务器文件").click()
@@ -101,6 +103,7 @@ def check_browser(url, project_path, tmp):
         if os.name != "nt":
             remote_files_browser.check_files(page, url, Path(project_path))
             remote_files_browser.check_access(url, Path(project_path))
+            check_nas(page, tmp)
             check_scrollback(page, project_path)
         page.get_by_role("button", name="返回开始页").click()
         expect(page.locator("#termScreen .xterm")).to_have_count(0)

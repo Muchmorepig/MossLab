@@ -33,7 +33,9 @@ function choosePanel(section){
     if(selected)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
   }
   if(section==='terminal')window.projectTerminal?.show();
-  if(section==='server')renderTree();
+  if(section==='server'){
+    if(window.nasPanel)window.nasPanel.show();else renderTree();
+  }
   if(section==='templates')cards();
   if(section==='chat')projectChat.scrollToLatest();
 }
@@ -64,18 +66,22 @@ window.mossFolderPicked=(id,path)=>{
   const {button,input,generation}=picker;
   picker=null;button.disabled=false;
   if(path && generation===epoch && input.closest('dialog').open){
+    if(input.id==='nasRoot'){
+      // A Windows folder picker may return a verbatim UNC or drive path.
+      path=path.replace(/^\\\\\?\\UNC\\/i,'\\\\').replace(/^\\\\\?\\(?=[a-z]:\\)/i,'');
+    }
     input.value=path;input.focus();
   }
 };
 if(window.ipc?.postMessage){
-  for(const [key,target] of [['chooseNewLocation','newLocation'],['chooseLocation','locationInput']]){
+  for(const [key,target] of [['chooseNewLocation','newLocation'],['chooseLocation','locationInput'],['chooseNas','nasRoot']]){
     const button=$(key);
     button.hidden=false;
     button.onclick=()=>{
       if(picker)return;
       button.disabled=true;
       picker={id:++pickerId,button,input:$(target),generation:epoch};
-      window.ipc.postMessage(JSON.stringify({action:'pick-folder',id:picker.id}));
+      window.ipc.postMessage(JSON.stringify({action:'pick-folder',id:picker.id,nas:key==='chooseNas'}));
     };
   }
   $('openFolder').hidden=false;
@@ -183,7 +189,7 @@ async function openProject(id){
   brief=result.brief||{...blankBrief};dirty=false;
   for(const k of ['direction','plan','datasets'])$(k).value=brief[k];
   documents=result.documents;hypotheses=result.hypotheses;picked=new Set(documents.slice(0,3).map(d=>d.id));
-  $('deskName').textContent=currentProject().name;
+  $('deskName').textContent=$('deskName').title=currentProject().name;
   for(const key of ['briefStatus','importStatus','expandStatus','ideaStatus','onlineStatus','expandQuery','kbQuery']) {
     if('value' in $(key))$(key).value='';else stat(key);
   }

@@ -8,6 +8,8 @@ publish = false
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
 base64 = "0.22"
 calamine = "0.31"
+cap-std = "4.0.3"
+cap-fs-ext = "4"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = { version = "0.3", features = ["std"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
