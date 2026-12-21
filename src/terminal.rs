@@ -179,7 +179,7 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
         _ = socket.recv() => return Err(LOST),
     };
     match &banner {
-        b"MLPTY1\n" => (),
+        b"MLPTY2\n" => (),
         b"NO_DIR\n" => return Err("远程目录不存在或无法进入，请检查课题目录。"),
         _ => return Err("服务器启动信息干扰了终端，请检查非交互式 Shell 的输出。"),
     }
@@ -210,6 +210,12 @@ async fn pump(socket: &mut WebSocket, tx: &mut ChildStdin, rx: &mut ChildStdout)
     // accepting keystrokes, resizes and disconnects.
     let mut pending = 0;
     let mut buf = [0u8; 32768];
+    // Track header and body across select! iterations: input or an ACK may
+    // interrupt an output read at any byte boundary. Never scan terminal text
+    // for an end marker or count framing bytes against xterm's flow window.
+    let mut header = [0u8; 4];
+    let mut filled = 0usize;
+    let mut remaining = 0usize;
     let mut eof = false;
     let drain = sleep(Duration::ZERO);
     tokio::pin!(drain);
@@ -217,18 +223,32 @@ async fn pump(socket: &mut WebSocket, tx: &mut ChildStdin, rx: &mut ChildStdout)
         if eof && pending == 0 {
             return Ok(());
         }
-        let limit = buf.len().min(WINDOW - pending);
+        let limit = remaining.min(WINDOW - pending);
+        let dest = if remaining == 0 {
+            &mut header[filled..]
+        } else {
+            &mut buf[..limit]
+        };
         tokio::select! {
             _ = &mut drain, if eof => return Ok(()),
-            part = rx.read(&mut buf[..limit]), if !eof && limit > 0 => {
+            part = rx.read(dest), if !eof && pending < WINDOW => {
                 let n = part.map_err(|_| LOST)?;
-                if n == 0 {
-                    // Let xterm parse the last batch before announcing exit and
-                    // folding the view. Bound the wait for a suspended WebView.
-                    eof = true;
-                    drain.as_mut().reset(Instant::now() + Duration::from_secs(3));
+                if n == 0 { return Err(LOST); }
+                if remaining == 0 {
+                    filled += n;
+                    if filled < header.len() { continue; }
+                    filled = 0;
+                    remaining = u32::from_be_bytes(header) as usize;
+                    if remaining > buf.len() { return Err(LOST); }
+                    if remaining == 0 {
+                        // Don't wait for ssh.exe to exit before closing its stdin.
+                        // Bound the wait for xterm to acknowledge the last batch.
+                        eof = true;
+                        drain.as_mut().reset(Instant::now() + Duration::from_secs(3));
+                    }
                     continue;
                 }
+                remaining -= n;
                 let data = Message::Binary(buf[..n].to_vec().into());
                 timeout(WAIT, socket.send(data)).await.map_err(|_| LOST)?.map_err(|_| LOST)?;
                 pending += n;

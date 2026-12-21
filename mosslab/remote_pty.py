@@ -8,6 +8,7 @@ import select
 import struct
 import sys
 import termios
+import time
 
 # The SSH channel is a binary pipe, not another terminal. Only the remote PTY
 # handles line discipline, signals, UTF-8 input and full-screen applications.
@@ -17,8 +18,8 @@ def resize(fd, rows, cols):
 
 def relay(master):
     # Input: big-endian u32 length + bytes, or a zero length + u16 rows/cols.
-    # Output: the raw terminal stream. Keep Ctrl+C and resize responsive even
-    # when the local renderer has stopped reading a flood of output.
+    # Output: u32 byte count + raw terminal data. A zero count asks the
+    # client to close stdin after the last bytes, before the SSH channel exits.
     inbound, keys, output = bytearray(), bytearray(), bytearray()
     os.set_blocking(master, False)
     os.set_blocking(1, False)
@@ -57,6 +58,7 @@ def relay(master):
                 data = os.read(master, 32768)
                 if not data:
                     break
+                output.extend(struct.pack(">I", len(data)))
                 output.extend(data)
             if master in writable:
                 del keys[:os.write(master, keys)]
@@ -67,6 +69,7 @@ def relay(master):
                 raise
             break  # The slave has closed. Drain the tail before reporting exit.
     os.set_blocking(1, True)
+    output.extend(struct.pack(">I", 0))
     while output:
         del output[:os.write(1, output)]
     return True
@@ -95,7 +98,7 @@ def main():
         os.execl(shell, shell, "-ic", command)
 
     try:
-        os.write(1, b"MLPTY1\n")
+        os.write(1, b"MLPTY2\n")
         finished = relay(master)
     finally:
         # Closing the master hangs up the foreground process on disconnect.
@@ -103,6 +106,13 @@ def main():
     if not finished:
         return 0
     _, status = os.waitpid(pid, 0)
+    # Keep the channel alive while OpenSSH forwards the last batch. A client
+    # that's already gone must not leave a waiting helper on the server.
+    deadline = time.monotonic() + 5
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0 or not select.select([0], [], [], left)[0] or not os.read(0, 32768):
+            break
     return os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status)
 
 

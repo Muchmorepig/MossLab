@@ -54,7 +54,11 @@ async def serve(tmp):
             assert await process.stdin.readexactly(len(source)) == source
             config = json.loads(await process.stdin.readline())
             assert config["root"] == REMOTE_ROOT and config["mode"] == "codex"
-            process.stdout.write(b"MLPTY1\ncodex-ready\r\n")
+            def output(data):
+                process.stdout.write(len(data).to_bytes(4, "big") + data)
+
+            process.stdout.write(b"MLPTY2\n")
+            output(b"codex-ready\r\n")
             received = bytearray()
             while b"\r" not in received:
                 length = int.from_bytes(await process.stdin.readexactly(4), "big")
@@ -62,7 +66,10 @@ async def serve(tmp):
                 if length:
                     received.extend(frame)
             assert received == b"probe\r"
-            process.stdout.write(b"remote-echo-ok\r\n")
+            output(b"remote-echo-ok\r\n")
+            output(b"")
+            await asyncio.wait_for(process.stdin.read(), timeout=10)
+            print("Confirmed Windows OpenSSH input closed after final output", file=sys.stderr, flush=True)
             process.exit(0)
             return
         script = (await process.stdin.read()).decode()
