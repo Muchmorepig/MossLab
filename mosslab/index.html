@@ -280,9 +280,9 @@
       <strong id="termHost"></strong><code id="termPath"></code>
     </div>
     <div class="term-launch">
-      <button class="primary" id="termCodex">启动 Codex</button>
+      <button class="primary" id="termCodex" title="启动 Codex (Ctrl+Alt+C)" aria-keyshortcuts="Control+Alt+C">启动 Codex</button>
       <button id="termResume" title="从远端 Codex 的会话列表中选择">继续会话</button>
-      <button id="termShell">打开 Shell</button>
+      <button id="termShell" title="新建 Shell (Ctrl+Alt+T)" aria-keyshortcuts="Control+Alt+T">打开 Shell</button>
       <button id="termBind" class="primary" hidden>关联服务器目录</button>
     </div>
     <div id="termLast" hidden>
@@ -301,13 +301,19 @@
   <div id="termLive" hidden>
     <div class="term-bar">
       <div id="termTabs" role="group" aria-label="SSH 会话">
-        <button id="termTabCodex" type="button" aria-pressed="false">Codex</button>
+        <div id="termCodexGroup" class="session-tab">
+          <button id="termTabCodex" type="button" aria-pressed="false">Codex</button>
+        </div>
         <button id="termTabResume" type="button" title="继续远端 Codex 会话" aria-label="继续远端 Codex 会话">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></svg>
         </button>
         <div id="termShellTabs"></div>
-        <button id="termNewShell" type="button" title="新建独立的 Shell" aria-label="新建 Shell">
+        <button id="termNewShell" type="button" title="新建 Shell (Ctrl+Alt+T)" aria-label="新建 Shell" aria-keyshortcuts="Control+Alt+T">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button id="termSessions" type="button" title="全部会话与重命名" aria-label="全部会话与重命名" aria-haspopup="dialog" aria-controls="termSessionsDialog" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h1m4 0h11M4 12h1m4 0h11M4 19h1m4 0h11"/></svg>
+          <span id="termCapacity"></span>
         </button>
       </div>
       <div class="term-identity"><strong id="termLabel"></strong><span id="termRoot"></span><span id="termInline"></span></div>
@@ -326,12 +332,6 @@
       </button>
       <button id="termMinimize" title="收起终端，保留会话 (Ctrl+&#96;)" aria-label="收起终端" aria-keyshortcuts="Control+&#96;">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-      </button>
-      <button id="termStop" title="关闭会话，下次使用需重新连接" aria-label="关闭会话">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
-      </button>
-      <button id="termRetry" title="重新连接并清空上次输出" aria-label="重新连接" hidden>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg>
       </button>
       <button id="termCollapse" hidden title="保留本次输出，返回连接选项" aria-controls="termLast">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 10 5-5 5 5"/></svg>收起输出
@@ -360,7 +360,7 @@
       <span id="termConnection"><span id="termState" role="status"></span><span id="termProgram" role="status"></span></span>
       <span id="termSize"></span>
       <span id="termShortcuts">
-        <span id="termCycleHint" hidden><kbd>Ctrl+Alt+K</kbd> 切换</span>
+        <span id="termCycleHint" hidden><kbd>Ctrl+Alt+←/→</kbd> 切换 Shell</span>
         <span><kbd>Ctrl+Shift+F</kbd> 查找</span>
         <span><kbd>Ctrl+Shift+J</kbd> <span id="termFocusHint">专注</span></span>
         <span><kbd>Ctrl+&#96;</kbd> 收起</span>
@@ -372,6 +372,38 @@
   </footer>
 </section>
 </div>
+<div id="termLimitNotice" role="status" hidden></div>
+<template id="termTabControls">
+  <button type="button" class="tab-retry" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg>
+  </button>
+  <button type="button" class="tab-close">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
+  </button>
+</template>
+<template id="termEditIcon">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4"/></svg>
+</template>
+<dialog id="termSessionsDialog" aria-labelledby="termSessionsTitle">
+  <div class="term-settings-head">
+    <h2 id="termSessionsTitle">全部会话</h2>
+    <button id="termSessionsClose" type="button" aria-label="关闭会话列表">×</button>
+  </div>
+  <div id="termSessionList"></div>
+  <small>选择会话可切换到该标签。点击铅笔可给 Shell 改名。</small>
+</dialog>
+<dialog id="termRenameDialog" aria-labelledby="termRenameTitle">
+  <form id="termRenameForm">
+    <h2 id="termRenameTitle">重命名 Shell</h2>
+    <label for="termRenameInput">标签名称</label>
+    <input id="termRenameInput" maxlength="24" autocomplete="off" spellcheck="false" aria-describedby="termRenameHint">
+    <small id="termRenameHint"></small>
+    <div class="actions">
+      <button type="button" id="termRenameCancel">取消</button>
+      <button type="submit" class="primary">保存</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="termSettingsDialog" aria-labelledby="termSettingsTitle">
   <div class="term-settings-head">
     <h2 id="termSettingsTitle">终端设置</h2>
@@ -387,6 +419,13 @@
   <h3>终端快捷键</h3>
   <dl>
     <div><dt>展开或收起终端</dt><dd><kbd>Ctrl</kbd> + <kbd>&#96;</kbd></dd></div>
+    <div><dt>上一个 / 下一个 Shell</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>←</kbd> / <kbd>→</kbd></dd></div>
+    <div><dt>按编号切换 Shell</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>1–5</kbd></dd></div>
+    <div><dt>启动或切回 Codex CLI</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>C</kbd></dd></div>
+    <div><dt>切换到已打开的 Codex</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>0</kbd></dd></div>
+    <div><dt>新建 Shell</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>T</kbd></dd></div>
+    <div><dt>重命名当前 Shell</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>R</kbd></dd></div>
+    <div><dt>关闭当前终端标签</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>W</kbd></dd></div>
     <div><dt>切换已打开的会话</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>K</kbd></dd></div>
     <div><dt>定位到终端提醒</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>J</kbd></dd></div>
     <div><dt>切换专注模式</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>J</kbd></dd></div>
@@ -394,7 +433,7 @@
     <div><dt>复制选中内容</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd></dd></div>
     <div><dt>粘贴到终端</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>V</kbd></dd></div>
   </dl>
-  <small>收起终端会保留所有连接。点 × 只关闭当前会话。</small>
+  <small>双击 Shell 标签可改名。× 只关闭对应标签，收起终端会保留所有连接。</small>
 </dialog>
 <dialog id="onlineDialog"><h2>导入在线文献</h2>
 <form id="paperSearch"><label for="onlineQuery">DOI、PMID、论文标题或链接</label><input id="onlineQuery" required placeholder="在 Europe PMC 中查找"><button class="primary">查找文献</button></form>

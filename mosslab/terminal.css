@@ -140,7 +140,6 @@ body:has(#termLive.expanded) { overflow:hidden; }
 #termLive button:hover,#termFocus[aria-pressed=true] { background:#354c45; }
 #termLive button:focus-visible { outline:2px solid #addb92; }
 #termLive .term-bar button:has(>svg:only-child) { padding:6px; }
-#termLive #termStop:hover { color:#fff; background:#9f4236; }
 #termLive svg { width:17px; height:17px; display:block; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; }
 .term-stage { flex:1; position:relative; min-height:0; }
 #termScreen { position:absolute; inset:12px 6px 6px 17px; overflow:hidden; }
@@ -212,7 +211,7 @@ body:has(#termLive.expanded) { overflow:hidden; }
 #termShowStatus:disabled { opacity:.6; }
 #termSettingsDialog h3 { font-size:15px; margin:20px 0 6px; }
 #termSettingsDialog dl { margin:0 0 14px; }
-#termSettingsDialog dl div { padding-block:10px; border-bottom:1px solid #e5eae2; font-size:14px; }
+#termSettingsDialog dl div { flex-wrap:wrap; gap:6px; padding-block:9px; border-bottom:1px solid #e5eae2; font-size:14px; }
 #termSettingsDialog dd { margin:0; font-size:12px; color:#586c5d; white-space:nowrap; }
 #termSettingsDialog kbd { padding:2px 6px; font:12px Consolas,monospace; border:1px solid #ced8cd; border-radius:5px; background:#f6f8f3; color:#294535; }
 @media(forced-colors:active) { #termShowStatus { appearance:auto; } }
@@ -231,7 +230,30 @@ body:has(#termLive.expanded) { overflow:hidden; }
   min-height:30px; display:inline-flex; align-items:center; gap:6px; outline-offset:-2px;
 }
 #termLive #termTabs button:hover { background:#304a42; color:#fff; }
-#termLive #termTabs button[aria-pressed=true] { background:#395949; color:#f5fff2; box-shadow:inset 0 -2px #96d5a9; }
+.session-tab { display:flex; align-items:center; flex:none; border-radius:6px; }
+.shell-tab { max-width:100%; }
+#termLive #termTabs .shell-tab [data-kind=shell] { min-width:0; flex-shrink:1; }
+/* Never show an isolated close button beside the neighbouring tab. */
+.shell-tab.clipped :is(.tab-retry,.tab-close) { visibility:hidden; }
+.session-tab:hover { background:#304a42; }
+.session-tab:has([aria-pressed=true]) { background:#395949; box-shadow:inset 0 -2px #96d5a9; }
+#termLive #termTabs .session-tab button[aria-pressed=true] { color:#f5fff2; background:transparent; }
+#termLive #termTabs .session-tab button[aria-pressed] { padding-right:5px; }
+#termLive #termTabs .session-tab button span {
+  max-width:clamp(72px,15vw,156px); text-overflow:ellipsis; overflow:hidden;
+}
+#termLive #termTabs .session-tab small {
+  color:#c7e9d7; background:#162a23; font:11px/16px Consolas,monospace;
+  min-width:16px; border-radius:4px;
+}
+#termLive #termTabs .session-tab :is(.tab-close,.tab-retry) {
+  color:#bfd3c9; margin-right:3px; width:23px; min-height:24px; padding:4px;
+  justify-content:center; border-radius:5px;
+}
+#termLive #termTabs .session-tab svg { width:14px; height:14px; stroke-width:1.9; }
+#termLive #termTabs .session-tab .tab-close:hover { color:#fff; background:#9f4236; }
+#termLive #termTabs .session-tab .tab-retry { color:#b0e9be; }
+#termLive #termTabs .session-tab .tab-retry:hover { background:#446955; }
 #termTabs button:where([data-state]:not([data-state=""]))::before {
   content:""; flex:none; width:6px; height:6px; background:#92cda4; border-radius:50%;
 }
@@ -239,15 +261,28 @@ body:has(#termLive.expanded) { overflow:hidden; }
 #termTabs button[data-state=pending]::before,#termTabs button[data-state=attention]::before { background:#ffbf56; }
 #termTabs button[data-state=unread]::before { background:#84cfff; }
 #termTabs button[data-state=error]::before { background:#ff9d8a; }
-#termLive #termTabs :is(#termNewShell,#termTabResume) { padding:6px; }
+#termLive #termTabs :is(#termNewShell,#termTabResume,#termSessions) { padding:5px; }
 #termTabResume { margin-left:-3px; }
-#termLive #termTabs #termNewShell:disabled { cursor:default; opacity:.45; }
+#termLive #termTabs button:disabled { cursor:not-allowed; opacity:.48; background:none; }
+#termLive #termTabs #termSessions { gap:4px; }
+#termCapacity { font:12px Consolas,monospace; color:#c7dfd3; }
+#termLimitNotice {
+  position:fixed; z-index:40; bottom:48px; left:50%; transform:translateX(-50%);
+  padding:10px 16px; width:max-content; max-width:94vw; border-radius:8px;
+  background:#ffda95; color:#382409; font-size:14px; box-shadow:0 3px 12px #0003;
+}
+@media(max-width:680px) {
+  #termSessions svg { display:none; }
+}
 #termLive .term-identity { flex:1 4 100px; gap:8px; margin-left:6px; color:#c1d4c9; font-size:12px; container-type:inline-size; }
 @container (max-width:60px) {
   .term-identity :is(#termLabel,#termRoot) { display:none; }
 }
-@media(max-width:960px) {
-  #termShortcuts > #termCycleHint { display:none; }
+@media(max-width:1000px) {
+  #termShortcuts > span:not(:last-child,#termCycleHint) { display:none; }
+}
+@media(min-width:600px) {
+  #termShortcuts > #termCycleHint { display:inline; }
 }
 #termLabel { font-weight:500; }
 #termRoot { font-size:12px; }
@@ -289,3 +324,22 @@ body:has(#termLive.expanded) { overflow:hidden; }
   #termLive:has(#termAlert:not([hidden])) #termLabel { display:none; }
   #terminal[data-mode=split] { height:clamp(215px,var(--split-size,35dvh),65dvh); }
 }
+
+#termSessionsDialog,#termRenameDialog {
+  width:min(408px,94vw); padding:20px; background:var(--ml-paper); color:var(--ml-ink);
+  border-color:var(--ml-line); max-height:90dvh;
+}
+#termRenameDialog .actions { justify-content:flex-end; gap:8px; }
+#termRenameDialog small,#termSessionsDialog small { display:block; margin-top:10px; }
+#termSessionsDialog h2 { margin:0; }
+#termSessionsClose { font-size:20px; padding:2px 8px; }
+#termSessionList { margin:14px 0; }
+#termSessionList > div { display:flex; gap:4px; margin-bottom:4px; }
+#termSessionsDialog button { border:0; background:none; color:var(--ml-ink); }
+#termSessionsDialog button:hover { background:var(--ml-hover); }
+#termSessionList button { padding:9px; display:flex; gap:10px; align-items:center; }
+#termSessionList [aria-pressed] { flex:1; min-width:0; justify-content:space-between; text-align:left; }
+#termSessionList [aria-pressed=true] { background:var(--ml-soft); color:var(--ml-accent); font-weight:600; }
+#termSessionList span { overflow-wrap:anywhere; }
+#termSessionList kbd { font:12px Consolas,monospace; color:var(--ml-muted); }
+#termSessionList svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.6; }

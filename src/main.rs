@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS template(
 );
 ";
 const IMAGE_LIMIT: usize = 3 * 1024 * 1024;
+const TERMINAL_LIMIT: usize = 5;
 
 #[derive(Clone)]
 struct App {
@@ -224,7 +225,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     let path = request.uri().path().to_owned();
     if method == Method::GET && path == "/" {
         let mut page = response(StatusCode::OK, "text/html; charset=utf-8", PAGE.replace("<!--native-settings-->", include_str!("../mosslab/settings.html")).replace(
-            "<!--native-terminal-->", r#"<link rel="stylesheet" href="/remote-files.css"><link rel="stylesheet" href="/settings.css"><link rel="stylesheet" href="/theme.css"><script src="/settings.js"></script><script src="/remote-files.js"></script><script src="/nas.js"></script><script src="/terminal.js"></script>"#));
+            "<!--native-terminal-->", &format!(r#"<link rel="stylesheet" href="/remote-files.css"><link rel="stylesheet" href="/settings.css"><link rel="stylesheet" href="/theme.css"><script src="/settings.js"></script><script src="/remote-files.js"></script><script src="/nas.js"></script><script src="/terminal.js" data-terminal-limit="{TERMINAL_LIMIT}"></script>"#)));
         let csp = page.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap()
             .replace("connect-src 'self'", &format!("connect-src 'self' ws://127.0.0.1:{0} ws://localhost:{0}", app.port));
         page.headers_mut().insert(header::CONTENT_SECURITY_POLICY, csp.parse().unwrap());
@@ -366,7 +367,7 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
         db:Arc::new(path.clone()), port, slots:Arc::new(Semaphore::new(8)),
         nas_slots:Arc::new(Semaphore::new(4)),
         transfers:Arc::new(Semaphore::new(4)), tickets:Default::default(),
-        terminals:Arc::new(Semaphore::new(8)), terminal_key:Arc::from(key.as_str()),
+        terminals:Arc::new(Semaphore::new(TERMINAL_LIMIT)), terminal_key:Arc::from(key.as_str()),
     };
     #[cfg(windows)]
     let tickets = state.tickets.clone();

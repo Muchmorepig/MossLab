@@ -8,7 +8,7 @@ from terminal_browser import close_session
 
 
 @contextmanager
-def mock_codex(tmp):
+def mock_codex(tmp, *, approvals=True):
     # Change only this fixture's ssh wrapper. The application still goes through
     # /usr/bin/ssh, sshd, the shipped remote_pty.py and an interactive shell.
     codex = tmp / "codex"
@@ -17,7 +17,7 @@ set -eu
 if [ "$1" = "--help" ]; then echo '  --no-daemon'; exit; fi
 case " $* " in *" --no-daemon "*) ;; *) exit 2 ;; esac
 echo codex-ready
-for turn in 1 2; do
+for turn in $MOCK_APPROVALS; do
     while [ ! -e ".approval-$turn" ]; do sleep .05; done
     printf '\033]7501;state=blocked:app=codex:kind=permission\007'
     printf 'request-%d?\n' "$turn"
@@ -30,7 +30,9 @@ read -r unused
     codex.chmod(0o700)
     wrapper = tmp / "ssh"
     original = wrapper.read_bytes()
-    prefix = f"env SHELL=/bin/sh PATH={shlex.quote(str(tmp))}:/usr/bin:/bin "
+    # A capacity-only run must not react to another test's .approval-* files.
+    turns = shlex.quote("1 2" if approvals else "")
+    prefix = f"env SHELL=/bin/sh PATH={shlex.quote(str(tmp))}:/usr/bin:/bin MOCK_APPROVALS={turns} "
     try:
         wrapper.write_text(
             '#!/bin/bash\nargs=("$@")\n'
@@ -50,6 +52,7 @@ def check_dual(page, project_path, tmp):
     codex = page.locator("#termTabCodex")
     shell = page.locator("#termTabShell")
     shells = page.locator("#termTabs [data-kind=shell]")
+    tabs = page.locator("#termShellTabs .shell-tab")
     second = shells.nth(1)
     sockets = []
 
@@ -75,8 +78,12 @@ def check_dual(page, project_path, tmp):
         expect(page.locator("#termLatest")).to_be_hidden()
 
     with mock_codex(tmp):
-        page.locator("#termCodex").click()
+        page.keyboard.press("Control+Alt+c")
         expect(rows).to_contain_text("codex-ready", timeout=25000)
+        page.keyboard.press("Control+Alt+c")
+        expect(codex).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#termScreen .xterm")).to_have_count(1)
+        assert len(sockets) == 1
         shell.click()
         expect(shell).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#termState")).to_have_text("已连接", timeout=25000)
@@ -99,9 +106,26 @@ def check_dual(page, project_path, tmp):
         shell.click()
         expect(rows).to_contain_text("shell-one")
         expect(rows).not_to_contain_text("shell-two")
-        codex.click()
+        # Wrap both ways without visiting the live Codex session.
+        page.keyboard.press("Control+Alt+ArrowLeft")
+        expect(second).to_have_attribute("aria-pressed", "true")
+        page.keyboard.press("Control+Alt+ArrowRight")
+        expect(shell).to_have_attribute("aria-pressed", "true")
+
+        rename = page.locator("#termRenameInput")
+        shell.dblclick()
+        rename.fill("discard")
+        rename.press("Escape")
+        expect(page.locator("#termRenameDialog")).to_be_hidden()
+        expect(shell).to_contain_text("Shell 1")
+        shell.dblclick()
+        rename.fill("运行日志")
+        rename.press("Enter")
+        expect(shell).to_contain_text("运行日志")
+        expect(visible.locator("textarea")).to_be_focused()
+        page.keyboard.press("Control+Alt+0")
         expect(rows).to_contain_text("received-1-decline")
-        second.click()
+        page.keyboard.press("Control+Alt+2")
         expect(rows).to_contain_text("shell-two")
         page.locator('[data-panel="server"]').click()
         page.locator("#tree").get_by_role("button", name="review.md", exact=True).click()
@@ -117,7 +141,7 @@ def check_dual(page, project_path, tmp):
         page.locator("#terminalTab").click()
         expect(codex).to_have_attribute("aria-pressed", "true")
         page.once("dialog", lambda d: d.accept())
-        page.locator("#termStop").click()
+        page.locator("#termCloseCodex").click()
         expect(second).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#termScreen .xterm")).to_have_count(2)
         enter("echo surviving-$ml")
@@ -126,14 +150,101 @@ def check_dual(page, project_path, tmp):
         expect(shell).to_have_attribute("aria-pressed", "true")
         enter("echo surviving-$ml")
         expect(rows).to_contain_text("surviving-one")
+        # A background close must preserve the exact foreground command line,
+        # even if the user cancels the confirmation before trying again.
+        second.click()
+        expect(visible.locator("textarea")).to_be_focused()
+        page.keyboard.type("echo preserved-")
+        close_first = tabs.filter(has_text="运行日志").locator("button.shell-close")
+        for accept, count in [(False, 2), (True, 1)]:
+            with page.expect_event("dialog") as prompt:
+                page.once("dialog", lambda d: d.accept() if accept else d.dismiss())
+                close_first.click()
+            assert "运行日志" in prompt.value.message
+            expect(shells).to_have_count(count)
+            expect(rows).to_contain_text("surviving-two")
+            expect(visible.locator("textarea")).to_be_focused()
+        enter("$ml")
+        expect(rows).to_contain_text("preserved-two")
+        assert len(sockets) == 3
+
+        # Slot 2 keeps its shortcut when slot 1 is vacated and reused.
+        page.keyboard.press("Control+Alt+t")
+        expect(shells).to_have_count(2)
+        expect(page.locator("#termState")).to_have_text("已连接", timeout=25000)
+        enter("ml=new; echo fresh-$ml")
+        expect(rows).to_contain_text("fresh-new")
+        page.keyboard.press("Control+Alt+2")
+        expect(rows).to_contain_text("preserved-two")
+        page.keyboard.press("Control+Alt+1")
+        expect(rows).to_contain_text("fresh-new")
         page.once("dialog", lambda d: d.accept())
-        page.locator("#termStop").click()
+        tabs.filter(has=page.locator('[aria-pressed="true"]')).locator("button.shell-close").click()
         expect(page.locator("#termScreen .xterm")).to_have_count(1)
         expect(rows).to_contain_text("surviving-two")
         enter("echo remaining-$ml")
         expect(rows).to_contain_text("remaining-two")
-        assert len(sockets) == 3
+        assert len(sockets) == 4
         close_session(page)
         expect(page.locator("#termStart")).to_be_visible()
     page.remove_listener("websocket", observe)
-    print("PASS independent SSH shells and Codex, background approvals, Markdown and targeted close")
+    print("PASS independent SSH shells, shortcuts, rename, targeted close, Codex approvals and Markdown")
+
+
+def check_limit(page, tmp):
+    """Shell and Codex share five slots. Switching never consumes another slot."""
+    shells = page.locator("#termShellTabs [data-kind=shell]")
+    screens = page.locator("#termScreen .xterm")
+    visible = page.locator("#termScreen .term-surface:not([hidden])")
+    codex = page.locator("#termTabCodex")
+    capacity = page.locator("#termCapacity")
+    notice = page.locator("#termLimitNotice")
+    sockets = []
+
+    def observe(socket):
+        sockets.append(socket)
+
+    def close_current(remaining):
+        expect(visible.locator("textarea")).to_be_focused()
+        page.once("dialog", lambda d: d.accept())
+        page.keyboard.press("Control+Alt+w")
+        expect(screens).to_have_count(remaining)
+
+    expect(page.locator("#termStart")).to_be_visible()
+    page.on("websocket", observe)
+    with mock_codex(tmp, approvals=False):
+        for count in range(1, 6):
+            page.keyboard.press("Control+Alt+t")
+            expect(shells).to_have_count(count)
+            expect(page.locator("#termState")).to_have_text("已连接", timeout=25000)
+            expect(visible.locator("textarea")).to_be_focused()
+        expect(capacity).to_contain_text("5/5")
+        for selector in ("#termNewShell", "#termTabCodex", "#termTabResume"):
+            expect(page.locator(selector)).to_be_disabled()
+        for key in ("c", "t"):
+            page.keyboard.press("Control+Alt+" + key)
+            expect(notice).to_be_visible()
+            expect(screens).to_have_count(5)
+            assert len(sockets) == 5
+        expect(notice).to_be_hidden()
+
+        close_current(4)
+        expect(codex).to_be_enabled()
+        page.keyboard.press("Control+Alt+c")
+        expect(visible.locator(".xterm-rows")).to_contain_text("codex-ready", timeout=25000)
+        expect(shells).to_have_count(4)
+        expect(capacity).to_contain_text("5/5")
+        expect(page.locator("#termNewShell")).to_be_disabled()
+        page.keyboard.press("Control+Alt+1")
+        expect(shells.first).to_have_attribute("aria-pressed", "true")
+        page.keyboard.press("Control+Alt+c")
+        expect(codex).to_have_attribute("aria-pressed", "true")
+        expect(visible.locator(".xterm-rows")).to_contain_text("codex-ready")
+        expect(notice).to_be_hidden()
+        expect(screens).to_have_count(5)
+        assert len(sockets) == 6
+        for remaining in range(4, -1, -1):
+            close_current(remaining)
+        expect(page.locator("#termStart")).to_be_visible()
+    page.remove_listener("websocket", observe)
+    print("PASS five shared SSH slots, overflow feedback and Ctrl+Alt+C launch or switch")

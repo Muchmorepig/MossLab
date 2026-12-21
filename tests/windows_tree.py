@@ -54,11 +54,19 @@ async def serve(tmp):
             source = (ROOT / "mosslab/remote_pty.py").read_bytes()
             assert await process.stdin.readexactly(len(source)) == source
             config = json.loads(await process.stdin.readline())
-            assert config["root"] == REMOTE_ROOT and config["mode"] == "codex"
+            assert config["root"] == REMOTE_ROOT and config["mode"] in ("codex", "shell")
             def output(data):
                 process.stdout.write(len(data).to_bytes(4, "big") + data)
 
             process.stdout.write(b"MLPTY2\n")
+            if config["mode"] == "shell":
+                output(b"shell-ready\r\n")
+                while not (tmp / "finish-shells").exists():
+                    await asyncio.sleep(0.05)
+                output(b"")
+                await asyncio.wait_for(process.stdin.read(), timeout=10)
+                process.exit(0)
+                return
             output(b"codex-ready\r\n")
             # Synchronize with the actual file preview, with no timing assumptions.
             while not (tmp / "prompt-ready").exists():

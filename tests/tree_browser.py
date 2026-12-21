@@ -11,7 +11,7 @@ from chat_browser import check_chat
 from settings_browser import check_settings
 from nas_browser import check_navigation, check_nas
 from terminal_browser import check_access, check_scrollback
-from dual_terminal import check_dual
+from dual_terminal import check_dual, check_limit
 from research_browser import check_research
 from playwright.sync_api import expect, sync_playwright
 
@@ -114,6 +114,7 @@ def check_browser(url, project_path, tmp):
             try:
                 page.set_viewport_size({"width": 760, "height": 640})
                 check_dual(page, project_path, tmp)
+                check_limit(page, tmp)
             finally:
                 page.set_viewport_size(previous)
         page.get_by_role("button", name="返回开始页").click()
