@@ -205,6 +205,8 @@ window.projectTerminal = (() => {
     pin.title = pinned ? '取消固定' : '固定终端，切换工作区时保持展开';
     updateStatus();
     const next = live.hidden ? null : session;
+    // Don't show dimensions from the previous view during the first paint.
+    if (next !== displayed) $('termSize').textContent = '';
     if (next && next !== displayed && next.term && !next.beforeFit) {
       // xterm suspends rendering for hidden surfaces. Resizing before the
       // first visible paint leaves the scrollbar at the previous height,
@@ -505,7 +507,6 @@ window.projectTerminal = (() => {
     $('termRoot').textContent = $('termRoot').title = next.root;
     $('termState').dataset.state = next.state;
     $('termState').textContent = $('termState').title = next.message;
-    $('termSize').textContent = '';
     $('termRetry').hidden = $('termCollapse').hidden = !next.ended;
     $('termStop').hidden = next.ended && sessions.length===1;
     $('termStop').title = '关闭 '+next.name+(sessions.length>1?'，其他会话保持连接':'，下次使用需重新连接');

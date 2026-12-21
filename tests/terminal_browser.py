@@ -223,7 +223,13 @@ def check_scrollback(page, directory):
     expect(rows).to_contain_text("PTY-42")
     expect(rows).to_contain_text(directory)
     check_dock(page, directory, command)
+    # Returning from a hidden split gives xterm a fresh paint before it can
+    # report the full-page PTY dimensions. Verify the actual remote size too.
+    expect(page.locator("#termSize")).to_have_text(re.compile(r"\d+ × \d+"))
     initial_size = page.locator("#termSize").inner_text()
+    cols, lines = initial_size.split(" × ")
+    command("printf 'page-size=%s\\n' \"$(stty size)\"")
+    expect(rows).to_contain_text(f"page-size={lines} {cols}")
     page.locator("#termFocus").click()
     expect(page.locator("#termSize")).not_to_have_text(initial_size)
     expect(page.locator("#termFocus")).to_have_attribute("aria-pressed", "true")
