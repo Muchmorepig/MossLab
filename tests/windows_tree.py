@@ -78,6 +78,13 @@ async def serve(tmp):
             process.exit(1)
             return
         query = json.loads(base64.b64decode(match[1]))
+        if "limit" in query:
+            assert query["root"] == REMOTE_ROOT
+            assert [base64.b64decode(k).decode() for k in query["parts"]] == ["SQANTI3", "filter", "tama.filtered.gtf"]
+            content = "chr1\ttest\tgene\t1\t60\t.\t+\t.\tgene_id 地钱".encode()
+            process.stdout.write(f"MLFILE1 {len(content)}\n".encode()+content)
+            process.exit(0)
+            return
         assert query["root"] == REMOTE_ROOT and query["offset"] == 0
         parts = tuple(base64.b64decode(k).decode() for k in query["parts"])
         tree = {(): [("SQANTI3", "dir"), ("empty", "dir")],
@@ -292,6 +299,13 @@ def check_desktop(env):
         page.locator("summary", has_text="SQANTI3").click()
         page.locator("summary", has_text="filter").click()
         expect(page.get_by_text("tama.filtered.gtf", exact=True)).to_be_visible()
+        page.locator("#tree").get_by_role("button", name="tama.filtered.gtf", exact=True).click()
+        expect(page.locator("#fileView")).to_contain_text("gene_id 地钱",timeout=15000)
+        page.locator("#fileDownload").click(no_wait_after=True)
+        close_window(app, "下载服务器文件")
+        expect(page.locator("#fileTransfer")).to_contain_text("已取消下载",timeout=15000)
+        page.locator("#fileClose").click()
+        print("PASS desktop SSH file preview and native Save As cancellation", flush=True)
         check_windows_terminal(page)
         print("Confirmed WebView2 project persistence, unsaved-close cancellation and SSH", flush=True)
         close_window(app)

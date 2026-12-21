@@ -7,10 +7,12 @@ publish = false
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
 base64 = "0.22"
+calamine = "0.31"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = { version = "0.3", features = ["std"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt", "net", "macros", "time", "io-util", "process", "sync"] }
+tokio = { version = "1", features = ["rt", "net", "macros", "time", "io-util", "fs", "process", "sync"] }
 ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }
 url = "2.5"
 zip = { version = "4.6", default-features = false }
@@ -23,6 +25,7 @@ strip = true
 
 [target.'cfg(windows)'.dependencies]
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread"] }
+tempfile = "3"
 tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
 wry = { version = "0.58.2", default-features = false, features = ["os-webview"] }
 rfd = { version = "0.18", default-features = false }
@@ -30,3 +33,6 @@ rfd = { version = "0.18", default-features = false }
 [target.'cfg(windows)'.build-dependencies]
 image = { version = "0.25", default-features = false, features = ["webp", "ico"] }
 winresource = "0.1"
+
+[dev-dependencies]
+tempfile = "3"

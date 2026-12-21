@@ -1,5 +1,6 @@
 """Exercise the native file tree in Chrome against an ephemeral loopback SSH server (Linux)."""
 import getpass
+import remote_files_browser
 import os
 from pathlib import Path
 import socket
@@ -98,6 +99,8 @@ def check_browser(url, project_path, tmp):
         page.locator("summary", has_text="empty").click()
         expect(page.get_by_text("空目录", exact=True)).to_be_visible()
         if os.name != "nt":
+            remote_files_browser.check_files(page, url, Path(project_path))
+            remote_files_browser.check_access(url, Path(project_path))
             check_scrollback(page, project_path)
         page.get_by_role("button", name="返回开始页").click()
         expect(page.locator("#termScreen .xterm")).to_have_count(0)
@@ -172,6 +175,7 @@ def check(tmp):
     (nested / "tama.filtered.gtf").touch()
     (project / "empty").mkdir()
     (project / "empty" / ".keep").touch()
+    remote_files_browser.fixtures(project)
     with subprocess.Popen(["/usr/sbin/sshd", "-D", "-e", "-f", config]) as sshd:
         try:
             env = dict(os.environ, PATH=str(tmp) + ":" + os.environ["PATH"], MOSSLAB_DATA_DIR=str(tmp / "db"))

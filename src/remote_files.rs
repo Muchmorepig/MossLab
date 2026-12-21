@@ -1,0 +1,388 @@
+//! Read-only, project-bound remote files. Never put an SSH key, a remote path
+//! or a user-supplied local destination in a download URL.
+use super::{bad, directory, internal, json_response, response, terminal, App, Result};
+use axum::{
+    body::Body,
+    http::{header, StatusCode},
+    response::Response,
+};
+use base64::{
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    Engine,
+};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    io,
+    process::Stdio,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::{Child, ChildStdout, Command},
+    sync::OwnedSemaphorePermit,
+    time::timeout,
+};
+
+const SCRIPT: &str = include_str!("../mosslab/read_remote_file.py");
+const MIB: u64 = 1024 * 1024;
+const WAIT: Duration = Duration::from_secs(40);
+const LOST: &str = "文件读取中断或文件已更改，请刷新后重试。";
+const DENIED: &str = "无法读取该文件。请刷新目录，检查权限或确认文件不是符号链接。";
+const LARGE: &str = "文件超出预览大小限制，请下载原文件查看。";
+
+pub(super) type Tickets = Arc<Mutex<HashMap<String, Source>>>;
+
+pub(super) fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
+    let js = "text/javascript; charset=utf-8";
+    Some(match path {
+        "/remote-files.js" => (js, include_bytes!("../mosslab/remote-files.js")),
+        "/remote-files.css" => ("text/css", include_bytes!("../mosslab/remote-files.css")),
+        "/markdown-it.js" => (js, include_bytes!("../target/mosslab-web/markdown-it.js")),
+        "/papaparse.js" => (js, include_bytes!("../target/mosslab-web/papaparse.js")),
+        "/markdown-it-LICENSE.txt" => (
+            "text/plain",
+            include_bytes!("../target/mosslab-web/markdown-it-LICENSE.txt"),
+        ),
+        "/papaparse-LICENSE.txt" => (
+            "text/plain",
+            include_bytes!("../target/mosslab-web/papaparse-LICENSE.txt"),
+        ),
+        _ => return None,
+    })
+}
+
+fn basename(parts: &Value) -> Result<String> {
+    let keys = parts
+        .as_array()
+        .filter(|a| (1..=257).contains(&a.len()))
+        .ok_or_else(|| bad(DENIED))?;
+    let mut last = Vec::new();
+    for k in keys {
+        let key = k
+            .as_str()
+            .filter(|s| s.len() <= 400)
+            .ok_or_else(|| bad(DENIED))?;
+        last = STANDARD.decode(key).map_err(|_| bad(DENIED))?;
+        if last.is_empty()
+            || last.len() > 255
+            || last.starts_with(b".")
+            || last.contains(&0)
+            || last.contains(&b'/')
+        {
+            return Err(bad(DENIED));
+        }
+    }
+    Ok(String::from_utf8_lossy(&last).into_owned())
+}
+
+fn suggested(name: &str) -> String {
+    let mut s = name.replace(
+        |c: char| {
+            c.is_control()
+                || "<>:\"/\\|?*".contains(c)
+                || matches!(c, '\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+        },
+        "_",
+    );
+    s.truncate(s.trim_end_matches([' ', '.']).len());
+    let base = s
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_uppercase();
+    if base.is_empty()
+        || matches!(
+            base.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        )
+        || ((base.starts_with("COM") || base.starts_with("LPT"))
+            && base.len() == 4
+            && base.ends_with(|c: char| c.is_ascii_digit()))
+    {
+        s.insert(0, '_');
+    }
+    s
+}
+
+fn preview_options(name: &str) -> Result<(&'static str, u64, bool)> {
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, s)| s)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    Ok(match ext.as_str() {
+        "pdf" => ("pdf", 64 * MIB, false),
+        "xlsx" => ("xlsx", 32 * MIB, false),
+        "png" | "jpg" | "jpeg" | "webp" => ("image", 20 * MIB, false),
+        "csv" | "tsv" | "tab" => ("table", 2 * MIB, true),
+        "md" | "markdown" => ("md", 512 * 1024, true),
+        "" | "txt" | "log" | "out" | "err" | "json" | "jsonl" | "yaml" | "yml" | "toml" | "ini"
+        | "xml" | "py" | "r" | "sh" | "bed" | "gtf" | "gff" | "gff3" | "vcf" | "fa" | "fasta"
+        | "fna" | "fq" | "fastq" | "sam" | "rmd" | "qmd" => ("text", MIB, true),
+        _ => return Err(bad("此格式暂不支持预览，可直接下载原文件。")),
+    })
+}
+
+pub(super) struct Source {
+    child: Child,
+    output: BufReader<ChildStdout>,
+    _permit: OwnedSemaphorePermit,
+    pub(super) name: String,
+    pub(super) size: u64,
+    remaining: u64,
+    finished: bool,
+}
+
+async fn timed<T>(op: impl std::future::Future<Output = io::Result<T>>) -> Result<T> {
+    timeout(WAIT, op)
+        .await
+        .map_err(|_| bad("连接或读取超时，请检查 SSH 后重试。"))?
+        .map_err(|_| bad(LOST))
+}
+
+impl Source {
+    async fn open(app: &App, obj: &Value, name: String, limit: u64, prefix: bool) -> Result<Self> {
+        let permit = app
+            .transfers
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| bad("正在读取多个文件，请稍后重试。"))?;
+        let db = app.db.clone();
+        let query = obj.clone();
+        let (host, root) = tokio::task::spawn_blocking(move || terminal::target(&db, &query))
+            .await
+            .map_err(internal)?
+            .map_err(bad)?;
+        let request = json!({"root":root,"parts":obj["parts"],"limit":limit,"prefix":prefix});
+        let payload = STANDARD.encode(request.to_string());
+        let mut child = Command::from(directory::ssh_connection(&host))
+            .arg("python3 -I -")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|_| bad("无法启动本机 OpenSSH 客户端。"))?;
+        let mut input = child.stdin.take().ok_or_else(|| bad(LOST))?;
+        let mut output = BufReader::new(child.stdout.take().ok_or_else(|| bad(LOST))?);
+        let script = format!("{SCRIPT}\nrun('{payload}')\n");
+        timed(input.write_all(script.as_bytes())).await?;
+        timed(input.flush()).await?;
+        drop(input);
+        let mut line = String::new();
+        timed((&mut output).take(80).read_line(&mut line)).await?;
+        if line == "DENIED\n" || line == "INVALID\n" {
+            return Err(bad(DENIED));
+        }
+        let size = line
+            .strip_prefix("MLFILE1 ")
+            .and_then(|s| s.strip_suffix('\n'))
+            .and_then(|s| s.parse::<u64>().ok())
+            .ok_or_else(|| bad("读取文件失败，请检查 SSH 连接和远端 Python 3。"))?;
+        if !prefix && limit > 0 && size > limit {
+            return Err(bad(LARGE));
+        }
+        Ok(Self {
+            child,
+            output,
+            _permit: permit,
+            name: suggested(&name),
+            size,
+            remaining: if limit == 0 { size } else { size.min(limit) },
+            finished: false,
+        })
+    }
+
+    // Withhold the last bytes until SSH has confirmed a successful exit. A
+    // failed transfer must not be mistaken for a complete local file.
+    async fn next(&mut self) -> Result<Option<Vec<u8>>> {
+        if self.finished {
+            return Ok(None);
+        }
+        let mut bytes = vec![0; self.remaining.min(128 * 1024) as usize];
+        if !bytes.is_empty() {
+            timed(self.output.read_exact(&mut bytes)).await?;
+            self.remaining -= bytes.len() as u64;
+        }
+        if self.remaining == 0 {
+            let mut test = [0u8; 1];
+            if timed(self.output.read(&mut test)).await? != 0
+                || !timed(self.child.wait()).await?.success()
+            {
+                return Err(bad(LOST));
+            }
+            self.finished = true;
+        }
+        Ok((!bytes.is_empty()).then_some(bytes))
+    }
+}
+
+pub(super) async fn handle(app: App, body: &[u8], download: bool) -> Result<Response> {
+    let obj: Value = serde_json::from_slice(body).map_err(|_| bad("文件请求无效"))?;
+    let name = basename(&obj["parts"])?;
+    if download {
+        let source = Source::open(&app, &obj, name, 0, false).await?;
+        let mut random = [0u8; 24];
+        getrandom::fill(&mut random).map_err(internal)?;
+        let id = URL_SAFE_NO_PAD.encode(random);
+        let reply = json!({"ticket":id,"name":source.name,"size":source.size});
+        app.tickets
+            .lock()
+            .map_err(internal)?
+            .insert(id.clone(), source);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            if let Ok(mut tickets) = app.tickets.lock() {
+                tickets.remove(&id);
+            }
+        });
+        return Ok(json_response(StatusCode::OK, reply));
+    }
+    let (kind, limit, prefix) = preview_options(&name)?;
+    let mut file = Source::open(&app, &obj, name, limit, prefix).await?;
+    let mut bytes = Vec::with_capacity(file.remaining as usize);
+    while let Some(part) = file.next().await? {
+        bytes.extend_from_slice(&part)
+    }
+    let mut result = if kind == "xlsx" {
+        let book = tokio::task::spawn_blocking(move || super::workbook::preview(&bytes))
+            .await
+            .map_err(|_| bad("无法解析这个工作簿，请下载查看。"))??;
+        json_response(StatusCode::OK, book)
+    } else {
+        response(StatusCode::OK, "application/octet-stream", bytes)
+    };
+    result.headers_mut().insert("X-File-Size", file.size.into());
+    result
+        .headers_mut()
+        .insert("X-Preview-Kind", header::HeaderValue::from_static(kind));
+    Ok(result)
+}
+
+pub(super) fn take(tickets: &Tickets, id: &str) -> Result<Source> {
+    tickets
+        .lock()
+        .map_err(internal)?
+        .remove(id)
+        .ok_or_else(|| bad("下载链接已失效，请重新点击下载。"))
+}
+
+pub(super) async fn browser_download(tickets: &Tickets, id: &str) -> Result<Response> {
+    let mut file = take(tickets, id)?;
+    let size = file.size;
+    let name = url::form_urlencoded::byte_serialize(file.name.as_bytes())
+        .collect::<String>()
+        .replace('+', "%20")
+        .replace('*', "%2A");
+    if size == 0 {
+        file.next().await?;
+    }
+    let stream = futures_util::stream::try_unfold(file, |mut file| async move {
+        let bytes = file.next().await.map_err(|e| io::Error::other(e.1))?;
+        Ok::<_, io::Error>(bytes.map(|b| (b, file)))
+    });
+    let mut resp = response(
+        StatusCode::OK,
+        "application/octet-stream",
+        Body::from_stream(stream),
+    );
+    resp.headers_mut()
+        .insert(header::CONTENT_LENGTH, size.into());
+    resp.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        format!("attachment; filename*=UTF-8''{name}")
+            .parse()
+            .map_err(internal)?,
+    );
+    Ok(resp)
+}
+
+#[cfg(any(windows, test))]
+pub(super) async fn save(
+    mut file: Source,
+    path: std::path::PathBuf,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<()> {
+    use tokio::fs::File;
+    let parent = path.parent().ok_or_else(|| bad("请选择保存位置。"))?;
+    let tmp = tempfile::NamedTempFile::new_in(parent).map_err(internal)?;
+    let (handle, staged) = tmp.into_parts();
+    let mut dest = File::from_std(handle);
+    let mut last = std::time::Instant::now();
+    while let Some(chunk) = file.next().await? {
+        dest.write_all(&chunk).await.map_err(internal)?;
+        if last.elapsed() >= Duration::from_millis(250) {
+            progress(file.size - file.remaining, file.size);
+            last = std::time::Instant::now();
+        }
+    }
+    dest.flush().await.map_err(internal)?;
+    dest.sync_all().await.map_err(internal)?;
+    drop(dest);
+    staged.persist(path).map_err(internal)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn names_are_confined() {
+        for name in ["", ".", "..", ".hidden", "a/b", "a\0b"] {
+            assert!(basename(&json!([STANDARD.encode(name)])).is_err());
+        }
+        assert_eq!(suggested("a\\b:c.csv"), "a_b_c.csv");
+        assert_eq!(suggested("CON.pdf"), "_CON.pdf");
+        assert_eq!(suggested("地钱 报告.pdf"), "地钱 报告.pdf");
+    }
+}
+
+#[cfg(test)]
+mod transfer_tests {
+    use super::*;
+    use tokio::sync::Semaphore;
+
+    async fn example(exit: i32, length: u64) -> Source {
+        let mut child = Command::new(if cfg!(windows) { "python" } else { "python3" })
+            .arg("-c")
+            .arg(format!(
+                "import sys;sys.stdout.buffer.write(b'abc'*100000);sys.exit({exit})"
+            ))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let output = BufReader::new(child.stdout.take().unwrap());
+        Source {
+            child,
+            output,
+            _permit: Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap(),
+            name: "样本".into(),
+            size: length,
+            remaining: length,
+            finished: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn only_publish_complete_downloads() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("样本.dat");
+        std::fs::write(&path, b"keep").unwrap();
+        for (code, size) in [(255, 300000), (0, 300010), (0, 299990)] {
+            assert!(save(example(code, size).await, path.clone(), |_, _| {})
+                .await
+                .is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), b"keep");
+            assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+        }
+        assert!(save(example(0, 300000).await, path.clone(), |_, _| {})
+            .await
+            .is_ok());
+        assert_eq!(std::fs::read(path).unwrap(), b"abc".repeat(100000));
+    }
+}

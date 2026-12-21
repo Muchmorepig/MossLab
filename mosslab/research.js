@@ -237,11 +237,12 @@ $('backHome').onclick=()=>{
 };
 function confirmDesktopClose(){
   const live=window.projectTerminal?.connected();
-  if(!dirty&&!memoryDirty&&!live)return true;
-  stat('closeHeading',live?'断开 SSH 并退出？':'课题有未保存的修改');
-  stat('closeDetails',(live?'SSH 会话中的程序可能停止。':'')+
+  const downloading=window.remoteFiles?.busy();
+  if(!dirty&&!memoryDirty&&!live&&!downloading)return true;
+  stat('closeHeading',downloading?'取消下载并退出？':live?'断开 SSH 并退出？':'课题有未保存的修改');
+  stat('closeDetails',(downloading?'退出将中断当前文件下载。':'')+(live?'SSH 会话中的程序可能停止。':'')+
        (dirty||memoryDirty?'退出后会丢失本次修改。可以返回课题保存后再退出。':''));
-  stat('discardAndClose',dirty||memoryDirty?'放弃修改并退出':'断开并退出');
+  stat('discardAndClose',dirty||memoryDirty?'放弃修改并退出':downloading?'取消下载并退出':'断开并退出');
   if(!$('desktopClose').open)$('desktopClose').showModal();
   return false;
 }

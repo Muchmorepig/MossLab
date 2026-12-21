@@ -108,7 +108,7 @@ fn dimensions(v: &Value) -> Result<(u16, u16)> {
     Ok((rows as u16, cols as u16))
 }
 
-fn target(db: &Path, request: &Value) -> Result<(String, String)> {
+pub(super) fn target(db: &Path, request: &Value) -> Result<(String, String)> {
     let project = request["project"]
         .as_i64()
         .filter(|n| *n > 0)

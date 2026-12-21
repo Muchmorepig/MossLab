@@ -7,6 +7,8 @@ mod desktop;
 mod chat;
 mod directory;
 mod research;
+mod remote_files;
+mod workbook;
 mod storage;
 mod terminal;
 
@@ -47,6 +49,8 @@ struct App {
     port: u16,
     slots: Arc<Semaphore>,
     terminals: Arc<Semaphore>,
+    transfers: Arc<Semaphore>,
+    tickets: remote_files::Tickets,
     terminal_key: Arc<str>,
 }
 
@@ -207,7 +211,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     let path = request.uri().path().to_owned();
     if method == Method::GET && path == "/" {
         let mut page = response(StatusCode::OK, "text/html; charset=utf-8", PAGE.replace(
-            "<!--native-terminal-->", r#"<script src="/terminal.js"></script>"#));
+            "<!--native-terminal-->", r#"<link rel="stylesheet" href="/remote-files.css"><script src="/remote-files.js"></script><script src="/terminal.js"></script>"#));
         let csp = page.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap()
             .replace("connect-src 'self'", &format!("connect-src 'self' ws://127.0.0.1:{0} ws://localhost:{0}", app.port));
         page.headers_mut().insert(header::CONTENT_SECURITY_POLICY, csp.parse().unwrap());
@@ -227,9 +231,23 @@ async fn handle(app: App, request: Request) -> Result<Response> {
             "/jszip.js" => Some(("text/javascript",include_bytes!("../target/mosslab-web/jszip.js"))),
             "/pdfjs-LICENSE.txt" => Some(("text/plain",include_bytes!("../target/mosslab-web/pdfjs-LICENSE.txt"))),
             "/jszip-LICENSE.txt" => Some(("text/plain",include_bytes!("../target/mosslab-web/jszip-LICENSE.txt"))),
-            _ => terminal::asset(&path),
+            _ => terminal::asset(&path).or_else(|| remote_files::asset(&path)),
         };
         if let Some((mime,bytes)) = asset { return Ok(response(StatusCode::OK,mime,bytes)); }
+    }
+    if method == Method::GET {
+        if let Some(id) = path.strip_prefix("/api/remote/download/") {
+            return remote_files::browser_download(&app.tickets, id).await;
+        }
+    }
+    if method == Method::POST && matches!(path.as_str(), "/api/remote/preview" | "/api/remote/prepare") {
+        if !request.headers().contains_key(header::ORIGIN)
+            || request.headers().get("X-MossLab-SSH").map(|v| v.as_bytes()) != Some(app.terminal_key.as_bytes()) {
+            return Err(Problem(StatusCode::FORBIDDEN,"请从桌面版或本次启动的 SSH 专用地址打开。"));
+        }
+        let body = tokio::time::timeout(Duration::from_secs(15), to_bytes(request.into_body(), 128 * 1024))
+            .await.map_err(|_| bad("请求超时"))?.map_err(|_| bad("文件请求过大"))?;
+        return remote_files::handle(app, &body, path == "/api/remote/prepare").await;
     }
     let slot = app.slots.clone().try_acquire_owned().map_err(|_| Problem(StatusCode::SERVICE_UNAVAILABLE, "请稍后重试"))?;
     let chat_request = matches!(path.as_str(), "/api/chat/models" | "/api/chat/complete");
@@ -314,15 +332,18 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random);
     let state = App {
         db:Arc::new(path.clone()), port, slots:Arc::new(Semaphore::new(8)),
+        transfers:Arc::new(Semaphore::new(4)), tickets:Default::default(),
         terminals:Arc::new(Semaphore::new(4)), terminal_key:Arc::from(key.as_str()),
     };
+    #[cfg(windows)]
+    let tickets = state.tickets.clone();
     let service = async move {
         axum::serve(listener, Router::new().route("/api/terminal", axum::routing::get(terminal::upgrade)).fallback(dispatch).with_state(state)).await
     };
     #[cfg(windows)]
     if args.is_empty() {
         let server = runtime.spawn(service);
-        let result = desktop::run(port, &dir, &key);
+        let result = desktop::run(port, &dir, &key, tickets, runtime.handle().clone());
         server.abort();
         runtime.shutdown_background();
         return result;

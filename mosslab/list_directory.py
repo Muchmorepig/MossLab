@@ -15,7 +15,7 @@ def listing(request):
         stack.callback(os.close, fd)
         for token in request["parts"]:
             name = base64.b64decode(token, validate=True)
-            if name in (b"", b".", b"..") or b"/" in name or b"\0" in name:
+            if not name or name.startswith(b".") or b"/" in name or b"\0" in name:
                 raise ValueError("无效的目录名")
             fd = os.open(name, flags | os.O_NOFOLLOW, dir_fd=fd)
             stack.callback(os.close, fd)
@@ -26,7 +26,8 @@ def listing(request):
                 if item.name.startswith("."):
                     continue
                 kind = "link" if item.is_symlink() else (
-                    "dir" if item.is_dir(follow_symlinks=False) else "file")
+                    "dir" if item.is_dir(follow_symlinks=False) else (
+                    "file" if item.is_file(follow_symlinks=False) else "special"))
                 entries.append((kind, os.fsencode(item.name)))
     entries.sort(key=lambda item: (item[0] != "dir", item[1].lower(), item[1]))
     start = request["offset"]

@@ -211,9 +211,22 @@
     <div><button id="refreshTree" hidden>刷新目录</button> <button id="linkDirectory">关联服务器目录</button></div>
   </div>
   <p id="treeLocation" class="location"></p>
+  <p id="fileHelp" hidden class="hint"></p>
   <div id="tree" aria-label="项目目录"></div>
 </section>
 </section>
+<dialog id="remotePreview" aria-labelledby="fileTitle">
+  <div class="file-heading">
+    <span id="fileBadge" aria-hidden="true"></span>
+    <div class="file-identity"><h2 id="fileTitle"></h2><small id="filePath"></small></div>
+    <button type="button" class="primary" id="fileDownload">下载原文件</button>
+    <button type="button" id="fileClose" aria-label="关闭预览" title="关闭预览 (Esc)" autofocus>×</button>
+  </div>
+  <div id="fileTools" hidden></div>
+  <div id="fileView" tabindex="0"></div>
+  <div id="fileFoot"><span id="fileHint" role="status"></span><span id="fileSize"></span></div>
+</dialog>
+<div id="fileTransfer" hidden><span role="status"></span><button type="button">取消</button></div>
 <dialog id="directoryDialog">
   <form id="directoryForm">
     <h2>关联服务器目录</h2><p id="directoryProject" class="hint"></p>
@@ -411,10 +424,13 @@ function folderNode(project, label, parts, names, initial){
       for(const entry of data.entries){
         if(entry.kind==='dir'){
           children.append(folderNode(project,entry.name,[...parts,entry.key],[...names,entry.name]));
+        }else if(entry.kind==='file' && window.remoteFiles){
+          children.append(window.remoteFiles.row(project,entry,parts,names));
         }else{
           const leaf=textNode('div',entry.name);
           leaf.className='leaf';
           if(entry.kind==='link')leaf.append(textNode('small','  ↗ 链接'));
+          if(entry.kind==='special')leaf.append(textNode('small','  特殊文件'));
           children.append(leaf);
         }
       }
@@ -444,6 +460,7 @@ function folderNode(project, label, parts, names, initial){
 function renderTree(initial){
   const project=currentProject(), tree=$('tree');
   tree.replaceChildren();
+  $('fileHelp').hidden=!project?.root || !window.remoteFiles;
   $('refreshTree').hidden=!project?.root;
   $('linkDirectory').textContent=project?.root?'更改目录':'关联服务器目录';
   if(!project?.root){

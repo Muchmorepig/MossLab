@@ -1,0 +1,86 @@
+#fileHelp{margin:4px 0 13px;color:#68796b;font-size:13px}
+#server .files{padding:clamp(14px,2.5vw,28px);margin-top:18px}
+#server .location{margin-bottom:5px}
+#server #tree{border-top:1px solid #e2e8de;max-height:60dvh;padding:12px 0 3px}
+#server summary{padding:8px 4px;border-radius:6px}
+#server .branches{padding-left:clamp(7px,1.4vw,18px)}
+.remote-row{display:grid;grid-template-columns:46px minmax(95px,1fr) auto;gap:10px;align-items:center;padding:3px 8px;border-radius:7px}
+.remote-row:hover,.remote-row:focus-within{background:#f1f5ee}
+#server .remote-row button{background:none;border-color:transparent;padding:7px 5px;border-radius:6px}
+#server .remote-open{font-size:14px;overflow-wrap:anywhere;text-align:left;color:#203d32}
+#server .remote-open:hover{text-decoration:underline;text-underline-offset:4px;color:#1c633e}
+#server .remote-save,#fileDownload{display:inline-flex;align-items:center;gap:6px}
+#server .remote-save{font-size:13px;padding-inline:10px;color:#476651}
+#server .remote-save:hover{background:#e0ebdc}
+#server .remote-row button:disabled{cursor:default;color:#69766e;text-decoration:none}
+.remote-save svg,#fileDownload svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.file-type,#fileBadge{display:inline-flex;align-items:center;justify-content:center;letter-spacing:.025em;font:600 11px/1.3 system-ui,sans-serif;border-radius:5px;background:#eeeae3;color:#625942;padding:4px 2px}
+:is(.file-type,#fileBadge)[data-format=pdf]{background:#fbe9e2;color:#9f432b}
+:is(.file-type,#fileBadge):is([data-format=xlsx],[data-format=csv],[data-format=tsv],[data-format=tab]){background:#e1f0e6;color:#236343}
+:is(.file-type,#fileBadge):is([data-format=md],[data-format=markdown],[data-format=txt]){background:#e3edf6;color:#355f87}
+:is(.file-type,#fileBadge):is([data-format=jpg],[data-format=jpeg],[data-format=webp],[data-format=png]){background:#ede6f5;color:#795893}
+body:has(#remotePreview[open]){overflow:hidden}
+#remotePreview{width:min(1200px,96vw);max-width:96vw;height:90dvh;max-height:95dvh;padding:0;color:#233d30;background:#fffefa;border:1px solid #dae2d8;border-radius:16px;box-shadow:0 24px 80px #0f241b47}
+#remotePreview[open]{display:flex;flex-direction:column}
+#remotePreview::backdrop{background:rgb(17 35 29 / .53)}
+.file-heading,#fileFoot,#fileTools{display:flex;align-items:center;gap:12px;flex:none;padding:14px 20px}
+.file-heading{border-bottom:1px solid #d8e0d6}
+#fileBadge{font-size:13px;min-width:50px;padding:10px 6px;border-radius:8px}
+.file-identity{flex:1;min-width:0}
+#fileTitle,#filePath{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.45;margin:0}
+#fileTitle{font:600 17px/1.55 system-ui,"Microsoft YaHei",sans-serif}
+#filePath{font-size:12px;color:#6b796e}
+#fileDownload{font-size:14px;padding:9px 15px;white-space:nowrap;border-radius:8px}
+#fileClose{border:none;background:transparent;font-size:26px;line-height:1;padding:4px 9px;color:#5e7063}
+#fileClose:hover{background:#e7eee5}
+#fileTools{padding-block:10px;background:#f6f8f3;flex-wrap:wrap;gap:8px;font-size:13px;border-bottom:1px solid #d9e3d7}
+#fileTools button,#fileTools input,#fileTools select{padding:6px 11px;border:1px solid #bccbbf;font-size:13px;min-height:32px;width:auto}
+#fileTools select{max-width:min(30vw,230px);text-overflow:ellipsis}
+#fileTools input[type=number]{width:75px}
+#fileTools input[type=search]{flex:1 1 145px;min-width:110px;max-width:280px}
+#fileTools label{display:flex;align-items:center;gap:5px;font-size:13px;font-weight:400;margin:0 0 0 3px}
+#fileTools input[type=checkbox]{margin:0;min-height:0;accent-color:#2c5d41}
+#fileTools button:disabled{opacity:.45;cursor:default}
+#fileTools button[aria-pressed=true]{color:#fff;background:#315a43;border-color:#315a43}
+.tool-spacer,.file-count{margin-left:auto;font-variant-numeric:tabular-nums}
+#fileFoot{justify-content:space-between;border-top:1px solid #dbe2d9;font-size:12px;color:#627164;line-height:1.6;padding-block:10px}
+#fileSize{white-space:nowrap}
+#fileView{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;background:white;scrollbar-color:#adbdaf #f3f6f0}
+#fileView:focus-visible{outline-offset:-3px}
+#fileView.file-pdf,#fileView.file-image{background:#e7ece6;padding:17px}
+.file-pdf canvas,.file-image img{display:block;box-shadow:0 1px 9px #2033222b;margin:0 auto}
+.file-image img:not(.original){max-height:100%;max-width:100%;object-fit:contain}
+.file-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;color:#556c5a;text-align:center;padding:16px}
+.file-empty strong{font-size:20px}
+.remote-text{font:14px/1.7 "Cascadia Mono",Consolas,monospace;tab-size:4;margin:0;padding:22px 26px;color:#233830;white-space:pre}
+.remote-text.wrap{white-space:pre-wrap;overflow-wrap:anywhere}
+.remote-md{max-width:820px;padding:32px clamp(16px,4vw,50px) 60px;margin:auto;line-height:1.85;overflow-wrap:anywhere;color:#243c30}
+.remote-md h1,.remote-md h2,.remote-md h3{font-family:inherit;line-height:1.4;letter-spacing:0;font-weight:650;margin:1.2em 0 .55em}
+.remote-md h1{font-size:27px;border-bottom:1px solid #e0e7df;padding-bottom:13px}
+.remote-md h2{font-size:21px}.remote-md>:first-child{margin-top:0}
+.remote-md pre,.remote-md code{font:14px/1.7 Consolas,monospace;border-radius:5px;background:#eff4ed}
+.remote-md pre{overflow:auto;padding:14px}.remote-md code{padding:2px 4px}
+.remote-md blockquote{margin:1em 0;padding-left:1em;border-left:3px solid #98b9a0;color:#577060}
+.remote-md table{display:block;overflow:auto;border-collapse:collapse}
+.remote-md td,.remote-md th{padding:6px 10px;border:1px solid #d8e2d6;text-align:left}
+.remote-table{width:max-content;min-width:100%;border-collapse:separate;border-spacing:0;font:13px/1.45 "Cascadia Mono",Consolas,monospace;font-variant-numeric:tabular-nums}
+.remote-table th,.remote-table td{background:#fff;padding:8px 15px;text-align:left;max-width:380px;overflow-wrap:anywhere;white-space:pre-wrap;border-bottom:1px solid #e3eae3;border-right:1px solid #e3eae3}
+.remote-table thead th{position:sticky;top:0;background:#e6efe4;color:#204633;z-index:2}
+.remote-table th:first-child{position:sticky;left:0;background:#f3f6f0;text-align:right;color:#647e6a;font-weight:400;width:50px;z-index:1}
+.remote-table thead th:first-child{z-index:3;background:#e6efe4}
+.remote-table tr:nth-child(even) td{background:#fafcf9}
+.remote-table tr:hover td{background:#eef6ed}
+#fileTransfer{display:flex;align-items:center;gap:14px;position:fixed;z-index:99;inset:auto 22px 22px auto;max-width:min(530px,88vw);padding:12px 15px;background:#20392f;color:white;box-shadow:0 5px 25px #223c2d30;border-radius:10px;font-size:14px}
+#fileTransfer.failed{background:#813f30}
+#fileTransfer span{overflow-wrap:anywhere}
+#fileTransfer button{color:inherit;white-space:nowrap;padding:4px 8px;font-size:13px;background:transparent;border-color:#ffffff60}
+#remotePreview #fileTransfer{position:absolute;bottom:46px}
+@media(max-width:640px){
+  #fileBadge{display:none}.file-heading,#fileTools,#fileFoot{padding:9px;gap:6px}
+  #fileTitle{font-size:15px}#fileDownload{padding:7px;font-size:13px}#fileDownload svg{display:none}
+  #fileClose{padding-inline:5px}#remotePreview{height:95dvh}
+  #fileTools button,#fileTools input,#fileTools select{padding-inline:7px}
+  .remote-row{gap:5px;grid-template-columns:40px minmax(64px,1fr) auto;padding:4px 0}
+  #server .remote-save{padding-inline:4px}.remote-text{padding:12px}
+  .file-count{margin-left:0}
+}

@@ -10,6 +10,8 @@ from urllib.request import urlopen
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "target" / "mosslab-web"
 PACKAGES = {
+    ("markdown-it", "14.1.1"): {"dist/markdown-it.min.js": "markdown-it.js", "LICENSE": "markdown-it-LICENSE.txt"},
+    ("papaparse", "5.5.3"): {"papaparse.min.js": "papaparse.js", "LICENSE": "papaparse-LICENSE.txt"},
     # The desktop runtime can lag behind Chrome. Bundle PDF.js's own compatibility
     # build, including its JavaScript polyfills, in both the UI and the worker.
     ("pdfjs-dist", "5.6.205"): {"legacy/build/pdf.min.mjs": "pdf.mjs", "legacy/build/pdf.worker.min.mjs": "pdf.worker.mjs",
