@@ -212,7 +212,7 @@ window.remoteFiles = (() => {
     treeToggle.setAttribute('aria-expanded', String(visible));
     treeToggle.setAttribute('aria-label', action);
     treeToggle.title = action+' (Ctrl+B)';
-    server.classList.toggle('tree-hidden',!visible);
+    server.classList.toggle('tree-collapsed',collapsed);
     server.classList.toggle('tree-drawer',drawer);
     dismiss.hidden = !drawer;
     pane.inert = drawer;

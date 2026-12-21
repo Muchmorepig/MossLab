@@ -69,7 +69,10 @@
 #server.previewing summary .remote-path { right:0; }
 #server.previewing .remote-open { width:100%; padding:7px 9px; }
 #server.previewing .remote-open[aria-current] { background:#e2eee1; color:#215a3e; font-weight:600; }
-#server.previewing.tree-hidden .files,#fileTreeShade { display:none; }
+#fileTreeShade { display:none; }
+@media(width > 960px) {
+  #server.previewing.tree-collapsed .files,#fileTreeDismiss { display:none; }
+}
 .file-leading { display:flex; align-items:center; gap:10px; flex:none; }
 #fileTreeToggle,#fileTreeDismiss {
   display:grid; place-items:center; flex:none; width:32px; height:32px; border:0;
@@ -87,6 +90,8 @@
   background:#fffefa; border:1px solid #ccd8cb; border-radius:12px; color:#233d30;
 }
 @media(max-width:960px) {
+  /* Size the preview on the first resize frame, before matchMedia dispatches change. */
+  #server.previewing:not(.tree-drawer) .files { display:none; }
   #server.previewing.tree-drawer .files {
     position:absolute; inset:0 auto 0 0; width:min(335px,100% - 24px); z-index:5;
     box-shadow:6px 0 24px #091e1726;
