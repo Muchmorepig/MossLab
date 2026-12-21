@@ -134,6 +134,20 @@ def check_dock(page, directory, command):
     page.keyboard.press("Control+Alt+j")
     expect(rows).to_be_visible()
     expect(view).to_contain_text("0777")
+    # A structured blocked state survives viewing and is cleared only by
+    # the terminal program itself. It never answers the request for the user.
+    page.keyboard.type(r"printf '\033]7501;state=blocked:app=codex:kind=permission\007'; "
+                       r"read -r answer; printf '\033]7501;state=done:app=codex\007'")
+    page.keyboard.press("Enter")
+    expect(page.locator("#termAlert")).to_have_text("待确认")
+    page.locator("#termMinimize").click()
+    expect(page.locator("#termPeekState")).to_have_text("待确认")
+    peek.click()
+    expect(page.locator("#termAlert")).to_be_visible()
+    page.keyboard.type("decline")
+    page.keyboard.press("Enter")
+    expect(page.locator("#termProgram")).to_have_text("Codex · 已完成")
+    expect(page.locator("#termAlert")).to_be_hidden()
     expect(page.locator("#termScreen .xterm")).to_have_count(1)
     page.locator("#fileClose").click()
     page.locator("#terminalTab").click()

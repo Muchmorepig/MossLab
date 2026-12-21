@@ -40,20 +40,48 @@ window.projectTerminal = (() => {
   let previous = 'chat', split = false, pinned = false, ratio = 35;
   let returnFocus = null, returnToBar = false;
 
+  // Only enum values from OSC 7501 reach the UI. A startup dialog has its
+  // own lifecycle and can block an otherwise idle foreground Codex process.
+  const programLabels = new Map([
+    ['working','运行中'], ['idle','空闲'], ['done','已完成'], ['error','任务出错'],
+    ['permission','待确认'], ['question','等待输入'], ['auth','等待登录'], ['blocked','待查看'],
+  ]);
+  function programStatus(s, data) {
+    if (s !== session || s.ended || data.length > 180) return;
+    const report = /^state=(?:(working|idle|done|error|blocked):app=codex(?::kind=(permission|question|auth))?|clear)(?::id=(startup\/(?:trust|hooks|update)))?$/.exec(data);
+    if (!report) return;
+    const [,state,kind,id] = report;
+    const info = state && {state, blocked:state==='blocked', label:programLabels.get(kind || state)};
+    if (id) {
+      if (info?.blocked) { s.dialog = {...info,id}; s.attention = false; }
+      else if (!state && s.dialog?.id===id) s.dialog = null;
+      else return;
+    } else {
+      if (s.program?.blocked || !state) s.attention = false;
+      s.program = info;
+    }
+    updateStatus();
+  }
+  function program() { return session?.dialog || session?.program; }
+
   function updateStatus() {
-    const pending = !!session?.attention;
+    const report = program();
+    const pending = !!(session?.attention || report?.blocked);
     $('terminalTab').classList.toggle('attention', pending);
     peek.classList.toggle('attention', pending);
     alert.hidden = !pending;
+    alert.textContent = report?.blocked ? report.label : '待查看';
+    $('termProgram').textContent = report && !report.blocked ? 'Codex · ' + report.label : '';
     $('termPeekLabel').textContent = $('termLabel').textContent;
     const status = $('termState');
-    $('termPeekState').dataset.state = status.dataset.state || '';
+    $('termPeekState').dataset.state = report?.state==='error'
+      ? 'error' : status.dataset.state || '';
     const activity = session?.backgroundOutput && status.dataset.state==='ready' ? ' · 有新输出' : '';
-    $('termPeekState').textContent = pending ? '待查看' : status.textContent + activity;
+    $('termPeekState').textContent = pending ? alert.textContent : report?.label || status.textContent + activity;
   }
 
   function attention(s) {
-    if (s !== session || s.ended || s.attention) return;
+    if (s !== session || s.ended || s.attention || program()?.blocked) return;
     if (document.hasFocus() && screen.contains(document.activeElement) && latest.hidden) return;
     s.attention = true;
     updateStatus();
@@ -87,7 +115,7 @@ window.projectTerminal = (() => {
   function focusTerminal(reveal = false) {
     if (live.hidden || document.querySelector('dialog:modal')) return;
     const term = session?.term;
-    if (reveal && session?.attention) {
+    if (reveal && (session?.attention || program()?.blocked)) {
       // Only explicit navigation to a notification can jump past scrollback.
       if (!searchBar.hidden) closeSearch();
       term?.scrollToBottom();
@@ -343,6 +371,7 @@ window.projectTerminal = (() => {
     s.ready = false;
     s.ended = true;
     s.attention = false;
+    s.program = s.dialog = null;
     s.failed = type === 'error';
     s.message = message;
     if (s.term) {
@@ -436,6 +465,7 @@ window.projectTerminal = (() => {
       if (data && !/^\d+;/.test(data)) attention(s);
       return true;
     });
+    term.parser.registerOscHandler(7501, data => { programStatus(s, data); return true; });
     term.onBell(() => attention(s));
     term.onKey(() => { if (s === session) acknowledge(); });
     term.onData(text => input(s, encoder.encode(text)));

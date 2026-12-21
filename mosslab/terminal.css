@@ -138,6 +138,8 @@ body:has(#termLive.expanded) { overflow:hidden; }
 #termResults { color:#f4cb97; font-size:12px; }
 #termSearch button { padding:3px 7px; font-size:18px; line-height:1; }
 .term-status { color:#b4cabe; font-size:12px; padding:7px 16px; background:#1b2f29; justify-content:space-between; }
+#termProgram { flex:none; color:#c3dacd; }
+#termProgram:empty { display:none; }
 #termState { display:flex; align-items:center; gap:8px; }
 #termState::before { content:""; width:7px; height:7px; background:#b1c0bb; border-radius:50%; flex:none; }
 #termState[data-state=ready]::before { background:#97dc9e; }
