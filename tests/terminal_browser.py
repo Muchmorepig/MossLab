@@ -361,6 +361,9 @@ def check_scrollback(page, directory):
     print("PASS status bar, close and reconnect, output restore, search, focus and automatic collapse")
 
 
+WINDOWS_PASTE_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOISuH+DwADrgHJDBBcpAAAAABJRU5ErkJggg=="
+
+
 def check_windows_terminal(page, tmp):
     """Windows WebView2 talks to the local AsyncSSH test peer in windows_tree."""
     frames = []
@@ -378,6 +381,16 @@ def check_windows_terminal(page, tmp):
     rows = page.locator("#termScreen .xterm-rows")
     expect(rows).to_contain_text("codex-ready")
     expect(page.locator("#termCloseCodex")).to_have_accessible_name("关闭 Codex")
+    # Use WebView2's paste event without accessing the Windows clipboard.
+    assert page.locator("#termScreen textarea").evaluate("""(el, png) => {
+        el.focus();
+        const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+        const clipboardData = new DataTransfer();
+        clipboardData.items.add(new File([bytes], 'fixture.png', {type: 'image/png'}));
+        return !el.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles:true, cancelable:true}));
+    }""", WINDOWS_PASTE_PNG)
+    expect(rows).to_contain_text("image-pasted", timeout=15000)
+    print("PASS WebView2 image paste and bracketed Codex path over Windows OpenSSH", flush=True)
     page.locator('[data-panel="server"]').click()
     page.locator("#tree").get_by_role("button", name="review.md", exact=True).click()
     view = page.locator("#fileView")

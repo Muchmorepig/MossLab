@@ -1,9 +1,11 @@
 """Multiple real SSH PTYs with a deterministic, offline Codex stand-in on Linux."""
 from contextlib import contextmanager
 from pathlib import Path
+import re
 import shlex
 
 from playwright.sync_api import expect
+from native_smoke import PNG
 from terminal_browser import close_session
 
 
@@ -25,6 +27,10 @@ for turn in $MOCK_APPROVALS; do
     printf 'received-%d-%s\n' "$turn" "$answer"
     printf '\033]7501;state=done:app=codex\007'
 done
+printf '\033[?2004himage-ready\n'
+IFS= read -r line
+printf '%s' "$line" > .codex-input
+echo image-received
 read -r unused
 """)
     codex.chmod(0o700)
@@ -43,6 +49,46 @@ read -r unused
     finally:
         wrapper.write_bytes(original)
         codex.unlink()
+
+
+def check_image_paste(page, visible, project):
+    rows = visible.locator(".xterm-rows")
+    field = visible.locator("textarea")
+    expect(rows).to_contain_text("image-ready")
+    expect(field).to_be_focused()
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=page.evaluate("location.origin"))
+    try:
+        # Chrome may re-encode the clipboard PNG. Compare with the actual paste
+        # event bytes, using a noisy image large enough to span multiple frames.
+        field.evaluate("""async field => {
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+            const pixels = ctx.createImageData(128, 128);
+            crypto.getRandomValues(pixels.data);
+            ctx.putImageData(pixels, 0, 0);
+            const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+            await navigator.clipboard.write([new ClipboardItem({'image/png': png})]);
+            document.addEventListener('paste', e => {
+                field.pasted = e.clipboardData.files[0].arrayBuffer().then(b => Array.from(new Uint8Array(b)));
+            }, {capture:true, once:true});
+        }""")
+        page.keyboard.press("Control+v")
+        expect(rows).to_contain_text(".png", timeout=15000)
+        pasted = bytes(field.evaluate("field => field.pasted"))
+    finally:
+        page.context.clear_permissions()
+    # The suffix must reach the mock on the same line, with no automatic Enter.
+    page.keyboard.type(" check")
+    page.keyboard.press("Enter")
+    expect(rows).to_contain_text("image-received")
+    line = (project / ".codex-input").read_bytes()
+    match = re.fullmatch(rb"\x1b\[200~(\.mosslab/images/\d{8}-\d{6}-[a-f0-9]{16}\.png)\x1b\[201~ check", line)
+    assert match, line[:160]
+    path = project / match[1].decode("ascii")
+    assert len(pasted) > 24576 and path.read_bytes() == pasted
+    assert (path.stat().st_mode | path.parent.stat().st_mode) & 0o077 == 0
+    return path, pasted
 
 
 def check_dual(page, project_path, tmp):
@@ -88,8 +134,18 @@ def check_dual(page, project_path, tmp):
         expect(shell).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#termState")).to_have_text("已连接", timeout=25000)
         expect(page.locator("#termScreen .xterm")).to_have_count(2)
-        enter("ml=one; echo shell-$ml")
+        # Ordinary shells must retain xterm's plain text paste, without an upload.
+        frames = []
+        sockets[1].on("framesent", lambda frame: frames.append(frame))
+        visible.locator("textarea").evaluate("""(field, png) => {
+            const data = new DataTransfer();
+            data.items.add(new File([new Uint8Array(png)], 'sample.png', {type:'image/png'}));
+            data.setData('text/plain', 'ml=one; echo shell-$ml');
+            field.dispatchEvent(new ClipboardEvent('paste', {clipboardData:data, bubbles:true, cancelable:true}));
+        }""", list(PNG))
+        enter("")
         expect(rows).to_contain_text("shell-one")
+        assert not any(isinstance(f, str) and '"image"' in f for f in frames)
         page.locator("#termNewShell").click()
         expect(shells).to_have_count(2)
         expect(second).to_have_attribute("aria-pressed", "true")
@@ -140,12 +196,15 @@ def check_dual(page, project_path, tmp):
         assert view.evaluate("v=>v.scrollTop") == 360
         page.locator("#terminalTab").click()
         expect(codex).to_have_attribute("aria-pressed", "true")
+        image, pasted = check_image_paste(page, visible, project)
         page.once("dialog", lambda d: d.accept())
         page.locator("#termCloseCodex").click()
         expect(second).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#termScreen .xterm")).to_have_count(2)
         enter("echo surviving-$ml")
         expect(rows).to_contain_text("surviving-two")
+        assert image.read_bytes() == pasted
+        print("PASS Codex image paste, persistent private project image, explicit Enter and shell text paste")
         page.keyboard.press("Control+Alt+k")
         expect(shell).to_have_attribute("aria-pressed", "true")
         enter("echo surviving-$ml")
