@@ -1,0 +1,131 @@
+// Exercise the actual controller with simulated file and DOM boundaries.
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {readFileSync} = require('node:fs');
+const {join} = require('node:path');
+const {runInNewContext} = require('node:vm');
+const {setTimeout:wait} = require('node:timers/promises');
+
+const asset = name => readFileSync(join(__dirname,'../mosslab',name),'utf8');
+const html = asset('index.html');
+function harness() {
+  class Element {
+    constructor() {
+      this.style={setProperty(){}};
+      this.classList={toggle:(name,value)=>{this[name]=value},contains:name=>this[name]};
+      this.clientWidth=420;
+      this.clientHeight=360;
+      this.scrollTo(0,0);
+    }
+    scrollTo(x,y){ this.scrollLeft=x; this.scrollTop=y; }
+    setAttribute(k,v){this[k]=v;}
+    addEventListener(k,fn){this['on'+k]=fn;}
+    append(node){this.layer=node;node.parentNode=this;}
+    replaceChildren(source){this.firstElementChild=source;}
+    remove(){this.parentNode=null;}
+    focus(){document.activeElement=this;}
+    setPointerCapture(){}
+    getBoundingClientRect(){return {left:10,top:10,width:420,height:360};}
+    getContext(){return {drawImage(){}};}
+    toBlob(callback,type){callback(new Blob(['pixels'],{type}));}
+  }
+  const dom=new Map(), document=new Element(), window={};
+  document.createElement=()=>new Element();
+  function $(id) {
+    assert.ok(html.includes('id="'+id+'"'),id);
+    if (!dom.has(id)) dom.set(id,new Element());
+    return dom.get(id);
+  }
+  $('figurePanel').hidden=true;
+  $('figureFollow').checked=true;
+  let revision=1,broken=false;
+  const watches=[],reads=[],sent=[];
+  class Image extends Element {
+    naturalWidth=800; naturalHeight=640;
+    async decode(){ if(broken) throw Error(); }
+    matches(){return true;}
+  }
+  window.remoteFiles={figureFile(project,relative){
+    return {relative,name:relative,ext:'png',
+      read:async signal=>{
+        reads.push({signal,relative});
+        return new Response('png',{headers:{'X-File-Revision':String(revision)}});
+      },
+      watch:(version,signal)=>new Promise(done=>watches.push({version,signal,done}))};
+  }};
+  const ctx={window,document,$,Image,TextEncoder,setTimeout,clearTimeout,AbortController,Blob,URL,
+    matchMedia:()=>new Element(),currentProject:()=>({root:'/lab'}),ResizeObserver:class {observe(){}}};
+  for (const name of ['figure-links','figure-crop','figure-review']) runInNewContext(asset(name+'.js'),ctx);
+  const api=window.createFigureReview({prepare(){},focus(){},attach(blob,context){sent.push({blob,context});return true;}});
+  api.sync(true,true);
+  return {api,$,watches,reads,sent,update(fail=false){revision++;broken=fail;watches.at(-1).done({changed:true});}};
+}
+
+test('refresh preserves zoom and viewport, discards corrupt replacements and stops on close',async t=>{
+  const {api,$,reads,update,watches}=harness();
+  t.after(()=>api.close(false));
+  api.show('/lab/图 1.png');
+  await wait(20);
+  const view=$('figureView'),stage=$('figureStage');
+  assert.equal(watches.at(-1).version,'1');
+  const first=stage.firstElementChild;
+  await $('figurePlus').onclick();
+  view.scrollTo(47,122);
+  await wait(10);
+  update();
+  await wait(20);
+  assert.equal(reads.length,2);
+  assert.equal(watches.at(-1).version,'2');
+  assert.notEqual(stage.firstElementChild,first);
+  assert.deepEqual([view.scrollLeft,view.scrollTop,$('figureFit').textContent],[47,122,'125%']);
+  const good=stage.firstElementChild;
+  update(true);
+  await wait(10);
+  assert.equal(stage.firstElementChild,good);
+  assert.match($('figureHint').textContent,/已保留/);
+  update(false);
+  api.show('other.png');
+  await wait(10);
+  api.close();
+  assert.ok(watches.at(-1).signal.aborted);
+  assert.ok($('figurePanel').hidden);
+  assert.equal(stage.firstElementChild,undefined);
+});
+
+test('no cross-tab attachment, no transfer until explicit insert, no late refresh after closing',async t=>{
+  const {api,$,watches,reads,sent}=harness();
+  t.after(()=>api.close(false));
+  api.show('../bad.pdf');
+  assert.equal(reads.length,0);
+  api.show('plots/test.png');
+  await wait(20);
+  const select=$('figureSelect'), insert=$('figureInsert');
+  function drag() {
+    select.onclick();
+    const layer=$('figureStage').layer;
+    const event={button:0,isPrimary:true,pointerId:1,preventDefault(){},clientX:52,clientY:46};
+    layer.onpointerdown(event);
+    layer.onpointerup({...event,clientX:220,clientY:190});
+  }
+  drag();
+  assert.equal(sent.length,0);
+  assert.ok(watches.at(-1).signal.aborted);
+  assert.ok(!insert.hidden);
+  api.sync(true,false,true);
+  assert.ok(select.disabled && insert.hidden);
+  await insert.onclick();
+  assert.equal(sent.length,0);
+  api.sync(true,true,true);
+  drag();
+  await insert.onclick();
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].blob.type,'image/png');
+  assert.match(sent[0].context,/plots\/test.png.*第 1 页.*距左 10%–50%/);
+  assert.doesNotMatch(sent[0].context,/[\r\n\x1b]/);
+  await wait(10);
+  api.sync(false,false);
+  watches.at(-1).done({changed:true});
+  await wait(10);
+  assert.equal(reads.length,1);
+});

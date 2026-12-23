@@ -127,7 +127,7 @@ fn suggested(name: &str) -> String {
     s
 }
 
-fn preview_options(name: &str) -> Result<(&'static str, u64, bool)> {
+fn preview_options(name: &str, figure: bool) -> Result<(&'static str, u64, bool)> {
     let ext = name
         .rsplit_once('.')
         .map(|(_, s)| s)
@@ -135,6 +135,7 @@ fn preview_options(name: &str) -> Result<(&'static str, u64, bool)> {
         .to_ascii_lowercase();
     Ok(match ext.as_str() {
         "pdf" => ("pdf", 64 * MIB, false),
+        "svg" | "tif" | "tiff" if figure => ("image", 20 * MIB, false),
         "xlsx" => ("xlsx", 32 * MIB, false),
         "png" | "jpg" | "jpeg" | "webp" => ("image", 20 * MIB, false),
         "csv" | "tsv" | "tab" => ("table", 2 * MIB, true),
@@ -150,6 +151,7 @@ enum Reader {
     Ssh {
         child: Child,
         output: BufReader<ChildStdout>,
+        revision: String,
     },
     Share {
         file: tokio::fs::File,
@@ -173,23 +175,89 @@ async fn timed<T>(op: impl std::future::Future<Output = io::Result<T>>) -> Resul
         .map_err(|_| bad(LOST))
 }
 
+fn transfer_slot(app: &App) -> Result<OwnedSemaphorePermit> {
+    app.transfers
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| bad("正在读取多个文件，请稍后重试。"))
+}
+
+async fn ssh_target(app: &App, obj: &Value) -> Result<(String, String)> {
+    let db = app.db.clone();
+    let query = obj.clone();
+    tokio::task::spawn_blocking(move || terminal::target(&db, &query))
+        .await
+        .map_err(internal)?
+        .map_err(bad)
+}
+
+async fn ssh_request(host: &str, request: Value) -> Result<(Child, BufReader<ChildStdout>)> {
+    let payload = STANDARD.encode(request.to_string());
+    let mut child = Command::from(directory::ssh_connection(host))
+        .arg("python3 -I -")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| bad("无法启动本机 OpenSSH 客户端。"))?;
+    let mut input = child.stdin.take().ok_or_else(|| bad(LOST))?;
+    let output = BufReader::new(child.stdout.take().ok_or_else(|| bad(LOST))?);
+    let script = format!("{SCRIPT}\nrun('{payload}')\n");
+    timed(input.write_all(script.as_bytes())).await?;
+    timed(input.flush()).await?;
+    drop(input);
+    Ok((child, output))
+}
+
+fn valid_revision(s: &str) -> bool {
+    s.len() <= 128
+        && s.split(':').count() == 5
+        && s.split(':').all(|v| v.parse::<i128>().is_ok())
+}
+
+// A single bounded SSH process polls metadata for up to 90 seconds. Dropping
+// the HTTP request also drops the transfer permit and kills the SSH client.
+async fn watch(app: &App, obj: &Value) -> Result<Response> {
+    let revision = obj["revision"]
+        .as_str()
+        .filter(|s| valid_revision(s))
+        .ok_or_else(|| bad("预览版本无效，请重新打开图表。"))?;
+    let _permit = transfer_slot(app)?;
+    let (host, root) = ssh_target(app, obj).await?;
+    let request = json!({"root":root,"parts":obj["parts"],"watch":true,"revision":revision});
+    let (mut child, mut output) = ssh_request(&host, request).await?;
+    for _ in 0..=45 {
+        let mut line = String::new();
+        timed((&mut output).take(16).read_line(&mut line)).await?;
+        match line.as_str() {
+            "WAIT\n" => continue,
+            "CHANGED\n" | "UNCHANGED\n" => {
+                if !timed(child.wait()).await?.success() {
+                    return Err(bad(LOST));
+                }
+                return Ok(json_response(
+                    StatusCode::OK,
+                    json!({"changed":line == "CHANGED\n"}),
+                ));
+            }
+            "DENIED\n" | "INVALID\n" => return Err(bad(DENIED)),
+            _ => return Err(bad(LOST)),
+        }
+    }
+    Err(bad(LOST))
+}
+
 impl Source {
     async fn open(app: &App, obj: &Value, name: String, limit: u64, prefix: bool) -> Result<Self> {
-        let permit = app
-            .transfers
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| bad("正在读取多个文件，请稍后重试。"))?;
-        let db = app.db.clone();
-        let query = obj.clone();
+        let permit = transfer_slot(app)?;
         use super::nas::{self, Target};
         let target = if obj.get("nas").is_some() {
+            let db = app.db.clone();
+            let query = obj.clone();
             nas::blocking(app, move || nas::target(&db, &query)).await?
         } else {
-            let (host, root) = tokio::task::spawn_blocking(move || terminal::target(&db, &query))
-                .await
-                .map_err(internal)?
-                .map_err(bad)?;
+            let (host, root) = ssh_target(app, obj).await?;
             Target::Ssh(host, root)
         };
         let (reader, size) = match target {
@@ -225,33 +293,30 @@ impl Source {
         limit: u64,
         prefix: bool,
     ) -> Result<(Reader, u64)> {
-        let request = json!({"root":root,"parts":obj["parts"],"limit":limit,"prefix":prefix});
-        let payload = STANDARD.encode(request.to_string());
-        let mut child = Command::from(directory::ssh_connection(host))
-            .arg("python3 -I -")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|_| bad("无法启动本机 OpenSSH 客户端。"))?;
-        let mut input = child.stdin.take().ok_or_else(|| bad(LOST))?;
-        let mut output = BufReader::new(child.stdout.take().ok_or_else(|| bad(LOST))?);
-        let script = format!("{SCRIPT}\nrun('{payload}')\n");
-        timed(input.write_all(script.as_bytes())).await?;
-        timed(input.flush()).await?;
-        drop(input);
+        let request = json!({
+            "root":root,"parts":obj["parts"],"limit":limit,"prefix":prefix,"versioned":true
+        });
+        let (child, mut output) = ssh_request(host, request).await?;
         let mut line = String::new();
-        timed((&mut output).take(80).read_line(&mut line)).await?;
+        timed((&mut output).take(160).read_line(&mut line)).await?;
         if line == "DENIED\n" || line == "INVALID\n" {
             return Err(bad(DENIED));
         }
-        let size = line
-            .strip_prefix("MLFILE1 ")
+        let (size, revision) = line
+            .strip_prefix("MLFILE2 ")
             .and_then(|s| s.strip_suffix('\n'))
-            .and_then(|s| s.parse::<u64>().ok())
+            .and_then(|s| s.split_once(' '))
+            .filter(|(_, rev)| valid_revision(rev))
             .ok_or_else(|| bad("读取文件失败，请检查 SSH 连接和远端 Python 3。"))?;
-        Ok((Reader::Ssh { child, output }, size))
+        let size = size.parse::<u64>().map_err(|_| bad(LOST))?;
+        Ok((
+            Reader::Ssh {
+                child,
+                output,
+                revision: revision.to_owned(),
+            },
+            size,
+        ))
     }
 
     // Publish the last bytes only after verifying the underlying stream.
@@ -269,7 +334,7 @@ impl Source {
         }
         if self.remaining == 0 {
             match &mut self.reader {
-                Reader::Ssh { output, child } => {
+                Reader::Ssh { output, child, .. } => {
                     let mut test = [0u8; 1];
                     if timed(output.read(&mut test)).await? != 0
                         || !timed(child.wait()).await?.success()
@@ -309,7 +374,14 @@ pub(super) async fn handle(app: App, body: &[u8], download: bool) -> Result<Resp
         });
         return Ok(json_response(StatusCode::OK, reply));
     }
-    let (kind, limit, prefix) = preview_options(&name)?;
+    let ssh = obj.get("nas").is_none();
+    let (kind, limit, prefix) = preview_options(&name, ssh && obj["figure"] == true)?;
+    if obj["watch"] == true {
+        if !ssh || !matches!(kind, "pdf" | "image") {
+            return Err(bad("自动刷新仅支持 SSH 课题中的图表。"));
+        }
+        return watch(&app, &obj).await;
+    }
     let mut file = Source::open(&app, &obj, name, limit, prefix).await?;
     let mut bytes = Vec::with_capacity(file.remaining as usize);
     while let Some(part) = file.next().await? {
@@ -326,6 +398,11 @@ pub(super) async fn handle(app: App, body: &[u8], download: bool) -> Result<Resp
     } else {
         response(StatusCode::OK, "application/octet-stream", bytes)
     };
+    if let Reader::Ssh { revision, .. } = &file.reader {
+        result
+            .headers_mut()
+            .insert("X-File-Revision", revision.parse().map_err(internal)?);
+    }
     result.headers_mut().insert("X-File-Size", file.size.into());
     result
         .headers_mut()
@@ -472,6 +549,19 @@ pub(super) async fn save(
 mod tests {
     use super::*;
     #[test]
+    fn figure_types_are_opt_in_and_revisions_are_bounded() {
+        for name in ["figure.SVG", "a.tif", "b.Tiff"] {
+            assert!(preview_options(name, false).is_err());
+            assert_eq!(preview_options(name, true).ok(), Some(("image", 20 * MIB, false)));
+        }
+        assert_eq!(preview_options("a.pdf", true).ok(), Some(("pdf", 64 * MIB, false)));
+        assert!(valid_revision("123:456:7:-100000:18440000000000000100"));
+        for invalid in ["", "123:", "1:2:3:4:5\r\n", "1:2:3::5", "1:2:3:4:5:6"] {
+            assert!(!valid_revision(invalid));
+        }
+    }
+
+    #[test]
     fn names_are_confined() {
         for name in ["", ".", "..", ".hidden", "a/b", "a\0b"] {
             assert!(basename(&json!([STANDARD.encode(name)])).is_err());
@@ -500,7 +590,11 @@ mod transfer_tests {
             .unwrap();
         let output = BufReader::new(child.stdout.take().unwrap());
         Source {
-            reader: Reader::Ssh { child, output },
+            reader: Reader::Ssh {
+                child,
+                output,
+                revision: String::new(),
+            },
             _permit: Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap(),
             name: "样本".into(),
             size: length,

@@ -4,6 +4,7 @@ import json
 import os
 import stat
 import sys
+import time
 from contextlib import ExitStack
 
 
@@ -36,11 +37,48 @@ def opened(stack, request):
     return fd, info
 
 
+def revision(info):
+    # Include inode and ctime to detect same-size replacements with a preserved mtime.
+    return ":".join(map(str, (info.st_dev, info.st_ino, info.st_size,
+                              info.st_mtime_ns, info.st_ctime_ns)))
+
+
+def watch(query, out):
+    # Re-open the name at every sample so atomic replacements and directory
+    # changes go through the same checks as a normal preview. Never read data.
+    previous = None
+    missing = 0
+    for _sample in range(45):
+        try:
+            with ExitStack() as stack:
+                _, info = opened(stack, query)
+            current = revision(info) if info.st_size else None
+        except FileNotFoundError:
+            current = None
+        # Allow a short gap while an exporter unlinks or truncates the old file.
+        missing = 0 if current else missing + 1
+        if missing > 2:
+            raise ValueError("missing or empty figure")
+        if current and current == previous and current != query["revision"]:
+            out.write(b"CHANGED\n")
+            return
+        previous = current
+        # A closed pipe stops the remote process promptly on cancellation.
+        out.write(b"WAIT\n")
+        out.flush()
+        time.sleep(2)
+    out.write(b"UNCHANGED\n")
+
+
 def run(payload):
     out = sys.stdout.buffer
     with ExitStack() as stack:
         try:
             query = json.loads(base64.b64decode(payload, validate=True))
+            if not isinstance(query, dict):
+                raise ValueError("bad request")
+            if query.get("watch"):
+                return watch(query, out)
             fd, info = opened(stack, query)
         except PermissionError:
             out.write(b"DENIED\n")
@@ -49,7 +87,10 @@ def run(payload):
             out.write(b"INVALID\n")
             return
         size, limit = info.st_size, query["limit"]
-        out.write(b"MLFILE1 " + str(size).encode("ascii") + b"\n")
+        if query.get("versioned"):
+            out.write(("MLFILE2 %d %s\n" % (size, revision(info))).encode("ascii"))
+        else:
+            out.write(b"MLFILE1 " + str(size).encode("ascii") + b"\n")
         if limit and size > limit and not query["prefix"]:
             return
         left = min(size, limit) if limit else size
@@ -62,5 +103,5 @@ def run(payload):
         out.flush()
         if not query["prefix"]:
             final = os.fstat(fd)
-            if (final.st_size, final.st_mtime_ns) != (size, info.st_mtime_ns):
+            if revision(final) != revision(info):
                 sys.exit(2)

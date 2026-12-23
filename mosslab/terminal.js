@@ -32,7 +32,7 @@ window.projectTerminal = (() => {
   const shellTabs = $('termShellTabs'), codexTab = $('termTabCodex');
   const visible = s => s === session && !live.hidden;
 
-  let assets;
+  let assets, review, reviewAssets;
   const encoder = new TextEncoder();
   const screen = $('termScreen');
   const searchBar = $('termSearch');
@@ -256,6 +256,7 @@ window.projectTerminal = (() => {
     const report = program(target), activeReport = program();
     pasteImage.hidden = !session?.ready || session.mode==='shell';
     if (!pasteImage.hidden) pasteImage.title = '粘贴图片到 Codex，并保存在 '+session.host+' 的课题目录 .mosslab/images/ (Ctrl+V)';
+    review?.sync(!live.hidden,!!session && canAttach(session),displayed!==session);
     $('terminalTab').classList.toggle('live', connected());
     $('terminalTab').classList.toggle('attention', !!pending);
     peek.classList.toggle('attention', !!pending);
@@ -693,10 +694,12 @@ window.projectTerminal = (() => {
     if (s.slot) labelVisibility.unobserve(s.button);
     s.socket?.close();
     if (s.scrollFrame) cancelAnimationFrame(s.scrollFrame);
+    s.links?.dispose();
     s.term?.dispose();
     s.surface.remove();
   }
   function resetDock() {
+    review?.close(false);
     split = pinned = returnToBar = false;
     expand(false);
     $('termLast').hidden = true;
@@ -842,14 +845,14 @@ window.projectTerminal = (() => {
       s.socket.readyState===WebSocket.OPEN && !document.querySelector('dialog:modal');
   }
 
-  async function uploadImage(s,file) {
+  async function uploadImage(s,file,context='') {
     if (!canAttach(s)) return imageNotice('请在 Codex 对话输入框中粘贴图片。',true);
     if (s.imageJob) return imageNotice('上一张图片仍在上传，按 Esc 可取消。',false,true);
     const format = imageFormats.get(file.type), size = file.size;
     if (!format || !size) return imageNotice('请粘贴 PNG、JPEG 或 WebP 图片。',true);
     if (size > 10*1024*1024) return imageNotice('图片超过 10 MiB，请缩小后再粘贴。',true);
     const id = ++nextImage;
-    const job = s.imageJob = {id,format};
+    const job = s.imageJob = {id,format,context};
     job.timer = setTimeout(()=>{
       if (s.imageJob!==job) return;
       cancelImage(s);
@@ -893,7 +896,10 @@ window.projectTerminal = (() => {
     if (!canAttach(s) || !s.surface.contains(document.activeElement)) {
       return imageNotice('图片已保存到 '+path+'。焦点已离开 Codex，未插入附件。',true);
     }
+    // Keep the attachment in its own paste event so Codex can recognize
+    // the path. Never submit the draft, even when a file name contains spaces.
     s.term.paste(path);
+    if (job.context) s.term.paste(job.context);
     imageNotice('已保存到 '+path+'，请确认附件后再发送。');
   }
 
@@ -981,6 +987,31 @@ window.projectTerminal = (() => {
     });
   }
 
+  // Defer the review UI until the first PTY. Failure must not block SSH.
+  function loadReview() {
+    if (!reviewAssets) reviewAssets = Promise.all([
+      '/figure-review.css','/figure-links.js','/figure-crop.js','/figure-review.js'
+    ].map(loadFile)).then(()=>{
+      review = window.createFigureReview({
+        prepare() {
+          if (!onPage() && !live.classList.contains('expanded')) choosePanel('terminal');
+        },
+        focus:focusTerminal,
+        attach(blob,context) {
+          const s=session;
+          if (!s || !canAttach(s) || s.imageJob || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(context)) return false;
+          closeSearch();
+          uploadImage(s,blob,context);
+          return true;
+        }
+      });
+      updateStatus();
+    }).catch(()=>{
+      reviewAssets=null;
+      $('termFigure').onclick=()=>imageNotice('无法加载图表预览，请重新打开终端。',true);
+    });
+    return reviewAssets;
+  }
   function createScreen(s) {
     const term = s.term = new Terminal({
       scrollback: 50000, smoothScrollDuration: 0, scrollOnUserInput: false,
@@ -998,6 +1029,12 @@ window.projectTerminal = (() => {
     term.loadAddon(s.fit);
     term.loadAddon(s.search);
     term.open(s.surface);
+    loadReview().then(()=>{
+      if (!present(s) || !review) return;
+      s.links=window.figureLinks.register(term,s.root,relative=>{
+        if (visible(s)) review.show(relative);
+      });
+    });
     if (s.mode!=='shell') s.surface.addEventListener('paste', e=>{
       const clip = e.clipboardData;
       if (!visible(s) || !clip || clip.getData('text/plain')) return;

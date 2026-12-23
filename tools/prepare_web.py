@@ -20,6 +20,8 @@ PACKAGES = {
                                 "LICENSE": "xterm-LICENSE.txt"},
     ("@xterm/addon-fit", "0.11.0"): {"lib/addon-fit.js": "addon-fit.js", "LICENSE": "fit-LICENSE.txt"},
     ("@xterm/addon-search", "0.16.0"): {"lib/addon-search.js": "addon-search.js", "LICENSE": "search-LICENSE.txt"},
+    ("utif", "3.1.0"): {"UTIF.js": "utif.js", "LICENSE": "utif-LICENSE.txt"},
+    ("pako", "2.1.0"): {"dist/pako.min.js": "pako.js", "LICENSE": "pako-LICENSE.txt"},
     ("jszip", "3.10.1"): {"dist/jszip.min.js": "jszip.js", "LICENSE.markdown": "jszip-LICENSE.txt"},
 }
 

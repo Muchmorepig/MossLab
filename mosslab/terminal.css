@@ -141,7 +141,8 @@ body:has(#termLive.expanded) { overflow:hidden; }
 #termLive button:focus-visible { outline:2px solid #addb92; }
 #termLive .term-bar button:has(>svg:only-child) { padding:6px; }
 #termLive svg { width:17px; height:17px; display:block; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; }
-.term-stage { flex:1; position:relative; min-height:0; }
+#termPanes { display:flex; flex:1; min-width:0; min-height:0; }
+.term-stage { flex:1; position:relative; min-width:0; min-height:0; }
 #termScreen { position:absolute; inset:12px 6px 6px 17px; overflow:hidden; }
 #termScreen .xterm { height:100%; padding:0; }
 #termScreen .xterm-viewport { background:#111e1c; }
