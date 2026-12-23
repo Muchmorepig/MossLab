@@ -77,9 +77,15 @@ def launch(project, mode, version, exercise=None):
 def check_images(project):
     import resource
 
-    paths = []
+    hidden = project / ".mosslab"
+    images = hidden / "images"
+    saved = {}
     control = 1 << 31
     png = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 100
+
+    def check_saved():
+        assert (images / ".gitignore").read_bytes() == b"*\n"
+        assert {p: p.read_bytes() for p in images.iterdir() if p.name != ".gitignore"} == saved
 
     def exercise(process, read):
         def length():
@@ -102,12 +108,13 @@ def check_images(project):
         def received(number, data, fmt):
             result = reply()
             assert result["id"] == number and re.fullmatch(
-                r"/tmp/mosslab-[A-Za-z0-9_-]+/[A-Za-z0-9_-]+\." + fmt, result["path"])
-            path = Path(result["path"])
-            assert path not in paths and path.read_bytes() == data
-            assert path.parent.stat().st_mode & 0o777 == 0o700
+                r"\.mosslab/images/[0-9]{8}-[0-9]{6}-[a-f0-9]{16}\." + fmt, result["path"])
+            path = project / result["path"]
+            assert path not in saved and path.read_bytes() == data
+            assert hidden.stat().st_mode & 0o777 == 0o700
+            assert images.stat().st_mode & 0o777 == 0o700
             assert path.stat().st_mode & 0o777 == 0o600
-            paths.append(path)
+            saved[path] = data
 
         ready = b""
         while not ready.endswith(b"\n"):
@@ -115,14 +122,31 @@ def check_images(project):
             assert 0 < size <= 32768
             ready += read(size)
         assert ready == b"ready\r\n"
-        send(1, png)
         if mode == "shell":
+            send(1, png[:16])
             assert reply() == {"id": 1, "error": True}
+            assert not hidden.exists()
         else:
+            if mode == "codex":
+                send(7, b"invalid")
+                assert reply() == {"id": 7, "error": True}
+                assert not hidden.exists()
+                # Neither directory component may redirect a write outside the project.
+                outside = project.parent / "outside"
+                outside.mkdir(mode=0o700)
+                for link in (hidden, images):
+                    link.parent.mkdir(mode=0o700, exist_ok=True)
+                    link.symlink_to(outside, target_is_directory=True)
+                    send(8, png[:16])
+                    assert reply() == {"id": 8, "error": True}
+                    assert not list(outside.iterdir())
+                    link.unlink()
+                hidden.rmdir()
+            send(1, png)
             send(1, png, offset=24576)
             received(1, png, "png")
             if mode == "resume":
-                # A disconnect with an interrupted upload removes earlier files too.
+                # A disconnect partway through the next upload preserves completed files.
                 send(2, png)
                 process.stdin.close()
                 return
@@ -144,19 +168,20 @@ def check_images(project):
             send(5, png[:16])
             assert reply() == {"id": 5, "error": True}
             resource.prlimit(process.pid, resource.RLIMIT_FSIZE, limits)
-            assert list(paths[0].parent.iterdir()) == paths
+            check_saved()
             for fmt, data in [("jpg", b"\xff\xd8\xffjpeg"), ("webp", b"RIFF1234WEBP")]:
                 send(6, data, fmt)
                 received(6, data, fmt)
         # Only an explicit keystroke frame reaches the foreground program.
         process.stdin.write(struct.pack(">IHHI", 0, 30, 100, 6) + b"probe\r")
 
-    for mode in ("codex", "resume", "shell"):
+    for mode in ("shell", "codex", "resume"):
         output = launch(project, mode, "images", exercise)
         if mode != "resume":
             assert output == b"probe\r\ninput:probe\r\n", output
-        assert all(not path.parent.exists() for path in paths)
-    print("PASS PTY image frames, private files, limits, errors, cancellation and session cleanup")
+        if mode != "shell":
+            check_saved()
+    print("PASS PTY project image persistence, private files, symlink rejection, limits and cancellation")
 
 
 def check_launch():

@@ -1,16 +1,17 @@
 """Ephemeral Linux PTY for the native client. Sent on stdin, never installed."""
 import base64
+from contextlib import contextmanager
 import errno
 import fcntl
 import json
 import os
 import pty
+import secrets
 import select
 import shlex
 import signal
 import struct
 import sys
-import tempfile
 import termios
 import time
 
@@ -18,11 +19,63 @@ CONTROL = 1 << 31
 MIB = 1024 * 1024
 
 
+@contextmanager
+def project_directory(name, parent=None):
+    # The relay stays in the bound project root, independently of the PTY.
+    # Open each component separately so a symlink cannot redirect the upload.
+    try:
+        os.mkdir(name, 0o700, dir_fd=parent)
+        created = True
+    except FileExistsError:
+        created = False
+    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    try:
+        yield fd, created
+    finally:
+        os.close(fd)
+
+
+def save_image(data, fmt):
+    name = time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(8) + "." + fmt
+    with project_directory(".mosslab") as (root, _), project_directory("images", root) as (folder, new):
+        def create(filename):
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+            return os.fdopen(os.open(filename, flags, 0o600, dir_fd=folder), "wb")
+
+        # Keep screenshots out of git add without changing existing project rules.
+        if new:
+            with create(".gitignore") as ignore:
+                ignore.write(b"*\n")
+        # Publish only a complete file. Linking never replaces an existing image.
+        part = "." + name + ".part"
+        file = create(part)
+        try:
+            with file:
+                file.write(data)
+            try:
+                os.link(part, name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
+            except OSError as exc:
+                if exc.errno not in (errno.EOPNOTSUPP, errno.EPERM, errno.ENOSYS):
+                    raise
+                # Some network mounts lack hard links. Reserve our own name
+                # exclusively before replacing it with the completed upload.
+                create(name).close()
+                try:
+                    os.replace(part, name, src_dir_fd=folder, dst_dir_fd=folder)
+                except BaseException:
+                    os.unlink(name, dir_fd=folder)
+                    raise
+                part = None
+        finally:
+            if part:
+                os.unlink(part, dir_fd=folder)
+    return ".mosslab/images/" + name
+
+
 class Images:
     """One bounded upload at a time. Never pass a control payload to the PTY."""
     def __init__(self, mode):
         self.enabled = mode in ("codex", "resume")
-        self.directory = None
         self.total = self.count = 0
         self.pending = None
         self.data = bytearray()
@@ -79,19 +132,10 @@ class Images:
                 or (fmt == "jpg" and self.data.startswith(b"\xff\xd8\xff"))
                 or (fmt == "webp" and self.data.startswith(b"RIFF") and self.data[8:12] == b"WEBP")):
             raise ValueError
-        # Create only completed images, in a private directory outside the project.
-        if self.directory is None:
-            self.directory = tempfile.TemporaryDirectory(prefix="mosslab-", dir="/tmp")
-        file = tempfile.NamedTemporaryFile(dir=self.directory.name, suffix="." + fmt, delete=False)
-        try:
-            with file:
-                file.write(self.data)
-        except OSError:
-            os.unlink(file.name)
-            raise
+        path = save_image(self.data, fmt)
         self.total += size
         self.count += 1
-        return file.name
+        return path
 
 
 # The SSH channel is a binary pipe, not another terminal. Only the remote PTY
@@ -207,7 +251,7 @@ def main():
         os.execl(shell, shell, "-ic", "exec /bin/sh -c " + shlex.quote(command))
 
     images = Images(config["mode"])
-    # Also unwind the cleanup block when SSH signals a disconnected session.
+    # Unwind any in-progress file write when SSH signals a disconnection.
     for sig in (signal.SIGHUP, signal.SIGTERM):
         signal.signal(sig, lambda *_: sys.exit(0))
     try:
@@ -216,8 +260,6 @@ def main():
     finally:
         # Closing the master hangs up the foreground process on disconnect.
         os.close(master)
-        if images.directory:
-            images.directory.cleanup()
     if not finished:
         return 0
     _, status = os.waitpid(pid, 0)

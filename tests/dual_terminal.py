@@ -3,7 +3,6 @@ from contextlib import contextmanager
 from pathlib import Path
 import re
 import shlex
-import time
 
 from playwright.sync_api import expect
 from native_smoke import PNG
@@ -84,12 +83,12 @@ def check_image_paste(page, visible, project):
     page.keyboard.press("Enter")
     expect(rows).to_contain_text("image-received")
     line = (project / ".codex-input").read_bytes()
-    match = re.fullmatch(rb"\x1b\[200~(/tmp/mosslab-[\w-]+/[\w-]+\.png)\x1b\[201~ check", line)
+    match = re.fullmatch(rb"\x1b\[200~(\.mosslab/images/\d{8}-\d{6}-[a-f0-9]{16}\.png)\x1b\[201~ check", line)
     assert match, line[:160]
-    path = Path(match[1].decode("ascii"))
+    path = project / match[1].decode("ascii")
     assert len(pasted) > 24576 and path.read_bytes() == pasted
     assert (path.stat().st_mode | path.parent.stat().st_mode) & 0o077 == 0
-    return path.parent
+    return path, pasted
 
 
 def check_dual(page, project_path, tmp):
@@ -197,18 +196,15 @@ def check_dual(page, project_path, tmp):
         assert view.evaluate("v=>v.scrollTop") == 360
         page.locator("#terminalTab").click()
         expect(codex).to_have_attribute("aria-pressed", "true")
-        image_dir = check_image_paste(page, visible, project)
+        image, pasted = check_image_paste(page, visible, project)
         page.once("dialog", lambda d: d.accept())
         page.locator("#termCloseCodex").click()
         expect(second).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#termScreen .xterm")).to_have_count(2)
         enter("echo surviving-$ml")
         expect(rows).to_contain_text("surviving-two")
-        deadline = time.monotonic() + 8
-        while image_dir.exists() and time.monotonic() < deadline:
-            time.sleep(.05)
-        assert not image_dir.exists(), image_dir
-        print("PASS Codex image paste, byte-exact private upload, explicit Enter, cleanup and shell text paste")
+        assert image.read_bytes() == pasted
+        print("PASS Codex image paste, persistent private project image, explicit Enter and shell text paste")
         page.keyboard.press("Control+Alt+k")
         expect(shell).to_have_attribute("aria-pressed", "true")
         enter("echo surviving-$ml")

@@ -81,7 +81,7 @@ async def serve(tmp):
             assert type(image["id"]) is int and image["id"] > 0
             assert image["format"] == "png" and image["offset"] == 0
             assert image["data"] == WINDOWS_PASTE_PNG and image["size"] == len(base64.b64decode(WINDOWS_PASTE_PNG))
-            path = "/tmp/mosslab-test0012/fixture123.png"
+            path = ".mosslab/images/20261223-120000-0123456789abcdef.png"
             reply = json.dumps({"image": {"id": image["id"], "path": path}}).encode()
             process.stdout.write((0x80000000 | len(reply)).to_bytes(4, "big") + reply)
             paste = b"\x1b[200~" + path.encode() + b"\x1b[201~"

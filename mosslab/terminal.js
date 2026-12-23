@@ -255,7 +255,7 @@ window.projectTerminal = (() => {
     const pending = pendingSession(), target = pending || session;
     const report = program(target), activeReport = program();
     pasteImage.hidden = !session?.ready || session.mode==='shell';
-    if (!pasteImage.hidden) pasteImage.title = '粘贴图片到 '+session.host+' 的 Codex (Ctrl+V)';
+    if (!pasteImage.hidden) pasteImage.title = '粘贴图片到 Codex，并保存在 '+session.host+' 的课题目录 .mosslab/images/ (Ctrl+V)';
     $('terminalTab').classList.toggle('live', connected());
     $('terminalTab').classList.toggle('attention', !!pending);
     peek.classList.toggle('attention', !!pending);
@@ -886,15 +886,15 @@ window.projectTerminal = (() => {
     // Never send arbitrary server text or a newline as terminal input.
     const path = reply.path;
     if (reply.error || typeof path!=='string' ||
-        !/^\/tmp\/mosslab-[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\.(png|jpg|webp)$/.test(path) ||
+        !/^\.mosslab\/images\/\d{8}-\d{6}-[a-f0-9]{16}\.(png|jpg|webp)$/.test(path) ||
         !path.endsWith('.'+job.format)) {
-      return imageNotice('图片上传失败，请检查图片格式、会话限额和远端临时目录。',true);
+      return imageNotice('图片保存失败，请检查图片格式、会话限额和远端课题目录的写入权限。',true);
     }
     if (!canAttach(s) || !s.surface.contains(document.activeElement)) {
-      return imageNotice('焦点已离开 Codex，未插入图片。请重新粘贴。',true);
+      return imageNotice('图片已保存到 '+path+'。焦点已离开 Codex，未插入附件。',true);
     }
     s.term.paste(path);
-    imageNotice('图片已上传，请确认 Codex 中的附件后再发送。');
+    imageNotice('已保存到 '+path+'，请确认附件后再发送。');
   }
 
   // Ctrl+Shift+V and the toolbar button use the asynchronous clipboard API.
