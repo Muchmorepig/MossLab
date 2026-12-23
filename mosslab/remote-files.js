@@ -133,6 +133,21 @@ window.remoteFiles = (() => {
     if (!res.ok) throw Error((await res.json()).error || '无法读取文件。');
     return res;
   }
+  // Keep the launch key private. Resolve figure paths relative to the SSH
+  // binding, even if the file browser is currently showing a NAS directory.
+  function figureFile(project, relative) {
+    const names = relative.split('/');
+    const parts = names.map(n => btoa(String.fromCharCode(...new TextEncoder().encode(n))));
+    const {id, host, root} = project;
+    const body = {project:id, host, root, parts, figure:true};
+    const name = names.at(-1);
+    return {
+      name, relative, ext:name.split('.').pop().toLowerCase(),
+      read:signal => fetchFile({body},'preview',signal),
+      watch:async (revision,signal) => (await fetchFile({body:{...body,watch:true,revision}},'preview',signal)).json(),
+      download:() => download({name,body})
+    };
+  }
   function releaseWorkbook(snapshot) {
     // Cleanup must survive aborting the preview's own request.
     fetchFile({body:{snapshot,close:true}},'sheet').catch(()=>{});
@@ -615,5 +630,5 @@ window.remoteFiles = (() => {
   async function nasRequest(body) {
     return (await fetchFile({body},'nas')).json();
   }
-  return {row,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing:()=>!!current,busy:()=>!!transferJob,nasRequest,authorized:!!key};
+  return {row,figureFile,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing:()=>!!current,busy:()=>!!transferJob,nasRequest,authorized:!!key};
 })();

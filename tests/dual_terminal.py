@@ -6,6 +6,7 @@ import shlex
 
 from playwright.sync_api import expect
 from native_smoke import PNG
+from figure_browser import check_figure
 from terminal_browser import close_session
 
 
@@ -31,6 +32,10 @@ printf '\033[?2004himage-ready\n'
 IFS= read -r line
 printf '%s' "$line" > .codex-input
 echo image-received
+echo review.pdf
+IFS= read -r region
+printf '%s' "$region" > .figure-input
+echo region-received
 read -r unused
 """)
     codex.chmod(0o700)
@@ -197,6 +202,7 @@ def check_dual(page, project_path, tmp):
         page.locator("#terminalTab").click()
         expect(codex).to_have_attribute("aria-pressed", "true")
         image, pasted = check_image_paste(page, visible, project)
+        check_figure(page, visible, project)
         page.once("dialog", lambda d: d.accept())
         page.locator("#termCloseCodex").click()
         expect(second).to_have_attribute("aria-pressed", "true")

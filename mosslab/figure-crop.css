@@ -1,0 +1,8 @@
+.figure-crop-layer {
+  position:absolute; inset:0; overflow:hidden; touch-action:none;
+  cursor:crosshair; user-select:none;
+}
+.figure-crop-box {
+  position:absolute; pointer-events:none;
+  box-shadow:0 0 0 99999px #112b2666, inset 0 0 0 1px white, inset 0 0 0 3px #137765;
+}
