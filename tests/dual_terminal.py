@@ -137,7 +137,7 @@ def check_dual(page, project_path, tmp):
         expect(page.locator("#termScreen .xterm")).to_have_count(2)
         # Ordinary shells must retain xterm's plain text paste, without an upload.
         frames = []
-        sockets[1].on("framesent", frames.append)
+        sockets[1].on("framesent", lambda frame: frames.append(frame))
         visible.locator("textarea").evaluate("""(field, png) => {
             const data = new DataTransfer();
             data.items.add(new File([new Uint8Array(png)], 'sample.png', {type:'image/png'}));
