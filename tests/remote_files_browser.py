@@ -13,25 +13,36 @@ from research_browser import tiny_pdf
 CSV = "样本 计数.csv"
 NESTED_DIR = "图表 结果"
 NESTED_FILE = "样本 记录.md"
+VISIBLE_SHEETS = ["样本", "汇总"] + [f"数据{i}" for i in range(3, 25)]
 
 
 def workbook():
     buf = io.BytesIO()
+    # Hidden entries before and among the visible sheets offset the physical indices.
+    names = ["隐藏", "样本", "内部", *VISIBLE_SHEETS[1:]]
+    hidden = {"隐藏": "hidden", "内部": "veryHidden"}
+    rows = {
+        "样本": '<row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="2"><c r="A2" t="s"><v>1</v></c></row>',
+        "汇总": '<row r="1"><c r="A1" t="inlineStr"><is><t>合计</t></is></c></row>'
+                '<row r="2"><c r="A2"><f>2+3</f><v>5</v></c><c r="C2" t="b"><v>1</v></c></row>',
+        # Reuse a shared string to exhaust the per-sheet preview budget before row 1000.
+        "数据3": ''.join(f'<row r="{r}"><c r="A{r}" t="s"><v>2</v></c></row>' for r in range(1, 801)),
+        "数据4": "",
+    }
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
         rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-        z.writestr("xl/workbook.xml", f'<workbook xmlns="{ns}" xmlns:r="{rel}"><sheets>'
-                   '<sheet name="样本" sheetId="1" r:id="rId1"/><sheet name="汇总" sheetId="2" r:id="rId2"/>'
-                   '</sheets></workbook>')
+        sheets = ''.join(f'<sheet name="{name}" sheetId="{i}" r:id="rId{i}" state="{hidden.get(name, "visible")}"/>'
+                         for i, name in enumerate(names, 1))
+        z.writestr("xl/workbook.xml", f'<workbook xmlns="{ns}" xmlns:r="{rel}"><sheets>{sheets}</sheets></workbook>')
         z.writestr("xl/_rels/workbook.xml.rels",
                    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
                    + ''.join(f'<Relationship Id="rId{i}" Type="{rel}/worksheet" Target="worksheets/sheet{i}.xml"/>'
-                             for i in [1, 2]) + '</Relationships>')
-        z.writestr("xl/sharedStrings.xml",f'<sst xmlns="{ns}"><si><t>编号</t></si><si><t>Tak-1</t></si></sst>')
-        for i, data in enumerate([
-            '<row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="2"><c r="A2" t="s"><v>1</v></c></row>',
-            '<row r="1"><c r="A1" t="inlineStr"><is><t>合计</t></is></c></row>'
-            '<row r="2"><c r="A2"><f>2+3</f><v>5</v></c><c r="C2" t="b"><v>1</v></c></row>'],1):
+                             for i in range(1, len(names)+1)) + '</Relationships>')
+        z.writestr("xl/sharedStrings.xml", f'<sst xmlns="{ns}"><si><t>编号</t></si><si><t>Tak-1</t></si>'
+                   f'<si><t>{"x"*8192}</t></si></sst>')
+        for i, name in enumerate(names, 1):
+            data = rows.get(name, f'<row r="1"><c r="A1" t="inlineStr"><is><t>结果-{name}</t></is></c></row>')
             z.writestr(f'xl/worksheets/sheet{i}.xml', f'<worksheet xmlns="{ns}"><sheetData>{data}</sheetData></worksheet>')
     return buf.getvalue()
 
@@ -228,10 +239,26 @@ def check_files(page, url, folder):
     expect(page.locator("#projectFiles")).to_be_hidden()
     page.locator("#fileTreeToggle").click()
     expect(view).to_contain_text("Tak-1")
-    modal.get_by_role("combobox").select_option(label="汇总")
-    expect(view).to_contain_text("合计")
-    expect(view.locator("tbody td")).to_have_text(["5","","true"])
-    close()
+    sheets = modal.get_by_role("combobox")
+    expect(sheets.locator("option")).to_have_text(VISIBLE_SHEETS)
+    modal.get_by_role("searchbox").fill("Tak-1")
+    # Switch while the SSH source is unavailable. Every sheet must use the original snapshot.
+    moved = (folder/"实验.xlsx").rename(folder/"移动.xlsx")
+    try:
+        sheets.select_option(label="汇总")
+        expect(view).to_contain_text("合计")
+        expect(view.locator("tbody td")).to_have_text(["5","","true"])
+        expect(modal.get_by_role("searchbox")).to_have_value("")
+        for name in ["数据21", "数据24"]:
+            sheets.select_option(label=name)
+            expect(view).to_contain_text("结果-"+name)
+        sheets.select_option(label="样本")
+        expect(view).to_contain_text("Tak-1")
+        with page.expect_response("**/api/remote/sheet") as released:
+            close()
+        assert released.value.ok and released.value.request.post_data_json["close"] is True
+    finally:
+        moved.rename(folder/"实验.xlsx")
     show("notes.md")
     expect(view.locator("h1")).to_have_text("课题记录")
     expect(view.locator("table")).to_contain_text("Tak-1")
@@ -280,4 +307,24 @@ def check_access(url, folder):
     assert request(base,target,{**query(CSV),"root":str(folder.parent)},headers)[0]==400
     for parts in [("..","file"),("a/b",),(".env",),("link.csv",),("outside","file"),("pipe.txt",),("empty",)]:
         assert request(base,target,query(*parts),headers)[0]==400,parts
+    source = query("实验.xlsx")
+    status, body = request(base, "/api/remote/preview", source, headers)
+    assert status == 200, body
+    book = json.loads(body)
+    assert book["names"] == VISIBLE_SHEETS and "sheets" not in book and "rows" not in book
+    target = "/api/remote/sheet"
+    sheet = dict(source, snapshot=book["snapshot"], index=20)
+    assert request(base, target, sheet, {"Origin": base})[0] == 403
+    for invalid in [{"index": -1}, {"index": 1.5}, {"index": len(VISIBLE_SHEETS)}, query(CSV)]:
+        assert request(base, target, {**sheet, **invalid}, headers)[0] == 400, invalid
+    status, body = request(base, target, dict(sheet, index=2), headers)
+    assert status == 200 and json.loads(body)["truncated"] is True
+    status, body = request(base, target, dict(sheet, index=3), headers)
+    assert status == 200 and json.loads(body)["rows"] == []
+    status, body = request(base, target, sheet, headers)
+    assert status == 200 and json.loads(body)["rows"] == [["结果-数据21"]]
+    status, _ = request(base, target, dict(snapshot=book["snapshot"], close=True), headers)
+    assert 200 <= status < 300
+    assert 400 <= request(base, target, sheet, headers)[0] < 500
+    print("PASS XLSX metadata, indexed reads, source binding and snapshot release")
     print("PASS launch key, project binding, hidden path, symlink, FIFO and directory protections")
