@@ -117,6 +117,9 @@ def check_nas(page, tmp, desktop_dialog=None):
         expect(view.locator(selector).first).to_be_visible(timeout=15000)
         if text:
             expect(view).to_contain_text(text)
+        if name.endswith('.xlsx'):
+            page.locator('#remotePreview').get_by_role('combobox').select_option(label='数据24')
+            expect(view).to_contain_text('结果-数据24')
         if name.endswith('.md') and not desktop_dialog:
             check_compact_preview(page)
         page.locator('#fileClose').click()

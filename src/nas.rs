@@ -291,12 +291,21 @@ pub(super) enum Target {
     Share(fs::File, fs::Metadata),
 }
 
-pub(super) fn target(db: &Path, obj: &Value) -> Result<Target> {
+fn checked_binding(db: &Path, obj: &Value) -> Result<Binding> {
     let project = project_id(obj)?;
     let binding = Binding::read(&connection(db)?, project)?
         .filter(|b| obj["nas"] == b.id)
         .ok_or_else(|| bad(STALE))?;
     binding.check()?;
+    Ok(binding)
+}
+
+pub(super) fn check_binding(db: &Path, obj: &Value) -> Result<()> {
+    checked_binding(db, obj).map(drop)
+}
+
+pub(super) fn target(db: &Path, obj: &Value) -> Result<Target> {
+    let binding = checked_binding(db, obj)?;
     if let Some(host) = binding.host {
         return Ok(Target::Ssh(host, binding.root));
     }

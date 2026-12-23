@@ -61,6 +61,7 @@ struct App {
     transfers: Arc<Semaphore>,
     nas_slots: Arc<Semaphore>,
     tickets: remote_files::Tickets,
+    workbooks: remote_files::Workbooks,
     terminal_key: Arc<str>,
 }
 
@@ -260,13 +261,14 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     }
     let launched = request.headers().contains_key(header::ORIGIN)
         && request.headers().get("X-MossLab-SSH").map(|v| v.as_bytes()) == Some(app.terminal_key.as_bytes());
-    if method == Method::POST && matches!(path.as_str(), "/api/remote/preview" | "/api/remote/prepare" | "/api/remote/nas") {
+    if method == Method::POST && matches!(path.as_str(), "/api/remote/preview" | "/api/remote/prepare" | "/api/remote/nas" | "/api/remote/sheet") {
         if !launched {
             return Err(Problem(StatusCode::FORBIDDEN,"请从桌面版或本次启动的 SSH 专用地址打开。"));
         }
         let body = tokio::time::timeout(Duration::from_secs(15), to_bytes(request.into_body(), 128 * 1024))
             .await.map_err(|_| bad("请求超时"))?.map_err(|_| bad("文件请求过大"))?;
         if path == "/api/remote/nas" { return nas::handle(app, &body).await; }
+        if path == "/api/remote/sheet" { return remote_files::sheet(app, &body).await; }
         return remote_files::handle(app, &body, path == "/api/remote/prepare").await;
     }
     let slot = app.slots.clone().try_acquire_owned().map_err(|_| Problem(StatusCode::SERVICE_UNAVAILABLE, "请稍后重试"))?;
@@ -368,11 +370,12 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let state = App {
         db:Arc::new(path.clone()), port, slots:Arc::new(Semaphore::new(8)),
         nas_slots:Arc::new(Semaphore::new(4)),
-        transfers:Arc::new(Semaphore::new(4)), tickets:Default::default(),
+        transfers:Arc::new(Semaphore::new(4)), tickets:Default::default(), workbooks:Default::default(),
         terminals:Arc::new(Semaphore::new(TERMINAL_LIMIT)), terminal_key:Arc::from(key.as_str()),
     };
     #[cfg(windows)]
     let tickets = state.tickets.clone();
+    runtime.spawn(remote_files::expire_workbooks(state.workbooks.clone()));
     let service = async move {
         axum::serve(listener, Router::new().route("/api/terminal", axum::routing::get(terminal::upgrade)).fallback(dispatch).with_state(state)).await
     };

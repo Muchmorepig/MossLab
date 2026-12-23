@@ -47,22 +47,36 @@ fn shown(value: &DataRef<'_>) -> String {
     Data::from(value.clone()).to_string()
 }
 
-pub(super) fn preview(bytes: &[u8]) -> Result<Value> {
-    inspect(bytes)?;
-    let mut book = Xlsx::new(Cursor::new(bytes)).map_err(|_| bad(INVALID))?;
-    let names: Vec<_> = book
-        .sheets_metadata()
-        .iter()
-        .filter(|s| s.typ == SheetType::WorkSheet && s.visible == SheetVisible::Visible)
-        .map(|s| s.name.clone())
-        .collect();
-    let mut sheets = Vec::new();
-    let mut budget = 6 * 1024 * 1024usize;
-    for name in names.iter().take(20) {
-        if budget == 0 {
-            break;
+// Keep the validated file and shared strings, never a collection of decoded grids.
+pub(super) struct Workbook {
+    pub(super) names: Vec<String>,
+    book: Xlsx<Cursor<Vec<u8>>>,
+}
+
+impl Workbook {
+    pub(super) fn open(bytes: Vec<u8>) -> Result<Self> {
+        inspect(&bytes)?;
+        let book = Xlsx::new(Cursor::new(bytes)).map_err(|_| bad(INVALID))?;
+        let names: Vec<_> = book
+            .sheets_metadata()
+            .iter()
+            .filter(|s| s.typ == SheetType::WorkSheet && s.visible == SheetVisible::Visible)
+            .map(|s| s.name.clone())
+            .collect();
+        if names.is_empty() {
+            return Err(bad("工作簿中没有可见的工作表。"));
         }
-        let mut cells = book
+        Ok(Self { names, book })
+    }
+
+    pub(super) fn sheet(&mut self, index: usize) -> Result<Value> {
+        let name = self
+            .names
+            .get(index)
+            .ok_or_else(|| bad("工作表索引无效。"))?;
+        let mut budget = 6 * 1024 * 1024usize;
+        let mut cells = self
+            .book
             .worksheet_cells_reader(name)
             .map_err(|_| bad(INVALID))?;
         let mut rows: Vec<Vec<String>> = Vec::new();
@@ -94,7 +108,6 @@ pub(super) fn preview(bytes: &[u8]) -> Result<Value> {
             let row = &mut rows[r];
             let cost = text.len() + 16 * (c + 1).saturating_sub(row.len());
             if cost > budget {
-                budget = 0;
                 truncated = true;
                 break;
             }
@@ -104,10 +117,6 @@ pub(super) fn preview(bytes: &[u8]) -> Result<Value> {
             }
             row[c] = text;
         }
-        sheets.push(json!({"name":name, "rows":rows, "truncated":truncated}));
+        Ok(json!({"name":name, "rows":rows, "truncated":truncated}))
     }
-    if sheets.is_empty() {
-        return Err(bad("工作簿中没有可见的工作表。"));
-    }
-    Ok(json!({"sheets":sheets, "total":names.len()}))
 }

@@ -133,6 +133,10 @@ window.remoteFiles = (() => {
     if (!res.ok) throw Error((await res.json()).error || '无法读取文件。');
     return res;
   }
+  function releaseWorkbook(snapshot) {
+    // Cleanup must survive aborting the preview's own request.
+    fetchFile({body:{snapshot,close:true}},'sheet').catch(()=>{});
+  }
   function message(text, error=false) {
     clearTimeout(noticeTimer);
     document.body.append(notice);
@@ -308,21 +312,23 @@ window.remoteFiles = (() => {
       const res = await fetchFile(file,'preview',s.controller.signal);
       const kind = res.headers.get('X-Preview-Kind'), size = Number(res.headers.get('X-File-Size'));
       const data = kind==='xlsx' ? await res.json() : await res.arrayBuffer();
-      if (current!==s) return;
+      if (current!==s) {
+        if (kind==='xlsx') releaseWorkbook(data.snapshot);
+        return;
+      }
       $('fileSize').textContent = formatSize(size);
       view.replaceChildren();
       view.className = '';
       if (kind==='pdf') await pdfPreview(s,data);
       else if (kind==='image') await imagePreview(s,data);
-      else if (kind==='xlsx') tablePreview(data);
+      else if (kind==='xlsx') tablePreview(s,data);
       else {
         const cut = data.byteLength < size;
         const text = decode(data,cut);
         if (kind==='table') {
           await library('papaparse');
           if (current!==s) return;
-          const table = parseTable(text,file.ext,cut);
-          tablePreview({sheets:[table], total:1});
+          tablePreview(s,parseTable(text,file.ext,cut));
         } else if (kind==='md') {
           const html=await renderMarkdown(text);
           if (current===s) markdownPreview(text,cut,html);
@@ -331,7 +337,7 @@ window.remoteFiles = (() => {
     } catch (err) {
       error(s,err.name==='TypeError'?'读取中断，请检查连接或刷新目录。':err.message);
     } finally {
-      if (s===current) view.removeAttribute('aria-busy');
+      if (s===current && !s.sheetRequest) view.removeAttribute('aria-busy');
     }
   }
   function decode(data,cut) {
@@ -399,7 +405,8 @@ window.remoteFiles = (() => {
     });
     return {rows,truncated,warning:parsed.errors.some(e=>e.type==='Quotes')};
   }
-  function tablePreview(book) {
+  function tablePreview(s,data) {
+    const {names,snapshot}=data;
     const table=node('table','','remote-table'), scroller=view;
     const tabs=node('select'), search=node('input'), count=node('span','','file-count');
     const first=node('input'), label=node('label','首行表头');
@@ -410,22 +417,57 @@ window.remoteFiles = (() => {
     const next=button('下一页',()=>{page++;draw();});
     const pageSize=50;
     let sheet,columns,page,matches;
-    book.sheets.forEach((s,i)=>{const opt=node('option',s.name||'表格');opt.value=String(i);tabs.append(opt);});
-    if (book.sheets[0].name) tools.append(tabs);
+    if (names) {
+      names.forEach((name,i)=>{const opt=node('option',name);opt.value=String(i);tabs.append(opt);});
+      tools.append(tabs);
+    }
     tools.append(search,label,count,prev,next);
     tools.hidden=false;
-    scroller.className='file-grid';scroller.append(table);
-    function select() {
-      sheet=book.sheets[Number(tabs.value)||0];
+    function show(loaded) {
+      sheet=loaded;
+      scroller.className='file-grid';
+      scroller.replaceChildren(table);
+      search.disabled=first.disabled=false;
       columns=Math.max(0,...sheet.rows.map(r=>r.length));
-      search.value='';
       const detail = [sheet.rows.length+' 行 × '+columns+' 列'];
+      if (names) detail.unshift('第 '+(tabs.selectedIndex+1)+' / '+names.length+' 张工作表');
       if (sheet.truncated) detail.push('预览已截取，下载可获得完整内容');
       if (sheet.warning) detail.push('部分引号无法匹配');
-      if (book.total>book.sheets.length) detail.push('显示前 '+book.sheets.length+' 张工作表');
       if (sheet.name) detail.push('公式仅显示已保存的结果');
       hint.textContent=detail.join(' · ');
       filter();
+    }
+    async function select() {
+      s.sheetRequest?.abort();
+      const request=s.sheetRequest=new AbortController();
+      const index=tabs.selectedIndex;
+      // Keep the selector usable while loading, but release the old grid and rows.
+      sheet=null;
+      matches=[];
+      table.replaceChildren();
+      search.value=count.textContent='';
+      search.disabled=first.disabled=prev.disabled=next.disabled=true;
+      scroller.setAttribute('aria-busy','true');
+      scroller.className='file-empty';
+      hint.textContent='正在读取工作表「'+names[index]+'」…';
+      scroller.replaceChildren(node('span',hint.textContent));
+      try {
+        const body={...s.file.body,snapshot,index};
+        const res=await fetchFile({body},'sheet',request.signal);
+        const loaded=await res.json();
+        if (current===s && request===s.sheetRequest) show(loaded);
+      } catch (err) {
+        if (current!==s || request!==s.sheetRequest) return;
+        hint.textContent='可切换其他工作表或重新读取文件。';
+        scroller.replaceChildren(node('strong','无法预览此工作表'),
+          node('p',err.name==='TypeError'?'读取中断，请重试。':err.message),
+          button('重试',select),button('重新读取文件',()=>preview(s.file,s.origin)));
+      } finally {
+        if (current===s && request===s.sheetRequest) {
+          s.sheetRequest=null;
+          scroller.removeAttribute('aria-busy');
+        }
+      }
     }
     function filter() {
       const q=search.value.toLowerCase();
@@ -464,7 +506,15 @@ window.remoteFiles = (() => {
       count.textContent=matches.length?(start+1)+'–'+(start+shown.length)+' / '+matches.length:'0 行';
       scroller.scrollTo(0,0);
     }
-    tabs.onchange=select;first.onchange=search.oninput=filter;select();
+    first.onchange=search.oninput=filter;
+    if (names) {
+      s.dispose=()=>{
+        s.sheetRequest?.abort();
+        releaseWorkbook(snapshot);
+      };
+      tabs.onchange=select;
+      select();
+    } else show(data);
   }
   async function pdfPreview(s,data) {
     const pdf=await import('/pdf.mjs');

@@ -1,6 +1,8 @@
 //! Read-only, project-bound SSH and NAS files. Never put an SSH key, a remote path
 //! or a user-supplied local destination in a download URL.
-use super::{bad, directory, internal, json_response, response, terminal, App, Result};
+use super::{
+    bad, directory, internal, json_response, response, terminal, workbook::Workbook, App, Result,
+};
 use axum::{
     body::Body,
     http::{header, StatusCode},
@@ -16,7 +18,7 @@ use std::{
     io,
     process::Stdio,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -33,6 +35,23 @@ const DENIED: &str = "无法读取该文件。请刷新目录，检查权限或�
 const LARGE: &str = "文件超出预览大小限制，请下载原文件查看。";
 
 pub(super) type Tickets = Arc<Mutex<HashMap<String, Source>>>;
+pub(super) type Workbooks = Arc<Mutex<HashMap<String, Snapshot>>>;
+
+const PREVIEW_EXPIRED: &str = "工作簿预览已失效，请重新读取文件。";
+const IDLE: Duration = Duration::from_secs(30 * 60);
+const MAX_WORKBOOKS: usize = 4;
+
+pub(super) struct Snapshot {
+    source: Value,
+    book: Arc<tokio::sync::Mutex<Workbook>>,
+    used: Instant,
+}
+
+fn ticket() -> Result<String> {
+    let mut random = [0u8; 24];
+    getrandom::fill(&mut random).map_err(internal)?;
+    Ok(URL_SAFE_NO_PAD.encode(random))
+}
 
 pub(super) fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     let js = "text/javascript; charset=utf-8";
@@ -276,9 +295,7 @@ pub(super) async fn handle(app: App, body: &[u8], download: bool) -> Result<Resp
     let name = basename(&obj["parts"])?;
     if download {
         let source = Source::open(&app, &obj, name, 0, false).await?;
-        let mut random = [0u8; 24];
-        getrandom::fill(&mut random).map_err(internal)?;
-        let id = URL_SAFE_NO_PAD.encode(random);
+        let id = ticket()?;
         let reply = json!({"ticket":id,"name":source.name,"size":source.size});
         app.tickets
             .lock()
@@ -299,10 +316,13 @@ pub(super) async fn handle(app: App, body: &[u8], download: bool) -> Result<Resp
         bytes.extend_from_slice(&part)
     }
     let mut result = if kind == "xlsx" {
-        let book = tokio::task::spawn_blocking(move || super::workbook::preview(&bytes))
+        let book = tokio::task::spawn_blocking(move || Workbook::open(bytes))
             .await
             .map_err(|_| bad("无法解析这个工作簿，请下载查看。"))??;
-        json_response(StatusCode::OK, book)
+        let id = ticket()?;
+        let reply = json!({"snapshot":id,"names":book.names});
+        remember(&app.workbooks, id, obj, book)?;
+        json_response(StatusCode::OK, reply)
     } else {
         response(StatusCode::OK, "application/octet-stream", bytes)
     };
@@ -311,6 +331,77 @@ pub(super) async fn handle(app: App, body: &[u8], download: bool) -> Result<Resp
         .headers_mut()
         .insert("X-Preview-Kind", header::HeaderValue::from_static(kind));
     Ok(result)
+}
+
+// A sheet switch reuses the verified bytes, without holding an SSH/NAS transfer open.
+fn remember(books: &Workbooks, id: String, source: Value, book: Workbook) -> Result<()> {
+    let mut cache = books.lock().map_err(internal)?;
+    if cache.len() >= MAX_WORKBOOKS {
+        if let Some(key) = cache
+            .iter()
+            .min_by_key(|(_, s)| s.used)
+            .map(|(k, _)| k.clone())
+        {
+            cache.remove(&key);
+        }
+    }
+    cache.insert(
+        id,
+        Snapshot {
+            source,
+            book: Arc::new(tokio::sync::Mutex::new(book)),
+            used: Instant::now(),
+        },
+    );
+    Ok(())
+}
+
+// The UI releases on close. Reclaim abandoned previews if a window disappears.
+pub(super) async fn expire_workbooks(books: Workbooks) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let Ok(mut cache) = books.lock() else { return };
+        cache.retain(|_, entry| entry.used.elapsed() < IDLE);
+    }
+}
+
+pub(super) async fn sheet(app: App, body: &[u8]) -> Result<Response> {
+    let mut obj: Value = serde_json::from_slice(body).map_err(|_| bad("工作表请求无效。"))?;
+    let fields = obj.as_object_mut().ok_or_else(|| bad(PREVIEW_EXPIRED))?;
+    let id = fields.remove("snapshot").ok_or_else(|| bad(PREVIEW_EXPIRED))?;
+    let id = id.as_str().ok_or_else(|| bad(PREVIEW_EXPIRED))?;
+    if fields.get("close").and_then(Value::as_bool) == Some(true) {
+        app.workbooks.lock().map_err(internal)?.remove(id);
+        return Ok(json_response(StatusCode::OK, json!({})));
+    }
+    let index = fields
+        .remove("index")
+        .and_then(|v| v.as_u64())
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| bad("工作表索引无效。"))?;
+    let book = {
+        let mut cache = app.workbooks.lock().map_err(internal)?;
+        let entry = cache
+            .get_mut(id)
+            .filter(|s| s.source == obj && s.used.elapsed() < IDLE)
+            .ok_or_else(|| bad(PREVIEW_EXPIRED))?;
+        entry.used = Instant::now();
+        entry.book.clone()
+    };
+    // Serialize reads of this archive only. Never lock the cache during parsing.
+    let mut book = book.lock_owned().await;
+    tokio::task::spawn_blocking(move || {
+        if obj.get("nas").is_some() {
+            super::nas::check_binding(&app.db, &obj)?;
+        } else {
+            terminal::target(&app.db, &obj).map_err(bad)?;
+        }
+        let data = book.sheet(index)?;
+        drop(book);
+        Ok(json_response(StatusCode::OK, data))
+    })
+    .await
+    .map_err(|_| bad("无法解析此工作表，请尝试切换其他工作表。"))?
 }
 
 pub(super) fn take(tickets: &Tickets, id: &str) -> Result<Source> {
