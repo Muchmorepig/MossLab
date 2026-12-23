@@ -100,10 +100,17 @@ window.createFigureReview = ({prepare,focus,attach}) => {
     current.timer=null;
     current.watch?.abort();
     current.watch=null;
+    current.pendingReload=false;
   }
   function monitor(delay=0) {
     const s=current;
-    if (!s?.revision || !follow.checked || !visible() || s.reading || s.painting || s.watch || s.timer || crop.active()) return;
+    if (!s || !follow.checked || !visible() || s.reading || s.painting || s.watch || s.timer || crop.active()) return;
+    // The first click can arrive before the plotting program creates its output.
+    // Retry a missing file briefly, never rescan the surrounding directory.
+    if (!s.revision) {
+      if (s.misses>0 && s.misses<=3) s.timer=setTimeout(()=>read(s),3000);
+      return;
+    }
     s.timer=setTimeout(async()=>{
       s.timer=null;
       const controller=s.watch=new AbortController();
@@ -111,8 +118,9 @@ window.createFigureReview = ({prepare,focus,attach}) => {
         const reply=await s.file.watch(s.revision,controller.signal);
         if (controller.signal.aborted || current!==s) return;
         s.watch=null;
-        if (reply.changed) read(s);
-        else monitor();
+        if (!reply.changed) monitor();
+        else if (s.painting) s.pendingReload=true;
+        else read(s);
       } catch {
         if (controller.signal.aborted || current!==s) return;
         s.watch=null;
@@ -187,16 +195,21 @@ window.createFigureReview = ({prepare,focus,attach}) => {
   // Fetching a candidate never tears down a usable preview. A read or
   // render which loses ownership cannot replace a newer file or selection.
   async function read(s) {
-    if (s!==current || s.reading || crop.active()) return;
+    if (s!==current || s.reading || s.painting || crop.active()) return;
     stopWatch();
     const controller=s.reading=new AbortController();
     controls();
     message(s.doc?'正在更新图表…':'正在通过 SSH 读取图表…');
-    let candidate;
+    let candidate, received=false;
     try {
       const res=await s.file.read(controller.signal);
       const data=await res.arrayBuffer(), bytes=data.byteLength;
       if (s!==current) return;
+      // Track the last observed revision even if it is still incomplete.
+      // This avoids downloading the same broken PDF over and over.
+      received=true;
+      s.revision=res.headers.get('X-File-Revision');
+      s.misses=0;
       candidate=await decode(data,s.file.ext,controller.signal);
       if (s!==current) return;
       const updated=!!s.doc;
@@ -206,17 +219,19 @@ window.createFigureReview = ({prepare,focus,attach}) => {
       s.doc=candidate;
       candidate=null;
       s.bytes=bytes;
-      s.revision=res.headers.get('X-File-Revision');
       status(updated?'已更新 · ':'');
     } catch (err) {
-      if (s===current) message((s.doc?'已保留上次预览。':'')+(err.message || '无法读取图表。'),true);
+      if (s===current) {
+        if (!s.revision) s.misses=(s.misses||0)+1;
+        message((s.doc?'已保留上次预览。':'')+(err.message || '无法读取图表。'),true);
+      }
     } finally {
       candidate?.dispose?.();
       s.reading=null;
       if (s===current) {
         controls();
         if (!stage.hidden) resize();
-        monitor(hint.classList.contains('failed')?6000:0);
+        monitor(received?0:6000);
       }
     }
   }
@@ -253,7 +268,8 @@ window.createFigureReview = ({prepare,focus,attach}) => {
   async function change(index,zoom) {
     const s=current;
     if (!s?.doc || s.painting || s.reading || crop.active()) return;
-    stopWatch();
+    // Local navigation must not open another SSH connection. Defer an
+    // arriving revision until the selected page finishes rendering.
     s.painting=true;
     controls();
     try {
@@ -263,7 +279,12 @@ window.createFigureReview = ({prepare,focus,attach}) => {
       if (current===s) message('无法显示此页，请尝试下载原文件。',true);
     } finally {
       s.painting=false;
-      if (current===s) { controls(); monitor(); if (view.clientWidth!==s.width) resize(); }
+      if (current===s) {
+        controls();
+        if (s.pendingReload) read(s);
+        else monitor();
+        if (view.clientWidth!==s.width && !hint.classList.contains('failed')) resize();
+      }
     }
   }
   function resize() {
@@ -299,18 +320,21 @@ window.createFigureReview = ({prepare,focus,attach}) => {
     prepare();
     panel.hidden=divider.hidden=false;
     opener.setAttribute('aria-expanded','true');
-    if (!text) { path.focus(); return; }
+    if (!text) { if (current) path.value=current.file.relative; path.focus(); return; }
     const project=currentProject();
     const relative=window.figureLinks.resolve(text,project.root);
     if (!relative) {
+      if (current) path.value=current.file.relative;
       message('请输入 SSH 课题目录内的 PDF 或图片路径，不能包含隐藏目录或上级路径。',true);
       path.focus();
       return;
     }
+    if (crop.active()) crop.cancel();
     if (current?.file.relative!==relative) {
       clear();
       current={file:window.remoteFiles.figureFile(project,relative),page:1,zoom:1};
     }
+    current.misses=0;
     path.value=path.title=relative;
     view.focus({preventScroll:true});
     read(current);
@@ -329,7 +353,11 @@ window.createFigureReview = ({prepare,focus,attach}) => {
   opener.onclick=()=>panel.hidden?show():close();
   $('figureClose').onclick=()=>close();
   $('figureForm').onsubmit=e=>{e.preventDefault();show(path.value.trim());};
-  $('figureDownload').onclick=()=>current?.file.download();
+  $('figureDownload').onclick=()=>{
+    if (!current) return;
+    path.value=current.file.relative;
+    current.file.download();
+  };
   $('figureRefresh').onclick=()=>{path.value=current.file.relative;read(current);};
   follow.onchange=()=>{if (follow.checked) monitor(); else stopWatch();};
   $('figurePrev').onclick=()=>change(current.page-1,current.zoom);
@@ -339,7 +367,11 @@ window.createFigureReview = ({prepare,focus,attach}) => {
   $('figureFit').onclick=()=>change(current.page,1);
   page.onchange=()=>change(Number(page.value),current.zoom);
   page.onkeydown=e=>{if (e.key==='Enter') page.blur();};
-  select.onclick=()=>crop.active()?crop.cancel():crop.start();
+  select.onclick=()=>{
+    path.value=current.file.relative;
+    if (crop.active()) crop.cancel();
+    else crop.start();
+  };
   insert.onclick=async()=>{
     const s=current;
     if (!s || !allowed || capturing) return;

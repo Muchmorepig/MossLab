@@ -1017,7 +1017,11 @@ window.projectTerminal = (() => {
       scrollback: 50000, smoothScrollDuration: 0, scrollOnUserInput: false,
       cursorBlink: true, cursorStyle: 'bar', fontSize: 15, lineHeight: 1.24,
       fontFamily: '"Cascadia Mono", Consolas, "DejaVu Sans Mono", "Microsoft YaHei", monospace',
-      disableStdin: true, linkHandler: {activate() {}},
+      disableStdin: true, linkHandler: {activate(event,uri) {
+        if (!review || !visible(s) || !(event.ctrlKey || event.metaKey)) return;
+        const relative=window.figureLinks.fromFileUri(uri,s.root);
+        if (relative) review.show(relative);
+      }},
       theme: {
         background:'#111e1c', foreground:'#e0eae4', cursor:'#c2efa8', selectionBackground:'#527663',
         black:'#243631', red:'#ff9791', green:'#9ddb96', yellow:'#f8d78b', blue:'#8fbdf4',

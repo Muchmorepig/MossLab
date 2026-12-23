@@ -9,7 +9,7 @@ const {setTimeout:wait} = require('node:timers/promises');
 
 const asset = name => readFileSync(join(__dirname,'../mosslab',name),'utf8');
 const html = asset('index.html');
-function harness() {
+function harness(broken=false) {
   class Element {
     constructor() {
       this.style={setProperty(){}};
@@ -39,7 +39,7 @@ function harness() {
   }
   $('figurePanel').hidden=true;
   $('figureFollow').checked=true;
-  let revision=1,broken=false;
+  let revision=1;
   const watches=[],reads=[],sent=[];
   class Image extends Element {
     naturalWidth=800; naturalHeight=640;
@@ -71,6 +71,8 @@ test('refresh preserves zoom and viewport, discards corrupt replacements and sto
   assert.equal(watches.at(-1).version,'1');
   const first=stage.firstElementChild;
   await $('figurePlus').onclick();
+  assert.equal(watches.length,1);
+  assert.equal(watches[0].signal.aborted,false);
   view.scrollTo(47,122);
   await wait(10);
   update();
@@ -83,8 +85,11 @@ test('refresh preserves zoom and viewport, discards corrupt replacements and sto
   update(true);
   await wait(10);
   assert.equal(stage.firstElementChild,good);
+  assert.equal(watches.at(-1).version,'3');
   assert.match($('figureHint').textContent,/已保留/);
   update(false);
+  await wait(10);
+  assert.notEqual(stage.firstElementChild,good);
   api.show('other.png');
   await wait(10);
   api.close();
@@ -128,4 +133,22 @@ test('no cross-tab attachment, no transfer until explicit insert, no late refres
   watches.at(-1).done({changed:true});
   await wait(10);
   assert.equal(reads.length,1);
+});
+
+test('an initially incomplete figure recovers on the next stable revision',async t=>{
+  const {api,$,watches,reads,update}=harness(true);
+  t.after(()=>api.close(false));
+  api.show('plots/in-progress.png');
+  await wait(20);
+  assert.equal($('figureStage').hidden,true);
+  assert.equal(watches.at(-1).version,'1');
+  update(false);
+  await wait(20);
+  assert.equal(reads.length,2);
+  assert.equal($('figureStage').hidden,false);
+  assert.equal(watches.at(-1).version,'2');
+  $('figurePath').value='../outside.png';
+  $('figureForm').onsubmit({preventDefault(){}});
+  assert.equal($('figurePath').value,'plots/in-progress.png');
+  assert.equal(reads.length,2);
 });

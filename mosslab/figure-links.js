@@ -1,7 +1,7 @@
 'use strict';
 
-// Treat terminal output as untrusted display text. Never follow OSC targets,
-// expand shell syntax, decode URLs or issue terminal input to open a figure.
+// Terminal output is untrusted. Never execute shell syntax, follow external
+// URLs, or issue terminal input to open a figure.
 window.figureLinks = (() => {
   const extension = /\.(?:pdf|png|jpe?g|webp|svg|tiff?)$/i;
   const quotes = new Map([['"', '"'], ["'", "'"], ['`','`'], ['“','”'], ['‘','’']]);
@@ -90,5 +90,12 @@ window.figureLinks = (() => {
       }
     });
   }
-  return {register, resolve};
+  // An OSC 8 file link can shadow the plain text link provider. Only use
+  // its absolute path on the current SSH project. Never launch a URL.
+  function fromFileUri(uri,root) {
+    if (typeof uri!=='string' || !uri.startsWith('file:///') || /[?#]/.test(uri)) return null;
+    try { return resolve(decodeURIComponent(uri.slice(7)),root); }
+    catch { return null; }
+  }
+  return {register, resolve, fromFileUri};
 })();

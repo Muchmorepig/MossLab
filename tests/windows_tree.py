@@ -24,6 +24,7 @@ from playwright.sync_api import expect, sync_playwright
 from chat_browser import model_server
 from native_smoke import PNG
 from research_browser import tiny_pdf
+from figure_browser import two_pages
 from tree_browser import ROOT, available_port, check_browser
 from terminal_browser import WINDOWS_PASTE_PNG, check_windows_terminal
 from nas_browser import check_nas
@@ -111,15 +112,35 @@ async def serve(tmp):
             process.exit(1)
             return
         query = json.loads(base64.b64decode(match[1]))
+        if query.get("watch"):
+            assert query["root"] == REMOTE_ROOT
+            assert [base64.b64decode(k).decode() for k in query["parts"]] == ["测序图 1.pdf"]
+            if query["revision"].endswith(":1"):
+                while not (tmp / "redraw").exists():
+                    await asyncio.sleep(0.05)
+                process.stdout.write(b"CHANGED\n")
+            else:
+                while not (tmp / "stop-watch").exists():
+                    await asyncio.sleep(0.05)
+                process.stdout.write(b"UNCHANGED\n")
+            process.exit(0)
+            return
         if "limit" in query:
             assert query["root"] == REMOTE_ROOT
             parts = [base64.b64decode(k).decode() for k in query["parts"]]
-            if parts == ["review.md"]:
+            version = 1
+            if parts == ["测序图 1.pdf"]:
+                if (tmp / "redraw").exists():
+                    version = 2
+                content = two_pages(b"1 0 0" if version == 1 else b"0 0 1")
+            elif parts == ["review.md"]:
                 content = b"# Approval test\n\n" + b"Markdown preview\n\n"*100
             else:
                 assert parts == ["SQANTI3", "filter", "tama.filtered.gtf"]
                 content = "chr1\ttest\tgene\t1\t60\t.\t+\t.\tgene_id 地钱".encode()
-            process.stdout.write(f"MLFILE1 {len(content)}\n".encode()+content)
+            assert query["versioned"]
+            size = len(content)
+            process.stdout.write(f"MLFILE2 {size} 1:2:{size}:3:{version}\n".encode()+content)
             process.exit(0)
             return
         assert query["root"] == REMOTE_ROOT and query["offset"] == 0

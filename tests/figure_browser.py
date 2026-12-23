@@ -1,5 +1,6 @@
 """A real xterm, PDF.js, SSH file watcher, and actual PTY (mock CLI only)."""
 import re
+import struct
 
 from playwright.sync_api import expect
 
@@ -21,6 +22,15 @@ def two_pages(color):
         data.extend(f"{offset:010} 00000 n \n".encode())
     data.extend(f"trailer<</Size 6/Root 1 0 R>>\nstartxref\n{start}\n%%EOF".encode())
     return bytes(data)
+
+
+def tiny_tiff():
+    # Little-endian, uncompressed 8-bit grayscale, four pixels.
+    entries = [(256, 4, 2), (257, 4, 2), (258, 3, 8), (259, 3, 1), (262, 3, 1),
+               (273, 4, 134), (277, 3, 1), (278, 4, 2), (279, 4, 4), (284, 3, 1)]
+    header = struct.pack("<2sHIH", b"II", 42, 8, len(entries))
+    tags = b"".join(struct.pack("<HHII", tag, kind, 1, value) for tag, kind, value in entries)
+    return header + tags + bytes(4) + bytes([0, 100, 180, 255])
 
 
 def check_figure(page, visible, project):
@@ -57,6 +67,8 @@ def check_figure(page, visible, project):
     with page.expect_download() as result:
         page.locator("#figureDownload").click()
     assert result.value.path().read_bytes() == path.read_bytes()
+    if page.locator("#fileTransfer").is_visible():
+        page.locator("#fileTransfer button").click()
 
     page.locator("#figureSelect").click()
     expect(page.locator(".figure-crop-layer")).to_be_visible()
@@ -75,6 +87,24 @@ def check_figure(page, visible, project):
     match = re.search(r"\x1b\[200~(\.mosslab/images/[0-9a-f-]+\.png)\x1b\[201~", pasted)
     assert match and (project / match[1]).read_bytes().startswith(b"\x89PNG")
     assert 'review.pdf' in pasted and "第 2 页" in pasted and "距左" in pasted, repr(pasted)
+    page.locator("#figureFollow").uncheck()
+    field = page.locator("#figurePath")
+    field.fill("../outside.pdf")
+    field.press("Enter")
+    expect(field).to_have_value("review.pdf")
+    expect(page.locator("#figureHint")).to_have_class("failed")
+    (project / "样本 1.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="70" height="50">'
+        '<rect width="70" height="50" fill="red"/></svg>', encoding="utf-8")
+    field.fill("样本 1.svg")
+    field.press("Enter")
+    expect(page.locator("#figureStage img")).to_be_visible(timeout=15000)
+    (project / "one.tif").write_bytes(tiny_tiff())
+    field.fill("one.tif")
+    field.press("Enter")
+    expect(page.locator("#figureHint")).to_contain_text("TIFF 首页", timeout=15000)
+    assert canvas.evaluate("c=>[c.width,c.height]") == [2, 2]
+    page.locator("#figureFollow").check()
     page.locator("#figureClose").click()
     expect(panel).to_be_hidden()
     print("PASS Ctrl+click, SSH auto-refresh on page 2, zoom, scroll, download, crop and explicit Enter")

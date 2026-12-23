@@ -82,3 +82,11 @@ test('wrapped CJK paths use inclusive, 1-based xterm cells, not JS offsets', () 
   }
   assert.deepEqual(opened,Array(3).fill('图😀.pdf'));
 });
+
+test('explicit file links stay bound to the current SSH root',()=>{
+  const {fromFileUri}=window.figureLinks;
+  assert.equal(fromFileUri('file:///data/实验/a%20b.pdf',root),'a b.pdf');
+  for (const url of ['file://elsewhere/data/实验/test.pdf','https://example.org/test.pdf',
+    'file:///tmp/test.pdf','file:///data/实验/%2e%2e/secret.pdf','file:///data/实验/x%0Ay.pdf',
+    'file:///data/实验/%zz.pdf','file:///data/实验/.hidden/a.pdf']) assert.equal(fromFileUri(url,root),null);
+});
