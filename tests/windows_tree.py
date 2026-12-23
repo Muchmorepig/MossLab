@@ -25,7 +25,7 @@ from chat_browser import model_server
 from native_smoke import PNG
 from research_browser import tiny_pdf
 from tree_browser import ROOT, available_port, check_browser
-from terminal_browser import check_windows_terminal
+from terminal_browser import WINDOWS_PASTE_PNG, check_windows_terminal
 from nas_browser import check_nas
 
 EXE = ROOT / "target/release/mosslab.exe"
@@ -67,7 +67,29 @@ async def serve(tmp):
                 await asyncio.wait_for(process.stdin.read(), timeout=10)
                 process.exit(0)
                 return
-            output(b"codex-ready\r\n")
+            async def read_input(control=False):
+                while True:
+                    header = int.from_bytes(await process.stdin.readexactly(4), "big")
+                    if not header:
+                        await process.stdin.readexactly(4)  # resize
+                        continue
+                    assert bool(header & 0x80000000) == control
+                    return await process.stdin.readexactly(header & 0x7fffffff)
+
+            output(b"\x1b[?2004hcodex-ready\r\n")
+            image = json.loads(await read_input(control=True))["image"]
+            assert type(image["id"]) is int and image["id"] > 0
+            assert image["format"] == "png" and image["offset"] == 0
+            assert image["data"] == WINDOWS_PASTE_PNG and image["size"] == len(base64.b64decode(WINDOWS_PASTE_PNG))
+            path = "/tmp/mosslab-test0012/fixture123.png"
+            reply = json.dumps({"image": {"id": image["id"], "path": path}}).encode()
+            process.stdout.write((0x80000000 | len(reply)).to_bytes(4, "big") + reply)
+            paste = b"\x1b[200~" + path.encode() + b"\x1b[201~"
+            received = bytearray()
+            while len(received) < len(paste):
+                received.extend(await read_input())
+            assert received == paste
+            output(b"\x1b[?2004limage-pasted\r\n")
             # Synchronize with the actual file preview, with no timing assumptions.
             while not (tmp / "prompt-ready").exists():
                 await asyncio.sleep(0.05)
@@ -75,10 +97,7 @@ async def serve(tmp):
             output(b" requested\x07Review? ")
             received = bytearray()
             while b"\r" not in received:
-                length = int.from_bytes(await process.stdin.readexactly(4), "big")
-                frame = await process.stdin.readexactly(length or 4)
-                if length:
-                    received.extend(frame)
+                received.extend(await read_input())
             assert received == b"probe\r"
             output(b"remote-echo-ok\r\n")
             output(b"")

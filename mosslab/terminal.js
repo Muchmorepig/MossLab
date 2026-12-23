@@ -39,6 +39,7 @@ window.projectTerminal = (() => {
   const query = $('termQuery');
   const latest = $('termLatest');
   const autoCollapse = $('termAutoCollapse');
+  const pasteImage = $('termPasteImage'), imageStatus = $('termImageStatus');
 
   function loadFile(url) {
     return new Promise((resolve, reject) => {
@@ -253,6 +254,8 @@ window.projectTerminal = (() => {
   function updateStatus() {
     const pending = pendingSession(), target = pending || session;
     const report = program(target), activeReport = program();
+    pasteImage.hidden = !session?.ready || session.mode==='shell';
+    if (!pasteImage.hidden) pasteImage.title = '粘贴图片到 '+session.host+' 的 Codex (Ctrl+V)';
     $('terminalTab').classList.toggle('live', connected());
     $('terminalTab').classList.toggle('attention', !!pending);
     peek.classList.toggle('attention', !!pending);
@@ -336,6 +339,10 @@ window.projectTerminal = (() => {
     pin.title = pinned ? '取消固定' : '固定终端，切换工作区时保持展开';
     updateStatus();
     const next = live.hidden ? null : session;
+    if (displayed && next!==displayed) {
+      cancelImage(displayed);
+      imageStatus.hidden = true;
+    }
     // Don't show dimensions from the previous view during the first paint.
     if (next !== displayed) $('termSize').textContent = '';
     if (next && next !== displayed && next.term && !next.beforeFit) {
@@ -680,6 +687,7 @@ window.projectTerminal = (() => {
   // Remove the tab before closing its transport. Late onclose, parser and
   // clipboard callbacks cannot write to a replacement shell with the same name.
   function dispose(s) {
+    cancelImage(s);
     sessions.splice(sessions.indexOf(s),1);
     if (session===s) session = null;
     if (s.slot) labelVisibility.unobserve(s.button);
@@ -768,6 +776,7 @@ window.projectTerminal = (() => {
 
   function end(s, type, message) {
     if (!present(s) || s.ended) return;
+    cancelImage(s);
     const buffer = s.term?.buffer.active;
     const reading = !searchBar.hidden || s.term?.hasSelection() ||
       (buffer && buffer.viewportY < buffer.baseY);
@@ -807,8 +816,136 @@ window.projectTerminal = (() => {
     query.focus();
   }
 
+  // Only explicit paste actions on the active Codex tab may send clipboard
+  // images. Each transfer lives on that tab's existing, authenticated socket.
+  const imageFormats = new Map([['image/png','png'],['image/jpeg','jpg'],['image/webp','webp']]);
+  let nextImage = 0, imageTimer;
+  function imageNotice(text, failed=false, busy=false) {
+    clearTimeout(imageTimer);
+    imageStatus.textContent = text;
+    imageStatus.classList.toggle('failed',failed);
+    imageStatus.hidden = false;
+    if (!busy) imageTimer = setTimeout(()=>{ imageStatus.hidden=true; },failed ? 6000 : 2800);
+  }
+
+  function cancelImage(s) {
+    const job = s.imageJob;
+    if (!job) return;
+    clearTimeout(job.timer);
+    s.imageJob = null;
+    send(s,JSON.stringify({image:{id:job.id,cancel:true}}));
+    if (s===session) imageStatus.hidden = true;
+  }
+
+  function canAttach(s) {
+    return visible(s) && s.ready && s.mode!=='shell' && !program(s)?.blocked &&
+      s.socket.readyState===WebSocket.OPEN && !document.querySelector('dialog:modal');
+  }
+
+  async function uploadImage(s,file) {
+    if (!canAttach(s)) return imageNotice('请在 Codex 对话输入框中粘贴图片。',true);
+    if (s.imageJob) return imageNotice('上一张图片仍在上传，按 Esc 可取消。',false,true);
+    const format = imageFormats.get(file.type), size = file.size;
+    if (!format || !size) return imageNotice('请粘贴 PNG、JPEG 或 WebP 图片。',true);
+    if (size > 10*1024*1024) return imageNotice('图片超过 10 MiB，请缩小后再粘贴。',true);
+    const id = ++nextImage;
+    const job = s.imageJob = {id,format};
+    job.timer = setTimeout(()=>{
+      if (s.imageJob!==job) return;
+      cancelImage(s);
+      imageNotice('图片上传超时，请重新粘贴。',true);
+    },90000);
+    imageNotice('正在上传图片到 '+s.host+' · Esc 取消',false,true);
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      // Keep each JSON control frame below the 64 KiB WebSocket limit and
+      // leave space for terminal input, resizing and output acknowledgments.
+      const chunk = 24*1024;
+      for (let offset=0;offset<size;offset+=chunk) {
+        while (s.imageJob===job && s.socket.bufferedAmount>192*1024) {
+          await new Promise(resolve=>setTimeout(resolve,15));
+        }
+        if (s.imageJob!==job) return;
+        if (!canAttach(s)) return cancelImage(s);
+        const data = btoa(String.fromCharCode(...bytes.subarray(offset,offset+chunk)));
+        send(s,JSON.stringify({image:{id,format,size,offset,data}}));
+      }
+    } catch {
+      if (s.imageJob!==job) return;
+      cancelImage(s);
+      imageNotice('无法读取或上传图片，请重新粘贴。',true);
+    }
+  }
+
+  function imageReply(s,reply) {
+    const job = s.imageJob;
+    if (!job || job.id!==reply.id) return;
+    clearTimeout(job.timer);
+    s.imageJob = null;
+    if (!visible(s)) return;
+    // Never send arbitrary server text or a newline as terminal input.
+    const path = reply.path;
+    if (reply.error || typeof path!=='string' ||
+        !/^\/tmp\/mosslab-[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\.(png|jpg|webp)$/.test(path) ||
+        !path.endsWith('.'+job.format)) {
+      return imageNotice('图片上传失败，请检查图片格式、会话限额和远端临时目录。',true);
+    }
+    if (!canAttach(s) || !s.surface.contains(document.activeElement)) {
+      return imageNotice('焦点已离开 Codex，未插入图片。请重新粘贴。',true);
+    }
+    s.term.paste(path);
+    imageNotice('图片已上传，请确认 Codex 中的附件后再发送。');
+  }
+
+  // Ctrl+Shift+V and the toolbar button use the asynchronous clipboard API.
+  // For mixed spreadsheet content, the normal shortcuts prefer plain text.
+  async function readClipboard(s,imageOnly=false) {
+    const visit = s.visited;
+    const active = () => visible(s) && s.ready && s.visited===visit && s.surface.contains(document.activeElement);
+    try {
+      if (s.mode!=='shell' && navigator.clipboard.read) {
+        const items = await navigator.clipboard.read();
+        const text = items.find(item=>item.types.includes('text/plain'));
+        if (!imageOnly && text) {
+          const value = await (await text.getType('text/plain')).text();
+          if (value) { if (active()) s.term.paste(value); return; }
+        }
+        for (const item of items) {
+          const type = item.types.find(t=>imageFormats.has(t));
+          if (!type) continue;
+          const file = await item.getType(type);
+          if (active()) uploadImage(s,file);
+          return;
+        }
+        if (active()) imageNotice('剪贴板里没有支持的图片。可先用 Win+Shift+S 截图。',true);
+        return;
+      }
+      if (imageOnly) return imageNotice('请在 Codex 输入框中按 Ctrl+V 粘贴截图。',true);
+      const text = await navigator.clipboard.readText();
+      if (active()) s.term.paste(text);
+    } catch {
+      if (active()) imageNotice('无法读取剪贴板，请在终端中按 Ctrl+V 粘贴。',true);
+    }
+  }
+
+  pasteImage.onclick = () => {
+    if (!session?.ready || session.mode==='shell') return;
+    closeSearch();
+    readClipboard(session,true);
+  };
+
   function shortcut(s, e) {
     if (session !== s) return false;
+    if (s.imageJob && (e.key==='Escape' || e.key==='Enter') && !e.isComposing) {
+      e.preventDefault();
+      if (e.type==='keydown' && e.key==='Escape') {
+        cancelImage(s);
+        imageNotice('已取消粘贴图片。');
+      }
+      return false;
+    }
+    // Allow WebView2's native paste event to expose the clipboard File.
+    if (s.mode!=='shell' && e.ctrlKey && !e.shiftKey && !e.altKey && e.code==='KeyV') return false;
     if (!e.ctrlKey || !e.shiftKey || !['KeyF','KeyC','KeyV'].includes(e.code)) return true;
     e.preventDefault();
     if (e.type !== 'keydown') return false;
@@ -816,11 +953,7 @@ window.projectTerminal = (() => {
     else if (e.code === 'KeyC') {
       if (s.term.hasSelection()) navigator.clipboard.writeText(s.term.getSelection())
         .catch(() => state(s, 'error', '无法复制，请检查剪贴板权限。'));
-    } else if (s.ready) {
-      navigator.clipboard.readText().then(text => {
-        if (session === s && s.ready) s.term.paste(text);
-      }).catch(() => state(s, 'error', '无法读取剪贴板，请用 Ctrl+V 粘贴。'));
-    }
+    } else if (s.ready && !e.repeat) readClipboard(s);
     return false;
   }
 
@@ -865,6 +998,15 @@ window.projectTerminal = (() => {
     term.loadAddon(s.fit);
     term.loadAddon(s.search);
     term.open(s.surface);
+    if (s.mode!=='shell') s.surface.addEventListener('paste', e=>{
+      const clip = e.clipboardData;
+      if (!visible(s) || !clip || clip.getData('text/plain')) return;
+      const file = Array.from(clip.files).find(f=>f.type.startsWith('image/'));
+      if (!file) return;
+      e.preventDefault();
+      e.stopPropagation();
+      uploadImage(s,file);
+    },true);
     // The remote process controls these bytes. Do not render the payload,
     // infer commands, synthesize keystrokes or interpret OSC 9;4 progress.
     term.parser.registerOscHandler(9, data => {
@@ -934,7 +1076,8 @@ window.projectTerminal = (() => {
           return;
         }
         const result = JSON.parse(event.data);
-        if (result.ready) {
+        if (result.image) imageReply(s,result.image);
+        else if (result.ready) {
           s.ready = true;
           s.term.options.disableStdin = false;
           send(s, JSON.stringify({cols:s.term.cols, rows:s.term.rows}));

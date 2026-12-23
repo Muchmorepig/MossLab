@@ -146,6 +146,13 @@ body:has(#termLive.expanded) { overflow:hidden; }
 #termScreen .xterm { height:100%; padding:0; }
 #termScreen .xterm-viewport { background:#111e1c; }
 #termScreen textarea { outline:0; }
+#termImageStatus {
+  position:absolute; top:8px; right:16px; z-index:7; pointer-events:none;
+  max-width:calc(100% - 32px); padding:7px 12px; border:1px solid #4c665a;
+  border-radius:8px; background:#243933; color:#dcf3d0; box-shadow:0 3px 10px #07130f44;
+  font-size:13px; line-height:1.55; overflow-wrap:anywhere;
+}
+#termImageStatus.failed { color:#ffda95; border-color:#8c7042; }
 #termLive #termLatest {
   position:absolute; bottom:12px; left:50%; transform:translateX(-50%); border-radius:22px;
   background:#dcf3d0; color:#183728; padding:7px 16px; box-shadow:0 2px 12px #07130f66;

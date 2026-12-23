@@ -500,6 +500,9 @@
       <button id="termPin" aria-pressed="false" aria-label="固定终端" title="固定终端，切换工作区时保持展开" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v3l-1 1v4l3 3v1H6v-1l3-3V7L8 6ZM12 15v6"/></svg><span>固定</span>
       </button>
+      <button id="termPasteImage" type="button" title="粘贴图片到远端 Codex (Ctrl+V)" aria-label="粘贴图片到远端 Codex" aria-keyshortcuts="Control+V" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m3 18 5-5 4 4 5-6 4 5"/></svg>
+      </button>
       <button id="termLiveSettings" title="快捷键与终端设置" aria-label="快捷键与终端设置" aria-haspopup="dialog" aria-controls="termSettingsDialog">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M6 12h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M9 15.5h6"/></svg>
       </button>
@@ -518,6 +521,7 @@
     </div>
     <div class="term-stage">
       <div id="termScreen"></div>
+      <div id="termImageStatus" role="status" hidden></div>
       <div id="termSearch" role="search" hidden>
         <input id="termQuery" type="search" aria-label="查找终端输出" maxlength="512" placeholder="输入关键词，按 Enter 查找" autocomplete="off" spellcheck="false">
         <small id="termResults" role="status"></small>
@@ -610,8 +614,10 @@
     <div><dt>切换专注模式</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>J</kbd></dd></div>
     <div><dt>查找输出</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd></dd></div>
     <div><dt>复制选中内容</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd></dd></div>
+    <div><dt>在 Codex 中粘贴截图</dt><dd><kbd>Ctrl</kbd> + <kbd>V</kbd></dd></div>
     <div><dt>粘贴到终端</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>V</kbd></dd></div>
   </dl>
+  <small>粘贴图片时会通过 SSH 将图片暂存到当前服务器。请在 Codex 输入框确认附件后再发送。</small>
   <small>双击 Shell 标签可改名。× 只关闭对应标签，收起终端会保留所有连接。</small>
 </dialog>
 <dialog id="onlineDialog"><h2>导入在线文献</h2>

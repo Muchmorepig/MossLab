@@ -19,6 +19,8 @@ use tokio::{
 
 const PTY: &[u8] = include_bytes!("../mosslab/remote_pty.py");
 const WINDOW: usize = 256 * 1024;
+// Image messages are separate from the raw PTY stream in both directions.
+const IMAGE: u32 = 1 << 31;
 const WAIT: Duration = Duration::from_secs(20);
 const CONNECTION: &str = "SSH 连接失败。请核对主机指纹、密钥或 agent，并检查远端 Python 3。";
 const LOST: &str = "SSH 连接已中断，请检查网络后重新连接。";
@@ -187,7 +189,7 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
         .send(Message::Text(r#"{"ready":true}"#.into()))
         .await
         .map_err(|_| LOST)?;
-    pump(socket, &mut tx, &mut rx).await?;
+    pump(socket, &mut tx, &mut rx, mode != "shell").await?;
     drop(tx);
     let code = timeout(WAIT, child.wait())
         .await
@@ -204,7 +206,12 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
     }
 }
 
-async fn pump(socket: &mut WebSocket, tx: &mut ChildStdin, rx: &mut ChildStdout) -> Result<()> {
+async fn pump(
+    socket: &mut WebSocket,
+    tx: &mut ChildStdin,
+    rx: &mut ChildStdout,
+    images: bool,
+) -> Result<()> {
     // xterm acknowledges bytes on parse completion, not when the browser
     // receives them. Stop draining SSH at the high-water mark, but continue
     // accepting keystrokes, resizes and disconnects.
@@ -216,6 +223,7 @@ async fn pump(socket: &mut WebSocket, tx: &mut ChildStdin, rx: &mut ChildStdout)
     let mut header = [0u8; 4];
     let mut filled = 0usize;
     let mut remaining = 0usize;
+    let mut image_reply: Option<Vec<u8>> = None;
     let mut eof = false;
     let drain = sleep(Duration::ZERO);
     tokio::pin!(drain);
@@ -238,7 +246,12 @@ async fn pump(socket: &mut WebSocket, tx: &mut ChildStdin, rx: &mut ChildStdout)
                     filled += n;
                     if filled < header.len() { continue; }
                     filled = 0;
-                    remaining = u32::from_be_bytes(header) as usize;
+                    let frame = u32::from_be_bytes(header);
+                    remaining = (frame & !IMAGE) as usize;
+                    if frame & IMAGE != 0 {
+                        if !images || !(1..=512).contains(&remaining) { return Err(LOST); }
+                        image_reply = Some(Vec::with_capacity(remaining));
+                    }
                     if remaining > buf.len() { return Err(LOST); }
                     if remaining == 0 {
                         // Don't wait for ssh.exe to exit before closing its stdin.
@@ -249,9 +262,20 @@ async fn pump(socket: &mut WebSocket, tx: &mut ChildStdin, rx: &mut ChildStdout)
                     continue;
                 }
                 remaining -= n;
-                let data = Message::Binary(buf[..n].to_vec().into());
+                let data = if let Some(reply) = image_reply.as_mut() {
+                    reply.extend_from_slice(&buf[..n]);
+                    if remaining > 0 { continue; }
+                    let v: Value = serde_json::from_slice(reply).map_err(|_| LOST)?;
+                    image_reply = None;
+                    // A reply cannot impersonate a ready/exit notification. Only
+                    // terminal bytes count towards xterm's parse acknowledgments.
+                    let image = v.get("image").filter(|v| v.is_object()).ok_or(LOST)?;
+                    Message::Text(json!({"image":image}).to_string().into())
+                } else {
+                    pending += n;
+                    Message::Binary(buf[..n].to_vec().into())
+                };
                 timeout(WAIT, socket.send(data)).await.map_err(|_| LOST)?.map_err(|_| LOST)?;
-                pending += n;
             }
             msg = socket.recv() => {
                 let frame = match msg {
@@ -262,11 +286,18 @@ async fn pump(socket: &mut WebSocket, tx: &mut ChildStdin, rx: &mut ChildStdout)
                             pending -= n as usize;
                             continue;
                         }
-                        let (rows, cols) = dimensions(&v)?;
-                        let mut size = vec![0u8; 4];
-                        size.extend(rows.to_be_bytes());
-                        size.extend(cols.to_be_bytes());
-                        size
+                        if v["image"].is_object() {
+                            if !images { continue; }
+                            let mut chunk = (IMAGE | text.len() as u32).to_be_bytes().to_vec();
+                            chunk.extend_from_slice(text.as_bytes());
+                            chunk
+                        } else {
+                            let (rows, cols) = dimensions(&v)?;
+                            let mut size = vec![0u8; 4];
+                            size.extend(rows.to_be_bytes());
+                            size.extend(cols.to_be_bytes());
+                            size
+                        }
                     }
                     Some(Ok(Message::Binary(data))) if !data.is_empty() => {
                         let mut frame = (data.len() as u32).to_be_bytes().to_vec();
