@@ -10,12 +10,21 @@
   dialog.id='codexCenter';
   dialog.setAttribute('aria-labelledby','centerHeading');
   dialog.innerHTML=`
-    <header>
-      <div><h2 id="centerHeading">Codex 会话中心</h2><div id="centerTarget"></div></div>
-      <button id="centerRefresh" title="刷新会话与占用信息">刷新</button>
-      <button id="centerNew" class="primary">＋ 新建 Codex</button>
-      <button id="centerClose" aria-label="关闭会话中心" title="关闭 (Esc)">×</button>
-    </header>
+    <div class="cc-top">
+      <div class="cc-identity">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="15" height="14" rx="2"/><path d="m7 10 3 3-3 3m5 0h2M7 3h12a2 2 0 0 1 2 2v11"/></svg>
+        <div><h2 id="centerHeading">Codex 会话中心</h2><div id="centerTarget"></div></div>
+      </div>
+      <button id="centerRefresh" title="刷新会话与占用信息">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg>刷新
+      </button>
+      <button id="centerNew" class="primary">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>新建 Codex
+      </button>
+      <button id="centerClose" aria-label="关闭会话中心" title="关闭 (Esc)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+      </button>
+    </div>
     <div id="centerScroll">
       <div class="cc-heading"><h3>当前会话</h3><span id="centerCount"></span></div>
       <div id="centerLive"></div>
@@ -30,12 +39,18 @@
       <div class="cc-heading cc-history">
         <h3>课题对话</h3>
         <button id="centerLocked" aria-pressed="false">仅看占用</button>
-        <input id="centerFilter" type="search" placeholder="搜索标题、编号或进程" aria-label="搜索历史会话" autocomplete="off">
+        <div class="cc-search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+          <input id="centerFilter" type="search" placeholder="搜索标题、编号或进程" aria-label="搜索历史会话" autocomplete="off">
+        </div>
       </div>
       <div id="centerReport"></div>
       <div id="centerHistory"></div>
     </div>
-    <footer>并行会话共享课题文件，建议分别指定输出目录。创建分支会保留原对话记录。</footer>`;
+    <footer>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></svg>
+      并行会话共享课题文件，建议分别指定输出目录。创建分支会保留原对话记录。
+    </footer>`;
   document.body.append(dialog);
   const live=$('centerLive'), historyList=$('centerHistory'), status=$('centerStatus');
   const rename=$('centerRename'), alias=$('centerName'), filter=$('centerFilter');
@@ -175,9 +190,9 @@
       }));
       content.append(row);
     }
-    if(!lanes.length)content.append(node('p',scan?'正在查找可接回的会话…':'尚无已打开的 Codex，可新建会话或从下方继续。','cc-empty'));
+    if(!lanes.length)content.append(node('p',scan?'正在查找可接回的会话…':'暂无打开的会话。可新建 Codex 或继续下方的课题对话。','cc-empty'));
     live.replaceChildren(content);
-    $('centerCount').textContent=s.total+' / '+s.max+' 个终端标签（含 Shell）';
+    $('centerCount').textContent='终端标签（含 Shell） '+s.total+' / '+s.max;
   }
   function renderHistory(s,why) {
     const query=filter.value.trim().toLowerCase(), rows=data?.history||[];
@@ -185,9 +200,9 @@
     locked.textContent='仅看占用 · '+count;
     locked.setAttribute('aria-pressed',String(onlyLocked));
     const report=[];
-    if(count)report.push('占用中的对话可切回原会话，或创建分支。其他程序退出后点「刷新」再试。');
+    if(count)report.push('对话被占用时，可切回原会话或创建分支。关闭占用程序后可刷新。');
     if(data && !data.diagnostics && rows.length)report.push('服务器未提供完整锁信息，继续时由 Codex 检查。');
-    if(data?.partial)report.push('仅显示部分结果，最多列出 60 条近期对话。');
+    if(data?.partial)report.push('仅显示部分结果，最多 60 条近期对话。');
     $('centerReport').textContent=report.join(' ');
     const content=document.createDocumentFragment();
     for(const h of rows){
@@ -209,7 +224,8 @@
       content.append(row);
     }
     if(!content.childElementCount)content.append(node('p',scan?'正在读取当前课题的历史记录…':
-      error?'历史记录暂不可用。':query||onlyLocked?'没有符合条件的对话。':'当前课题目录没有可显示的历史对话。','cc-empty'));
+      error?'历史记录暂不可用。':query?'没有匹配的对话，请更换关键词。':
+      onlyLocked?'未发现占用中的对话。':'当前课题暂无历史对话。','cc-empty'));
     historyList.replaceChildren(content);
   }
   function render() {
@@ -217,6 +233,7 @@
     const s=api().snapshot(), why=reason(s);
     fresh.disabled=!!why;fresh.title=why||'使用下一个空闲位置打开独立的 Codex';
     refresh.disabled=!!scan;
+    $('centerScroll').setAttribute('aria-busy',String(!!scan));
     status.textContent=[error,saveError,why,data?.wechat?'微信新任务仅发送到主会话。':''].filter(Boolean).join(' ');
     status.classList.toggle('cc-error',!!(error||saveError));
     renderLive(s);
@@ -268,8 +285,7 @@
   $('termCenterStart').onclick=$('termCenter').onclick=open;
   window.addEventListener('mosslab:codex-tabs',render);
   window.addEventListener('keydown',e=>{
-    if(e.code!=='KeyM'||!e.ctrlKey||!e.altKey||e.shiftKey||e.metaKey||e.defaultPrevented||
-       e.isComposing||e.keyCode===229||e.getModifierState('AltGraph')||!valid(binding)||
+    if(!window.mossKeys.match(e,'codexCenter')||!valid(binding)||
        document.querySelector('dialog:modal:not(#codexCenter)'))return;
     e.preventDefault();e.stopPropagation();
     if(!e.repeat){if(dialog.open)dialog.close();else open()}

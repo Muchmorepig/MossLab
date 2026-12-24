@@ -537,9 +537,6 @@
       <button id="termFocusShortcuts" hidden type="button" class="shortcut-trigger" title="查看快捷键 (Ctrl+Shift+/)" aria-label="查看快捷键" aria-keyshortcuts="Control+Shift+/" aria-haspopup="dialog" aria-controls="shortcutDialog">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M6 12h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M9 15.5h6"/></svg>
       </button>
-      <button id="termFind" title="查找输出 (Ctrl+Shift+F)" aria-label="查找终端输出" aria-keyshortcuts="Control+Shift+F">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
-      </button>
       <button id="termFocus" title="专注模式 (Ctrl+Shift+J)" aria-label="专注模式" aria-pressed="false" aria-keyshortcuts="Control+Shift+J">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg>
       </button>
@@ -554,13 +551,6 @@
     <div class="term-stage">
       <div id="termScreen"></div>
       <div id="termImageStatus" role="status" hidden></div>
-      <div id="termSearch" role="search" hidden>
-        <input id="termQuery" type="search" aria-label="查找终端输出" maxlength="512" placeholder="输入关键词，按 Enter 查找" autocomplete="off" spellcheck="false">
-        <small id="termResults" role="status"></small>
-        <button id="termPrev" aria-label="上一个匹配" title="上一个 (Shift+Enter)">↑</button>
-        <button id="termNext" aria-label="下一个匹配" title="下一个 (Enter)">↓</button>
-        <button id="termCloseSearch" aria-label="关闭查找" title="关闭 (Esc)">×</button>
-      </div>
       <button id="termLatest" hidden>↓ 回到最新</button>
     </div>
     <div id="figureDivider" role="separator" aria-label="调整图表预览大小" aria-controls="figurePanel" aria-orientation="vertical" tabindex="0" title="拖动或按方向键调整大小，双击复原" hidden></div>
@@ -630,9 +620,8 @@
       <span id="termSize"></span>
       <span id="termShortcuts">
         <span id="termCycleHint" hidden><kbd>Ctrl+Alt+←/→</kbd> 切换其他标签</span>
-        <span><kbd>Ctrl+Shift+F</kbd> 查找</span>
-        <span><kbd>Ctrl+Shift+J</kbd> <span id="termFocusHint">专注</span></span>
-        <span><kbd>Ctrl+&#96;</kbd> 收起</span>
+        <span><kbd data-key-hint="terminalFocus">Ctrl+Shift+J</kbd> <span id="termFocusHint">专注</span></span>
+        <span><kbd data-key-hint="terminalToggle">Ctrl+&#96;</kbd> 收起</span>
       </span>
     </div>
     <button id="termSettings" hidden aria-label="终端设置" title="终端设置" aria-haspopup="dialog" aria-controls="appSettings">
@@ -1079,4 +1068,4 @@ $('directoryForm').onsubmit=async e=>{
 };
 
 draw();
-</script><script src="/chat-view.js"></script><script src="/chat.js"></script><!--native-terminal--><script src="/research.js"></script><script src="/shortcuts.js"></script></html>
+</script><script src="/chat-view.js"></script><script src="/chat.js"></script><script src="/keybindings.js"></script><!--native-terminal--><script src="/research.js"></script><script src="/shortcuts.js"></script></html>

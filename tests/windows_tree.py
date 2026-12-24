@@ -394,6 +394,13 @@ def check_desktop(env):
         expect(lookup).to_be_focused()
         page.locator("#fileSearchClose").click()
         print("PASS WebView2 local-only lookup and PDF preview before SSH binding", flush=True)
+        page.locator("#deskShortcuts").click()
+        page.locator("[data-edit-key=fileSearch]").click()
+        page.locator("#shortcutRecord").dispatch_event("keydown", {
+            "ctrlKey": True, "shiftKey": True, "key": "P", "code": "KeyP", "cancelable": True})
+        page.locator("#shortcutSave").click()
+        expect(page.locator("#deskFileSearch")).to_have_attribute("aria-keyshortcuts", "Control+Shift+P")
+        page.locator("#shortcutClose").click()
         page.get_by_role("button", name="图表模板").click()
         page.locator("#title").fill("桌面参考图")
         page.locator("#source").fill("Fig. 1")
@@ -418,6 +425,27 @@ def check_desktop(env):
         desktop_project.click()
         expect(page.locator("#chat")).to_be_visible()
         expect(page.locator("#chatMessages .answer")).to_have_text(["本地回答", "本地回答"])
+        expect(page.locator("#deskFileSearch")).to_have_attribute("aria-keyshortcuts", "Control+Shift+P")
+        draft = page.locator("#chatInput")
+        draft.focus()
+        page.evaluate("""() => {
+            window.addEventListener('keydown',e=>{
+                if (e.code==='KeyP') document.body.dataset.chord='yes';
+            }, true);
+        }""")
+        page.keyboard.press("Control+Shift+p")
+        if page.locator("body").get_attribute("data-chord") is None:
+            print("CDP has no OS focus. Dispatching a key-only search event.", flush=True)
+            draft.dispatch_event("keydown", {"ctrlKey": True, "shiftKey": True, "key": "P"})
+        expect(lookup).to_be_focused()
+        page.locator("#fileSearchClose").click()
+        page.locator("#deskShortcuts").click()
+        page.locator("[data-edit-key=fileSearch]").click()
+        page.locator("#shortcutDefault").click()
+        page.locator("#shortcutSave").click()
+        expect(page.locator("#deskFileSearch")).to_have_attribute("aria-keyshortcuts", "Control+Alt+P")
+        page.locator("#shortcutClose").click()
+        print("PASS WebView2 remapped file search after reload and single-key reset", flush=True)
         page.locator("#terminalTab").click()
         page.locator("#termCenterStart").click()
         occupied = page.locator("#centerHistory [data-locked=true]")

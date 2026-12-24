@@ -255,6 +255,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     if method == Method::GET {
         let asset: Option<(&str, &'static [u8])> = match path.as_str() {
             "/research.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/research.js"))),
+            "/keybindings.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/keybindings.js"))),
             "/shortcuts.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/shortcuts.js"))),
             "/shortcuts.css" => Some(("text/css",include_bytes!("../mosslab/shortcuts.css"))),
             "/file-search.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/file-search.js"))),

@@ -137,7 +137,7 @@
 #termLive.expanded { position:fixed; inset:0 0 var(--bar-height); border-radius:0; z-index:10; }
 #termLive.expanded + #termStatusBar { position:fixed; inset:auto 0 0; z-index:10; }
 body:has(#termLive.expanded) { overflow:hidden; }
-.term-bar,.term-identity,#termSearch {
+.term-bar,.term-identity {
   display:flex; align-items:center; gap:8px; min-width:0;
 }
 .term-bar { background:#1d312b; border-bottom:1px solid #344b44; }
@@ -166,15 +166,6 @@ body:has(#termLive.expanded) { overflow:hidden; }
   background:#dcf3d0; color:#183728; padding:7px 16px; box-shadow:0 2px 12px #07130f66;
 }
 #termLive #termLatest:hover { background:#efffe7; }
-#termSearch {
-  position:absolute; top:6px; right:16px; z-index:8; padding:7px; gap:3px;
-  width:min(432px,calc(100% - 28px)); border:1px solid #4c665a; border-radius:8px;
-  background:#243933; box-shadow:0 4px 12px #07130f45;
-}
-#termQuery { min-width:0; flex:1; padding:6px 9px; font-size:14px; background:#13251e; border-color:#688878; }
-#termQuery:focus-visible { outline:1px solid #9cc989; outline-offset:0; }
-#termResults { color:#f4cb97; font-size:12px; }
-#termSearch button { padding:3px 7px; font-size:18px; line-height:1; }
 /* The live state moves to the toolbar only if the footer is disabled. */
 #termInline { flex:1 1 0; min-width:0; }
 #termInline:not(:empty) { flex-basis:170px; margin-left:10px; }
@@ -353,3 +344,13 @@ body:has(#termLive.expanded) { overflow:hidden; }
 #termSessionList span { overflow-wrap:anywhere; }
 #termSessionList kbd { font:12px Consolas,monospace; color:var(--ml-muted); }
 #termSessionList svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.6; }
+
+/* The PTY continues to render under a read-only tmux history snapshot. */
+#termScreen .term-history {
+  position:absolute; inset:0; z-index:2; margin:0; overflow:auto; overscroll-behavior:contain;
+  outline:none; background:#111e1c; color:#e0eae4; white-space:pre;
+  font:15px/19px "Cascadia Mono",Consolas,"DejaVu Sans Mono","Microsoft YaHei",monospace;
+  user-select:text; cursor:text; scrollbar-color:#52695f #111e1c;
+}
+#termScreen .term-history::selection { background:#527663; }
+#termLive #termLatest { z-index:3; }

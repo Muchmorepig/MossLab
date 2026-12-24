@@ -19,7 +19,48 @@ pub(super) fn migrate(db: &Connection) -> rusqlite::Result<()> {
              DEFAULT 0 CHECK(nav_icons_only IN (0,1))",
         )?;
     }
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS shortcut_overrides(
+            action TEXT PRIMARY KEY NOT NULL, chord TEXT NOT NULL
+        )",
+    )?;
     tx.commit()
+}
+
+// The client owns defaults and conflict checks. Only overrides survive upgrades.
+// An omitted field preserves all bindings, while an empty map resets them.
+fn shortcuts(db: &Connection, changes: Option<&Value>) -> Result<Map<String, Value>> {
+    if let Some(value) = changes {
+        let entries = value
+            .as_object()
+            .filter(|m| m.len() <= 128)
+            .ok_or_else(|| bad("无效的快捷键设置"))?;
+        db.execute("DELETE FROM shortcut_overrides", [])?;
+        let mut insert = db.prepare("INSERT INTO shortcut_overrides(action,chord) VALUES(?,?)")?;
+        for (action, key) in entries {
+            if !(1..=64).contains(&action.len()) || !action.bytes().all(|b| b.is_ascii_alphabetic()) {
+                return Err(bad("无效的快捷键操作"));
+            }
+            let chord = key
+                .as_str()
+                .filter(|s| s.len() <= 48)
+                .ok_or_else(|| bad("无效的组合键"))?;
+            for part in chord.split('+') {
+                let allowed = |b: u8| b.is_ascii_alphanumeric() || b"`/;'[]\\,.-=".contains(&b);
+                if part.is_empty() || !part.bytes().all(allowed) {
+                    return Err(bad("无效的组合键"));
+                }
+            }
+            insert.execute([action.as_str(), chord])?;
+        }
+    }
+    let mut query = db.prepare("SELECT action,chord FROM shortcut_overrides")?;
+    let mut saved = Map::new();
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        saved.insert(row.get(0)?, Value::String(row.get(1)?));
+    }
+    Ok(saved)
 }
 
 // Both the landing page and an open project change these device-wide values.
@@ -84,6 +125,7 @@ pub(super) fn handle(db: &Connection, obj: &Value) -> Result<Response> {
             [icons],
         )?;
     }
+    let bindings = shortcuts(&tx, obj.get("shortcuts"))?;
     update_terminal(&tx, obj)?;
     let (theme, history, nav_icons_only) = tx
         .query_row(
@@ -113,7 +155,7 @@ pub(super) fn handle(db: &Connection, obj: &Value) -> Result<Response> {
     tx.commit()?;
     Ok(json_response(
         StatusCode::OK,
-        json!({"theme":theme,"history":history,"nav_icons_only":nav_icons_only,
+        json!({"theme":theme,"history":history,"nav_icons_only":nav_icons_only,"shortcuts":bindings,
                "status_bar":bar,"figure_layout":layout,"default_location":default}),
     ))
 }

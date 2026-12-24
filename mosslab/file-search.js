@@ -182,8 +182,7 @@
   },true);
   $('localFileSearch').onclick=()=>{$('storageDialog').close();open(true)};
   window.addEventListener('keydown',e=>{
-    if(!e.ctrlKey||!e.altKey||e.shiftKey||e.metaKey||e.code!=='KeyP'||e.isComposing||
-       e.defaultPrevented||e.keyCode===229||e.getModifierState('AltGraph')||$('desk').hidden||
+    if(!window.mossKeys.match(e,'fileSearch')||$('desk').hidden||
        document.querySelector('dialog:modal:not(#fileSearchDialog,#fileQuickPreview)'))return;
     e.preventDefault();e.stopPropagation();
     if(!e.repeat){if(dialog.open)dialog.close();else open()}

@@ -8,8 +8,8 @@ window.projectTerminal = (() => {
   if (fragment.has('terminal')) history.replaceState(null, '', location.pathname);
   $('terminalTab').hidden = false;
 
-  // Each tab owns a socket, a PTY and an xterm buffer. Only the toolbar,
-  // search controls and the surrounding dock follow the foreground tab.
+  // Each tab owns a socket, a PTY and an xterm buffer. Only the toolbar
+  // and the surrounding dock follow the foreground tab.
   const sessions = [];
   const maxSessions = Number(document.currentScript.dataset.terminalLimit);
   const limitMessage = '终端已达上限（'+maxSessions+'/'+maxSessions+'，含 Codex）。请先关闭一个标签。';
@@ -33,15 +33,15 @@ window.projectTerminal = (() => {
   const laneName = lane => lane===0 ? 'Codex' : 'Codex '+(lane+1);
   const defaultName = s => s.mode==='shell' ? 'Shell '+s.slot : laneName(s.lane);
   const tabName = s => s.name===defaultName(s) ? s.name : defaultName(s)+' · '+s.name;
-  const hotkey = s => s.mode==='shell' ? 'Ctrl+Alt+'+s.slot : s.lane===0 ? 'Ctrl+Alt+0' : 'Ctrl+Alt+K';
+  const keys = window.mossKeys;
+  const hotkey = s => s.mode==='shell' ? 'Ctrl+Alt+'+s.slot : s.lane===0 ? 'Ctrl+Alt+0' : keys.label('terminalCycle');
+  const launchHint = blocked => (blocked ? '' : keys.label('terminalCodex')+' 启动 Codex · ')+keys.label('terminalShell')+' 新建 Shell';
   const shellTabs = $('termShellTabs'), codexTab = $('termTabCodex');
   const visible = s => s === session && !live.hidden;
 
   let assets, review, reviewAssets, mobileAssets;
   const encoder = new TextEncoder();
   const screen = $('termScreen');
-  const searchBar = $('termSearch');
-  const query = $('termQuery');
   const latest = $('termLatest');
   const autoCollapse = $('termAutoCollapse');
   const pasteImage = $('termPasteImage'), imageStatus = $('termImageStatus');
@@ -162,18 +162,17 @@ window.projectTerminal = (() => {
     $('termProbeRetry').disabled=$('termRecheckCodex').disabled=state==='checking';
     for (const mode of ['codex','resume']) {
       launchButtons[mode].disabled=blocked;
-      launchButtons[mode].title=blocked?note:mode==='resume'?'从远端 Codex 的会话列表中选择':'启动 Codex (Ctrl+Alt+C)';
+      launchButtons[mode].title=blocked?note:mode==='resume'?'从远端 Codex 的会话列表中选择':'启动 Codex ('+keys.label('terminalCodex')+')';
     }
     const primary=blocked?'shell':closedMode || 'codex';
     for (const [mode,button] of Object.entries(launchButtons)) button.classList.toggle('primary',mode===primary);
-    if (enabled && !session?.collapsed) $('termTip').textContent=
-      (blocked?'':'Ctrl+Alt+C 启动 Codex · ')+'Ctrl+Alt+T 新建 Shell';
+    if (enabled && !session?.collapsed) $('termTip').textContent=launchHint(blocked);
     const cli=codex(), full=sessions.length>=maxSessions;
     for (const s of codices()) s.retry.disabled=blocked;
     if (!cli) {
       codexTab.disabled=$('termTabResume').disabled=full || blocked;
       const reason=full?limitMessage:blocked?note+' 可在终端设置重新检测。':'';
-      codexTab.title=reason || '启动 Codex (Ctrl+Alt+C)，保留已打开的 Shell';
+      codexTab.title=reason || '启动 Codex ('+keys.label('terminalCodex')+')，保留已打开的 Shell';
       $('termTabResume').title=reason || '继续远端 Codex 会话';
     }
     notifyTabs();
@@ -261,7 +260,7 @@ window.projectTerminal = (() => {
     button.dataset.kind = shell ? 'shell' : 'codex';
     if (!shell) button.dataset.lane=s.lane;
     button.ondblclick = () => renameTab(s);
-    if (primary || shell) button.setAttribute('aria-keyshortcuts',shell ? 'Control+Alt+'+s.slot : 'Control+Alt+0 Control+Alt+C');
+    if (shell) button.setAttribute('aria-keyshortcuts','Control+Alt+'+s.slot);
     tab.replaceChildren(button, $('termTabControls').content.cloneNode(true));
     s.retry = tab.querySelector('.tab-retry');
     s.close = tab.querySelector('.tab-close');
@@ -307,13 +306,13 @@ window.projectTerminal = (() => {
       delete codexTab.dataset.kind;
       codexTab.ondblclick = null;
       codexTab.removeAttribute('aria-label');
-      codexTab.setAttribute('aria-keyshortcuts','Control+Alt+C');
     }
+    codexTab.setAttribute('aria-keyshortcuts',(cli ? 'Control+Alt+0 ' : '')+keys.aria('terminalCodex'));
     $('termTabResume').hidden = !!cli;
     reflectProbe();
     $('termSessions').hidden = $('termNewShell').hidden = !list.length;
     $('termNewShell').disabled = full;
-    $('termNewShell').title = full ? limitMessage : '新建 Shell (Ctrl+Alt+T)';
+    $('termNewShell').title = full ? limitMessage : '新建 Shell ('+keys.label('terminalShell')+')';
     const buttons = list.map(s => {
       s.button.id = s===firstShell ? 'termTabShell' : '';
       return s.tab;
@@ -321,8 +320,8 @@ window.projectTerminal = (() => {
     if (!list.length) {
       const add = btn('＋ Shell', () => start('shell'));
       add.id = 'termTabShell';
-      add.title = '新建 Shell，保持 Codex 运行 (Ctrl+Alt+T)';
-      add.setAttribute('aria-keyshortcuts','Control+Alt+T');
+      add.title = '新建 Shell，保持 Codex 运行 ('+keys.label('terminalShell')+')';
+      add.setAttribute('aria-keyshortcuts',keys.aria('terminalShell'));
       buttons.push(add);
     }
     shellTabs.replaceChildren(...buttons);
@@ -418,9 +417,9 @@ window.projectTerminal = (() => {
     peek.classList.toggle('attention', !!pending);
     alert.hidden = !pending;
     const attentionText = report?.blocked ? report.label : '待查看';
-    $('terminalTab').title = '终端 · Alt+7'+(pending ? ' · '+attentionText+' (Ctrl+Alt+J)' : connected() ? ' · 已连接' : '');
+    $('terminalTab').title = '终端 · Alt+7'+(pending ? ' · '+attentionText+' ('+keys.label('terminalJump')+')' : connected() ? ' · 已连接' : '');
     alert.textContent = (pending && pending!==session ? defaultName(pending)+' · ' : '') + attentionText;
-    if (pending) alert.title = tabName(pending)+' · '+attentionText+' (Ctrl+Alt+J)';
+    if (pending) alert.title = tabName(pending)+' · '+attentionText+' ('+keys.label('terminalJump')+')';
     $('termProgram').textContent = activeReport && !activeReport.blocked ? 'Codex · ' + activeReport.label : '';
     const p = currentProject();
     const label = $('termPeekLabel'), indicator = $('termPeekState');
@@ -441,7 +440,7 @@ window.projectTerminal = (() => {
     action.textContent = unavailable ? '连接选项' : closedMode ? reconnectLabel() : target?.collapsed ? '连接选项' : target?.ended ? '查看输出'
       : target ? '查看终端' : '打开终端';
     hint.hidden = peek.disabled || !!closedMode;
-    hint.textContent = pending ? 'Ctrl+Alt+J' : 'Ctrl+`';
+    hint.textContent = keys.label(pending ? 'terminalJump' : 'terminalToggle');
     peek.title = peek.disabled ? '请在上方选择连接方式' :
       action.textContent + (hint.hidden ? '' : ' (' + hint.textContent + ')');
     if (!codex()) {
@@ -451,7 +450,7 @@ window.projectTerminal = (() => {
     for (const s of sessions) {
       const b = s.button;
       s.retry.hidden = !s.ended;
-      s.close.title = '关闭 '+tabName(s)+(s.persistent && s.ready ? '，保留 tmux 会话' : '')+(s===session ? ' (Ctrl+Alt+W)' : '');
+      s.close.title = '关闭 '+tabName(s)+(s.persistent && s.ready ? '，保留 tmux 会话' : '')+(s===session ? ' ('+keys.label('terminalClose')+')' : '');
       b.setAttribute('aria-pressed',String(s===session));
       b.dataset.state = needsAttention(s) ? 'attention' : s.ended ? s.state :
         s===session ? 'active' : s.backgroundOutput ? 'unread' : s.state;
@@ -600,12 +599,12 @@ window.projectTerminal = (() => {
     const term = session?.term;
     if (reveal && (session?.attention || program()?.blocked)) {
       // Only explicit navigation to a notification can jump past scrollback.
-      if (!searchBar.hidden) closeSearch();
+      leaveHistory(session);
       term?.scrollToBottom();
       acknowledge();
     }
-    if (searchBar.hidden) term?.focus();
-    else query.focus({preventScroll:true});
+    if (session?.historyView) session.historyView.focus({preventScroll:true});
+    else term?.focus();
   }
 
   function openSplit() {
@@ -686,58 +685,54 @@ window.projectTerminal = (() => {
   // Reserve only the workbench shortcuts. All other keys, including Escape
   // and Ctrl+C, still belong to the focused terminal application.
   document.addEventListener('keydown', e => {
-    if ($('desk').hidden || !e.ctrlKey || e.metaKey || e.isComposing ||
-        e.getModifierState('AltGraph') || document.querySelector('dialog:modal')) return;
-    const toggle = e.code==='Backquote' && !e.shiftKey && !e.altKey;
-    const focus = e.code==='KeyJ' && e.shiftKey && !e.altKey;
-    const jump = e.code==='KeyJ' && e.altKey && !e.shiftKey;
-    const cycle = e.code==='KeyK' && e.altKey && !e.shiftKey && sessions.length>1;
+    if ($('desk').hidden || !keys.usable(e)) return;
+    const id = keys.action(e);
+    const fixed = e.ctrlKey && e.altKey && !e.shiftKey;
+    if ((!id && !fixed) || document.querySelector('dialog:modal')) return;
     const available = session && !session.collapsed;
-    if (e.altKey && !e.shiftKey) {
-      const list = scrollTabs(), index = list.indexOf(session);
-      const inTerminal = !live.hidden && live.contains(e.target);
-      let action;
-      if (['KeyT','KeyC'].includes(e.code) && key && currentProject()?.root) {
-        action = () => {
-          const cli = codex();
-          if (e.code==='KeyT') start('shell');
-          else if (cli && !cli.ended) activate(cli);
-          else if (codexBlocked() && sessions.length<maxSessions) {
-            if (live.hidden) choosePanel('terminal');
-            else imageNotice($('termProbeStatus').textContent,true);
-          }
-          else if (!cli || confirm('重新启动 Codex 将清空该标签的旧输出。继续？')) start('codex');
-        };
-      } else if (available && /^(Digit|Numpad)[0-5]$/.test(e.code)) {
-        const digit=Number(e.code.slice(-1));
+    let action;
+    if ((id==='terminalShell' || id==='terminalCodex') && key && currentProject()?.root) {
+      action = () => {
+        const cli = codex();
+        if (id==='terminalShell') start('shell');
+        else if (cli && !cli.ended) activate(cli);
+        else if (codexBlocked() && sessions.length<maxSessions) {
+          if (live.hidden) choosePanel('terminal');
+          else imageNotice($('termProbeStatus').textContent,true);
+        }
+        else if (!cli || confirm('重新启动 Codex 将清空该标签的旧输出。继续？')) start('codex');
+      };
+    } else if (id==='terminalToggle') {
+      action = () => {
+        if (!available) choosePanel(onPage() ? previous : 'terminal');
+        else if (live.hidden) openSplit();
+        else minimize();
+      };
+    } else if (available) {
+      if (id==='terminalFocus') action = toggleFocus;
+      else if (id==='terminalJump') action = jumpToAlert;
+      else if (id==='terminalCycle' && sessions.length>1) {
+        const tabs = orderedTabs();
+        action = () => activate(tabs[(tabs.indexOf(session)+1)%tabs.length]);
+      } else if (fixed && /^(Digit|Numpad)[0-5]$/.test(e.code)) {
+        const digit = Number(e.code.slice(-1));
         const target = digit===0 ? codex() : shells().find(s => s.slot===digit);
         if (target) action = () => activate(target);
-      } else if (available && list.length && ['ArrowLeft','ArrowRight'].includes(e.code)) {
+      } else if (fixed && ['ArrowLeft','ArrowRight'].includes(e.code)) {
+        const list = scrollTabs(), index = list.indexOf(session);
+        if (!list.length) return;
         const forward = e.code==='ArrowRight';
         const i = index<0 ? (forward ? 0 : list.length-1) : (index+(forward ? 1 : -1)+list.length)%list.length;
         action = () => activate(list[i]);
-      } else if (inTerminal && e.code==='KeyW') action = () => closeSession(session);
-      else if (inTerminal && e.code==='KeyR' && session) action = () => renameTab(session);
-      if (action) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!e.repeat) action();
-        return;
+      } else if (!live.hidden && live.contains(e.target)) {
+        if (id==='terminalClose') action = () => closeSession(session);
+        else if (id==='terminalRename') action = () => renameTab(session);
       }
     }
-    if (!toggle && (!available || (!focus && !jump && !cycle))) return;
+    if (!action) return;
     e.preventDefault();
     e.stopPropagation();
-    if (e.repeat) return;
-    if (!available) choosePanel(onPage() ? previous : 'terminal');
-    else if (focus) toggleFocus();
-    else if (cycle) {
-      const tabs = orderedTabs();
-      activate(tabs[(tabs.indexOf(session)+1)%tabs.length]);
-    }
-    else if (jump) jumpToAlert();
-    else if (live.hidden) openSplit();
-    else minimize();
+    if (!e.repeat) action();
   }, true);
 
   function show(section) {
@@ -778,7 +773,7 @@ window.projectTerminal = (() => {
       ? '沿用本机 OpenSSH 的主机别名、密钥或 agent。'
       : !key ? '请使用 MossLab 启动时打印的 SSH 专用地址打开终端。'
       : session?.collapsed ? '启动新会话或离开课题会清空上次输出。'
-      : (codexBlocked()?'':'Ctrl+Alt+C 启动 Codex · ')+'Ctrl+Alt+T 新建 Shell';
+      : launchHint(codexBlocked());
   }
 
   autoCollapse.onchange = settingsAuto.onchange = async e => {
@@ -861,7 +856,7 @@ window.projectTerminal = (() => {
     $('termFocus').setAttribute('aria-pressed', String(on));
     const label = on ? '退出专注模式' : '专注模式';
     $('termFocusHint').textContent = on ? '退出专注' : '专注';
-    $('termFocus').title = label + ' (Ctrl+Shift+J)';
+    $('termFocus').title = label+' ('+keys.label('terminalFocus')+')';
     $('termFocus').setAttribute('aria-label', label);
     $('termFocus').querySelector('path').setAttribute('d', on
       ? 'M4 9h5V4m6 0v5h5m0 6h-5v5m-6 0v-5H4' : 'M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5');
@@ -877,12 +872,7 @@ window.projectTerminal = (() => {
       if (focus) openSplit();
       return;
     }
-    if (session && session!==next) {
-      session.searchOpen = !searchBar.hidden;
-      session.query = query.value;
-      session.results = $('termResults').textContent;
-      session.surface.hidden = true;
-    }
+    if (session) session.surface.hidden = true;
     session = next;
     next.visited = ++visit;
     next.collapsed = false;
@@ -896,9 +886,6 @@ window.projectTerminal = (() => {
     $('termState').dataset.state = next.state;
     $('termState').textContent = $('termState').title = next.message;
     $('termCollapse').hidden = !next.ended;
-    searchBar.hidden = !next.searchOpen;
-    query.value = next.query || '';
-    $('termResults').textContent = next.results || '';
     latest.hidden = true;
     layout();
     if (next.term) {
@@ -910,6 +897,7 @@ window.projectTerminal = (() => {
   // Remove the tab before closing its transport. Late onclose, parser and
   // clipboard callbacks cannot write to a replacement shell with the same name.
   function dispose(s) {
+    cancelHistory(s);
     cancelImage(s);
     sessions.splice(sessions.indexOf(s),1);
     if (session===s) session = null;
@@ -925,10 +913,9 @@ window.projectTerminal = (() => {
     split = pinned = returnToBar = false;
     expand(false);
     $('termLast').hidden = true;
-    latest.hidden = searchBar.hidden = true;
-    query.value = '';
+    latest.hidden = true;
     $('termState').removeAttribute('data-state');
-    for (const id of ['termLabel','termRoot','termState','termSize','termResults','termError','termHost','termPath',
+    for (const id of ['termLabel','termRoot','termState','termSize','termError','termHost','termPath',
                       'termLastLabel','termLastStatus']) {
       $(id).textContent = '';
       $(id).title = '';
@@ -984,7 +971,7 @@ window.projectTerminal = (() => {
       rebuildTabs();
       if (!session) activate(recentSession());
       else {
-        // Preserve the foreground terminal, search and scrollback exactly.
+        // Preserve the foreground terminal and its scrollback exactly.
         updateStatus();
         revealTab();
         focusTerminal();
@@ -1030,7 +1017,8 @@ window.projectTerminal = (() => {
     if (!present(s) || s.ended) return;
     cancelImage(s);
     const buffer = s.term?.buffer.active;
-    const reading = !searchBar.hidden || s.term?.hasSelection() ||
+    cancelHistory(s);
+    const reading = s.historyView || s.term?.hasSelection() ||
       (buffer && buffer.viewportY < buffer.baseY);
     // A failed tmux new-session can also exit nonzero. Retrying that
     // failure must never attach to the unrelated process that won the race.
@@ -1049,26 +1037,6 @@ window.projectTerminal = (() => {
     if (session!==s) return;
     $('termCollapse').hidden = false;
     if (autoCollapse.checked && !s.failed && !reading) collapse();
-  }
-
-  function openSearch() {
-    if (!session?.term) return;
-    searchBar.hidden = false;
-    query.focus();
-    query.select();
-  }
-  function closeSearch() {
-    searchBar.hidden = true;
-    $('termResults').textContent = '';
-    session?.term?.focus();
-  }
-  function find(previous) {
-    if (!session?.search || !query.value) return;
-    const search = session.search;
-    // Only search on explicit navigation. No full-buffer rescans as text arrives.
-    const found = previous ? search.findPrevious(query.value) : search.findNext(query.value);
-    $('termResults').textContent = found ? '' : '未找到';
-    query.focus();
   }
 
   // Only explicit paste actions on the active Codex tab may send clipboard
@@ -1188,7 +1156,8 @@ window.projectTerminal = (() => {
 
   pasteImage.onclick = () => {
     if (!session?.ready || session.mode==='shell') return;
-    closeSearch();
+    leaveHistory(session);
+    session.term.focus();
     readClipboard(session,true);
   };
 
@@ -1204,15 +1173,115 @@ window.projectTerminal = (() => {
     }
     // Allow WebView2's native paste event to expose the clipboard File.
     if (s.mode!=='shell' && e.ctrlKey && !e.shiftKey && !e.altKey && e.code==='KeyV') return false;
-    if (!e.ctrlKey || !e.shiftKey || !['KeyF','KeyC','KeyV'].includes(e.code)) return true;
+    if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey || !['KeyC','KeyV'].includes(e.code)) return true;
     e.preventDefault();
     if (e.type !== 'keydown') return false;
-    if (e.code === 'KeyF') openSearch();
-    else if (e.code === 'KeyC') {
+    if (e.code === 'KeyC') {
       if (s.term.hasSelection()) navigator.clipboard.writeText(s.term.getSelection())
         .catch(() => state(s, 'error', '无法复制，请检查剪贴板权限。'));
     } else if (s.ready && !e.repeat) readClipboard(s);
     return false;
+  }
+
+  // tmux paints its own screen. Read a bounded snapshot over the existing
+  // control channel, never send wheel escape sequences to the Codex prompt.
+  let historyId=0;
+  function cancelHistory(s) {
+    clearTimeout(s.historyRequest?.timer);
+    s.historyRequest=null;
+  }
+  function leaveHistory(s,focus=false) {
+    cancelHistory(s);
+    if (s.historyView) {
+      s.historyView.remove();
+      s.historyView=null;
+      s.term.element.inert=false;
+      markPosition(s);
+    }
+    if (focus && visible(s)) focusTerminal();
+  }
+  function requestHistory(s,distance) {
+    if (s.historyRequest) {
+      const job=s.historyRequest;
+      job.distance+=distance;
+      if (job.distance<=0) cancelHistory(s);
+      return;
+    }
+    if (distance<=0 || s.imageJob || !s.ready || !visible(s)) return;
+    const id=++historyId;
+    const job=s.historyRequest={id,distance};
+    job.timer=setTimeout(()=>{
+      if (s.historyRequest!==job) return;
+      cancelHistory(s);
+      if (visible(s)) imageNotice('读取 tmux 历史超时，请重新上滚。',true);
+    },8000);
+    send(s,JSON.stringify({scrollback:{id}}));
+  }
+  function historyReply(s,reply) {
+    const job=s.historyRequest;
+    if (!job || job.id!==reply.id) return;
+    cancelHistory(s);
+    if (!visible(s) || !s.ready || document.querySelector('dialog:modal')) return;
+    if (reply.error || typeof reply.text!=='string') {
+      imageNotice('无法读取当前 tmux 会话的历史，请稍后重试。',true);
+      return;
+    }
+    const view=document.createElement('div');
+    view.className='term-history';
+    view.tabIndex=0;
+    view.setAttribute('role','region');
+    view.setAttribute('aria-label','tmux 历史输出，只读。按 Esc 回到最新。');
+    view.textContent=reply.text.replace(/\n$/,'');
+    s.surface.append(view);
+    const bottom=view.scrollHeight-view.clientHeight;
+    if (bottom<=1) {
+      view.remove();
+      imageNotice('当前会话还没有更早的终端输出。');
+      return;
+    }
+    const focused=s.surface.contains(document.activeElement);
+    s.historyView=view;
+    s.term.element.inert=true;
+    view.scrollTop=Math.max(0,bottom-Math.max(20,job.distance));
+    view.onscroll=()=>{
+      if (s.historyView===view && view.clientHeight && view.scrollTop+view.clientHeight>=view.scrollHeight-1)
+        leaveHistory(s,view.contains(document.activeElement));
+    };
+    view.onkeydown=e=>{
+      if (e.key==='Escape'||e.key==='End') {
+        e.preventDefault();
+        leaveHistory(s,true);
+      } else if (e.ctrlKey && e.shiftKey && e.code==='KeyC') {
+        e.preventDefault();
+        const selection=window.getSelection();
+        if (selection?.toString() && view.contains(selection.anchorNode))
+          navigator.clipboard.writeText(selection.toString()).catch(()=>imageNotice('无法复制，请检查剪贴板权限。',true));
+      }
+    };
+    if (focused) view.focus({preventScroll:true});
+    markPosition(s);
+  }
+  function enableHistory(s) {
+    s.surface.addEventListener('wheel',e=>{
+      if (!s.persistent || !visible(s) || !s.ready || s.historyView ||
+          !e.deltaY || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.defaultPrevented) return;
+      // Coalesce a touchpad gesture while the first snapshot is in flight.
+      e.preventDefault();
+      e.stopPropagation();
+      const scale=e.deltaMode===1?19:e.deltaMode===2?s.surface.clientHeight:1;
+      requestHistory(s,-e.deltaY*scale);
+    },{capture:true,passive:false});
+    s.surface.addEventListener('keydown',e=>{
+      if (!s.persistent || s.historyView || !s.ready || e.isComposing) return;
+      if (e.shiftKey && e.key==='PageUp' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        requestHistory(s,s.surface.clientHeight*.9);
+      } else if (s.historyRequest) {
+        // A late response must never obscure a new keystroke or paste.
+        cancelHistory(s);
+      }
+    },true);
   }
 
   function markPosition(s, output = false) {
@@ -1222,7 +1291,7 @@ window.projectTerminal = (() => {
       updateStatus();
     }
     if (s!==session) {
-      if (output && s.term.buffer.active.viewportY<s.term.buffer.active.baseY) s.unread = true;
+      if (output && (s.historyView || s.term.buffer.active.viewportY<s.term.buffer.active.baseY)) s.unread = true;
       return;
     }
     if (output && !latest.hidden) s.unread = true;
@@ -1231,10 +1300,11 @@ window.projectTerminal = (() => {
       s.scrollFrame = 0;
       if (s !== session) return;
       const buffer = s.term.buffer.active;
-      const following = buffer.viewportY >= buffer.baseY;
+      const following = !s.historyView && buffer.viewportY >= buffer.baseY;
       if (following) s.unread = false;
       if (latest.hidden !== following) latest.hidden = following;
-      const label = s.unread ? '↓ 有新输出，回到最新' : '↓ 回到最新';
+      const label = s.unread ? '↓ 有新输出，回到最新' :
+        s.historyView ? '只读回看 · ↓ 回到最新' : '↓ 回到最新';
       if (latest.textContent !== label) latest.textContent = label;
     });
   }
@@ -1255,7 +1325,8 @@ window.projectTerminal = (() => {
         attach(blob,context) {
           const s=session;
           if (!s || !canAttach(s) || s.imageJob || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(context)) return false;
-          closeSearch();
+          leaveHistory(s);
+          s.term.focus();
           uploadImage(s,blob,context);
           return true;
         }
@@ -1284,10 +1355,9 @@ window.projectTerminal = (() => {
       }
     });
     s.fit = new FitAddon.FitAddon();
-    s.search = new SearchAddon.SearchAddon();
     term.loadAddon(s.fit);
-    term.loadAddon(s.search);
     term.open(s.surface);
+    if (s.mode!=='shell') enableHistory(s);
     loadReview().then(()=>{
       if (!present(s) || !review) return;
       s.links=window.figureLinks.register(term,s.root,relative=>{
@@ -1373,7 +1443,7 @@ window.projectTerminal = (() => {
     // Hand focus to the connecting tab until xterm's input is ready.
     s.button.focus({preventScroll:true});
     try {
-      assets ??= Promise.all(['/xterm.css','/xterm.js','/addon-fit.js','/addon-search.js'].map(loadFile));
+      assets ??= Promise.all(['/xterm.css','/xterm.js','/addon-fit.js'].map(loadFile));
       await assets;
       if (!present(s) || s.ended) return false;
       createScreen(s);
@@ -1394,14 +1464,15 @@ window.projectTerminal = (() => {
           return;
         }
         const result = JSON.parse(event.data);
-        if (result.image) imageReply(s,result.image);
+        if (result.scrollback) historyReply(s,result.scrollback);
+        else if (result.image) imageReply(s,result.image);
         else if (result.ready) {
           s.ready = true;
           s.persistent = !shell && result.persistent === true;
           s.term.options.disableStdin = false;
           send(s, JSON.stringify({cols:s.term.cols, rows:s.term.rows}));
           state(s,'ready', s.persistent ? '已连接 · tmux' : '已连接');
-          if (visible(s) && searchBar.hidden && (panel.contains(document.activeElement) ||
+          if (visible(s) && (panel.contains(document.activeElement) ||
               document.activeElement === document.body)) focusTerminal();
         } else if (result.error) end(s, 'error', result.error, true);
         else if (result.exit === 0) end(s, 'closed', '会话已结束');
@@ -1420,19 +1491,14 @@ window.projectTerminal = (() => {
   $('termBind').onclick = () => $('linkDirectory').click();
   for (const [mode,button] of Object.entries(launchButtons)) button.onclick = () =>
     start(mode,null,mode===closedMode ? closedRequest : {});
-  $('termFind').onclick = openSearch;
-  $('termPrev').onclick = () => find(true);
-  $('termNext').onclick = () => find(false);
-  $('termCloseSearch').onclick = closeSearch;
-  query.oninput = () => { $('termResults').textContent = ''; };
-  query.onkeydown = e => {
-    if (e.isComposing) return;
-    if (e.key === 'Enter') { e.preventDefault(); find(e.shiftKey); }
-    if (e.key === 'Escape') { e.preventDefault(); closeSearch(); }
-  };
-  $('termFocus').title = '专注模式 (Ctrl+Shift+J)';
+  window.addEventListener('mosskeyschange', () => {
+    $('termFocus').title = $('termFocus').getAttribute('aria-label')+' ('+keys.label('terminalFocus')+')';
+    rebuildTabs();
+    updateStatus();
+  });
   $('termFocus').onclick = toggleFocus;
   latest.onclick = () => {
+    if (session) leaveHistory(session);
     session?.term?.scrollToBottom();
     session?.term?.focus();
   };

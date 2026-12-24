@@ -138,7 +138,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             return self.send_bytes(200, (ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
         local_assets = {"/research.js", "/workbench.css", "/chat.js", "/chat.css", "/chat-view.js",
-                        "/chat-markdown.js", "/shortcuts.js", "/shortcuts.css"}
+                        "/chat-markdown.js", "/keybindings.js", "/shortcuts.js", "/shortcuts.css"}
         if path in local_assets or path in {"/markdown-it.js", "/markdown-it-LICENSE.txt", "/pdf.mjs", "/pdf.worker.mjs", "/jszip.js",
                     "/pdfjs-LICENSE.txt", "/jszip-LICENSE.txt"}:
             base = ROOT if path in local_assets else ROOT.parent / "target/mosslab-web"

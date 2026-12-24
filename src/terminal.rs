@@ -20,8 +20,12 @@ use tokio::{
 const PTY: &[u8] = include_bytes!("../mosslab/remote_pty.py");
 const CODEX_STATUS: &[u8] = include_bytes!("../mosslab/codex_status.py");
 const WINDOW: usize = 256 * 1024;
-// Image messages are separate from the raw PTY stream in both directions.
-const IMAGE: u32 = 1 << 31;
+// Control messages are separate from the raw PTY stream in both directions.
+const CONTROL: u32 = 1 << 31;
+const HISTORY_LIMIT: usize = 1024 * 1024;
+// The relay uses UTF-8 JSON. Escaping quotes, backslashes, tabs and newlines
+// can double the text byte count, plus the small envelope.
+const HISTORY_FRAME: usize = 2 * HISTORY_LIMIT + 128;
 const WAIT: Duration = Duration::from_secs(20);
 const CONNECTION: &str = "SSH 连接失败。请核对主机指纹、密钥或 agent，并检查远端 Python 3。";
 const LOST: &str = "SSH 连接已中断，请检查网络后重新连接。";
@@ -54,7 +58,6 @@ pub(super) fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/xterm.js" => (js, include_bytes!("../target/mosslab-web/xterm.js")),
         "/xterm.css" => (css, include_bytes!("../target/mosslab-web/xterm.css")),
         "/addon-fit.js" => (js, include_bytes!("../target/mosslab-web/addon-fit.js")),
-        "/addon-search.js" => (js, include_bytes!("../target/mosslab-web/addon-search.js")),
         "/xterm-LICENSE.txt" => (
             "text/plain",
             include_bytes!("../target/mosslab-web/xterm-LICENSE.txt"),
@@ -62,10 +65,6 @@ pub(super) fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/fit-LICENSE.txt" => (
             "text/plain",
             include_bytes!("../target/mosslab-web/fit-LICENSE.txt"),
-        ),
-        "/search-LICENSE.txt" => (
-            "text/plain",
-            include_bytes!("../target/mosslab-web/search-LICENSE.txt"),
         ),
         _ => return None,
     })
@@ -289,7 +288,7 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
         .send(Message::Text(ready.to_string().into()))
         .await
         .map_err(|_| LOST)?;
-    pump(socket, &mut tx, &mut rx, mode != "shell").await?;
+    pump(socket, &mut tx, &mut rx, mode != "shell", prefs.persistent).await?;
     drop(tx);
     let code = timeout(WAIT, child.wait())
         .await
@@ -306,11 +305,48 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
     }
 }
 
+fn control_frame(v: Value) -> Vec<u8> {
+    let body = v.to_string();
+    let mut frame = (CONTROL | body.len() as u32).to_be_bytes().to_vec();
+    frame.extend_from_slice(body.as_bytes());
+    frame
+}
+
+fn history_error(id: u64) -> Message {
+    Message::Text(json!({"scrollback":{"id":id,"error":true}}).to_string().into())
+}
+
+fn control_reply(bytes: &[u8], waiting: &mut Option<u64>) -> Result<Option<Message>> {
+    let v: Value = serde_json::from_slice(bytes).map_err(|_| LOST)?;
+    // Rebuild the envelope. A remote reply must never impersonate a ready,
+    // exit or error notification, or supply a different snapshot request ID.
+    let value = if let Some(history) = v.get("scrollback") {
+        let Some(id) = *waiting else { return Ok(None) };
+        if history["id"].as_u64() != Some(id) {
+            return Ok(None);
+        }
+        *waiting = None;
+        let Some(text) = history["text"].as_str().filter(|s| {
+            s.len() <= HISTORY_LIMIT && !s.chars().any(|c| c.is_control() && c != '\n' && c != '\t')
+        }) else { return Ok(Some(history_error(id))) };
+        if history.get("error").is_some() {
+            return Ok(Some(history_error(id)));
+        }
+        json!({"scrollback":{"id":id,"text":text}})
+    } else {
+        if bytes.len() > 512 { return Err(LOST); }
+        let image = v.get("image").filter(|v| v.is_object()).ok_or(LOST)?;
+        json!({"image":image})
+    };
+    Ok(Some(Message::Text(value.to_string().into())))
+}
+
 async fn pump(
     socket: &mut WebSocket,
     tx: &mut ChildStdin,
     rx: &mut ChildStdout,
     images: bool,
+    persistent: bool,
 ) -> Result<()> {
     // xterm acknowledges bytes on parse completion, not when the browser
     // receives them. Stop draining SSH at the high-water mark, but continue
@@ -323,7 +359,11 @@ async fn pump(
     let mut header = [0u8; 4];
     let mut filled = 0usize;
     let mut remaining = 0usize;
-    let mut image_reply: Option<Vec<u8>> = None;
+    let mut control: Option<Vec<u8>> = None;
+    let mut waiting = None;
+    let mut next_capture = Instant::now();
+    let capture_timeout = sleep(Duration::ZERO);
+    tokio::pin!(capture_timeout);
     let mut eof = false;
     let drain = sleep(Duration::ZERO);
     tokio::pin!(drain);
@@ -331,7 +371,10 @@ async fn pump(
         if eof && pending == 0 {
             return Ok(());
         }
-        let limit = remaining.min(WINDOW - pending);
+        // Large snapshots may span many reads. They do not consume xterm's
+        // parse credit, even if a previous PTY packet nearly filled the window.
+        let capacity = if control.is_some() { buf.len() } else { WINDOW - pending };
+        let limit = remaining.min(buf.len()).min(capacity);
         let dest = if remaining == 0 {
             &mut header[filled..]
         } else {
@@ -339,6 +382,11 @@ async fn pump(
         };
         tokio::select! {
             _ = &mut drain, if eof => return Ok(()),
+            _ = &mut capture_timeout, if waiting.is_some() => {
+                if let Some(id) = waiting.take() {
+                    timeout(WAIT, socket.send(history_error(id))).await.map_err(|_| LOST)?.map_err(|_| LOST)?;
+                }
+            }
             part = rx.read(dest), if !eof && pending < WINDOW => {
                 let n = part.map_err(|_| LOST)?;
                 if n == 0 { return Err(LOST); }
@@ -347,12 +395,14 @@ async fn pump(
                     if filled < header.len() { continue; }
                     filled = 0;
                     let frame = u32::from_be_bytes(header);
-                    remaining = (frame & !IMAGE) as usize;
-                    if frame & IMAGE != 0 {
-                        if !images || !(1..=512).contains(&remaining) { return Err(LOST); }
-                        image_reply = Some(Vec::with_capacity(remaining));
+                    remaining = (frame & !CONTROL) as usize;
+                    if frame & CONTROL != 0 {
+                        let max = if persistent { HISTORY_FRAME } else { 512 };
+                        if !images || !(1..=max).contains(&remaining) { return Err(LOST); }
+                        control = Some(Vec::with_capacity(remaining));
+                    } else if remaining > buf.len() {
+                        return Err(LOST);
                     }
-                    if remaining > buf.len() { return Err(LOST); }
                     if remaining == 0 {
                         // Don't wait for ssh.exe to exit before closing its stdin.
                         // Bound the wait for xterm to acknowledge the last batch.
@@ -362,15 +412,13 @@ async fn pump(
                     continue;
                 }
                 remaining -= n;
-                let data = if let Some(reply) = image_reply.as_mut() {
+                let data = if let Some(reply) = control.as_mut() {
                     reply.extend_from_slice(&buf[..n]);
                     if remaining > 0 { continue; }
-                    let v: Value = serde_json::from_slice(reply).map_err(|_| LOST)?;
-                    image_reply = None;
-                    // A reply cannot impersonate a ready/exit notification. Only
-                    // terminal bytes count towards xterm's parse acknowledgments.
-                    let image = v.get("image").filter(|v| v.is_object()).ok_or(LOST)?;
-                    Message::Text(json!({"image":image}).to_string().into())
+                    let data = control_reply(reply, &mut waiting)?;
+                    control = None;
+                    let Some(message) = data else { continue };
+                    message
                 } else {
                     pending += n;
                     Message::Binary(buf[..n].to_vec().into())
@@ -386,11 +434,21 @@ async fn pump(
                             pending -= n as usize;
                             continue;
                         }
-                        if v["image"].is_object() {
+                        if let Some(history) = v.get("scrollback") {
+                            let Some(id) = history["id"].as_u64().filter(|n| (1..(1u64 << 53)).contains(n))
+                                else { continue };
+                            let now = Instant::now();
+                            if !images || !persistent || waiting.is_some() || now < next_capture {
+                                timeout(WAIT, socket.send(history_error(id))).await.map_err(|_| LOST)?.map_err(|_| LOST)?;
+                                continue;
+                            }
+                            waiting = Some(id);
+                            next_capture = now + Duration::from_millis(400);
+                            capture_timeout.as_mut().reset(now + Duration::from_secs(7));
+                            control_frame(json!({"scrollback":{"id":id}}))
+                        } else if v["image"].is_object() {
                             if !images { continue; }
-                            let mut chunk = (IMAGE | text.len() as u32).to_be_bytes().to_vec();
-                            chunk.extend_from_slice(text.as_bytes());
-                            chunk
+                            control_frame(json!({"image":v["image"]}))
                         } else {
                             let (rows, cols) = dimensions(&v)?;
                             let mut size = vec![0u8; 4];
@@ -418,6 +476,33 @@ async fn pump(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn history_reply_is_bounded_and_cannot_impersonate_other_messages() {
+        let mut waiting = Some(19);
+        assert!(control_reply(br#"{"scrollback":{"id":20,"text":"stale"}}"#, &mut waiting)
+            .unwrap().is_none());
+        assert_eq!(waiting, Some(19));
+        let text = "\"".repeat(HISTORY_LIMIT);
+        let frame = control_frame(json!({"exit":0,"ready":true,
+            "scrollback":{"id":19,"text":text,"path":"not an image"}}));
+        assert!(frame.len() > WINDOW && frame.len() <= HISTORY_FRAME + 4);
+        let Message::Text(data) = control_reply(&frame[4..], &mut waiting).unwrap().unwrap()
+            else { panic!("expected a text message") };
+        assert_eq!(serde_json::from_str::<Value>(&data).unwrap(),
+                   json!({"scrollback":{"id":19,"text":text}}));
+        assert_eq!(waiting, None);
+        assert!(control_reply(&frame[4..], &mut waiting).unwrap().is_none());
+
+        for bad in ["\x1b[0m".to_owned(), "x".repeat(HISTORY_LIMIT + 1)] {
+            let frame = control_frame(json!({"scrollback":{"id":5,"text":bad}}));
+            let mut waiting = Some(5);
+            let Message::Text(data) = control_reply(&frame[4..], &mut waiting).unwrap().unwrap()
+                else { panic!("expected a text message") };
+            assert_eq!(serde_json::from_str::<Value>(&data).unwrap(),
+                       json!({"scrollback":{"id":5,"error":true}}));
+        }
+    }
+
     #[test]
     fn reject_invalid_size_and_ssh_options() {
         assert!(dimensions(&json!({"cols":0,"rows":24})).is_err());

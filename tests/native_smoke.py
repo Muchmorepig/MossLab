@@ -104,10 +104,25 @@ def run():
                     return json.loads(body)
 
                 prefs = preferences()
+                bindings = {"fileSearch": "Ctrl+Shift+P", "terminalToggle": "Ctrl+`",
+                            "help": "Ctrl+Shift+/", "terminalJump": "Alt+Shift+L"}
+                assert prefs["shortcuts"] == (bindings if attempt else {})
                 assert prefs["nav_icons_only"] is bool(attempt)
                 assert prefs["theme"] == "dark" and prefs["history"] == (1 if attempt else 3)
                 assert prefs["figure_layout"] == ("window" if attempt else "top")
                 if not attempt:
+                    assert request(base, "/api/preferences", {"shortcuts": bindings}, {"Origin": base})[0] == 403
+                    assert preferences(shortcuts=bindings) == dict(prefs, shortcuts=bindings)
+                    prefs["shortcuts"] = bindings
+                    for invalid in (None, 1, False, [], "Ctrl+P", {"": "Ctrl+P"}, {"a" * 65: "F1"},
+                                    {"file-search": "F1"}, {"fileSearch": "Ctrl++P"},
+                                    {"fileSearch": "Ctrl+P\n"}, {"fileSearch": "a" * 49},
+                                    {"fileSearch": {}}, {"fileSearch": ""}, {"fileSearch": 1},
+                                    {"fileSearch": "Ctrl+L", "help": None}):
+                        fields = dict(theme="light", shortcuts=invalid)
+                        assert request(base, "/api/preferences", fields, headers)[0] == 400
+                    assert request(base, "/api/preferences", dict(shortcuts={}, status_bar="bad"), headers)[0] == 400
+                    assert preferences() == prefs
                     assert preferences(nav_icons_only=True) == dict(prefs, nav_icons_only=True)
                     updated = preferences(history=1)
                     assert updated == dict(prefs, nav_icons_only=True, history=1)
@@ -127,6 +142,10 @@ def run():
                 else:
                     assert preferences(nav_icons_only=False) == dict(prefs, nav_icons_only=False)
                     print("PASS navigation preference upgrade, partial updates, validation and restart")
+                    assert preferences(shortcuts={"fileSearch": "Ctrl+P"})["shortcuts"] == {"fileSearch": "Ctrl+P"}
+                    assert preferences(shortcuts={}) == dict(prefs, nav_icons_only=False, shortcuts={})
+                    assert preferences()["shortcuts"] == {}
+                    print("PASS device shortcuts, authorization, rollback, restart, replace and reset")
                 page = request(base, "/")[1]
                 assert "苔序".encode() in page and b'src="/mosslab-logo.webp"' in page
                 status, image = request(base, "/mosslab-logo.webp")

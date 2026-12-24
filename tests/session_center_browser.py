@@ -4,7 +4,9 @@ import fcntl
 import os
 from pathlib import Path
 import shlex
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 import time
 import uuid
@@ -31,7 +33,16 @@ while [ "$#" -gt 1 ]; do
     if [ "$1" = fork ]; then echo "forked-$2"; break; fi
     shift
 done
-while IFS= read -r text; do echo "received-$text"; done
+while IFS= read -r text; do
+    case "$text" in
+        history-test)
+            echo '<em>tmux-early-output</em>'
+            seq -f 'tmux-line-%03g' 1 180
+            echo tmux-tail ;;
+        /exit) exit 0 ;;
+        *) echo "received-$text" ;;
+    esac
+done
 """)
         binary.chmod(0o700)
         thread = str(uuid.uuid4())
@@ -46,8 +57,9 @@ while IFS= read -r text; do echo "received-$text"; done
         locks.mkdir(mode=0o700)
         wrapper = tmp / "ssh"
         original = wrapper.read_bytes()
-        prefix = (f"env -u CODEX_SQLITE_HOME SHELL=/bin/sh PATH={shlex.quote(directory)}:/usr/bin:/bin "
-                  f"CODEX_HOME={shlex.quote(directory)} ")
+        quoted = shlex.quote(directory)
+        prefix = (f"env -u CODEX_SQLITE_HOME SHELL=/bin/sh PATH={quoted}:/usr/bin:/bin "
+                  f"HOME={quoted} CODEX_HOME={quoted} TMUX_TMPDIR={quoted} ")
         with (locks / (thread + ".lock")).open("xb") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             try:
@@ -56,9 +68,47 @@ while IFS= read -r text; do echo "received-$text"; done
                     f'args[-1]={shlex.quote(prefix)}"${{args[-1]}}"\n'
                     f'exec /usr/bin/ssh -F {shlex.quote(str(tmp / "ssh_config"))} "${{args[@]}}"\n'
                 )
-                yield thread, handle
+                yield thread, handle, home
             finally:
                 wrapper.write_bytes(original)
+
+
+def check_center_layout(page, center):
+    root = page.locator("html")
+    original, previous_theme = page.viewport_size, root.get_attribute("data-theme")
+    backgrounds = set()
+    try:
+        page.mouse.move(0, 0)
+        for width, theme in ((1280, "light"), (1280, "dark"), (510, "light"), (320, "dark")):
+            page.set_viewport_size({"width": width, "height": 640})
+            # Simulate both themes without changing saved preferences in this SSH workflow.
+            root.evaluate("(el,theme) => el.dataset.theme = theme", theme)
+            colors = center.evaluate("""dialog => {
+                const style = selector => getComputedStyle(dialog.querySelector(selector));
+                const base = getComputedStyle(dialog);
+                return [base.backgroundColor, style('.cc-top').backgroundColor,
+                        base.color, style('#centerHeading').color, style('#centerRefresh').color];
+            }""")
+            # A global header rule used to paint the dark dialog's title bar white.
+            backgrounds.add(colors[0])
+            assert colors[0] == colors[1] and colors[2] == colors[3] == colors[4], (theme, colors)
+            assert center.evaluate("""dialog => {
+                const box = dialog.getBoundingClientRect();
+                return box.left >= -1 && box.right <= innerWidth + 1 &&
+                    [dialog, ...dialog.querySelectorAll('.cc-top, #centerScroll, .cc-history, article')]
+                        .every(el => el.scrollWidth <= el.clientWidth + 1) &&
+                    [...dialog.querySelectorAll('.cc-top button')].every(button => {
+                        const b = button.getBoundingClientRect();
+                        return button.contains(document.elementFromPoint(b.left+b.width/2, b.top+b.height/2));
+                    });
+            }"""), (width, theme)
+        assert len(backgrounds) == 2, backgrounds
+    finally:
+        page.set_viewport_size(original)
+        root.evaluate("""(el,theme) => {
+            if (theme == null) delete el.dataset.theme;
+            else el.dataset.theme = theme;
+        }""", previous_theme)
 
 
 def check_center(page, url, project, tmp):
@@ -70,7 +120,7 @@ def check_center(page, url, project, tmp):
     for stale in (dict(body, host="stale"), dict(body, root=str(project.parent))):
         assert request(base, ENDPOINT, stale, headers)[0] == 400
 
-    with isolated_codex(tmp, project) as (thread, lock):
+    with isolated_codex(tmp, project) as (thread, lock, home):
         page.locator("#terminalTab").click()
         # The previous SSH probe may have cached a missing Codex.
         page.locator("#termStartSettings").click()
@@ -92,6 +142,19 @@ def check_center(page, url, project, tmp):
         expect(row.locator("[data-action=resume]")).to_be_disabled()
         expect(row).to_contain_text("PCA")
         expect(row.locator("em")).to_have_count(0)
+        expect(center.locator("#centerScroll")).to_have_attribute("aria-busy", "false")
+        expect(center.locator("#centerLive .cc-empty")).to_be_visible()
+        check_center_layout(page, center)
+        locked = center.locator("#centerLocked")
+        locked.click()
+        expect(locked).to_have_attribute("aria-pressed", "true")
+        expect(row).to_be_visible()
+        center.locator("#centerFilter").fill("没有匹配记录")
+        expect(center.locator("#centerHistory .cc-empty")).to_be_visible()
+        center.locator("#centerFilter").fill("")
+        expect(row).to_be_visible()
+        locked.click()
+        print("PASS session center themes, narrow layout and occupancy filter")
         # Leave the file in place to distinguish a live owner from an old file.
         fcntl.flock(lock, fcntl.LOCK_UN)
         page.locator("#centerRefresh").click()
@@ -101,6 +164,7 @@ def check_center(page, url, project, tmp):
         print("PASS SSH session diagnostics, scoped history, writer lock and release")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         check_parallel(page, center, row, thread)
+        check_tmux_scrollback(page, base, headers, body, home)
     print("PASS independent Codex PTYs, locked thread fork, rename, focus, Shell and close")
 
 
@@ -177,3 +241,78 @@ def check_parallel(page, center, row, thread):
     close(1)
     close(0)
     expect(page.locator("#termStart")).to_be_visible()
+
+
+def check_tmux_scrollback(page, base, headers, body, home):
+    """Exercise the real tmux alternate screen over the fixture's loopback SSH."""
+    tmux = shutil.which("tmux", path="/usr/bin:/bin")
+    if not tmux:
+        print("SKIP persistent Codex scrollback (tmux not installed)")
+        return
+
+    def mobile(action, **options):
+        response = page.request.post(base + "/api/remote/mobile", headers=headers,
+                                     data=dict(body, action=action, **options))
+        assert response.ok, response.status
+        return response.json()
+
+    surface = page.locator("#termScreen .term-surface:not([hidden])")
+    rows = surface.locator(".xterm-rows")
+    history = surface.locator(".term-history")
+    latest = page.locator("#termLatest")
+
+    def enter(text):
+        expect(surface.locator("textarea")).to_be_focused()
+        page.keyboard.type(text)
+        page.keyboard.press("Enter")
+
+    def scroll_up():
+        surface.locator(".xterm-screen").hover()
+        page.mouse.wheel(0, -1500)
+        expect(history).to_be_visible(timeout=15000)
+        expect(history).to_contain_text("<em>tmux-early-output</em>", timeout=15000)
+        expect(history.locator("em")).to_have_count(0)
+        expect(latest).to_be_visible()
+        assert history.evaluate("el => el.scrollHeight > el.clientHeight")
+
+    original = mobile("prefs")
+    assert not original["wechat"]
+    try:
+        mobile("save", persistent=True, wechat=False)
+        page.locator("#termCodex").click()
+        expect(page.locator("#termState")).to_have_text("已连接 · tmux", timeout=25000)
+        expect(rows).to_contain_text("center-ready-0", timeout=25000)
+        enter("history-test")
+        expect(rows).to_contain_text("tmux-tail")
+        expect(rows).not_to_contain_text("tmux-early-output")
+        scroll_up()
+        latest.click()
+        expect(history).to_be_hidden()
+        expect(latest).to_be_hidden()
+        enter("after-click")
+        expect(rows).to_contain_text("received-after-click")
+        # Treat the next upward wheel event as a new gesture after the refresh cooldown.
+        page.wait_for_timeout(650)
+        scroll_up()
+        history.hover()
+        page.mouse.wheel(0, 100_000)
+        expect(history).to_be_hidden()
+        expect(latest).to_be_hidden()
+        enter("after-wheel")
+        expect(rows).to_contain_text("received-after-wheel")
+        enter("/exit")
+        expect(page.locator("#termState")).to_have_attribute("data-state", "closed", timeout=15000)
+        if page.locator("#termRestore").is_visible():
+            page.locator("#termRestore").click()
+        page.locator("#termCloseCodex").click()
+        expect(page.locator("#termScreen .xterm")).to_have_count(0)
+    finally:
+        try:
+            # Only this fake Codex's private socket directory, even on failure.
+            for sock in home.glob("tmux-*/mosslab-*"):
+                if sock.is_socket():
+                    subprocess.run([tmux, "-S", str(sock), "kill-server"], capture_output=True, timeout=5)
+        finally:
+            restored = mobile("save", **original)
+            assert restored == original
+    print("PASS real tmux history, plain text, latest button, wheel return and live input")

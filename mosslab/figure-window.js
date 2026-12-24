@@ -49,7 +49,7 @@
     }
     function display(p) {
       post(p,{type:'show',root:p.project.root,theme:document.documentElement.dataset.theme,
-        allowed,generation,state:p.state});
+        searchKey:window.mossKeys.label('fileSearch'),allowed,generation,state:p.state});
     }
     function focusParent(p) {
       if (native) host(p,'focus-workbench');
@@ -184,6 +184,9 @@
     setLayout(layout);
     $('figureLayout').onchange=e=>options.change(e.target.value);
     opener.onclick=()=>panel.hidden?show():close();
+    window.addEventListener('mosskeyschange',()=>{
+      if(popup?.ready)post(popup,{type:'key',searchKey:window.mossKeys.label('fileSearch')});
+    });
     window.addEventListener('pagehide',()=>dispose(popup));
     return {show,close,sync,setLayout};
   };
@@ -204,11 +207,11 @@
     let seq=0, root, generation, review;
     const send=data=>channel.postMessage(data);
     // The child can request the picker, but never gets the SSH key or history.
+    let searchKey=window.mossKeys.label('fileSearch');
     $('figureSearch').hidden=false;
     $('figureSearch').onclick=()=>send({type:'search'});
     window.addEventListener('keydown',e=>{
-      if(e.code!=='KeyP'||!e.ctrlKey||!e.altKey||e.metaKey||e.shiftKey||
-          e.isComposing||e.keyCode===229||e.getModifierState('AltGraph'))return;
+      if(window.mossKeys.chord(e)!==searchKey)return;
       e.preventDefault();
       if(!e.repeat)send({type:'search'});
     });
@@ -250,6 +253,12 @@
     });
     $('figureLayout').onchange=e=>send({type:'layout',value:e.target.value});
     channel.onmessage=({data:m})=>{
+      if (m.type==='show'||m.type==='key') {
+        searchKey=m.searchKey;
+        $('figureSearch').title='搜索课题文件 ('+searchKey+')';
+        $('figureSearch').setAttribute('aria-keyshortcuts',searchKey.replace(/^Ctrl/,'Control'));
+        if(m.type==='key')return;
+      }
       if (m.type==='show') {
         root=m.root;
         generation=m.generation;

@@ -41,7 +41,7 @@
   & :is(.error,#message.error,#dialog #projectError,#chatStatus,.pref-danger) { color:#ffb8a5; }
   & #storageWarning { background:#49371c; color:#ffdda0; }
 
-  & :is(input:not([type=checkbox],[type=radio],:where(#termQuery)),textarea,select) {
+  & :is(input:not([type=checkbox],[type=radio]),textarea,select) {
     background:var(--ml-base); border-color:var(--ml-line); color:var(--ml-ink);
   }
   & ::placeholder { color:#91a79a; }

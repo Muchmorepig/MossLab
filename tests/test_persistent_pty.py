@@ -17,6 +17,7 @@ import unittest
 PTY = (Path(__file__).resolve().parents[1] / "mosslab/remote_pty.py").read_bytes()
 TMUX = shutil.which("tmux")
 SLOT = "0123456789abcdef"
+CONTROL = 1 << 31
 
 CODEX = r'''#!/usr/bin/python3 -I
 import json, os, sys
@@ -30,6 +31,9 @@ print("codex-ready lane=" + os.environ["MOSSLAB_LANE"], flush=True)
 for line in sys.stdin:
     if line.strip() == "quit":
         break
+    if line.strip() == "history":
+        for row in range(600):
+            print("\x1b[32mhistory-%04d-%s\x1b[0m" % (row, "x" * 75))
     print("reply-" + line.strip(), flush=True)
 '''
 
@@ -41,6 +45,12 @@ assert os.environ["PWD"] == os.getcwd()
 with open("tmux.jsonl", "a") as f:
     print(json.dumps(sys.argv[1:]), file=f)
 open("tmux-client-%d.log" % os.getpid(), "a").close()
+if "capture-pane" in sys.argv:
+    if os.environ.get("SLOW_CAPTURE"):
+        import time
+        time.sleep(30)
+    print(('完整行' + '"' * 90 + '\n') * 13000 + 'last-row\x07')
+    sys.exit()
 if "attach-session" in sys.argv:
     sys.exit(10)  # No server is held open by this mock.
 assert sys.argv[sys.argv.index("-c") + 1] == "#{MOSSLAB_PROJECT_ROOT}"
@@ -57,14 +67,14 @@ class Terminal:
         self.output = b""
 
     def read(self, size):
-        data = b""
+        data = bytearray()
         while len(data) < size:
             stream = self.process.stdout
             assert select.select([stream], [], [], 8)[0], self.output
             chunk = stream.read(size - len(data))
             assert chunk, self.output
             data += chunk
-        return data
+        return bytes(data)
 
     def until(self, marker=None):
         deadline = time.monotonic() + 10
@@ -79,6 +89,21 @@ class Terminal:
 
     def send(self, text):
         self.process.stdin.write(struct.pack(">I", len(text)) + text)
+
+    def request_history(self, number):
+        payload = json.dumps({"scrollback": {"id": number}}).encode()
+        self.process.stdin.write(struct.pack(">I", CONTROL | len(payload)) + payload)
+
+    def read_history(self, number):
+        while True:
+            size, = struct.unpack(">I", self.read(4))
+            if size & CONTROL:
+                assert CONTROL < size <= CONTROL + 2 * 1024**2 + 128
+                value = json.loads(self.read(size - CONTROL))
+                assert list(value) == ["scrollback"] and value["scrollback"]["id"] == number
+                return value["scrollback"]
+            assert 0 < size <= 32768
+            self.output += self.read(size)
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "Linux SSH PTY")
@@ -265,6 +290,82 @@ class PersistentPTY(unittest.TestCase):
             for sock in self.base.glob("tmux-*/mosslab-*"):
                 subprocess.run([TMUX, "-S", str(sock), "kill-server"], capture_output=True, timeout=5)
         self.addCleanup(cleanup)
+
+    def test_large_utf8_snapshot_private_cwd_and_live_input(self):
+        self.fake_tmux()
+        with self.launch(lane=3) as t:
+            t.until(b"codex-ready")
+            t.request_history(999999999999)
+            text = t.read_history(999999999999)["text"]
+            self.assertTrue(1024**2 - 120 < len(text.encode()) <= 1024**2)
+            self.assertTrue(text.startswith("完整行") and text.endswith("last-row\n"))
+            t.send(b"still-live\r")
+            t.until(b"reply-still-live")
+            t.send(b"quit\r")
+            self.assertEqual(t.until(), 0)
+        start, read = self.records(".mosslab/tmux/tmux.jsonl")
+        self.assertEqual(read, ["-L", start[1], "-f", "/dev/null", "capture-pane", "-p",
+                                "-S", "-2000", "-t", "=" + start[1] + ":"])
+        self.assertFalse(list(self.project.glob("tmux-*.log")))
+        self.assertTrue(all(not f.stat().st_mode & 0o077 for f in self.logs.glob("tmux-*.log")))
+
+    def test_slow_snapshot_does_not_block_input_and_rejects_overlap(self):
+        self.fake_tmux()
+        self.env["SLOW_CAPTURE"] = "1"
+        with self.launch() as t:
+            t.until(b"codex-ready")
+            t.request_history(1)
+            t.request_history(2)
+            self.assertEqual(t.read_history(2), {"id": 2, "error": True})
+            t.send(b"during-capture\r")
+            t.until(b"reply-during-capture")
+            self.assertEqual(t.read_history(1), {"id": 1, "error": True})
+            t.send(b"quit\r")
+            self.assertEqual(t.until(), 0)
+        self.assertEqual(len(self.records(".mosslab/tmux/tmux.jsonl")), 2)
+
+    def test_shell_and_transient_do_not_launch_capture(self):
+        self.fake_tmux()
+        (self.home / ".bashrc").write_text('export PATH="$HOME:/usr/bin:/bin"\n'
+                                            'if [[ $MODE == shell ]]; then echo plain-shell; fi\n')
+        for options, marker in [({"mode": "shell"}, b"plain-shell"),
+                                ({"persistent": False}, b"codex-ready")]:
+            with self.launch(**options) as t:
+                t.until(marker)
+                t.request_history(3)
+                self.assertEqual(t.read_history(3), {"id": 3, "error": True})
+        self.assertFalse(self.logs.exists())
+
+    @unittest.skipUnless(TMUX, "tmux not installed")
+    def test_real_scrollback_after_reattach_is_private_and_read_only(self):
+        self.real_tmux(verbose=True)
+        with self.launch() as first:
+            first.until(b"codex-ready")
+            first.send(b"history\r")
+            first.until(b"reply-history")
+        with self.launch(lane=1, intent="new") as sibling:
+            sibling.until(b"codex-ready lane=1")
+            sibling.send(b"sibling-only\r")
+            sibling.until(b"reply-sibling-only")
+            with self.launch(intent="attach") as t:
+                t.until(b"reply-history")
+                self.assertNotIn(b"history-0000", t.output)
+                t.send(b"unsent-draft")
+                t.until(b"unsent-draft")
+                t.request_history(11)
+                text = t.read_history(11)["text"]
+                self.assertGreater(len(text), 32768)
+                self.assertIn("history-0000", text)
+                self.assertIn("unsent-draft", text)
+                self.assertNotIn("sibling-only", text)
+                self.assertNotIn("\x1b", text)
+                t.send(b"-kept\r")
+                t.until(b"reply-unsent-draft-kept")
+                t.send(b"quit\r")
+                self.assertEqual(t.until(), 0)
+            sibling.send(b"quit\r")
+            self.assertEqual(sibling.until(), 0)
+        self.assertFalse(list(self.project.glob("tmux-*.log")))
 
     @unittest.skipUnless(TMUX, "tmux not installed")
     def test_two_real_lanes_attach_only_and_new_only(self):

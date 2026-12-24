@@ -339,6 +339,7 @@ window.mossSettings = (() => {
   media.addEventListener('change',()=>{if(prefs)applyTheme()});
   function preferences(data){
     prefs=data;
+    window.mossKeys.apply(data.shortcuts);
     applyTheme();
     projectChat.setHistory(prefs.history);
     $('appTheme').value=prefs.theme;
@@ -439,5 +440,11 @@ window.mossSettings = (() => {
     button.onclick=()=>openSettings('ssh');
   }
   const label = t => choices(t.service_id).find(m=>m.model===t.model)?.label;
-  return {load,complete,closeMenu,label,syncFigureLayout};
+  async function saveShortcuts(shortcuts){
+    await initial;
+    const saved=await post('preferences',{shortcuts});
+    if(prefs)prefs.shortcuts=saved.shortcuts;
+    window.mossKeys.apply(saved.shortcuts);
+  }
+  return {load,complete,closeMenu,label,syncFigureLayout,saveShortcuts};
 })();
