@@ -42,7 +42,8 @@ def check_browser(url, project_path, tmp):
         page.goto(url)
         saved = page.locator("#savedProjects")
         expect(saved).to_be_hidden()
-        expect(page.locator("#landing").get_by_role("button")).to_have_count(3 if "#terminal=" in url else 2)
+        expect(page.locator("#landing").get_by_role("button")).to_have_count(4 if "#terminal=" in url else 3)
+        expect(page.locator("#homePersonal")).to_have_accessible_name("个人空间")
         help_button = page.locator("#landingShortcuts")
         expect(help_button).to_have_accessible_name("查看快捷键")
         expect(help_button.locator("svg")).to_be_visible()
@@ -233,6 +234,12 @@ def check(tmp):
 
 
 if __name__ == "__main__":
+    from personal_browser import run as personal_browser
+    from personal_store import run as personal_store
+    for backend in (False, True):
+        for case in (personal_store, personal_browser):
+            with tempfile.TemporaryDirectory() as folder:
+                case(Path(folder), backend)
     from codex_launch import check_launch
     check_launch()
     import unittest

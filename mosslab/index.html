@@ -9,8 +9,12 @@
 </style>
 <link rel="stylesheet" href="/workbench.css">
 <link rel="stylesheet" href="/chat.css">
+<link rel="stylesheet" href="/personal.css">
 <link rel="stylesheet" href="/shortcuts.css">
 <main id="landing" class="landing">
+  <button id="homePersonal" type="button" class="personal-trigger" aria-haspopup="dialog" aria-label="个人空间">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20a7.5 6 0 0 1 15 0"/></svg><span>个人空间</span><span class="pc-count" hidden></span>
+  </button>
   <button id="landingShortcuts" hidden type="button" class="shortcut-trigger" title="查看快捷键 (Ctrl+Shift+/)" aria-label="查看快捷键" aria-keyshortcuts="Control+Shift+/" aria-haspopup="dialog" aria-controls="shortcutDialog">
     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M6 12h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M9 15.5h6"/></svg>
   </button>
@@ -126,6 +130,9 @@
     <button id="chatLatest" aria-controls="chatScroll" aria-label="回到最新消息" title="回到最新消息" hidden>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-7-7 7 7 7-7"/></svg>
       <span>最新消息</span>
+    </button>
+    <button id="chatPersonal" type="button" class="personal-trigger" aria-label="个人空间" title="个人空间" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20a7.5 6 0 0 1 15 0"/></svg><span>个人空间</span><span class="pc-count" hidden></span>
     </button>
     <button id="clearChat" aria-label="清空对话" title="清空对话" hidden>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg>
@@ -802,11 +809,16 @@
   </form>
 </dialog>
 <dialog id="contextDialog" aria-labelledby="contextTitle">
-  <h2 id="contextTitle">引用课题资料</h2>
-  <p class="hint">选择要随问题发送的资料。仅在本次打开的课题内有效，切换模型后重置。</p>
+  <h2 id="contextTitle">引用资料</h2>
+  <p class="hint">课题资料在切换模型或离开课题时重置。个人记忆只用于本轮，相关问答不会自动带入后续对话。</p>
   <label class="pick"><input id="includeHistory" type="checkbox"><span id="chatLimitHint">附带当前模型最近的对话（最多 6 轮）</span></label>
   <label class="pick"><input id="includeBrief" type="checkbox"><span id="briefLabel">已保存的课题概况</span></label>
   <label class="pick"><input id="includeMemory" type="checkbox"><span id="memoryLabel">课题记忆</span></label>
+  <section id="personalSources" hidden>
+    <div class="pc-source-heading"><h3>个人记忆</h3><button id="pickRelevant" type="button" hidden>选用推荐</button></div>
+    <small id="personalInfo"></small>
+    <div id="personalChoices"></div>
+  </section>
   <h3>知识库文献 <small>最多 4 篇</small></h3>
   <div id="chatDocList"></div>
   <details id="contextDetails">
@@ -1068,4 +1080,7 @@ $('directoryForm').onsubmit=async e=>{
 };
 
 draw();
-</script><script src="/chat-view.js"></script><script src="/chat.js"></script><script src="/keybindings.js"></script><!--native-terminal--><script src="/research.js"></script><script src="/shortcuts.js"></script></html>
+</script><script src="/personal-core.js"></script>
+<script src="/personal-space.js"></script>
+<script src="/personal-chat.js"></script>
+<script src="/chat-view.js"></script><script src="/chat.js"></script><script src="/keybindings.js"></script><!--native-terminal--><script src="/research.js"></script><script src="/shortcuts.js"></script></html>

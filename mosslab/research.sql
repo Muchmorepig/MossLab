@@ -36,6 +36,12 @@ CREATE TABLE IF NOT EXISTS project_chat_turn(
  provider TEXT NOT NULL, base_url TEXT NOT NULL, model TEXT NOT NULL,
  question TEXT NOT NULL, reply TEXT NOT NULL
 );
+-- A personal turn may echo private context. Do not replay it as ordinary history.
+-- Keep only a count, never a duplicate of the selected memory text.
+CREATE TABLE IF NOT EXISTS personal_chat_turn(
+ turn INTEGER PRIMARY KEY REFERENCES project_chat_turn(id) ON DELETE CASCADE,
+ items INTEGER NOT NULL CHECK(items BETWEEN 1 AND 6)
+);
 CREATE INDEX IF NOT EXISTS project_chat_page ON project_chat_turn(project,id);
 -- Service addresses are immutable. Only a random Windows credential identifier
 -- is stored here. Never reuse a deleted ID for messages in an old conversation.

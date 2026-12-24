@@ -8,6 +8,7 @@ mod chat;
 mod credentials;
 mod models;
 mod preferences;
+mod personal;
 mod directory;
 mod nas;
 mod research;
@@ -261,6 +262,10 @@ async fn handle(app: App, request: Request) -> Result<Response> {
             "/file-search.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/file-search.js"))),
             "/file-search.css" => Some(("text/css",include_bytes!("../mosslab/file-search.css"))),
             "/workbench.css" => Some(("text/css",include_bytes!("../mosslab/workbench.css"))),
+            "/personal.css" => Some(("text/css",include_bytes!("../mosslab/personal.css"))),
+            "/personal-core.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/personal-core.js"))),
+            "/personal-space.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/personal-space.js"))),
+            "/personal-chat.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/personal-chat.js"))),
             "/chat.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/chat.js"))),
             "/chat-view.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/chat-view.js"))),
             "/chat-markdown.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/chat-markdown.js"))),
@@ -300,7 +305,11 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     }
     let slot = app.slots.clone().try_acquire_owned().map_err(|_| Problem(StatusCode::SERVICE_UNAVAILABLE, "请稍后重试"))?;
     let chat_request = matches!(path.as_str(), "/api/chat/models" | "/api/chat/complete" | "/api/chat/settings" | "/api/preferences");
-    let data = if method == Method::POST && (chat_request || path.starts_with("/api/research/") || matches!(path.as_str(), "/api/projects"|"/api/templates"|"/api/directory"|"/api/tree")) {
+    if method == Method::POST && path == "/api/personal" && !request.headers().contains_key(header::ORIGIN) {
+        // local_request above checks the origin against this process's loopback address.
+        return Err(Problem(StatusCode::FORBIDDEN, "个人空间仅限本机工作台访问"));
+    }
+    let data = if method == Method::POST && (chat_request || path.starts_with("/api/research/") || matches!(path.as_str(), "/api/projects"|"/api/templates"|"/api/directory"|"/api/tree"|"/api/personal")) {
         let mime = request.headers().get(header::CONTENT_TYPE).and_then(|h|h.to_str().ok()).unwrap_or("");
         if !mime.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json") {
             return Err(Problem(StatusCode::UNSUPPORTED_MEDIA_TYPE, "需要 JSON"));
@@ -335,6 +344,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
         }
         let db = connection(&app.db)?;
         match data {
+            Some(obj) if path == "/api/personal" => personal::handle(&db, &obj),
             Some(obj) if path == "/api/directory" || path == "/api/tree" => directory::handle(&db, &path, &obj),
             Some(obj) if path.starts_with("/api/research/") => research::handle(&db,&path,&obj),
             Some(obj) => store_record(&db, &path, &obj),
@@ -378,6 +388,7 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let path = dir.join("workspace.sqlite3");
     let db = connection(&path)?;
     db.execute_batch(SCHEMA)?;
+    db.execute_batch(personal::SCHEMA)?;
     db.execute_batch(include_str!("../mosslab/research.sql"))?;
     preferences::migrate(&db)?;
     models::migrate(&db)?;

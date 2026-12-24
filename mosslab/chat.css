@@ -145,3 +145,34 @@
   & #chatForm { box-shadow:0 3px 14px color-mix(in srgb,var(--ml-backdrop) 9%,transparent); }
   & #chatSettings:hover, & .questions button:hover { border-color:var(--ml-accent); }
 }
+
+/* Workspace and chat entry points keep the existing eight navigation shortcuts. */
+#homePersonal,#chatPersonal {
+  display:inline-flex; flex:none; align-items:center; gap:6px; padding:7px 10px; border:0;
+  border-radius:9px; color:var(--ml-muted,#536d5d); background:transparent; font-size:14px;
+}
+#homePersonal { position:absolute; left:20px; top:18px; min-height:36px; }
+#homePersonal svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; }
+#chatPersonal { margin-left:auto; font-size:13px; }
+#chatLatest:not([hidden])+#chatPersonal { margin-left:0; }
+#homePersonal:hover,#chatPersonal:hover { background:var(--ml-hover,#e7f0e3); color:var(--ml-accent,#246141); }
+.personal-trigger .pc-count {
+  background:var(--ml-primary,#305b43); color:var(--ml-on-primary,white);
+  font:600 12px/18px system-ui; min-width:18px; padding:0 4px; border-radius:10px;
+}
+.pc-source-heading { display:flex; align-items:baseline; justify-content:space-between; }
+#pickRelevant { padding:3px 8px; font-size:13px; }
+#personalInfo { display:block; overflow-wrap:anywhere; }
+#personalChoices { max-height:min(200px,28vh); overflow:auto; }
+#personalChoices .pick { align-items:flex-start; background:var(--ml-soft,#f3f5ef); padding:9px; border-radius:8px; }
+#personalChoices .pick:has(input:checked) { background:var(--ml-hover,#e5f0de); }
+#personalChoices input { flex:none; margin:4px 2px 0; accent-color:var(--ml-primary,#305b43); }
+#personalChoices .pick span { white-space:pre-wrap; min-width:0; }
+#personalChoices small { display:block; color:var(--ml-accent,#246141); font-size:12px; }
+.personal-turn { font-size:12px; color:var(--ml-muted,#536d5d); margin-top:4px; }
+@media(max-width:600px) {
+  #chatPersonal span:first-of-type { display:none; }
+  #homePersonal { top:8px; left:8px; }
+  #chatPersonal { padding-inline:5px; }
+  .chat-bar { gap:4px; }
+}

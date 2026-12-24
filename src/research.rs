@@ -30,13 +30,14 @@ fn chat_history(db: &Connection, project: i64, obj: &Value) -> Result<Value> {
         |r| Ok(json!({"provider":r.get::<_, String>(0)?, "base_url":r.get::<_, String>(1)?,
                       "model":r.get::<_, String>(2)?, "service_id":r.get::<_, Option<i64>>(3)?})),
     ).optional()?;
-    let mut stmt = db.prepare("SELECT t.id,t.provider,t.base_url,t.model,t.question,t.reply,s.service_id
-        FROM project_chat_turn t LEFT JOIN chat_turn_service s ON s.turn=t.id
+    let mut stmt = db.prepare("SELECT t.id,t.provider,t.base_url,t.model,t.question,t.reply,s.service_id,
+        COALESCE(p.items,0) FROM project_chat_turn t LEFT JOIN chat_turn_service s ON s.turn=t.id
+        LEFT JOIN personal_chat_turn p ON p.turn=t.id
         WHERE t.project=? AND t.id<=? ORDER BY t.id DESC LIMIT 51")?;
     let mut turns = stmt.query_map(params![project, last], |r| Ok(json!({
         "id":r.get::<_, i64>(0)?, "provider":r.get::<_, String>(1)?, "base_url":r.get::<_, String>(2)?,
         "model":r.get::<_, String>(3)?, "question":r.get::<_, String>(4)?, "reply":r.get::<_, String>(5)?,
-        "service_id":r.get::<_,Option<i64>>(6)?
+        "service_id":r.get::<_,Option<i64>>(6)?, "personal":r.get::<_,i64>(7)?
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let more = turns.len() > 50;
     turns.truncate(50);
@@ -140,6 +141,13 @@ pub(super) fn handle(db: &Connection, path: &str, obj: &Value) -> Result<Respons
                 params![project, provider, base_url, model, field(obj, "question", 12000, false)?,
                         field(obj, "reply", 100000, false)?])?;
             let turn = db.last_insert_rowid();
+            if let Some(count) = obj.get("personal") {
+                let count = count.as_i64().filter(|n| (0..=6).contains(n))
+                    .ok_or_else(|| bad("个人记忆数量无效"))?;
+                if count > 0 {
+                    db.execute("INSERT INTO personal_chat_turn(turn,items) VALUES(?,?)", [turn, count])?;
+                }
+            }
             if let Some(service) = obj.get("service_id").filter(|s| !s.is_null()) {
                 let service = service.as_i64().ok_or_else(|| bad("无效的服务编号"))?;
                 db.execute("INSERT INTO chat_turn_service(turn,service_id)
