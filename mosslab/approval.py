@@ -24,7 +24,9 @@ import wechat_ilink as wx
 
 TTL = 300
 ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
-ANSWER = re.compile(r"(同意|拒绝) ([" + ALPHABET + r"]{10})")
+ANSWER = re.compile(r"(同意|拒绝) ?([0-9]{4}|[" + ALPHABET + r"]{10})")
+QUOTE_ACTIONS = {"1": "同意", "2": "拒绝", "同意": "同意", "拒绝": "拒绝"}
+HELP = "MossLab · 未处理。请引用原审批消息回复 1 同意、2 拒绝，或发「待审批」查看四位短码。"
 MAX_BODY = 1800  # UTF-8 bytes, always send the entire request or defer locally.
 # Defence in depth for the optional full-text mode, not a general secret scanner.
 SENSITIVE = re.compile(
@@ -47,6 +49,13 @@ CREATE TABLE IF NOT EXISTS requests (
  session TEXT NOT NULL, turn TEXT NOT NULL, command TEXT NOT NULL,
  created INTEGER NOT NULL, expires INTEGER NOT NULL, state TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS processed (id TEXT PRIMARY KEY);
+-- Keep the requests table compatible with already running hooks and old databases.
+CREATE TABLE IF NOT EXISTS approval_codes (id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS approval_receipts (mid TEXT PRIMARY KEY, request_id TEXT);
+CREATE TRIGGER IF NOT EXISTS discard_approval_code AFTER DELETE ON requests
+ BEGIN
+   DELETE FROM approval_codes WHERE id=OLD.id;
+ END;
 -- Extended messages have a fixed first line followed by a quoted body.
 -- Keep only the operation type in history, including revocations and timeouts.
 CREATE TRIGGER IF NOT EXISTS discard_approval_body AFTER UPDATE OF state ON requests
@@ -91,16 +100,37 @@ def expire(db):
         (SELECT rowid FROM requests ORDER BY rowid DESC LIMIT 500)""")
 
 
-def revoke(db, slot=None):
+def new_code(db):
+    # Under BEGIN IMMEDIATE, reserve across projects and the last 500 requests.
+    # The check digit catches single-digit typos even on a stale request.
+    used = set()
+    active_digits = set()
+    for code, state in db.execute("SELECT code,state FROM approval_codes JOIN requests USING(id)"):
+        used.add(code)
+        if state in ("pending", "yes", "no"):
+            active_digits.add(tuple(sorted(code)))
+    for _ in range(128):
+        prefix = str(100 + secrets.randbelow(900))
+        code = prefix + str(sum(map(int, prefix)) % 10)
+        if code not in used and tuple(sorted(code)) not in active_digits:
+            return code
+    return None
+
+
+def revoke(db, slot=None, keep_tasks=False):
     where, args = (" WHERE slot=?", (slot,)) if slot else ("", ())
     db.execute("DELETE FROM projects" + where, args)
     db.execute(f"UPDATE requests SET state='revoked' WHERE state IN {ACTIVE}"
                + (" AND slot=?" if slot else ""), args)
     if slot:
         db.execute("DELETE FROM state WHERE key=?", ("native:" + slot,))
+        if not keep_tasks and read(db, "task_target") == slot:
+            import wechat_tasks
+            wechat_tasks.clear(db)
     else:
         db.execute("DELETE FROM state")
         db.execute("DELETE FROM processed")
+        db.execute("DELETE FROM approval_receipts")
 
 
 def bind(db, account):
@@ -202,8 +232,11 @@ def status(db, slot):
     with transaction(db):
         expire(db)
         pending, history = [], []
-        for row in db.execute("SELECT * FROM requests WHERE slot=? ORDER BY rowid DESC LIMIT 50", (slot,)):
+        for row in db.execute("""SELECT r.*, c.code FROM requests r LEFT JOIN approval_codes c USING(id)
+                              WHERE slot=? ORDER BY r.rowid DESC LIMIT 50""", (slot,)):
             item = {"id": row["id"], "command": row["command"]}
+            if row["code"]:
+                item["code"] = row["code"]
             if row["state"] == "pending":
                 pending.append(item)
             elif row["state"] in LABELS:
@@ -216,17 +249,23 @@ def status(db, slot):
                     contact=bool(read(db, "context")), online=online(db), pending=pending,
                     enabled=bool(db.execute("SELECT 1 FROM projects WHERE slot=?", (slot,)).fetchone()),
                     nativeAvailable=True, native=read(db, "native:" + slot, False) is True,
+                    quickReplies=bool(read(db, "epoch") and read(db, "quick_worker") == read(db, "epoch")
+                                      and running()),
                     history=history[:20])
 
 
-def describe(row):
-    # The user opts into disclosing these two short labels and exact command.
-    return (f"{row['id']} · {row['label']} · 会话 {row['session'][:8]}\n"
-            f"{row['command']}\n剩余 {max(0, int(row['expires'] - time.time()))} 秒")
+def describe(row, original):
+    code = row["code"]
+    how = ("引用本条回复 1 同意、2 拒绝\n或直接发" if original and code else "直接发")
+    # A legacy listener still needs its original space-separated request ID.
+    suffix = code or " " + row["id"]
+    return (f"{row['label']} · 剩余 {max(0, int(row['expires'] - time.time()))} 秒\n"
+            f"{row['command']}\n{how}「同意{suffix}」或「拒绝{suffix}」")
 
 
 def notices(db, ident=None):
-    rows = db.execute("""SELECT r.*, p.root FROM requests r JOIN projects p ON p.slot=r.slot
+    rows = db.execute("""SELECT r.*, p.root, c.code FROM requests r JOIN projects p ON p.slot=r.slot
+        LEFT JOIN approval_codes c ON c.id=r.id
         WHERE r.state='pending' AND r.expires>? AND (? IS NULL OR r.id=?) ORDER BY r.rowid LIMIT 11""",
         (time.time(), ident, ident))
     lines = []
@@ -234,7 +273,7 @@ def notices(db, ident=None):
     for row in rows:
         # Server/project identifiers never contain formatting controls or multiline text.
         label = socket.gethostname().split(".")[0][:32] + " / " + Path(row["root"]).name[:40]
-        text = describe(dict(row, label=re.sub(r"[^\w. -]", "_", label)))
+        text = describe(dict(row, label=re.sub(r"[^\w. -]", "_", label)), ident is not None)
         size += len(text.encode("utf-8")) + 2
         if lines and (size > 3700 or len(lines) == 10):
             lines.append("还有其他申请，处理后请再发「待审批」。")
@@ -242,8 +281,7 @@ def notices(db, ident=None):
         lines.append(text)
     if not lines:
         return "MossLab · 暂无待审批请求。已交回 Codex 的申请请在终端处理。"
-    return ("MossLab · Codex 单次审批（可能超出沙箱）\n" + "\n\n".join(lines)
-            + "\n请核对全部操作，再回复「同意 编号」或「拒绝 编号」。超时交回 Codex。")
+    return "MossLab · Codex 单次审批（可能超出沙箱）\n" + "\n\n".join(lines)
 
 
 def handle_message(db, epoch, msg):
@@ -257,21 +295,41 @@ def handle_message(db, epoch, msg):
     record(db, "inbound", "收到待审批查询" if msg["text"] == "待审批" else "收到本人文字消息")
     put(db, "context", msg["context"])
     expire(db)
-    if msg["text"] == "待审批":
+    if "quote" in msg:
+        verb = QUOTE_ACTIONS.get(msg["text"])
+        if not verb or not isinstance(msg["quote"], str):
+            return HELP
+        row = db.execute("SELECT request_id FROM approval_receipts WHERE mid=?", (msg["quote"],)).fetchone()
+        if not row or not row[0]:
+            return "MossLab · 未匹配原审批消息，未处理。请发「待审批」，按提示使用短码。"
+        ident = row[0]
+    elif msg["text"] == "待审批":
         return notices(db)
-    match = ANSWER.fullmatch(msg["text"])
-    if not match:
-        return "MossLab · 发送「待审批」查询。仅接受「同意 编号」或「拒绝 编号」。"
-    verb, ident = match.groups()
+    elif msg["text"].startswith("任务") or msg["text"] == "取消排队":
+        if not Path(__file__).with_name("wechat_tasks.py").is_file():
+            return "请在 MossLab 点「修复微信连接」升级后开启「接收微信任务」。"
+        import wechat_tasks
+        return wechat_tasks.prepare(db, msg)
+    else:
+        match = ANSWER.fullmatch(msg["text"])
+        if not match:
+            return HELP
+        verb, ident = match.groups()
+        if len(ident) == 4:
+            row = db.execute("SELECT id FROM approval_codes WHERE code=?", (ident,)).fetchone()
+            if not row:
+                return "MossLab · 未找到此短码，未处理。请发「待审批」重新核对。"
+            ident = row[0]
     changed = db.execute("""UPDATE requests SET state=? WHERE id=? AND epoch=? AND state='pending'
         AND expires>? AND slot IN (SELECT slot FROM projects)""",
         ("yes" if verb == "同意" else "no", ident, epoch, time.time())).rowcount
     if not changed:
-        return f"MossLab · {ident} 不存在、已处理或已过期。"
-    return f"MossLab · 已收到「{verb} {ident}」。执行结果以 Codex 终端为准。"
+        return "MossLab · 申请不存在、已处理或已过期。请发「待审批」查看当前申请。"
+    row = db.execute("SELECT code FROM approval_codes WHERE id=?", (ident,)).fetchone()
+    return f"MossLab · 已收到「{verb} {row[0] if row else ident}」。执行结果以 Codex 终端为准。"
 
 
-def deliver(db, epoch, account, context, text):
+def deliver(db, epoch, account, context, text, ident=None):
     try:
         receipt = wx.send(account, context, text)
         result = "已提交，已取得消息编号" if receipt else "已提交，接口未返回消息编号"
@@ -283,6 +341,16 @@ def deliver(db, epoch, account, context, text):
     with transaction(db):
         if epoch == read(db, "epoch"):
             record(db, "outbound", result)
+            # Only the original, single-request push has a decision target.
+            # Never infer one from the quoted text, a summary, or the latest request.
+            if isinstance(receipt, str) and re.fullmatch(r"[1-9][0-9]{0,19}", receipt) and int(receipt) < 2**64:
+                inserted = db.execute("INSERT OR IGNORE INTO approval_receipts VALUES(?,?)",
+                                      (receipt, ident)).rowcount
+                if not inserted:
+                    db.execute("UPDATE approval_receipts SET request_id=NULL WHERE mid=?", (receipt,))
+                db.execute("""DELETE FROM approval_receipts WHERE rowid <= (SELECT max(rowid)-2048
+                           FROM approval_receipts) AND (request_id IS NULL OR request_id NOT IN
+                           (SELECT id FROM requests WHERE state='pending'))""")
     return True
 
 
@@ -299,6 +367,7 @@ def listen(db):
             if epoch != read(db, "epoch"):
                 return
             put(db, "native_worker", epoch)
+            put(db, "quick_worker", epoch)
         delay = 1
         while True:
             epoch = read(db, "epoch")
@@ -326,6 +395,11 @@ def listen(db):
                 for context, text in replies:
                     if epoch != read(db, "epoch"):
                         break
+                    if not isinstance(text, str):
+                        import wechat_tasks
+                        text = wechat_tasks.dispatch(db, epoch, text)
+                        if epoch != read(db, "epoch"):
+                            break
                     deliver(db, epoch, account, context, text)
                 delay = 1
                 time.sleep(0.3)
@@ -418,15 +492,22 @@ def request(db, event, slot, root, parent):
             return
         expire(db)
         account = read(db, "account")
+        quick = read(db, "quick_worker") == epoch
+        code = new_code(db) if quick else None
+        if quick and not code:
+            record(db, field, "无法分配独立审批短码，交回 Codex")
+            return
         ident = "".join(secrets.choice(ALPHABET) for _ in range(10))
         now = int(time.time())
         deadline = time.monotonic() + TTL
         db.execute("INSERT INTO requests VALUES(?,?,?,?,?,?,?,?,'pending')",
                    (ident, epoch, slot, event["session_id"], event["turn_id"],
                     display, now, now + TTL))
+        if code:
+            db.execute("INSERT INTO approval_codes VALUES(?,?)", (ident, code))
         notice = notices(db, ident)
         record(db, field, "请求已生成，等待微信回复")
-    if not deliver(db, epoch, account, context, notice):
+    if not deliver(db, epoch, account, context, notice, ident):
         with transaction(db):
             if epoch == read(db, "epoch"):
                 record(db, field, "发送失败，交回 Codex")

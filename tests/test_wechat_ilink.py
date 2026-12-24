@@ -178,6 +178,53 @@ class IlinkTests(unittest.TestCase):
         self.reply({"ret": 0, "get_updates_buf": "QUJD", "msgs": invalid})
         self.assertEqual(ilink.receive(ACCOUNT, ""), ("QUJD", []))
 
+    def test_send_receipt_and_quoted_replies_preserve_uint64(self):
+        target = str(2**64 - 1)
+        for value in (target, int(target), "v1:" + target):
+            self.reply({"message_id": value})
+            self.assertEqual(ilink.send(ACCOUNT, CONTEXT, "单次审批"), target)
+        for invalid in (True, False, None, "v1:0", "01", 2**64, -3, 1.5, "123\n", "１２３"):
+            self.reply({"message_id": invalid})
+            self.assertIsNone(ilink.send(ACCOUNT, CONTEXT, "单次审批"))
+
+        meta = dict(button_item_list=[], at_bot_username_list=[], is_completed=True)
+        id_only = dict(meta, type=0, create_time_ms=1774158905123, msg_id="v1:" + target)
+        refs = [
+            {"svr_id": int(target)},
+            {"message_item": id_only},
+            {"svr_id": target, "message_item": id_only},
+            {"title": "同意", "message_item": dict(ITEM, msg_id=target, text_item={"text": "1"})},
+        ]
+        for text, ref in zip(("1", "2", "同意", "拒绝"), refs):
+            item = dict(meta, type=1, text_item={"text": text}, ref_msg=ref)
+            self.reply({"msgs": [dict(MESSAGE, item_list=[item])]})
+            _, batch = ilink.receive(ACCOUNT, "")
+            self.assertEqual(batch, [dict(sender=OWNER, context=CONTEXT, id=str(MESSAGE["message_id"]),
+                                          text=text, quote=target)])
+        plain = dict(ITEM, text_item={"text": "1"})
+        self.assertNotIn("quote", ilink._message(ACCOUNT, dict(MESSAGE, item_list=[plain])))
+
+    def test_quotes_fail_closed_for_ambiguous_or_untrusted_metadata(self):
+        item = dict(ITEM, text_item={"text": "1"}, ref_msg={"svr_id": "123"})
+        valid = dict(MESSAGE, item_list=[item])
+        bad = [dict(valid, from_user_id=BOT), dict(valid, to_user_id=OWNER),
+               dict(valid, group_id="group"), dict(valid, ref_msg=item["ref_msg"]),
+               dict(valid, item_list=[item, item]), dict(valid, message_id="123")]
+        for text in ("同意 1234", "同意123", "1\n", "1 ", "不同意", "１", "任务 hello"):
+            bad.append(dict(valid, item_list=[dict(item, text_item={"text": text})]))
+        for ref in (None, [], {}, {"title": "123"}, {"svr_id": "１２３"}, {"svr_id": 2**64},
+                    {"svr_id": "123", "partial_text": {}}, {"svr_id": "123", "unknown": []},
+                    {"message_item": {"type": 1, "text_item": {"text": "同意 1234"}}}):
+            bad.append(dict(valid, item_list=[dict(item, ref_msg=ref)]))
+        for nested in (None, {"msg_id": "124"}, {"msg_id": "v1:01"}, {"msg_id": 0},
+                       {"msg_id": False}, {"type": True}, {"type": 3}, {"is_completed": False},
+                       {"button_item_list": [{}]}, {"at_bot_username_list": ["user"]},
+                       {"text_item": {"text": "1", "ref_msg": {}}}, {"ref_msg": {"svr_id": "123"}}):
+            ref = dict(svr_id="123", message_item=nested)
+            bad.append(dict(valid, item_list=[dict(item, ref_msg=ref)]))
+        self.reply({"msgs": bad, "get_updates_buf": "next"})
+        self.assertEqual(ilink.receive(ACCOUNT, ""), ("next", []))
+
     def test_send_with_context_bound_to_owner(self):
         for context in (None, "", " ", [], "line\n"):
             self.assertRaises(ilink.IlinkError, ilink.send, ACCOUNT, context, "审批")

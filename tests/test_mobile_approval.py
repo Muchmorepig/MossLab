@@ -5,6 +5,7 @@ Only the iLink HTTPS transport is replaced. All state lives in a temporary HOME.
 import json
 import os
 from pathlib import Path
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -47,6 +48,9 @@ def send(account,context,text):
         raise IlinkError()
     with Path(__file__).with_name("outbox").open("a") as log:
         print(json.dumps(text),file=log)
+    receipt = Path(__file__).with_name("fixture-receipt")
+    if receipt.exists():
+        return receipt.read_text() or None
 '''
 
 
@@ -91,7 +95,9 @@ class ApprovalTest(unittest.TestCase):
     def call(self, action, slot=SLOT, **kwargs):
         obj = dict(root=str(self.project), slot=slot, action=action, **kwargs)
         if action in ("begin", "enable"):
-            obj["scripts"] = {"approval.py": (SRC / "approval.py").read_text(), "wechat_ilink.py": TRANSPORT}
+            obj["scripts"] = {n: (SRC/n).read_text() for n in
+                              ("approval.py", "wechat_tasks.py", "codex_socket.py")}
+            obj["scripts"]["wechat_ilink.py"] = TRANSPORT
         response = subprocess.check_output(
             [sys.executable, "-I", "-u", "-c", f"import sys;exec(sys.stdin.buffer.read({len(BOOT)}))"],
             input=BOOT+json.dumps(obj).encode(), env=self.env, timeout=6)
@@ -99,10 +105,11 @@ class ApprovalTest(unittest.TestCase):
         self.assertNotIn(b"opaque", response)
         return json.loads(response)
 
-    def message(self, text, sender="owner", mid=None):
+    def message(self, text, sender="owner", mid=None, **metadata):
         self.counter += 1
         with (self.folder/"inbox").open("a") as stream:
-            print(json.dumps(dict(text=text, sender=sender, context="synthetic", id=mid or str(self.counter))),
+            print(json.dumps(dict(text=text, sender=sender, context="synthetic", id=mid or str(self.counter),
+                                  **metadata)),
                   file=stream)
 
     def pair(self):
@@ -150,7 +157,8 @@ class ApprovalTest(unittest.TestCase):
                 "hookEventName":"PermissionRequest","decision":{"behavior":expected}}})
 
     def pending(self, slot=SLOT):
-        return wait_for(lambda: self.call("status",slot=slot)["pending"])[0]["id"]
+        row = wait_for(lambda: self.call("status",slot=slot)["pending"])[0]
+        return row.get("code") or row["id"]
 
     def notices(self):
         # The hook and listener append to the mailbox from different processes.
@@ -220,7 +228,7 @@ class ApprovalTest(unittest.TestCase):
         first = self.pending()
         b = self.hook(cmds[1])
         wait_for(lambda: len(self.call("status")["pending"]) == 2)
-        second, = [r["id"] for r in self.call("status")["pending"] if r["id"] != first]
+        second, = [r["code"] for r in self.call("status")["pending"] if r["code"] != first]
         self.message("待审批")
         summary = wait_for(lambda: next((x for x in self.notices() if "还有其他申请" in x), None))
         self.assertLessEqual(len(summary.encode("utf-8")), 4096)
@@ -318,6 +326,89 @@ class ApprovalTest(unittest.TestCase):
         self.outcome(d)
         self.assertFalse(self.call("status",slot=OTHER)["enabled"])
 
+    def test_shortcodes_are_scoped_and_no_target_is_guessed(self):
+        self.pair()
+        self.assertTrue(self.call("status")["quickReplies"])
+        self.call("enable", slot=OTHER)
+        a, b = self.hook(), self.hook("pwd", slot=OTHER)
+        first, second = self.pending(), self.pending(OTHER)
+        self.assertRegex(first, r"^[0-9]{4}$")
+        self.assertRegex(second, r"^[0-9]{4}$")
+        self.assertGreaterEqual(sum(x != y for x,y in zip(first, second)), 2)
+        self.assertNotEqual(sorted(first), sorted(second))
+        internal = self.call("status")["pending"][0]["id"]
+        body = wait_for(lambda: next((x for x in self.notices() if "同意" + first in x), None))
+        self.assertIn("拒绝" + first, body)
+        self.assertNotIn("session-", body)
+        self.assertNotIn(internal, body)
+        self.message("1")
+        self.message("同意")
+        self.message("同意" + second, sender="stranger")
+        self.message("1", quote="456")  # no receipt issued
+        self.message("同意" + first, quote="567")  # no fallback from invalid quote
+        self.message("同意" + first[:-1] + str((int(first[-1]) + 1) % 10))
+        self.message("拒绝" + first)
+        self.outcome(a, "deny")
+        self.assertIsNone(b.poll())
+        self.message("同意" + first)  # stale code, only one other request pending
+        self.message("2")
+        self.message("拒绝")
+        self.message("同意" + second)
+        self.outcome(b, "allow")
+        c = self.hook()
+        third = self.pending()
+        self.assertNotIn(third, (first, second))
+        old = self.call("status")["pending"][0]["id"]
+        self.assertEqual(len(old), 10)
+        self.message("拒绝 " + old)
+        self.outcome(c, "deny")
+
+    def test_quoted_original_only_and_duplicate_receipts(self):
+        self.pair()
+        control = self.folder / "fixture-receipt"
+        def sent(mid):
+            db = sqlite3.connect(self.folder/"mobile.sqlite3")
+            try:
+                return db.execute("SELECT request_id FROM approval_receipts WHERE mid=?", (mid,)).fetchone()
+            finally:
+                db.close()
+        self.call("enable", slot=OTHER)
+        control.write_text("701")
+        a = self.hook()
+        first = self.pending()
+        self.assertTrue(wait_for(lambda: sent("701"))[0])
+        control.write_text("702")
+        b = self.hook("pwd", slot=OTHER)
+        second = self.pending(OTHER)
+        self.assertTrue(wait_for(lambda: sent("702"))[0])
+        control.write_text("703")
+        self.message("待审批")
+        self.assertIsNone(wait_for(lambda: sent("703"))[0])
+        self.assertTrue(any(first in x and second in x for x in self.notices()))
+        control.write_text("")
+        self.message("1", quote="703")
+        self.message("同意", quote="701", sender="impostor")
+        self.message("同意", quote="702", mid="890")
+        self.message("1", quote="701", mid="890")
+        self.outcome(b, "allow")
+        self.assertIsNone(a.poll())
+        self.message("1", quote="702")
+        self.message("2", quote="701")
+        self.outcome(a, "deny")
+        control.write_text("704")
+        c = self.hook()
+        code = self.pending()
+        self.assertTrue(wait_for(lambda: sent("704"))[0])
+        d = self.hook("pwd", slot=OTHER)
+        extra = self.pending(OTHER)
+        wait_for(lambda: sent("704") == (None,))
+        control.write_text("")
+        self.message("1", quote="704")
+        self.message("拒绝" + code)
+        self.message("拒绝" + extra)
+        self.outcome(c, "deny")
+        self.outcome(d, "deny")
+
     def test_no_implicit_approval(self):
         self.pair()
         for command in ("rm -rf /", "ls; pwd", "ls\n", "pwd && date", "ls > a", "ls $(date)",
@@ -347,20 +438,20 @@ def _request(base_url, endpoint, payload=None, token=None, long_poll=False):
         msgs = []
         for row in rows[int(payload["get_updates_buf"] or "0"):]:
             data = json.loads(row)
+            ref = {"ref_msg":{"svr_id":data["quote"]}} if "quote" in data else {}
             msgs.append(dict(message_id=data["id"], from_user_id="owner@im.wechat",
                 to_user_id="bot@im.bot", group_id="", session_id="", message_type=1,
                 message_state=2, delete_time_ms=0, context_token="private-context",
                 item_list=[dict(type=1, is_completed=True, msg_id="v1:"+data["id"],
                                 button_item_list=[], at_bot_username_list=[],
-                                text_item={"text":data["text"]})]))
+                                text_item={"text":data["text"]}, **ref)]))
         return dict(msgs=msgs,get_updates_buf=str(len(rows)))
     assert endpoint == "sendmessage"
     with (folder/"outbox").open("a") as log:
         print(json.dumps(payload["msg"]["item_list"][0]["text_item"]["text"]),file=log)
-    return {"message_id":"99999"}
+    return {"message_id":"18446744073709551614" if "Codex 单次审批" in payload["msg"]["item_list"][0]["text_item"]["text"] else "99999"}
 '''
         self.assertIn("error", self.call("enable"))
-        import sqlite3
         db = sqlite3.connect(self.folder/"mobile.sqlite3")
         with db:
             account=dict(user_id="owner@im.wechat", bot_id="bot@im.bot",
@@ -377,7 +468,8 @@ def _request(base_url, endpoint, payload=None, token=None, long_poll=False):
         self.assertIn("暂无待审批请求",json.loads(log.read_text().splitlines()[0]))
         proc = self.hook("pwd")
         ident = self.pending()
-        self.message("同意 "+ident)
+        wait_for(lambda: any(ident in x for x in self.notices()))
+        self.message("1", quote="18446744073709551614")
         self.outcome(proc,"allow")
         status = self.call("status")
         self.assertTrue(status["contact"])
@@ -388,12 +480,13 @@ def _request(base_url, endpoint, payload=None, token=None, long_poll=False):
 
     def test_timeout_and_expired_login(self):
         self.pair()
-        import sqlite3
         p=self.hook()
         ident=self.pending()
         db=sqlite3.connect(self.folder/"mobile.sqlite3")
         with db:
-            db.execute("UPDATE requests SET expires=0 WHERE id=?", (ident,))
+            expired = db.execute("UPDATE requests SET expires=0 WHERE id=(SELECT id FROM approval_codes WHERE code=?)",
+                                 (ident,))
+            self.assertEqual(expired.rowcount, 1)
         db.close()
         self.message("同意 "+ident)
         self.outcome(p)

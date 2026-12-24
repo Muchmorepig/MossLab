@@ -13,7 +13,8 @@ BASE = Path.home() / ".local/share/mosslab-mobile"
 
 
 def install(scripts):
-    for name in ("wechat_ilink.py", "approval.py"):
+    extra = ("codex_socket.py", "wechat_tasks.py") if "wechat_tasks.py" in scripts else ()
+    for name in (*extra, "wechat_ilink.py", "approval.py"):
         data = scripts[name].encode("utf-8")
         compile(data, name, "exec")
         with tempfile.NamedTemporaryFile(dir=BASE, delete=False) as out:
@@ -53,6 +54,10 @@ def setup(req):
             return a.repair(db)
         if action == "status":
             result = a.status(db, slot)
+            result["tasks"] = a.read(db, "task_target") == slot
+            if result["tasks"] and (BASE / "wechat_tasks.py").is_file():
+                import wechat_tasks
+                result.setdefault("diagnostics", {})["tasks"] = wechat_tasks.status(db, slot)
             if result["bound"] and not result["online"]:
                 a.start_worker(db)
             return dict(result, tmux=tmux)
@@ -61,17 +66,27 @@ def setup(req):
                 a.revoke(db, slot if action == "disable" else None)
         elif action == "enable":
             native = req.get("native") is True
+            tasks = req.get("tasks") is True
+            if tasks and "wechat_tasks.py" not in req.get("scripts", {}):
+                return {"error": "缺少微信任务服务，请升级 MossLab。"}
+            if tasks and a.read(db, "task_target") not in (None, slot):
+                return {"error": "已有其他课题接收微信任务，请先在原课题关闭「接收微信任务」。"}
             # An old running listener cannot safely format the expanded messages.
             # It may be shared by other projects, so drain it only when necessary.
-            if native and a.running() and a.read(db, "native_worker") != a.read(db, "epoch"):
+            if a.running() and a.read(db, "quick_worker") != a.read(db, "epoch"):
                 repaired = a.repair(db)
                 if not repaired.get("ok"):
                     return repaired
             with a.transaction(db):
                 if not a.read(db, "account") or a.read(db, "expired") or not a.read(db, "epoch"):
                     return {"error": "请先扫码绑定微信。"}
+                if (BASE / "wechat_tasks.py").is_file():
+                    import wechat_tasks
+                    error = wechat_tasks.configure(db, slot, tasks)
+                    if error:
+                        return error
                 if not native and a.read(db, "native:" + slot):
-                    a.revoke(db, slot)
+                    a.revoke(db, slot, keep_tasks=True)
                 db.execute("INSERT OR REPLACE INTO projects VALUES(?,?)", (slot, str(root)))
                 a.put(db, "native:" + slot, native)
             a.start_worker(db)

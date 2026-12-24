@@ -13,6 +13,8 @@ use tokio::{
 const BOOT: &[u8] = include_bytes!("../mosslab/mobile_setup.py");
 const APPROVAL: &str = include_str!("../mosslab/approval.py");
 const TRANSPORT: &str = include_str!("../mosslab/wechat_ilink.py");
+const TASKS: &str = include_str!("../mosslab/wechat_tasks.py");
+const SOCKET: &str = include_str!("../mosslab/codex_socket.py");
 const FAILED: &str = "远端设置失败，请检查 SSH、Python 3.8+、SQLite 和主目录权限。";
 static SAVE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -49,7 +51,8 @@ pub(super) fn settings(path: &Path, v: &Value, create: bool) -> Result<Settings>
 async fn remote(host: &str, mut request: Value) -> Result<Value> {
     // No host-provided string is used as a shell program, including the verification code.
     if matches!(request["action"].as_str(), Some("begin" | "enable" | "repair")) {
-        request["scripts"] = json!({"approval.py": APPROVAL, "wechat_ilink.py": TRANSPORT});
+        request["scripts"] = json!({"approval.py": APPROVAL, "wechat_ilink.py": TRANSPORT,
+                                    "wechat_tasks.py": TASKS, "codex_socket.py": SOCKET});
     }
     let mut child = Command::from(directory::ssh_connection(host))
         .arg(format!("python3 -I -u -c 'import sys;exec(sys.stdin.buffer.read({}))'", BOOT.len()))
@@ -108,6 +111,7 @@ pub(super) async fn handle(app: App, body: &[u8]) -> Result<Response> {
         req["persistent"] = json!(persistent);
         // The opt-in is bound to the remote project slot and cleared on unbind.
         req["native"] = json!(wechat && v["native"].as_bool() == Some(true));
+        req["tasks"] = json!(wechat && v["tasks"].as_bool() == Some(true));
     }
     let result = remote(&host, req).await?;
     if result.get("error").is_some() {

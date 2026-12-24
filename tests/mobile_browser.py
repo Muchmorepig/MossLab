@@ -7,6 +7,7 @@ def check_mobile(page):
     host = {"tmux": True, "bound": False, "online": False, "contact": False, "enabled": False,
             "pending": [], "history": []}
     calls = []
+    task_conflict = False
 
     def intercept(route):
         request = route.request
@@ -37,7 +38,7 @@ def check_mobile(page):
                                        outbound="尚未发送", hook="等待审批请求", unexpected="不显示")
             result = {"ok": True}
         elif action == "unbind":
-            host.update(bound=False, online=False, contact=False, enabled=False, native=False)
+            host.update(bound=False, online=False, contact=False, enabled=False, native=False, tasks=False)
             state.update(wechat=False)
             result = {"ok": True}
         elif action == "status":
@@ -47,8 +48,13 @@ def check_mobile(page):
             if action == "save":
                 assert not body["wechat"] or (body["persistent"] and host["bound"])
                 assert isinstance(body["native"], bool) and (not body["native"] or body["wechat"])
+                assert isinstance(body["tasks"], bool) and (not body["tasks"] or body["wechat"])
+                if task_conflict and body["tasks"]:
+                    route.fulfill(status=400, json={"error": "请先在原课题关闭微信任务。"})
+                    return
                 state.update(persistent=body["persistent"], wechat=body["wechat"])
-                host.update(enabled=body["wechat"], native=body["native"], nativeAvailable=True)
+                host.update(enabled=body["wechat"], native=body["native"], nativeAvailable=True,
+                            quickReplies=True, tasks=body["tasks"])
             result = state
         route.fulfill(json=result)
 
@@ -65,9 +71,11 @@ def check_mobile(page):
         expect(diagnostics).to_be_hidden()
         persistent, wechat = loc("#mobilePersistent"), loc("#mobileWechat")
         native, save = loc("#mobileNative"), loc("#mobileSave")
+        tasks, quick = loc("#mobileTasks"), loc("#mobileQuick")
         expect(persistent).not_to_be_checked()
         expect(wechat).to_be_disabled()
         expect(native).to_be_hidden()
+        expect(tasks).to_be_hidden()
         persistent.check()
         expect(wechat).to_be_disabled()
         loc("#mobileBind").click()
@@ -112,14 +120,20 @@ def check_mobile(page):
         wechat.check()
         expect(native).to_be_visible()
         expect(native).not_to_be_checked()
+        expect(tasks).to_be_visible()
+        expect(tasks).not_to_be_checked()
         expect(loc("#mobileSetup")).to_contain_text("Ask for approval")
         save.click()
         expect(loc("#mobileNote")).to_contain_text("/hooks")
-        assert calls[-2]["action"] == "save" and not calls[-2]["native"]
+        assert calls[-2]["action"] == "save" and not calls[-2]["native"] and not calls[-2]["tasks"]
         assert calls[-1]["action"] == "status"
         assert state == {"persistent": True, "wechat": True}
+        expect(quick).to_be_visible()
+        expect(quick).to_contain_text("引用")
+        expect(quick).to_contain_text("同意4824")
+        expect(loc("#mobilePending")).to_contain_text("DEMO")
         # An existing project can opt in even on a server with legacy status.
-        del host["native"], host["nativeAvailable"]
+        del host["native"], host["nativeAvailable"], host["quickReplies"], host["tasks"]
         loc("#mobileRefresh").click()
         expect(diagnostics).to_contain_text("旧版")
         expect(save).to_be_disabled()
@@ -133,29 +147,67 @@ def check_mobile(page):
         assert calls[-2]["native"] and calls[-1]["action"] == "status"
         expect(diagnostics).not_to_contain_text("旧版")
         expect(save).to_be_disabled()
+        # A native-only installation should explicitly offer the service update.
+        del host["quickReplies"], host["tasks"]
+        loc("#mobileRefresh").click()
+        expect(loc("#mobileDiagnosticsHint")).to_contain_text("修复微信连接")
+        expect(quick).to_be_hidden()
+        tasks.check()
+        expect(loc("#mobileTaskHint")).to_contain_text("任务状态")
+        expect(loc("#mobileNote")).to_contain_text("自动更新")
+        loc("#mobileRefresh").click()
+        expect(save).to_be_enabled()
+        expect(tasks).to_be_checked()
+        task_conflict = True
+        save.click()
+        expect(loc("#mobileError")).to_contain_text("原课题")
+        expect(save).to_be_enabled()
+        expect(tasks).to_be_checked()
+        task_conflict = False
+        host["diagnostics"]["tasks"] = "<b>排队中</b>"
+        host["pending"][0]["code"] = "0394"
+        save.click()
+        expect(loc("#mobileNote")).to_contain_text("继续会话")
+        assert calls[-2]["tasks"] and calls[-2]["native"] and calls[-1]["action"] == "status"
+        expect(quick).to_be_visible()
+        expect(loc("#mobilePending")).to_contain_text("0394")
+        expect(loc("#mobilePending")).not_to_contain_text("DEMO")
+        expect(diagnostics).to_contain_text("微信任务")
+        expect(diagnostics).to_contain_text("<b>排队中</b>")
+        expect(diagnostics.locator("dd b")).to_have_count(0)
         native.uncheck()
         loc("#mobileRefresh").click()
         expect(save).to_be_enabled()
         expect(native).not_to_be_checked()
+        expect(tasks).to_be_checked()
         persistent.uncheck()
         expect(wechat).not_to_be_checked()
         expect(wechat).to_be_disabled()
         expect(native).to_be_hidden()
+        expect(tasks).to_be_hidden()
         loc("#mobileClose").click()
         loc("#termMobile").click()
         expect(wechat).to_be_checked()
         expect(native).to_be_checked()
+        expect(tasks).to_be_checked()
+        tasks.uncheck()
+        loc("#mobileRefresh").click()
+        expect(save).to_be_enabled()
+        expect(tasks).not_to_be_checked()
         native.uncheck()
         save.click()
         expect(loc("#mobileNote")).to_contain_text("/hooks")
-        assert not calls[-2]["native"] and not host["native"]
+        assert not calls[-2]["native"] and not host["native"] and not host["tasks"]
         native.check()
-        host.update(enabled=False, native=False)
+        tasks.check()
+        host.update(enabled=False, native=False, tasks=False)
         loc("#mobileRefresh").click()
         expect(wechat).not_to_be_checked()
         expect(native).to_be_hidden()
+        expect(tasks).to_be_hidden()
         wechat.check()
         expect(native).not_to_be_checked()
+        expect(tasks).not_to_be_checked()
         expect(loc("#mobileSave")).to_be_enabled()
         page.once("dialog", lambda d: d.accept())
         loc("#mobileUnbind").click()
@@ -174,7 +226,7 @@ def check_mobile(page):
         loc("#mobileClose").click()
         loc("#termSettingsClose").click()
         loc('#tabs [data-panel="server"]').click()
-        print("PASS mobile settings, QR, verification, repair, diagnostics, forwarding scope and revocation")
+        print("PASS mobile settings, QR, verification, repair, diagnostics, quick approvals, tasks and revocation")
     finally:
         page.unroute(route, intercept)
 

@@ -161,6 +161,46 @@ def poll(qrcode, verify_code="", base_url=_BASE):
     raise IlinkError("微信返回了未知的登录状态")
 
 
+def _message_id(value, *, prefix=False):
+    """Normalize a nonzero uint64 without rounding or accepting booleans."""
+    if type(value) is int:
+        return str(value) if 0 < value < 2**64 else None
+    if not isinstance(value, str):
+        return None
+    if prefix and value.startswith("v1:"):
+        value = value[3:]
+    if re.fullmatch(r"[1-9][0-9]{0,19}", value) and int(value) < 2**64:
+        return value
+    return None
+
+
+# Ordinary private messages may carry empty arrays for buttons and mentions.
+_EMPTY_LISTS = {"button_item_list", "at_bot_username_list"}
+_TEXT_FIELDS = _EMPTY_LISTS | {"type", "text_item", "is_completed", "msg_id",
+                               "create_time_ms", "update_time_ms"}
+
+
+def _quoted_message_id(ref):
+    # Some WeChat clients return only svr_id, others a type=0 ID-only item.
+    # Never derive an approval from a title, quoted text or partial selection.
+    if (not isinstance(ref, dict) or ref.keys() - {"svr_id", "message_item", "title"}
+            or not isinstance(ref.get("title", ""), str)):
+        return None
+    item = ref.get("message_item", {})
+    if (not isinstance(item, dict) or item.keys() - _TEXT_FIELDS
+            or type(item.get("type", 0)) is not int or item.get("type", 0) not in (0, 1)
+            or item.get("is_completed", True) is not True
+            or any(item.get(key, []) != [] for key in _EMPTY_LISTS)):
+        return None
+    if "text_item" in item:
+        body = item["text_item"]
+        if not isinstance(body, dict) or body.keys() != {"text"} or not isinstance(body["text"], str):
+            return None
+    ids = {_message_id(source[key], prefix=True)
+           for source, key in ((ref, "svr_id"), (item, "msg_id")) if key in source}
+    return ids.pop() if len(ids) == 1 else None
+
+
 def _message(account, msg, report=None):
     # Report only fixed labels, never sender IDs, context or message contents.
     def reject(reason):
@@ -181,23 +221,15 @@ def _message(account, msg, report=None):
     if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
         return reject("请单独发送一条纯文字")
     item = items[0]
-    # iLink includes these repeated fields on ordinary private text messages.
-    # Accept only their empty forms. Never process buttons, mentions or quotes.
-    metadata = {"button_item_list", "at_bot_username_list"}
     if (type(item.get("type")) is not int or item["type"] != 1
             or item.get("is_completed", True) is not True
-            or any(item.get(key, []) != [] for key in metadata)
-            or item.keys() - metadata - {"type", "text_item", "is_completed", "msg_id",
-                                         "create_time_ms", "update_time_ms"}):
-        return reject("非单条纯文字或含引用、按钮等附加内容")
-    mid = msg.get("message_id")
-    if type(mid) is int and 0 < mid < 2**64:
-        mid = str(mid)
-    if "message_id" not in msg:
-        mid = item.get("msg_id")
-        if isinstance(mid, str) and mid.startswith("v1:"):
-            mid = mid[3:]
-    if not (isinstance(mid, str) and re.fullmatch(r"[1-9][0-9]{0,19}", mid) and int(mid) < 2**64):
+            or any(item.get(key, []) != [] for key in _EMPTY_LISTS)
+            or item.keys() - _TEXT_FIELDS - {"ref_msg"}):
+        return reject("非单条纯文字或含按钮等附加内容")
+    mid = _message_id(msg.get("message_id"))
+    if "message_id" not in msg and isinstance(item.get("msg_id"), str):
+        mid = _message_id(item["msg_id"], prefix=True)
+    if not mid:
         return reject("消息编号无效")
     body = item.get("text_item")
     if not isinstance(body, dict) or body.keys() != {"text"}:
@@ -205,7 +237,19 @@ def _message(account, msg, report=None):
     text = body["text"]
     if not isinstance(text, str) or not 0 < len(text) <= 4096 or not text.isprintable() or not text.strip():
         return reject("请发送单行纯文字")
-    return {"sender": account["user_id"], "text": text, "id": mid, "context": msg["context_token"]}
+    result = {"sender": account["user_id"], "text": text, "id": mid, "context": msg["context_token"]}
+    if "ref_msg" in item:
+        if text not in ("1", "2", "同意", "拒绝"):
+            return reject("引用审批请单独回复 1、2、同意或拒绝")
+        quote = _quoted_message_id(item["ref_msg"])
+        if not quote or quote == mid:
+            return reject("无法识别引用的消息编号")
+        result["quote"] = quote
+    elif text.startswith("任务") or text == "取消排队":
+        stamp = msg.get("create_time_ms") or item.get("create_time_ms")
+        if type(stamp) in (int, str) and re.fullmatch(r"[0-9]{13}", str(stamp)):
+            result["sent_ms"] = int(stamp)
+    return result
 
 
 def receive(account, cursor, report=None):
@@ -247,4 +291,4 @@ def send(account, context, text):
            "item_list": [{"type": 1, "text_item": {"text": text}}]}
     response = _request(account["base_url"], "sendmessage", {"msg": msg}, account["token"])
     # The receipt only establishes server acceptance, never handset delivery.
-    return bool(response.get("message_id"))
+    return _message_id(response.get("message_id"), prefix=True)

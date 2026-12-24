@@ -323,8 +323,13 @@ def main():
         command += (
             "; if help=$(timeout -k 1 3 codex --help </dev/null 2>/dev/null) "
             "&& printf '%s\\n' \"$help\" | grep -Eq '^[[:space:]]*--no-daemon([[:space:]]|$)' 2>/dev/null; "
-            'then set -- --no-daemon "$@"; fi; exec codex "$@"'
+            'then set -- --no-daemon "$@"; fi; '
         )
+        if persistent and wechat:
+            # Older remote installs and non-opted-in panes keep the normal CLI.
+            command += ('relay="$HOME/.local/share/mosslab-mobile/wechat_tasks.py"; '
+                        'if [ -f "$relay" ]; then exec python3 -I "$relay" "$@"; fi; ')
+        command += 'exec codex "$@"'
         # Interpret the probe with /bin/sh even when the login shell is fish.
         argv = [shell, "-ic", "exec /bin/sh -c " + shlex.quote(command)]
         if persistent:

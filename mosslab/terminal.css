@@ -209,20 +209,20 @@ body:has(#termLive.expanded) { overflow:hidden; }
 #termSettingsDialog label { padding:14px; border-radius:9px; background:#eff4ec; margin:16px 0 0; cursor:pointer; }
 #termSettingsDialog small { display:block; font-weight:400; color:#567060; line-height:1.6; }
 #termSettingsDialog label small { margin-top:4px; }
-:is(#termShowStatus,#mobilePersistent,#mobileWechat,#mobileNative) {
+:is(#termShowStatus,#mobilePersistent,#mobileWechat,#mobileNative,#mobileTasks) {
   appearance:none; flex:none; cursor:pointer; border-radius:16px; margin:0; width:37px; height:22px;
   background:#839088; border:0; padding:3px;
 }
-:is(#termShowStatus,#mobilePersistent,#mobileWechat,#mobileNative)::before { content:""; display:block; width:16px; height:16px; border-radius:50%; background:white; }
-:is(#termShowStatus,#mobilePersistent,#mobileWechat,#mobileNative):checked { background:#296444; }
-:is(#termShowStatus,#mobilePersistent,#mobileWechat,#mobileNative):checked::before { transform:translateX(15px); }
-:is(#termShowStatus,#mobilePersistent,#mobileWechat,#mobileNative):disabled { opacity:.6; }
+:is(#termShowStatus,#mobilePersistent,#mobileWechat,#mobileNative,#mobileTasks)::before { content:""; display:block; width:16px; height:16px; border-radius:50%; background:white; }
+:is(#termShowStatus,#mobilePersistent,#mobileWechat,#mobileNative,#mobileTasks):checked { background:#296444; }
+:is(#termShowStatus,#mobilePersistent,#mobileWechat,#mobileNative,#mobileTasks):checked::before { transform:translateX(15px); }
+:is(#termShowStatus,#mobilePersistent,#mobileWechat,#mobileNative,#mobileTasks):disabled { opacity:.6; }
 #termSettingsDialog h3 { font-size:15px; margin:20px 0 6px; }
 #termSettingsDialog dl { margin:0 0 14px; }
 #termSettingsDialog dl div { flex-wrap:wrap; gap:6px; padding-block:9px; border-bottom:1px solid #e5eae2; font-size:14px; }
 #termSettingsDialog dd { margin:0; font-size:12px; color:#586c5d; white-space:nowrap; }
 #termSettingsDialog kbd { padding:2px 6px; font:12px Consolas,monospace; border:1px solid #ced8cd; border-radius:5px; background:#f6f8f3; color:#294535; }
-@media(forced-colors:active) { :is(#termShowStatus,#mobilePersistent,#mobileWechat,#mobileNative) { appearance:auto; } }
+@media(forced-colors:active) { :is(#termShowStatus,#mobilePersistent,#mobileWechat,#mobileNative,#mobileTasks) { appearance:auto; } }
 
 /* One pinned Codex slot, a horizontally scrolling strip of independent shells,
    and a stationary reminder. The PTY surfaces themselves never leave the DOM. */

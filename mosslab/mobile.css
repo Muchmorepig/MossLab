@@ -11,7 +11,7 @@
 #mobileDialog button:disabled { cursor:default; }
 #mobileDialog #mobileClose { border:0; background:transparent; font:24px/1 system-ui; padding:2px 6px; }
 #mobileDialog #mobileClose:hover { background:var(--ml-hover,#e6eee5); }
-#mobileDialog small { display:block; margin-top:3px; color:var(--muted); font-weight:400; }
+#mobileDialog small:not([hidden]) { display:block; margin-top:3px; color:var(--muted); font-weight:400; }
 #mobileDialog code { font:13px/1.5 Consolas,monospace; }
 #mobileProject { margin-top:10px; }
 #mobileProject small { font-family:Consolas,monospace; max-height:4.8em; overflow:auto; }
@@ -24,6 +24,7 @@
 #mobileDialog .mobile-options { padding:0 15px; border-radius:10px; background:var(--ml-soft,#eff4ed); }
 #mobileDialog .mobile-options label { padding:11px 0; margin:0; cursor:pointer; }
 #mobileDialog .mobile-options label+label { border-top:1px solid var(--line); }
+#mobileDialog #mobileTaskHint { margin:0 0 12px; color:var(--accent); }
 #mobileDialog .mobile-options .mobile-row { padding-bottom:14px; }
 #mobileDialog #mobileBind { color:var(--accent); font-weight:600; border-color:var(--ml-line,#accaaf); }
 #mobileDialog #mobileUnbind { color:var(--ml-muted,#74554b); }
@@ -33,6 +34,8 @@
 #mobileDiagnostics dt { color:var(--muted); }
 #mobileDiagnostics dd { margin:0; }
 #mobileDiagnostics .mobile-row { flex-wrap:wrap; gap:6px; }
+#mobileQuick { border-top:1px solid var(--line); margin:10px 0; padding-top:9px; font-size:13px; }
+#mobileQuick strong { color:var(--accent); }
 #mobilePair:not([hidden]) {
   display:flex; align-items:center; gap:16px; padding:14px; margin-top:14px;
   border:1px solid var(--line); border-radius:10px;
