@@ -137,7 +137,7 @@
 }
 
 /* The original warm palette and the Python client use the colours above. */
-:root:is([data-theme=dark],[data-theme=one-dark-pro],[data-theme=clear-light]) {
+:root:is([data-theme=dark],[data-theme=one-dark-pro],[data-theme=night-flat],[data-theme=clear-light]) {
   & .sprout circle { fill:var(--ml-hover); }
   & .sprout path:first-of-type { fill:color-mix(in srgb,var(--ml-success) 55%,var(--ml-hover)); }
   & .sprout path:nth-of-type(2) { fill:var(--ml-success); }

@@ -1,6 +1,6 @@
 /* The original light workspace intentionally keeps its dark green PTY.
    Other themes share their chrome with the detached figure window. */
-:root:is([data-theme=dark],[data-theme=one-dark-pro],[data-theme=clear-light]) {
+:root:is([data-theme=dark],[data-theme=one-dark-pro],[data-theme=night-flat],[data-theme=clear-light]) {
   --term-bar:var(--ml-paper);
   --term-surface:var(--ml-soft);
   --term-border:var(--ml-line);
@@ -8,7 +8,7 @@
   --term-subtle:var(--ml-muted);
   --term-accent:var(--ml-accent);
   --term-hover:var(--ml-hover);
-  --term-active:color-mix(in srgb,var(--ml-accent) 14%,var(--ml-paper));
+  --term-active:var(--ml-active-tab,color-mix(in srgb,var(--ml-accent) 14%,var(--ml-paper)));
   --term-scroll:color-mix(in srgb,var(--ml-muted) 70%,var(--ml-paper));
   --term-action:var(--ml-primary);
   --term-action-hover:var(--ml-primary-hover);
@@ -26,7 +26,7 @@
   & #termLive #termFocus[aria-pressed=true] { background:var(--term-active); color:var(--ml-accent); }
   & #termScreen .xterm-viewport { scrollbar-color:var(--term-scroll) var(--term-bg); }
 }
-:root[data-theme=one-dark-pro] {
+:root:is([data-theme=one-dark-pro],[data-theme=night-flat]) {
   --term-ready:#a8d68b;
   --term-pending:#e5c07b;
   --term-error:#ef939f;

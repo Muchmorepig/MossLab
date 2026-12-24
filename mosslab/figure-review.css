@@ -36,7 +36,7 @@
 #figureFit { font-variant-numeric:tabular-nums; }
 #figureView { flex:1; min-height:0; background:var(--term-surface,#d5ddd9); padding:12px; overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; overflow-anchor:none; }
 #figureView:focus-visible { outline-offset:-3px; }
-:root:is([data-theme=dark],[data-theme=one-dark-pro],[data-theme=clear-light]) {
+:root:is([data-theme=dark],[data-theme=one-dark-pro],[data-theme=night-flat],[data-theme=clear-light]) {
   & #figureView { scrollbar-color:var(--term-scroll) var(--ml-soft); }
   & #figurePanel :is(input,select):focus-visible, & #figureView:focus-visible {
     outline:2px solid var(--ml-accent);

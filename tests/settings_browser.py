@@ -89,11 +89,16 @@ def check_settings(page, url):
     expect(settings).to_be_visible()
     page.locator("[data-pref=general]").click()
     html = page.locator("html")
-    for theme, color in (("one-dark-pro", "#282c34"), ("clear-light", "#f4f6fa"), ("dark", "#1b2023")):
+    for theme, color in (("one-dark-pro", "#282c34"), ("night-flat", "#16191d"),
+                         ("clear-light", "#f4f6fa"), ("dark", "#1b2023")):
         page.locator("#appTheme").select_option(theme)
         expect(html).to_have_attribute("data-theme", theme)
         assert html.evaluate("el => getComputedStyle(el).getPropertyValue('--ml-base').trim().toLowerCase()") == color
         expect(html).to_have_css("background-color", "rgb" + str(tuple(bytes.fromhex(color[1:]))))
+        if theme == "night-flat":
+            expect(page.locator("#appTheme option:checked")).to_have_text("One Dark Pro Night Flat")
+            assert html.evaluate("el => getComputedStyle(el).getPropertyValue('--ml-paper').trim().toLowerCase()") == color
+            expect(settings).to_have_css("background-color", "rgb(22, 25, 29)")
     check_shortcut_icons(page)
     page.locator("#appTheme").select_option("light")
     expect(page.locator("html")).to_have_attribute("data-theme", "light")

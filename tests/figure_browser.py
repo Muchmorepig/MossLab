@@ -128,20 +128,23 @@ def check_figure(page, visible, project):
     theme = page.locator("#appTheme")
     original_theme = theme.input_value()
     for name, background in (("one-dark-pro", "rgb(40, 44, 52)"),
+                             ("night-flat", "rgb(22, 25, 29)"),
                              ("clear-light", "rgb(248, 250, 253)"),
                              ("dark", "rgb(25, 31, 34)"),
                              ("light", "rgb(17, 30, 28)")):
         theme.select_option(name)
         expect(popup.locator("html")).to_have_attribute("data-theme", name)
         expect(page.locator("#termLive")).to_have_css("background-color", background)
+        expect(popup.locator("#termLive")).to_have_css("background-color", background)
         expect(popup.locator("#figurePage")).to_have_value("2")
+        expect(popup.locator("#figureFit")).to_have_text("125%")
         assert detached.evaluate("c => c === window.themeCanvas")
         assert detached.evaluate(pixel) == [0, 0, 255, 255]
     theme.select_option(original_theme)
     expect(theme).to_be_enabled()
     page.locator("#closeSettings").click()
     popup.bring_to_front()
-    print("PASS four workspace and terminal palettes, detached theme sync, original PDF pixels")
+    print("PASS five workspace and terminal palettes, detached theme sync, original PDF pixels")
     # Downloads stay with the main page, which owns the SSH file capability.
     with page.expect_download() as result:
         popup.locator("#figureDownload").click()

@@ -58,9 +58,9 @@
 
 ## 用模型讨论课题
 
-在 **设置 → 通用 → 外观** 选择配色。**浅色 · 暖白** 保留原有暖白与苔绿色，**深色 · 苔夜** 使用炭灰绿背景，**One Dark Pro** 使用蓝灰底色和蓝色强调，**Clear Light · 晴昼** 使用冷灰白背景。**跟随系统** 在暖白和苔夜之间切换。切换时，已打开的终端和独立图表窗口同步更新，PDF 与图片保留原色。
+在 **设置 → 通用 → 外观** 选择配色。**浅色 · 暖白** 保留原有暖白与苔绿色，**深色 · 苔夜** 使用炭灰绿背景，**One Dark Pro** 使用蓝灰底色和蓝色强调，**One Dark Pro Night Flat** 将工作区、侧栏、状态栏和终端统一为深灰底色（`#16191D`），**Clear Light · 晴昼** 使用冷灰白背景。**跟随系统** 在暖白和苔夜之间切换。切换时，已打开的终端和独立图表窗口同步更新，PDF 与图片保留原色。
 
-One Dark Pro 参考 [Binaryify/OneDark-Pro](https://github.com/Binaryify/OneDark-Pro) 的编辑器和终端配色。版权声明和 MIT 许可随应用打包在 `mosslab/theme.css`。
+One Dark Pro 和 Night Flat 参考 [Binaryify/OneDark-Pro](https://github.com/Binaryify/OneDark-Pro) 的编辑器和终端配色。版权声明和 MIT 许可随应用打包在 `mosslab/theme.css`。
 
 在 Windows 桌面版中，从首页或课题页右上角的齿轮打开 **MossLab 设置**。**通用** 中可以选择外观、修改新课题的默认保存位置，**SSH 终端** 中可以开关底部状态栏、查看快捷键。
 

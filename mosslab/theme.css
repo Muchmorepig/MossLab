@@ -16,8 +16,9 @@
   --term-ansi:#475155 #eb9289 #91c69e #dfbd83 #91bce4 #c7a5d8 #80c3bd #d5dcdb;
   --term-bright:#97a5a7 #efaba4 #a7d4b5 #ead19e #a8cced #dabbe7 #9dd7cf #edf1ef;
 }
-/* One Dark Pro UI and ANSI palette adapted from Binaryify/OneDark-Pro.
+/* One Dark Pro and Night Flat UI and ANSI palettes adapted from Binaryify/OneDark-Pro.
    https://github.com/Binaryify/OneDark-Pro/blob/c2f18e25bd971c25dbbdb15df153d5fefd62b5cf/themes/OneDark-Pro.json
+   https://github.com/Binaryify/OneDark-Pro/blob/c2f18e25bd971c25dbbdb15df153d5fefd62b5cf/themes/OneDark-Pro-night-flat.json
 The MIT License (MIT)
 
 Copyright (c) 2013-2022 Binaryify
@@ -40,7 +41,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 */
-:root[data-theme=one-dark-pro] {
+:root:is([data-theme=one-dark-pro],[data-theme=night-flat]) {
   color-scheme:dark;
   --ml-base:#282c34; --ml-paper:#21252b; --ml-soft:#2c313c; --ml-line:#3e4452;
   --ml-ink:#d7dae0; --ml-muted:#abb2bf; --ml-accent:#61afef; --ml-hover:#303d50;
@@ -50,6 +51,18 @@ THE SOFTWARE.
   --term-bg:#282c34; --term-fg:#abb2bf; --term-cursor:#528bff; --term-selection:#abb2bf30;
   --term-ansi:#3f4451 #e05561 #8cc265 #d18f52 #4aa5f0 #c162de #42b3c2 #d7dae0;
   --term-bright:#4f5666 #ff616e #a5e075 #f0a45d #4dc4ff #de73ff #4cd1e0 #e6e6e6;
+}
+/* Night Flat shares One Dark Pro's ANSI colours. Its workbench, sidebar,
+   status bar and terminal use one continuous background. */
+:root[data-theme=night-flat] {
+  --ml-base:#16191d; --ml-paper:var(--ml-base); --ml-soft:#1e2227;
+  --ml-muted:#9da5b4; --ml-hover:#2c313a; --ml-active-tab:#23272e;
+  --ml-primary:#404754; --ml-primary-hover:#525761;
+  --ml-media:var(--ml-base); --ml-input:#1d1f23; --ml-selection:#67769660;
+  --term-bg:var(--ml-base);
+  & .settings-side { background:var(--ml-base); }
+  & #appTheme { background:var(--ml-soft); }
+  & #termStatusBar { color:var(--ml-muted); }
 }
 :root[data-theme=clear-light] {
   color-scheme:light;
@@ -63,15 +76,15 @@ THE SOFTWARE.
   --term-bright:#617081 #b82941 #15773d #855007 #1f64ba #8d3aa3 #036b7e #364559;
 }
 
-:root:is([data-theme=dark],[data-theme=one-dark-pro]) .start img {
+:root:is([data-theme=dark],[data-theme=one-dark-pro],[data-theme=night-flat]) .start img {
   mix-blend-mode:normal; filter:contrast(.65) brightness(2.35);
 }
-:root:is([data-theme=dark],[data-theme=one-dark-pro],[data-theme=clear-light]) {
+:root:is([data-theme=dark],[data-theme=one-dark-pro],[data-theme=night-flat],[data-theme=clear-light]) {
   color:var(--ml-ink);
   background:var(--ml-base);
   accent-color:var(--ml-accent);
   scrollbar-color:var(--ml-line) transparent;
-  & ::selection { background:color-mix(in srgb,var(--ml-accent) 28%,transparent); }
+  & ::selection { background:var(--ml-selection,color-mix(in srgb,var(--ml-accent) 28%,transparent)); }
   & :focus-visible { outline-color:var(--ml-accent); }
   & body { background:var(--ml-base); }
   & .landing { background:radial-gradient(ellipse at center, var(--ml-paper),var(--ml-base) 75%); }
@@ -105,7 +118,7 @@ THE SOFTWARE.
   & #storageWarning { background:color-mix(in srgb,var(--ml-warning) 12%,var(--ml-paper)); color:var(--ml-warning); }
 
   & :is(input:not([type=checkbox],[type=radio]),textarea,select) {
-    background:var(--ml-base); border-color:var(--ml-line); color:var(--ml-ink);
+    background:var(--ml-input,var(--ml-base)); border-color:var(--ml-line); color:var(--ml-ink);
   }
   & ::placeholder { color:var(--ml-muted); }
   & #chatInput { background:transparent; }
@@ -127,7 +140,7 @@ THE SOFTWARE.
     color:var(--ml-accent); background:var(--ml-hover);
   }
   & #tabs button:not([aria-current]):hover { background:var(--ml-soft); }
-  & #tabs button[aria-current=page] { box-shadow:inset 0 -2px var(--ml-accent); }
+  & #tabs button[aria-current=page] { background:var(--ml-active-tab,var(--ml-hover)); box-shadow:inset 0 -2px var(--ml-accent); }
   & :is(.primary,#chatSend) { background:var(--ml-primary); border-color:var(--ml-primary); color:var(--ml-on-primary); }
   & :is(.primary,#chatSend):hover { background:var(--ml-primary-hover); }
 
