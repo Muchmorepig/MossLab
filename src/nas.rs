@@ -419,7 +419,7 @@ impl LocalSearch<'_> {
             let Ok(meta) = dir.symlink_metadata(&name) else {
                 self.skipped += 1;
                 continue;
-            }
+            };
             if hidden(&meta) || link(&meta) {
                 continue;
             }
