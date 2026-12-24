@@ -64,6 +64,7 @@ def check_mobile(page):
         loc = page.locator
         loc("#terminalTab").click()
         loc("#termStartSettings").click()
+        expect(loc("#appSettings #pref-ssh")).to_be_visible()
         assert not calls
         loc("#termMobile").click()
         expect(loc("#mobileStatus")).to_contain_text("微信未绑定")
@@ -224,7 +225,8 @@ def check_mobile(page):
         assert qr.evaluate("c => c.width") == 0
         assert sum("verify_code" in call for call in calls) == 1
         loc("#mobileClose").click()
-        loc("#termSettingsClose").click()
+        expect(loc("#appSettings #termMobile")).to_be_focused()
+        loc("#closeSettings").click()
         loc('#tabs [data-panel="server"]').click()
         print("PASS mobile settings, QR, verification, repair, diagnostics, quick approvals, tasks and revocation")
     finally:

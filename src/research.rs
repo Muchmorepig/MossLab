@@ -115,30 +115,15 @@ pub(super) fn handle(db: &Connection, path: &str, obj: &Value) -> Result<Respons
         "/api/research/terminal-settings" => {
             // The status bar and figure layout are shared across projects.
             let auto = obj.get("auto_collapse").map(|v| v.as_bool().ok_or_else(|| bad("无效的终端收起设置"))).transpose()?;
-            let bar = obj.get("status_bar").map(|v| v.as_bool().ok_or_else(|| bad("无效的终端状态栏设置"))).transpose()?;
-            let layout = obj.get("figure_layout").map(|v| {
-                v.as_str().filter(|s| matches!(*s, "top" | "side" | "window"))
-                    .ok_or_else(|| bad("无效的图表预览布局"))
-            }).transpose()?;
-            if auto.is_none() && bar.is_none() && layout.is_none() { return Err(bad("缺少终端设置")); }
-            let mut saved = json!({});
+            let mut saved = super::preferences::update_terminal(db, obj)?;
+            if auto.is_none() && saved.is_empty() { return Err(bad("缺少终端设置")); }
             if let Some(auto) = auto {
                 db.execute("INSERT INTO project_terminal_settings(project,auto_collapse) VALUES(?,?)
                             ON CONFLICT(project) DO UPDATE SET auto_collapse=excluded.auto_collapse",
                            params![project,auto])?;
-                saved["auto_collapse"] = Value::Bool(auto);
+                saved.insert("auto_collapse".into(), Value::Bool(auto));
             }
-            if let Some(bar) = bar {
-                db.execute("INSERT INTO terminal_settings(id,status_bar) VALUES(1,?)
-                            ON CONFLICT(id) DO UPDATE SET status_bar=excluded.status_bar", [bar])?;
-                saved["status_bar"] = Value::Bool(bar);
-            }
-            if let Some(layout) = layout {
-                db.execute("INSERT INTO terminal_figure_settings(id,figure_layout) VALUES(1,?)
-                            ON CONFLICT(id) DO UPDATE SET figure_layout=excluded.figure_layout", [layout])?;
-                saved["figure_layout"] = Value::String(layout.to_owned());
-            }
-            saved
+            Value::Object(saved)
         }
         "/api/research/chat-history" => chat_history(db, project, obj)?,
         "/api/research/chat-settings" => {

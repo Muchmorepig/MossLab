@@ -9,7 +9,11 @@
 </style>
 <link rel="stylesheet" href="/workbench.css">
 <link rel="stylesheet" href="/chat.css">
+<link rel="stylesheet" href="/shortcuts.css">
 <main id="landing" class="landing">
+  <button id="landingShortcuts" hidden type="button" class="shortcut-trigger" title="查看快捷键 (Ctrl+Shift+/)" aria-label="查看快捷键" aria-keyshortcuts="Control+Shift+/" aria-haspopup="dialog" aria-controls="shortcutDialog">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M6 12h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M9 15.5h6"/></svg>
+  </button>
   <button id="landingSettings" hidden class="settings-trigger" type="button" title="MossLab 设置" aria-label="MossLab 设置" aria-haspopup="dialog" aria-controls="appSettings">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.6 3 10 1.8h4l.9 2.7 2 .9 2.6-1.1 2 3.5-2.1 2v4.4l2.1 2-2 3.5-2.6-1.1-2 .9-.9 2.7h-4l-.9-2.7-2-.9-2.6 1.1-2-3.5 2.1-2V9.8l-2.1-2 2-3.5 2.6 1.1 2-.9Z"/><circle cx="12" cy="12" r="3.4"/></svg>
   </button>
@@ -89,6 +93,9 @@
   <button id="storageButton" aria-label="课题文件夹" title="课题文件夹">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/></svg>
     <span>课题文件夹</span>
+  </button>
+  <button id="deskShortcuts" hidden type="button" class="shortcut-trigger" title="查看快捷键 (Ctrl+Shift+/)" aria-label="查看快捷键" aria-keyshortcuts="Control+Shift+/" aria-haspopup="dialog" aria-controls="shortcutDialog">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M6 12h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M9 15.5h6"/></svg>
   </button>
   <button id="deskSettings" hidden class="settings-trigger" type="button" title="MossLab 设置" aria-label="MossLab 设置" aria-haspopup="dialog" aria-controls="appSettings">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.6 3 10 1.8h4l.9 2.7 2 .9 2.6-1.1 2 3.5-2.1 2v4.4l2.1 2-2 3.5-2.6-1.1-2 .9-.9 2.7h-4l-.9-2.7-2-.9-2.6 1.1-2-3.5 2.1-2V9.8l-2.1-2 2-3.5 2.6 1.1 2-.9Z"/><circle cx="12" cy="12" r="3.4"/></svg>
@@ -478,7 +485,7 @@
       <input type="checkbox" id="termAutoCollapse">程序正常退出后自动收起输出
     </label>
     <small id="termTip"></small>
-    <button id="termStartSettings" aria-haspopup="dialog" aria-controls="termSettingsDialog">终端设置与快捷键</button>
+    <button id="termStartSettings" hidden aria-haspopup="dialog" aria-controls="appSettings">终端设置</button>
     <div id="termError" class="error" role="alert"></div>
   </div>
   <div id="termLive" hidden>
@@ -510,7 +517,7 @@
       <button id="termPasteImage" type="button" title="粘贴图片到远端 Codex (Ctrl+V)" aria-label="粘贴图片到远端 Codex" aria-keyshortcuts="Control+V" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m3 18 5-5 4 4 5-6 4 5"/></svg>
       </button>
-      <button id="termLiveSettings" title="快捷键与终端设置" aria-label="快捷键与终端设置" aria-haspopup="dialog" aria-controls="termSettingsDialog">
+      <button id="termFocusShortcuts" hidden type="button" class="shortcut-trigger" title="查看快捷键 (Ctrl+Shift+/)" aria-label="查看快捷键" aria-keyshortcuts="Control+Shift+/" aria-haspopup="dialog" aria-controls="shortcutDialog">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M6 12h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M9 15.5h6"/></svg>
       </button>
       <button id="termFind" title="查找输出 (Ctrl+Shift+F)" aria-label="查找终端输出" aria-keyshortcuts="Control+Shift+F">
@@ -608,7 +615,7 @@
         <span><kbd>Ctrl+&#96;</kbd> 收起</span>
       </span>
     </div>
-    <button id="termSettings" aria-label="终端设置" title="终端设置与快捷键" aria-haspopup="dialog" aria-controls="termSettingsDialog">
+    <button id="termSettings" hidden aria-label="终端设置" title="终端设置" aria-haspopup="dialog" aria-controls="appSettings">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.6 3 10 1.8h4l.9 2.7 2 .9 2.6-1.1 2 3.5-2.1 2v4.4l2.1 2-2 3.5-2.6-1.1-2 .9-.9 2.7h-4l-.9-2.7-2-.9-2.6 1.1-2-3.5 2.1-2V9.8l-2.1-2 2-3.5 2.6 1.1 2-.9Z"/><circle cx="12" cy="12" r="3.4"/></svg>
     </button>
   </footer>
@@ -645,57 +652,6 @@
       <button type="submit" class="primary">保存</button>
     </div>
   </form>
-</dialog>
-<dialog id="termSettingsDialog" aria-labelledby="termSettingsTitle">
-  <div class="term-settings-head">
-    <h2 id="termSettingsTitle">终端设置</h2>
-    <button id="termSettingsClose" aria-label="关闭终端设置" title="关闭 (Esc)">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
-    </button>
-  </div>
-  <div id="termProbeSettings" hidden>
-    <span id="termProbeResult" role="status"></span>
-    <button type="button" id="termRecheckCodex">重新检测 Codex</button>
-  </div>
-  <label for="termShowStatus">
-    <span>显示底部状态栏<small>适用于本机所有课题，隐藏后仍可使用快捷键。</small></span>
-    <input type="checkbox" id="termShowStatus" role="switch" checked>
-  </label>
-  <label for="termFigureLayout">
-    <span>图表预览布局<small>上方展开保留终端宽度，独立窗口可自由移动和缩放。适用于本机所有课题。</small></span>
-    <select id="termFigureLayout">
-      <option value="top">上方展开</option>
-      <option value="window">独立窗口</option>
-      <option value="side">右侧展开</option>
-    </select>
-  </label>
-  <button id="termMobile" type="button" aria-haspopup="dialog" aria-controls="mobileDialog">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18.5h4M9 10l2 2 4-4"/></svg>
-    持久会话与微信审批
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-  </button>
-  <div id="termSettingsError" role="alert" class="error"></div>
-  <h3>终端快捷键</h3>
-  <dl>
-    <div><dt>展开或收起终端</dt><dd><kbd>Ctrl</kbd> + <kbd>&#96;</kbd></dd></div>
-    <div><dt>上一个 / 下一个 Shell</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>←</kbd> / <kbd>→</kbd></dd></div>
-    <div><dt>按编号切换 Shell</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>1–5</kbd></dd></div>
-    <div><dt>启动或切回 Codex CLI</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>C</kbd></dd></div>
-    <div><dt>切换到已打开的 Codex</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>0</kbd></dd></div>
-    <div><dt>新建 Shell</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>T</kbd></dd></div>
-    <div><dt>重命名当前 Shell</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>R</kbd></dd></div>
-    <div><dt>关闭当前终端标签</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>W</kbd></dd></div>
-    <div><dt>切换已打开的会话</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>K</kbd></dd></div>
-    <div><dt>定位到终端提醒</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>J</kbd></dd></div>
-    <div><dt>切换专注模式</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>J</kbd></dd></div>
-    <div><dt>查找输出</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd></dd></div>
-    <div><dt>复制选中内容</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd></dd></div>
-    <div><dt>预览课题图表</dt><dd><kbd>Ctrl</kbd> + 单击文件路径</dd></div>
-    <div><dt>在 Codex 中粘贴截图</dt><dd><kbd>Ctrl</kbd> + <kbd>V</kbd></dd></div>
-    <div><dt>粘贴到终端</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>V</kbd></dd></div>
-  </dl>
-  <small>粘贴的图片会保存在远端课题的 .mosslab/images/ 目录，关闭会话后仍保留。请在 Codex 输入框确认附件后再发送。</small>
-  <small>双击 Shell 标签可改名。× 只关闭对应标签，收起终端会保留所有连接。</small>
 </dialog>
 <dialog id="mobileDialog" aria-labelledby="mobileTitle">
   <div class="term-settings-head">
@@ -1102,4 +1058,4 @@ $('directoryForm').onsubmit=async e=>{
 };
 
 draw();
-</script><script src="/chat-view.js"></script><script src="/chat.js"></script><!--native-terminal--><script src="/research.js"></script></html>
+</script><script src="/chat-view.js"></script><script src="/chat.js"></script><!--native-terminal--><script src="/research.js"></script><script src="/shortcuts.js"></script></html>

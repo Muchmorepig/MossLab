@@ -20,15 +20,15 @@
   & #savedHeading::after, & #tabs .group-start::before { background:var(--ml-line); }
 
   & dialog,
-  & :is(#dialog,#storageDialog,#reader[open],#nasDialog,#termSettingsDialog,
+  & :is(#dialog,#storageDialog,#reader[open],#nasDialog,
          .desk-top,.desk-header,.paper,.files,.sheet,#chatForm,#remotePreview,#termDestination) {
     color:var(--ml-ink); background:var(--ml-paper); border-color:var(--ml-line);
   }
   & dialog::backdrop { background:#080f0bc2; }
   & :is(.card,.idea,.record,.branches,#dialog #registerServer,#reader #readBody,#server #tree,
-         .file-heading,#fileFoot,#termSettingsDialog dl div,#termPath,#deskName) { border-color:var(--ml-line); }
+         .file-heading,#fileFoot,#termPath,#deskName) { border-color:var(--ml-line); }
   & :is(.folder-card,.preview,.question,.answer pre,#contextPreview,#fileSource,#fileTools,
-         #termSettingsDialog label,#termSettingsDialog kbd,.remote-md pre,.remote-md code) {
+         .remote-md pre,.remote-md code) {
     color:var(--ml-ink); background:var(--ml-soft); border-color:var(--ml-line);
   }
   & :is(#deskName,#chatWelcome h1,.answer,.remote-text,.remote-md,#termDestination strong,
@@ -36,8 +36,7 @@
   & :is(.hint,small,.tree-note,.reply-info),
   & :is(#savedHeading,#chatGuide,#chatIncluded,#chatDestination,#folderStatus,#memoryStatus,
          #modelStatus,#contextStatus,#readSource,
-         #filePath,#fileFoot,.file-empty,.remote-md blockquote,#termIntro,#termPreference,#termPath,
-         #termSettingsDialog small,#termSettingsDialog dd) { color:var(--ml-muted); }
+         #filePath,#fileFoot,.file-empty,.remote-md blockquote,#termIntro,#termPreference,#termPath) { color:var(--ml-muted); }
   & :is(a,dialog summary), & #message { color:var(--ml-accent); }
   & :is(.error,#message.error,#dialog #projectError,#chatStatus,.pref-danger) { color:#ffb8a5; }
   & #storageWarning { background:#49371c; color:#ffdda0; }
@@ -53,12 +52,12 @@
     background:var(--ml-soft); color:var(--ml-ink); border-color:var(--ml-line);
   }
   & :is(.desk-header button,#tabs button,.project-item,.settings-trigger,.copy-chat,#clearChat,#olderChat,#fileClose,
-         #unlinkNas,#fileSource button,#termStartSettings,#termSettingsClose) {
+         #unlinkNas,#fileSource button,#termStartSettings) {
     color:var(--ml-muted); background:transparent;
   }
   & :where(button:enabled,.download,.files summary,.remote-row):hover,
   & :is(#server .remote-save,#fileSource button,.desk-header button,#tabs button,#storageButton,
-         #chatContext,#chatSettings,#fileClose,#clearChat,.copy-chat,#termStartSettings,#termSettingsClose,
+         #chatContext,#chatSettings,#fileClose,#clearChat,.copy-chat,#termStartSettings,
          #storageDialog .closeDialog,.project-item,.settings-trigger,.questions button,#olderChat):hover,
   & .remote-row:focus-within { background:var(--ml-hover); color:var(--ml-ink); }
   & :is(#tabs button[aria-current=page],#fileSource button[aria-pressed=true],#server.previewing .remote-open[aria-current]) {

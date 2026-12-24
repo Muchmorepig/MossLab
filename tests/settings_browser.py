@@ -6,18 +6,63 @@ from chat_browser import model_server
 
 
 def check_shortcut_icons(page):
-    shortcuts = page.locator("#navShortcuts")
-    expect(shortcuts.locator("svg[aria-hidden=true]:visible")).to_have_count(8)
-    assert shortcuts.evaluate("""list => {
-        const tabs = document.querySelectorAll('#tabs button[data-panel]');
-        return list.children.length === tabs.length && [...list.children].every((row, i) => {
-            const [icon, label, key] = row.children;
-            return icon.isEqualNode(tabs[i].querySelector('.nav-symbol svg'))
-                && label.textContent === tabs[i].getAttribute('aria-label')
-                && key.textContent === tabs[i].getAttribute('aria-keyshortcuts')
+    page.locator("#settingsShortcuts").click()
+    shortcuts = page.locator("#shortcutDialog")
+    expect(shortcuts).to_be_visible()
+    shortcuts.locator("[data-shortcut-group=workspace]").click()
+    rows = shortcuts.locator("[data-shortcut-panel]:visible")
+    expect(rows).to_have_count(8)
+    assert rows.evaluate_all("""rows => {
+        const tabs = document.querySelectorAll('#tabs button[data-panel]:not([hidden])');
+        return rows.length === tabs.length && rows.every((row, i) => {
+            const icon = row.querySelector('dt svg[aria-hidden=true]');
+            return row.dataset.shortcutPanel === tabs[i].dataset.panel
+                && icon.isEqualNode(tabs[i].querySelector('.nav-symbol svg'))
+                && row.querySelector('dt span').textContent === tabs[i].getAttribute('aria-label')
+                && row.querySelector('dd').textContent === tabs[i].getAttribute('aria-keyshortcuts')
                 && row.scrollWidth <= row.clientWidth + 1;
         });
     }""")
+    page.keyboard.press("Escape")
+    expect(shortcuts).to_be_hidden()
+    expect(page.locator("#appSettings #pref-general")).to_be_visible()
+
+
+def check_shortcut_help(page):
+    sheet = page.locator("#shortcutDialog")
+    search = page.locator("#shortcutSearch")
+    page.locator("#deskShortcuts").click()
+    expect(search).to_be_focused()
+    rows = sheet.locator(".shortcut-row:visible")
+    search.fill("Ctrl+Alt+C")
+    expect(rows).to_have_count(1)
+    expect(rows).to_contain_text("Codex")
+    search.fill("新建 Shell")
+    expect(rows).to_have_count(1)
+    expect(rows.locator("dd")).to_have_text("Ctrl+Alt+T")
+    search.fill("不存在的功能")
+    expect(sheet.locator("#shortcutEmpty")).to_be_visible()
+    expect(rows).to_have_count(0)
+    page.locator("#shortcutClose").click()
+    expect(sheet).to_be_hidden()
+
+    draft = page.locator("#chatInput")
+    draft.fill("快捷键测试草稿")
+    draft.dispatch_event("keydown", {"key": "?", "code": "Slash", "ctrlKey": True,
+                                     "shiftKey": True, "isComposing": True})
+    expect(sheet).to_be_hidden()
+    page.keyboard.press("Control+Shift+/")
+    expect(search).to_be_focused()
+    expect(search).to_have_value("")
+    expect(sheet.locator("#shortcutEmpty")).to_be_hidden()
+    page.keyboard.press("Alt+3")
+    expect(page.locator("#tabs [data-panel=chat]")).to_have_attribute("aria-current", "page")
+    page.keyboard.press("Control+Shift+/")
+    expect(sheet).to_be_hidden()
+    expect(draft).to_be_focused()
+    expect(draft).to_have_value("快捷键测试草稿")
+    draft.fill("")
+    print("PASS shortcut filters, hotkey toggle, IME guard, draft and focus")
 
 
 def check_workspace_shortcuts(page):
@@ -53,6 +98,18 @@ def check_settings(page, url):
     icons.check()
     expect(page.locator("html")).to_have_attribute("data-nav-icons", "true")
     expect(icons).to_be_enabled()
+    # Device-wide defaults work on the landing screen without opening a remote project.
+    page.locator("[data-pref=ssh]").click()
+    expect(settings.locator("#termMobile")).to_be_disabled()
+    expect(settings.locator("#settingsAutoCollapse")).to_be_disabled()
+    layout = settings.locator("#termFigureLayout")
+    expect(layout).to_be_enabled()
+    for value in ("side", "top"):
+        with page.expect_response(lambda r: r.url.endswith("/api/preferences")
+                                  and r.request.post_data_json.get("figure_layout") == value) as saved:
+            layout.select_option(value)
+        assert saved.value.ok and saved.value.json()["figure_layout"] == value
+        expect(layout).to_be_enabled()
     page.locator("[data-pref=context]").click()
     page.locator("#chatHistoryLimit").select_option("1")
     expect(page.locator("#chatHistoryLimit")).to_be_enabled()
@@ -69,6 +126,7 @@ def check_settings(page, url):
     expect(page.locator("#terminalTab")).to_have_accessible_name("终端")
     if os.name != "nt":
         check_workspace_shortcuts(page)
+        check_shortcut_help(page)
     gear = page.locator("#deskSettings")
     expect(gear).to_have_accessible_name("MossLab 设置")
     assert not gear.inner_text().strip()
@@ -84,6 +142,17 @@ def check_settings(page, url):
     expect(labels).to_have_count(8)
     print("PASS icon-only navigation, saved preference and workspace shortcuts")
     page.locator("[data-pref=ssh]").click()
+    expect(settings.locator("#termMobile")).to_be_enabled()
+    expect(settings.locator("#termFigureLayout")).to_have_value("top")
+    collapse = settings.locator("#settingsAutoCollapse")
+    expect(collapse).to_be_enabled()
+    original = collapse.is_checked()
+    for target in (not original, original):
+        with page.expect_response(lambda r: r.url.endswith("/api/research/terminal-settings")
+                                  and r.request.post_data_json.get("auto_collapse") is target) as saved:
+            collapse.set_checked(target)
+        assert saved.value.ok and saved.value.json()["auto_collapse"] is target
+        expect(page.locator("#termAutoCollapse")).to_be_checked(checked=target)
     page.locator("#settingsBar").uncheck()
     expect(page.locator("#termStatusBar")).to_be_hidden()
     page.locator("#settingsBar").check()
@@ -98,6 +167,9 @@ def check_settings(page, url):
         page.locator("#chatProvider").select_option("openai")
         page.locator("#chatBase").fill(base + "/v1")
         page.locator("#chatKey").fill("fixture-only-A")
+        page.keyboard.press("Control+Shift+/")
+        expect(page.locator("#shortcutDialog")).to_be_hidden()
+        expect(page.locator("#chatKey")).to_have_value("fixture-only-A")
         page.locator("#listChatModels").click()
         expect(page.locator("#chatModel")).to_have_value("api-model")
         page.locator("#modelAlias").fill("日常对话")

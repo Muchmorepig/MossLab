@@ -115,7 +115,7 @@ body{background:#f6f6ef}
 }
 .desk-header {
   max-width:1560px; margin:auto; padding:0 var(--gutter); height:var(--row);
-  display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+  display:grid; grid-template-columns:minmax(0,1fr) auto minmax(max-content,1fr);
   gap:var(--side-gap); align-items:center; border:0;
 }
 .desk-project,.desk-actions,#tabs { display:flex; align-items:center; min-width:0; gap:var(--tab-gap); }
@@ -132,7 +132,7 @@ body{background:#f6f6ef}
   stroke-linecap:round; stroke-linejoin:round; fill:none;
 }
 .desk-project svg,.desk-actions svg { width:19px; height:19px; }
-#backHome,#storageButton { width:var(--action); height:var(--action); }
+#backHome,#storageButton,#deskShortcuts { width:var(--action); height:var(--action); }
 #deskName {
   min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   font:650 19px/1.3 "DM Sans","Microsoft YaHei",system-ui,sans-serif; color:#1b392b;
@@ -159,7 +159,7 @@ body{background:#f6f6ef}
 }
 #tabs.show-keys .nav-symbol svg { visibility:hidden; }
 #desk > main { padding-top:0; }
-@media(min-width:1110px) {
+@media(min-width:1230px) {
   :root:not([data-nav-icons=true]) #storageButton { width:auto; padding-inline:10px; }
   :root:not([data-nav-icons=true]) #storageButton span { display:inline; }
 }
@@ -179,7 +179,7 @@ body{background:#f6f6ef}
 :root[data-nav-icons=true] #tabs .nav-label { display:none; }
 :root[data-nav-icons=true] #tabs button { width:var(--icon-width,46px); padding-inline:0; }
 :root[data-nav-icons=true] #tabs svg { width:var(--icon-size,19px); height:var(--icon-size,19px); }
-@media(max-width:745px) {
+@media(max-width:766px) {
   .desk-top { --icon-width:clamp(30px,6.1vw,42px); --icon-size:18px; --tab-gap:3px; }
   #tabs .nav-label { display:none; }
   #tabs button { width:var(--icon-width); padding-inline:0; }
@@ -191,7 +191,7 @@ body{background:#f6f6ef}
 }
 @media(max-width:440px) {
   .desk-header { grid-template-columns:auto minmax(0,1fr) auto; }
-  .desk-top { --icon-width:clamp(25px,calc((100vw - 118px) / 8),32px); }
+  .desk-top { --action:27px; --icon-width:clamp(21px,calc((100vw - 142px) / 8),32px); }
   #deskName { display:none; }
   #tabs #terminalTab::after { top:2px; right:0; }
 }

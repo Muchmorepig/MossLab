@@ -7,6 +7,9 @@
         <button data-pref="models" aria-current="page">模型与密钥</button>
         <button data-pref="context">对话与资料</button>
         <button data-pref="ssh">SSH 终端</button>
+        <button id="settingsShortcuts" type="button" aria-haspopup="dialog" aria-controls="shortcutDialog" title="查看快捷键 (Ctrl+Shift+/)" aria-keyshortcuts="Control+Shift+/">
+          快捷键<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg>
+        </button>
       </nav>
     </div>
     <div id="settingsMain">
@@ -41,10 +44,6 @@
           <div class="pref-line"><input id="defaultFolder" maxlength="4096" required spellcheck="false">
             <button type="button" id="chooseDefault" hidden>浏览</button><button class="primary">保存</button></div>
         </form>
-        <div class="pref-card">
-          <strong>工作区快捷键</strong><small>在课题中按住 Alt 查看导航编号，配合键盘上排数字切换。</small>
-          <div id="navShortcuts"></div>
-        </div>
       </section>
       <section id="pref-context" hidden>
         <h2>对话与资料</h2>
@@ -63,11 +62,39 @@
       </section>
       <section id="pref-ssh" hidden>
         <h2>SSH 终端</h2>
-        <label class="pref-card pref-line">
-          <span>显示底部状态栏<small>适用于本机所有课题，隐藏后仍可使用快捷键。</small></span>
-          <input type="checkbox" role="switch" id="settingsBar">
-        </label>
-        <div id="settingsShortcuts" class="pref-card"><strong>终端快捷键</strong></div>
+        <h3>所有课题</h3>
+        <div class="pref-card ssh-options">
+          <label class="pref-line" for="settingsBar">
+            <span><strong>显示底部状态栏</strong><small>显示连接、课题目录和终端提醒。</small></span>
+            <input type="checkbox" role="switch" id="settingsBar">
+          </label>
+          <label class="pref-line" for="termFigureLayout">
+            <span><strong>图表预览布局</strong><small>上方展开保留终端宽度，独立窗口可自由缩放。</small></span>
+            <select id="termFigureLayout" aria-label="图表预览布局">
+              <option value="top">上方展开</option>
+              <option value="window">独立窗口</option>
+              <option value="side">右侧展开</option>
+            </select>
+          </label>
+        </div>
+        <h3>当前课题<span id="sshProjectName"></span></h3>
+        <div class="pref-card ssh-options">
+          <small id="sshProjectHint"></small>
+          <div class="pref-line" id="termProbeSettings" hidden>
+            <div><strong>Codex CLI</strong><small id="termProbeResult" role="status"></small></div>
+            <button type="button" id="termRecheckCodex">重新检测</button>
+          </div>
+          <label class="pref-line" for="settingsAutoCollapse">
+            <span><strong>程序正常退出后自动收起输出</strong><small>出错或正在回看输出时保持展开。</small></span>
+            <input id="settingsAutoCollapse" type="checkbox" role="switch" disabled>
+          </label>
+          <button id="termMobile" class="pref-line" type="button" aria-haspopup="dialog" aria-controls="mobileDialog" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18.5h4M9 10l2 2 4-4"/></svg>
+            <span>持久会话与微信审批</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+        </div>
+        <div id="termSettingsError" role="alert" class="error"></div>
       </section>
       <p role="status" id="settingsNotice"></p>
     </div>

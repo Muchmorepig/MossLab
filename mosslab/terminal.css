@@ -49,7 +49,7 @@
 #termStatusBar button:focus-visible { outline-color:#d6ecca; }
 #termPeek, #termDetails { display:flex; align-items:center; gap:10px; min-width:0; flex:1; }
 #termStatusBar #termSettings { flex:none; color:#c5d7cd; padding:7px; }
-#termStatusBar svg, #termSettingsClose svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-linecap:round; stroke-linejoin:round; stroke-width:1.8; flex:none; }
+#termStatusBar svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-linecap:round; stroke-linejoin:round; stroke-width:1.8; flex:none; }
 #termPeekLabel,#termPeekState { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
 #termPeekLabel { max-width:43%; font-weight:600; }
 #termPeekState { font-size:13px; color:#b4cabe; }
@@ -96,13 +96,12 @@
 .term-launch { display:flex; align-items:center; flex-wrap:wrap; justify-content:center; gap:10px; margin:24px 0 15px; }
 .term-launch button { padding:10px 20px; border-radius:9px; }
 .term-launch button:disabled { cursor:not-allowed; opacity:.5; }
-#termProbe,#termProbeSettings {
+#termProbe {
   display:flex; align-items:center; gap:10px; font-size:13px; line-height:1.5;
   color:var(--ml-muted,#52685d);
 }
 #termProbe { margin:0 auto 12px; justify-content:center; flex-wrap:wrap; }
-#termProbeSettings { justify-content:space-between; margin-top:15px; }
-#termProbe button,#termProbeSettings button { flex:none; padding:5px 9px; font-size:13px; }
+#termProbe button { flex:none; padding:5px 9px; font-size:13px; }
 #termPreference {
   display:flex; gap:7px; align-items:center; margin:0 0 6px; padding:5px;
   cursor:pointer; font-size:14px; font-weight:500; color:#385942;
@@ -219,33 +218,19 @@ body:has(#termLive.expanded) { overflow:hidden; }
   .term-identity { font-size:12px; }
 }
 
-/* Settings remain reachable on the launcher and toolbar even with the footer off. */
-#termSettingsDialog { width:min(450px, 94vw); padding:22px; background:#fffefa; color:#1c372d; }
-.term-settings-head, #termSettingsDialog label, #termSettingsDialog dl div {
+.term-settings-head {
   display:flex; align-items:center; justify-content:space-between; gap:14px;
 }
 .term-settings-head h2 { margin:0; }
-#termSettingsClose { border:none; padding:6px; background:transparent; }
-#termSettingsClose:hover { background:#e6eee5; }
-#termSettingsClose svg { display:block; }
-#termSettingsDialog label { padding:14px; border-radius:9px; background:#eff4ec; margin:16px 0 0; cursor:pointer; }
-#termSettingsDialog small { display:block; font-weight:400; color:#567060; line-height:1.6; }
-#termSettingsDialog label small { margin-top:4px; }
-#termSettingsDialog #termFigureLayout { flex:none; width:auto; margin:0; padding:7px; font-size:14px; cursor:pointer; }
-:is(#termShowStatus,#mobilePersistent,#mobileWechat,#mobileNative,#mobileTasks) {
+:is(#mobilePersistent,#mobileWechat,#mobileNative,#mobileTasks) {
   appearance:none; flex:none; cursor:pointer; border-radius:16px; margin:0; width:37px; height:22px;
   background:#839088; border:0; padding:3px;
 }
-:is(#termShowStatus,#mobilePersistent,#mobileWechat,#mobileNative,#mobileTasks)::before { content:""; display:block; width:16px; height:16px; border-radius:50%; background:white; }
-:is(#termShowStatus,#mobilePersistent,#mobileWechat,#mobileNative,#mobileTasks):checked { background:#296444; }
-:is(#termShowStatus,#mobilePersistent,#mobileWechat,#mobileNative,#mobileTasks):checked::before { transform:translateX(15px); }
-:is(#termShowStatus,#mobilePersistent,#mobileWechat,#mobileNative,#mobileTasks):disabled { opacity:.6; }
-#termSettingsDialog h3 { font-size:15px; margin:20px 0 6px; }
-#termSettingsDialog dl { margin:0 0 14px; }
-#termSettingsDialog dl div { flex-wrap:wrap; gap:6px; padding-block:9px; border-bottom:1px solid #e5eae2; font-size:14px; }
-#termSettingsDialog dd { margin:0; font-size:12px; color:#586c5d; white-space:nowrap; }
-#termSettingsDialog kbd { padding:2px 6px; font:12px Consolas,monospace; border:1px solid #ced8cd; border-radius:5px; background:#f6f8f3; color:#294535; }
-@media(forced-colors:active) { :is(#termShowStatus,#mobilePersistent,#mobileWechat,#mobileNative,#mobileTasks) { appearance:auto; } }
+:is(#mobilePersistent,#mobileWechat,#mobileNative,#mobileTasks)::before { content:""; display:block; width:16px; height:16px; border-radius:50%; background:white; }
+:is(#mobilePersistent,#mobileWechat,#mobileNative,#mobileTasks):checked { background:#296444; }
+:is(#mobilePersistent,#mobileWechat,#mobileNative,#mobileTasks):checked::before { transform:translateX(15px); }
+:is(#mobilePersistent,#mobileWechat,#mobileNative,#mobileTasks):disabled { opacity:.6; }
+@media(forced-colors:active) { :is(#mobilePersistent,#mobileWechat,#mobileNative,#mobileTasks) { appearance:auto; } }
 
 /* One pinned Codex slot, a horizontally scrolling strip of independent shells,
    and a stationary reminder. The PTY surfaces themselves never leave the DOM. */
@@ -360,10 +345,3 @@ body:has(#termLive.expanded) { overflow:hidden; }
 #termSessionList span { overflow-wrap:anywhere; }
 #termSessionList kbd { font:12px Consolas,monospace; color:var(--ml-muted); }
 #termSessionList svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.6; }
-
-#termMobile {
-  display:flex; align-items:center; gap:10px; width:100%; margin-top:10px; padding:13px 14px;
-  font-size:14px; font-weight:600; border-radius:9px; border-color:var(--ml-line,#c7d6c6);
-}
-#termMobile svg { width:19px; height:19px; stroke:currentColor; stroke-width:1.8; fill:none; stroke-linecap:round; stroke-linejoin:round; }
-#termMobile svg:last-child { margin-left:auto; width:16px; }

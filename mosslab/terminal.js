@@ -56,7 +56,7 @@ window.projectTerminal = (() => {
 
   const panel = $('terminal'), live = $('termLive'), peek = $('termPeek');
   const bar = $('termStatusBar'), details = $('termDetails'), connection = $('termConnection');
-  const settings = $('termSettingsDialog'), showStatus = $('termShowStatus');
+  const settings = $('appSettings'), settingsAuto = $('settingsAutoCollapse');
   const divider = $('termDivider'), pin = $('termPin'), alert = $('termAlert');
   const onPage = () => $('terminalTab').hasAttribute('aria-current');
   let previous = 'chat', split = false, pinned = false, ratio = 35;
@@ -429,14 +429,25 @@ window.projectTerminal = (() => {
     if (next) { fitScreen(); revealTab(); }
   }
 
-  function openSettings() {
-    checkCodex();
-    showStatus.checked = workspace.terminal_status_bar !== false;
-    $('termFigureLayout').value = workspace.figure_layout || 'top';
-    $('termSettingsError').textContent = '';
-    settings.showModal();
+  // currentProject() can still reference the previous selection on the start
+  // screen. Only a visible workspace may probe SSH or change per-project options.
+  const settingsProject=()=>$('desk').hidden ? null : currentProject();
+  function prepareSettings() {
+    const project=settingsProject(), bound=!!(key && project?.root);
+    $('sshProjectName').textContent=project?.name || '';
+    const hint=$('sshProjectHint');
+    hint.hidden=bound;
+    hint.textContent=bound?'':project?'请先为当前课题关联 SSH 服务器目录。':'打开已关联 SSH 服务器的课题后，可配置以下选项。';
+    $('termSettingsError').textContent='';
+    $('termProbeSettings').hidden=!bound;
+    settingsAuto.checked=!!project?.terminal_auto_collapse;
+    settingsAuto.disabled=!bound || autoCollapse.disabled;
+    $('termMobile').disabled=!bound || loadingMobile;
+    if(bound)checkCodex();
   }
-  for (const id of ['termStartSettings','termLiveSettings','termSettings']) $(id).onclick = openSettings;
+  function applyFigureLayout(value) {
+    review?.setLayout(value);
+  }
   async function changeFigureLayout(value) {
     const project=currentProject(), setting=$('termFigureLayout');
     if (!project || setting.disabled || !['top','window','side'].includes(value)) return;
@@ -447,56 +458,45 @@ window.projectTerminal = (() => {
       // A browser may only allow a popup in the original user gesture.
       review?.setLayout(value);
       const result=await request('/api/research/terminal-settings',{project:project.id,figure_layout:value});
-      workspace.figure_layout=result.figure_layout;
+      window.mossSettings.syncFigureLayout(result.figure_layout);
     } catch {
       const text='图表预览布局未保存，请重试。';
       if (settings.open) $('termSettingsError').textContent=text;
       else imageNotice(text,true);
       setting.value=workspace.figure_layout || 'top';
+      applyFigureLayout(setting.value);
     } finally {
       setting.disabled=$('figureLayout').disabled=false;
     }
   }
-  $('termFigureLayout').onchange=e=>changeFigureLayout(e.target.value);
+  let loadingMobile=false;
   $('termMobile').onclick = async () => {
-    const project = currentProject();
+    const project = settingsProject();
     const error = $('termSettingsError');
     if (!key) { error.textContent = '请从桌面版或本次启动的 SSH 专用地址打开。'; return; }
     if (!project?.root) { error.textContent = '请先在本课题关联服务器目录。'; return; }
     error.textContent = '';
-    $('termMobile').disabled = true;
+    loadingMobile=$('termMobile').disabled=true;
     try {
       mobileAssets ??= Promise.all(['/mobile.css','/mobile.js'].map(loadFile));
       await mobileAssets;
-      if (settings.open && currentProject()===project) window.openMobileSettings(project, key, loadFile);
+      if (settings.open && !$('pref-ssh').hidden && settingsProject()===project) window.openMobileSettings(project, key, loadFile);
     } catch {
       mobileAssets = null;
       error.textContent = '无法加载远程设置，请重试。';
     } finally {
-      $('termMobile').disabled = false;
+      loadingMobile=false;
+      $('termMobile').disabled=!settingsProject()?.root;
     }
   };
-  $('termSettingsClose').onclick = () => settings.close();
-  settings.onclose = () => {
+  settings.addEventListener('close',()=>{
+    if ($('desk').hidden || settings.open) return;
+    const focus=document.activeElement;
+    if (focus!==$('termSettings') && focus!==document.body) return;
     if (!live.hidden) focusTerminal();
     else if (!onPage()) restoreWorkFocus();
     else $('termStartSettings').focus({preventScroll:true});
-  };
-  showStatus.onchange = async () => {
-    const project = currentProject();
-    $('termSettingsError').textContent = '';
-    showStatus.disabled = true;
-    try {
-      const result = await request('/api/research/terminal-settings', {project:project.id, status_bar:showStatus.checked});
-      workspace.terminal_status_bar = result.status_bar;
-      layout();
-    } catch {
-      showStatus.checked = workspace.terminal_status_bar !== false;
-      $('termSettingsError').textContent = '状态栏设置未保存，请重试。';
-    } finally {
-      showStatus.disabled = false;
-    }
-  };
+  });
 
   function focusTerminal(reveal = false) {
     if (live.hidden || document.querySelector('dialog:modal')) return;
@@ -682,24 +682,24 @@ window.projectTerminal = (() => {
       : (codexBlocked()?'':'Ctrl+Alt+C 启动 Codex · ')+'Ctrl+Alt+T 新建 Shell';
   }
 
-  autoCollapse.onchange = async () => {
-    const project = currentProject();
-    const value = autoCollapse.checked;
-    autoCollapse.disabled = true;
-    $('termError').textContent = '';
+  autoCollapse.onchange = settingsAuto.onchange = async e => {
+    const project = settingsProject();
+    if (!project?.root || !key) return;
+    const value = e.target.checked;
+    autoCollapse.disabled = settingsAuto.disabled = true;
+    $('termError').textContent = $('termSettingsError').textContent = '';
     try {
       await request('/api/research/terminal-settings', {project:project.id, auto_collapse:value});
-      if (currentProject()?.id === project.id) {
-        currentProject().terminal_auto_collapse = value;
-        autoCollapse.checked = value;
-      }
+      if (settingsProject()?.id === project.id) currentProject().terminal_auto_collapse = value;
     } catch {
-      if (currentProject()?.id === project.id) {
-        autoCollapse.checked = !!currentProject().terminal_auto_collapse;
-        $('termError').textContent = '自动收起设置未保存，请重试。';
+      if (settingsProject()?.id === project.id) {
+        $(settings.open?'termSettingsError':'termError').textContent = '自动收起设置未保存，请重试。';
       }
     } finally {
+      const current = settingsProject();
+      autoCollapse.checked = settingsAuto.checked = !!current?.terminal_auto_collapse;
       autoCollapse.disabled = false;
+      settingsAuto.disabled = !current?.root;
     }
   };
 
@@ -1301,5 +1301,5 @@ window.projectTerminal = (() => {
     session?.term?.focus();
   };
   window.addEventListener('pagehide', leave);
-  return {show, leave, connected, layout, disconnectNotice};
+  return {show, leave, connected, layout, disconnectNotice, prepareSettings, changeFigureLayout, applyFigureLayout};
 })();

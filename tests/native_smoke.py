@@ -106,6 +106,7 @@ def run():
                 prefs = preferences()
                 assert prefs["nav_icons_only"] is bool(attempt)
                 assert prefs["theme"] == "dark" and prefs["history"] == (1 if attempt else 3)
+                assert prefs["figure_layout"] == ("window" if attempt else "top")
                 if not attempt:
                     assert preferences(nav_icons_only=True) == dict(prefs, nav_icons_only=True)
                     updated = preferences(history=1)
@@ -113,7 +114,16 @@ def run():
                     for invalid in (1, "false", None):
                         fields = dict(theme="light", nav_icons_only=invalid)
                         assert request(base, "/api/preferences", fields, headers)[0] == 400
+                    # Before selecting a project, the launch capability is still required.
+                    assert request(base, "/api/preferences", {"figure_layout": "side"}, {"Origin": base})[0] == 403
+                    for invalid in ("bottom", "side ", "", None, 1, True, ["top"]):
+                        fields = dict(theme="light", status_bar=False, figure_layout=invalid)
+                        assert request(base, "/api/preferences", fields, headers)[0] == 400
                     assert preferences() == updated
+                    for layout in ("side", "window", "top"):
+                        assert preferences(figure_layout=layout) == dict(updated, figure_layout=layout)
+                        assert json.loads(request(base, "/api/workspace")[1])["figure_layout"] == layout
+                    print("PASS shared preview preferences without a project, validation and rollback")
                 else:
                     assert preferences(nav_icons_only=False) == dict(prefs, nav_icons_only=False)
                     print("PASS navigation preference upgrade, partial updates, validation and restart")
@@ -141,6 +151,7 @@ def run():
                     status, result = request(base, pref, dict(project=13, figure_layout="top"))
                     assert status == 200 and json.loads(result) == {"figure_layout": "top"}
                     assert json.loads(request(base, "/api/workspace")[1]) == dict(updated, figure_layout="top")
+                    assert preferences()["figure_layout"] == "top"
                     print("PASS shared figure layout, independent updates and restart")
                     assert not legacy["has_nas"]
                     assert next(p for p in workspace["projects"] if p["id"] == project)["has_nas"]
@@ -172,6 +183,8 @@ def run():
                 assert json.loads(request(base, "/api/workspace")[1])["figure_layout"] == "side"
                 status, result = request(base, pref, dict(project=project, figure_layout="window", status_bar=False))
                 assert status == 200 and json.loads(result) == {"figure_layout": "window", "status_bar": False}
+                after_project = preferences()
+                assert after_project["figure_layout"] == "window" and not after_project["status_bar"]
                 check_nas(base,headers,Path(folder),project)
                 assert request(base, "/api/projects", {"name": "new"})[0] == 409
                 template = dict(project=project, title="Demo", source="Fig 2", color="#223344",

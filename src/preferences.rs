@@ -3,7 +3,7 @@ use super::{
     bad, field, json_response, storage, Connection, OptionalExtension, Response, Result, StatusCode,
 };
 use rusqlite::{Transaction, TransactionBehavior};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 pub(super) fn migrate(db: &Connection) -> rusqlite::Result<()> {
     // Serialize the column check and upgrade if two windows start together.
@@ -20,6 +20,33 @@ pub(super) fn migrate(db: &Connection) -> rusqlite::Result<()> {
         )?;
     }
     tx.commit()
+}
+
+// Both the landing page and an open project change these device-wide values.
+// The caller's transaction also covers any other settings in the same request.
+pub(super) fn update_terminal(db: &Connection, obj: &Value) -> Result<Map<String, Value>> {
+    let mut saved = Map::new();
+    if let Some(show) = obj.get("status_bar") {
+        let bar = show.as_bool().ok_or_else(|| bad("无效的终端状态栏设置"))?;
+        db.execute(
+            "INSERT INTO terminal_settings(id,status_bar) VALUES(1,?)
+                    ON CONFLICT(id) DO UPDATE SET status_bar=excluded.status_bar",
+            [bar],
+        )?;
+        saved.insert("status_bar".into(), Value::Bool(bar));
+    }
+    if let Some(layout) = obj.get("figure_layout") {
+        let layout = layout.as_str()
+            .filter(|s| matches!(*s, "top" | "side" | "window"))
+            .ok_or_else(|| bad("无效的图表预览布局"))?;
+        db.execute(
+            "INSERT INTO terminal_figure_settings(id,figure_layout) VALUES(1,?)
+                    ON CONFLICT(id) DO UPDATE SET figure_layout=excluded.figure_layout",
+            [layout],
+        )?;
+        saved.insert("figure_layout".into(), Value::String(layout.to_owned()));
+    }
+    Ok(saved)
 }
 
 pub(super) fn handle(db: &Connection, obj: &Value) -> Result<Response> {
@@ -57,14 +84,7 @@ pub(super) fn handle(db: &Connection, obj: &Value) -> Result<Response> {
             [icons],
         )?;
     }
-    if let Some(show) = obj.get("status_bar") {
-        let bar = show.as_bool().ok_or_else(|| bad("无效的终端状态栏设置"))?;
-        tx.execute(
-            "INSERT INTO terminal_settings(id,status_bar) VALUES(1,?)
-                    ON CONFLICT(id) DO UPDATE SET status_bar=excluded.status_bar",
-            [bar],
-        )?;
-    }
+    update_terminal(&tx, obj)?;
     let (theme, history, nav_icons_only) = tx
         .query_row(
             "SELECT theme,history,nav_icons_only FROM app_preferences WHERE id=1",
@@ -81,11 +101,19 @@ pub(super) fn handle(db: &Connection, obj: &Value) -> Result<Response> {
         )
         .optional()?
         .unwrap_or(true);
+    let layout = tx
+        .query_row(
+            "SELECT figure_layout FROM terminal_figure_settings WHERE id=1",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+        .unwrap_or_else(|| "top".to_owned());
     let default = storage::default_location(&tx)?;
     tx.commit()?;
     Ok(json_response(
         StatusCode::OK,
         json!({"theme":theme,"history":history,"nav_icons_only":nav_icons_only,
-               "status_bar":bar,"default_location":default}),
+               "status_bar":bar,"figure_layout":layout,"default_location":default}),
     ))
 }

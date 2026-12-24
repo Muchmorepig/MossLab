@@ -346,12 +346,19 @@ window.mossSettings = (() => {
     document.documentElement.dataset.navIcons=String(!!prefs.nav_icons_only);
     $('chatHistoryLimit').value=prefs.history;
     $('settingsBar').checked=prefs.status_bar;
+    if(workspace.figure_layout!==prefs.figure_layout)window.projectTerminal?.applyFigureLayout(prefs.figure_layout);
+    syncFigureLayout(prefs.figure_layout);
     $('defaultFolder').value=prefs.default_location;
     workspace.default_location=prefs.default_location;
     if(workspace.terminal_status_bar!==prefs.status_bar){
       workspace.terminal_status_bar=prefs.status_bar;
       if(window.projectTerminal&&!$('desk').hidden)window.projectTerminal.layout();
     }
+  }
+  function syncFigureLayout(value){
+    workspace.figure_layout=value||'top';
+    if(prefs)prefs.figure_layout=workspace.figure_layout;
+    $('termFigureLayout').value=workspace.figure_layout;
   }
   const initial=post('preferences',{}).then(preferences).catch(()=>{});
   async function savePrefs(fields,control){
@@ -371,12 +378,15 @@ window.mossSettings = (() => {
   $('appTheme').onchange=e=>savePrefs({theme:e.target.value},e.target);
   $('chatHistoryLimit').onchange=e=>savePrefs({history:Number(e.target.value)},e.target);
   $('settingsBar').onchange=e=>savePrefs({status_bar:e.target.checked},e.target);
+  $('termFigureLayout').onchange=e=>{
+    if(active)window.projectTerminal.changeFigureLayout(e.target.value);
+    else savePrefs({figure_layout:e.target.value},e.target);
+  };
   $('defaultFolderForm').onsubmit=e=>{
     e.preventDefault();
     savePrefs({location:$('defaultFolder').value.trim()},e.submitter||$('defaultFolder'));
   };
   $('toChat').onclick=()=>{dialog.close();choosePanel('chat');$('chatInput').focus()};
-  $('settingsShortcuts').append($('termSettingsDialog').querySelector('dl').cloneNode(true));
   function panel(section){
     notice('');
     for(const b of dialog.querySelectorAll('[data-pref]')){
@@ -385,10 +395,14 @@ window.mossSettings = (() => {
       if(current)b.setAttribute('aria-current','page');
       else b.removeAttribute('aria-current');
     }
+    if(section==='ssh')window.projectTerminal.prepareSettings();
     $('settingsMain').scrollTop=0;
   }
   for(const b of dialog.querySelectorAll('[data-pref]'))b.onclick=()=>panel(b.dataset.pref);
+  let opening=0;
   async function openSettings(section='models'){
+    if(dialog.open)return;
+    const generation=++opening;
     closeMenu();
     $('toChat').hidden=!active;
     panel(section);
@@ -398,24 +412,32 @@ window.mossSettings = (() => {
       const [data,settings]=await Promise.all([
         post('chat/settings',{action:'list',project:active||null}),post('preferences',{})
       ]);
-      if(!dialog.open)return;
+      if(!dialog.open||generation!==opening)return;
       accept(data);
       $('addModel').disabled=$('defaultModel').disabled=false;
       preferences(settings);
       renderModels();
     }catch(e){
+      if(!dialog.open||generation!==opening)return;
       notice(e.message,true);
       $('addModel').disabled=!catalog;
       $('defaultModel').disabled=!catalog;
     }finally{
-      dialog.querySelector('.settings-frame').inert=false;
-      if(dialog.open)dialog.querySelector('[aria-current=page]').focus();
+      if(generation===opening){
+        dialog.querySelector('.settings-frame').inert=false;
+        if(dialog.open)dialog.querySelector('[aria-current=page]').focus();
+      }
     }
   }
   for(const button of [$('deskSettings'),$('landingSettings')]){
     button.hidden=false;
+    button.onmousedown=e=>{if(e.button===0)e.preventDefault()};
     button.onclick=()=>openSettings();
   }
+  for(const button of [$('termStartSettings'),$('termSettings')]){
+    button.hidden=false;
+    button.onclick=()=>openSettings('ssh');
+  }
   const label = t => choices(t.service_id).find(m=>m.model===t.model)?.label;
-  return {load,complete,closeMenu,label};
+  return {load,complete,closeMenu,label,syncFigureLayout};
 })();

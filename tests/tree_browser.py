@@ -42,7 +42,10 @@ def check_browser(url, project_path, tmp):
         page.goto(url)
         saved = page.locator("#savedProjects")
         expect(saved).to_be_hidden()
-        expect(page.locator("#landing").get_by_role("button")).to_have_count(2 if "#terminal=" in url else 1)
+        expect(page.locator("#landing").get_by_role("button")).to_have_count(3 if "#terminal=" in url else 2)
+        help_button = page.locator("#landingShortcuts")
+        expect(help_button).to_have_accessible_name("查看快捷键")
+        expect(help_button.locator("svg")).to_be_visible()
         if "#terminal=" in url:
             expect(page.locator("#landingSettings")).to_have_accessible_name("MossLab 设置")
             assert not page.locator("#landingSettings").inner_text().strip()
@@ -75,6 +78,13 @@ def check_browser(url, project_path, tmp):
             assert page.evaluate("document.documentElement.scrollWidth") == width
             expect(page.get_by_role("button", name="新建课题", exact=True)).to_be_visible()
             expect(page.locator("#createStart .folder-icon")).to_be_visible()
+        # This also exercises the read-only shortcut sheet without the private launch token.
+        help_button.click()
+        help_sheet = page.locator("#shortcutDialog")
+        expect(help_sheet).to_be_visible()
+        assert help_sheet.evaluate("d=>d.scrollWidth<=d.clientWidth+1 && d.getBoundingClientRect().right<=innerWidth")
+        page.locator("#shortcutClose").click()
+        expect(help_sheet).to_be_hidden()
         page.set_viewport_size({"width": 1280, "height": 800})
         page.locator("#createStart").click()
         page.locator("#name").fill("我的目录")

@@ -137,10 +137,11 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/":
             return self.send_bytes(200, (ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
-        if path in {"/research.js", "/workbench.css", "/chat.js", "/chat.css", "/chat-view.js", "/chat-markdown.js",
-                    "/markdown-it.js", "/markdown-it-LICENSE.txt", "/pdf.mjs", "/pdf.worker.mjs", "/jszip.js",
+        local_assets = {"/research.js", "/workbench.css", "/chat.js", "/chat.css", "/chat-view.js",
+                        "/chat-markdown.js", "/shortcuts.js", "/shortcuts.css"}
+        if path in local_assets or path in {"/markdown-it.js", "/markdown-it-LICENSE.txt", "/pdf.mjs", "/pdf.worker.mjs", "/jszip.js",
                     "/pdfjs-LICENSE.txt", "/jszip-LICENSE.txt"}:
-            base = ROOT if path in {"/research.js","/workbench.css","/chat.js","/chat.css","/chat-view.js","/chat-markdown.js"} else ROOT.parent / "target/mosslab-web"
+            base = ROOT if path in local_assets else ROOT.parent / "target/mosslab-web"
             file = base / path[1:]
             if not file.is_file():
                 return self.reply(404, {"error":"运行 python tools/prepare_web.py 准备解析组件"})

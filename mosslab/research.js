@@ -50,12 +50,6 @@ panels.forEach((button,index)=>{
   const symbol=button.querySelector('.nav-symbol');
   symbol.dataset.key=digit;
   button.onclick=()=>choosePanel(button.dataset.panel);
-  const shortcuts=$('navShortcuts');
-  if(shortcuts){
-    const row=document.createElement('div');
-    row.append(symbol.querySelector('svg').cloneNode(true),textNode('span',name),textNode('kbd',key));
-    shortcuts.append(row);
-  }
 });
 function hideNavKeys(){ $('tabs').classList.remove('show-keys') }
 document.addEventListener('keydown',e=>{

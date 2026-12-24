@@ -6,6 +6,11 @@ from remote_files_browser import check_file_toolbar, workbook, tiny_pdf
 
 def check_navigation(page, has_settings):
     # The plain HTTP compatibility page intentionally has no settings capability.
+    shortcuts = page.locator("#deskShortcuts")
+    expect(shortcuts).to_be_visible()
+    expect(shortcuts).to_have_accessible_name("查看快捷键")
+    expect(shortcuts.locator("svg")).to_be_visible()
+    assert not shortcuts.inner_text().strip()
     settings = page.locator("#deskSettings")
     if has_settings:
         expect(settings).to_be_visible()
@@ -28,7 +33,8 @@ def check_navigation(page, has_settings):
             page.set_viewport_size(dict(width=width, height=720))
             report = page.locator('.desk-top').evaluate("""(top,hasSettings) => {
                 const tabs = [...top.querySelectorAll('#tabs button[data-panel]')];
-                const fixed = ['#backHome','#storageButton','#terminalTab',...(hasSettings?['#deskSettings']:[])]
+                const fixed = ['#backHome','#storageButton','#deskShortcuts','#terminalTab',
+                               ...(hasSettings?['#deskSettings']:[])]
                     .map(selector => top.querySelector(selector));
                 const center = top.querySelector('#backHome').getBoundingClientRect();
                 const y = center.top+center.height/2;

@@ -41,14 +41,17 @@ def check_fold(page, marker):
 
 def set_status_bar(page, opener, visible):
     page.locator(opener).click()
-    dialog = page.locator("#termSettingsDialog")
-    expect(dialog).to_be_visible()
-    expect(dialog).to_contain_text(re.compile("Ctrl", re.I))
-    toggle = dialog.locator("#termShowStatus")
+    if opener == "#deskSettings":
+        page.locator("[data-pref=ssh]").click()
+    dialog = page.locator("#appSettings")
+    expect(dialog.locator("#pref-ssh")).to_be_visible()
+    expect(dialog.locator("[data-pref=ssh]")).to_have_attribute("aria-current", "page")
+    toggle = dialog.locator("#settingsBar")
     expect(toggle).to_be_checked(checked=not visible)
-    with page.expect_response(lambda r: r.url.endswith("/api/research/terminal-settings")) as saved:
+    with page.expect_response(lambda r: r.url.endswith("/api/preferences") and
+                              r.request.post_data_json.get("status_bar") is visible) as saved:
         toggle.set_checked(visible)
-    assert saved.value.ok
+    assert saved.value.ok and saved.value.json()["status_bar"] is visible
     expect(toggle).to_be_enabled()
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
@@ -91,7 +94,7 @@ def check_dock(page, directory, command):
     page.keyboard.press("Control+Backquote")
     expect(term).to_be_visible()
     expect(page.locator("#termInline #termState")).to_be_visible()
-    set_status_bar(page, "#termLiveSettings", True)
+    set_status_bar(page, "#deskSettings", True)
     page.locator("#termMinimize").click()
     view.focus()
     (project/".signal").touch()
@@ -238,10 +241,27 @@ def check_scrollback(page, directory):
     expect(page.locator("#termSize")).not_to_have_text(initial_size)
     expect(page.locator("#termFocus")).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#termSize")).to_have_text(re.compile(r"\d+ × \d+"))
+    expect(page.locator("#termFocusShortcuts")).to_be_visible()
+    # Help must not send its shortcut, search terms or Escape to a partially typed command.
+    terminal_input = page.locator("#termScreen textarea")
+    expect(terminal_input).to_be_focused()
+    page.keyboard.insert_text("printf 'help-check=%s\\n' pre")
+    page.keyboard.press("Control+Shift+/")
+    expect(page.locator("#shortcutSearch")).to_be_focused()
+    page.keyboard.type("Ctrl+Alt+C")
+    page.locator("#shortcutSearch").fill("")
+    page.keyboard.press("Escape")
+    expect(page.locator("#shortcutDialog")).to_be_hidden()
+    expect(terminal_input).to_be_focused()
+    expect(page.locator("#termFocus")).to_have_attribute("aria-pressed", "true")
+    command("served")
+    expect(rows).to_contain_text("help-check=preserved")
+    print("PASS keyboard shortcut help preserves focused SSH input and terminal mode")
     cols, lines = page.locator("#termSize").inner_text().split(" × ")
     command("stty size")
     expect(rows).to_contain_text(f"{lines} {cols}")
     page.locator("#termFocus").click()
+    expect(page.locator("#termFocusShortcuts")).to_be_hidden()
     expect(page.locator("#termSize")).to_have_text(initial_size)
     # Cross several flow-control windows. The DOM should have one row per
     # visible terminal line, and scrolling up must not stop incoming data.
@@ -432,7 +452,8 @@ def check_windows_terminal(page, tmp, close_native):
         # closing its title bar notifies the workbench before reopening inline.
         close_native("MossLab · Codex 图表预览")
         expect(opener).to_have_attribute("aria-expanded", "false", timeout=15000)
-        page.locator("#termLiveSettings").click()
+        page.locator("#deskSettings").click()
+        page.locator("[data-pref=ssh]").click()
         choose_layout(page, "#termFigureLayout", "top")
         expect(page.locator("#termFigureLayout")).to_be_enabled()
         page.keyboard.press("Escape")
