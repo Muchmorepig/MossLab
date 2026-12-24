@@ -136,6 +136,30 @@ class IlinkTests(unittest.TestCase):
         self.assertEqual(ilink.receive(ACCOUNT, cursor), (cursor, []))
         self.assertEqual(self.request("getupdates"), {"get_updates_buf": cursor})
 
+    def test_direct_text_wire_metadata_and_item_id(self):
+        item = dict(ITEM, msg_id="v1:15230", text_item={"text": "待审批"},
+                    button_item_list=[], at_bot_username_list=[],
+                    create_time_ms=1234567890123, update_time_ms=1234567890123)
+        msg = dict(MESSAGE, session_id="", group_id="", root_id=0, parent_id=0,
+                   delete_time_ms=0, item_list=[item], message_id="1234")
+        for mid in ("1234", "15230"):
+            self.reply({"msgs": [msg], "get_updates_buf": "next", "sync_buf": "old"})
+            info = {}
+            cursor, batch = ilink.receive(ACCOUNT, "", info)
+            self.assertEqual(cursor, "next")
+            self.assertEqual(batch, [dict(sender=OWNER, text="待审批", id=mid, context=CONTEXT)])
+            self.assertNotIn(CONTEXT, repr(info))
+            msg.pop("message_id", None)
+        self.reply({"message_id":"817"})
+        self.assertTrue(ilink.send(ACCOUNT, CONTEXT, "暂无待审批请求"))
+        for extra in (dict(button_item_list=[{}]), dict(at_bot_username_list=["user"]),
+                      dict(button_item_list={}), dict(unknown_metadata=[]), dict(ref_msg={}),
+                      dict(msg_id="v1:0")):
+            report = {}
+            self.assertIsNone(ilink._message(ACCOUNT, dict(msg, item_list=[dict(item, **extra)]), report))
+            self.assertIn("忽略", report["inbound"])
+            self.assertNotIn(OWNER, repr(report))
+
     def test_only_plain_completed_owner_messages_to_this_bot(self):
         invalid = [None, {}, dict(MESSAGE, from_user_id="other@im.wechat"),
                    dict(MESSAGE, to_user_id="other@im.bot"), dict(MESSAGE, group_id="group"),
@@ -161,9 +185,11 @@ class IlinkTests(unittest.TestCase):
         self.reply({"ret": 0, "errmsg": ""})
         ids = set()
         for _ in range(2):
-            self.assertIsNone(ilink.send(ACCOUNT, CONTEXT, "审批\n仅一次"))
+            self.assertFalse(ilink.send(ACCOUNT, CONTEXT, "审批\n仅一次"))
             body = self.request("sendmessage")
-            ids.add(body["msg"].pop("client_id"))
+            cid = body["msg"].pop("client_id")
+            self.assertRegex(cid, r"^mosslab:[0-9]{13}-[0-9a-f]{8}$")
+            ids.add(cid)
             self.assertEqual(body, {"msg": {"from_user_id": "", "to_user_id": OWNER,
                                             "message_type": 2, "message_state": 2,
                                             "context_token": CONTEXT, "item_list": [

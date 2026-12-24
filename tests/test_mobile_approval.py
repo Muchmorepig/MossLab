@@ -35,7 +35,7 @@ def poll(qrcode,verify_code="",base_url=""):
     assert qrcode=="opaque" and verify_code=="0342"
     return dict(status="confirmed",account=dict(user_id="owner",token="synthetic-secret"))
 
-def receive(account,cursor):
+def receive(account,cursor,report=None):
     time.sleep(.025)
     if Path("expired").exists():
         raise IlinkExpired()
@@ -204,6 +204,61 @@ class ApprovalTest(unittest.TestCase):
         (self.folder/"offline").touch()
         self.outcome(self.hook())
         self.assertFalse(self.call("status")["pending"])
+
+    def test_repaired_transport_receives_realistic_query_then_approval(self):
+        # Keep the actual HTTP payload building, response parsing, listener and
+        # hook. Replace only the HTTPS endpoint with a local synthetic mailbox.
+        source = (SRC/"wechat_ilink.py").read_text() + r'''
+from pathlib import Path
+import time
+
+def _request(base_url, endpoint, payload=None, token=None, long_poll=False):
+    folder = Path(__file__).parent
+    if endpoint == "getupdates":
+        time.sleep(.03)
+        path = folder/"inbox"
+        rows = path.read_text().splitlines() if path.exists() else []
+        msgs = []
+        for row in rows[int(payload["get_updates_buf"] or "0"):]:
+            data = json.loads(row)
+            msgs.append(dict(message_id=data["id"], from_user_id="owner@im.wechat",
+                to_user_id="bot@im.bot", group_id="", session_id="", message_type=1,
+                message_state=2, delete_time_ms=0, context_token="private-context",
+                item_list=[dict(type=1, is_completed=True, msg_id="v1:"+data["id"],
+                                button_item_list=[], at_bot_username_list=[],
+                                text_item={"text":data["text"]})]))
+        return dict(msgs=msgs,get_updates_buf=str(len(rows)))
+    assert endpoint == "sendmessage"
+    with (folder/"outbox").open("a") as log:
+        print(json.dumps(payload["msg"]["item_list"][0]["text_item"]["text"]),file=log)
+    return {"message_id":"99999"}
+'''
+        self.assertIn("error", self.call("enable"))
+        import sqlite3
+        db = sqlite3.connect(self.folder/"mobile.sqlite3")
+        with db:
+            account=dict(user_id="owner@im.wechat", bot_id="bot@im.bot",
+                         token="synthetic-secret", base_url="https://ilinkai.weixin.qq.com")
+            for k,v in {"account":account,"epoch":"before"}.items():
+                db.execute("INSERT INTO state VALUES(?,?)",(k,json.dumps(v)))
+            db.execute("INSERT INTO projects VALUES(?,?)",(SLOT,str(self.project)))
+        db.close()
+        scripts={"wechat_ilink.py":source,"approval.py":(SRC/"approval.py").read_text()}
+        self.assertEqual(self.call("repair",scripts=scripts), {"ok":True})
+        self.message("待审批")
+        log = self.folder/"outbox"
+        wait_for(lambda: log.exists() and log.stat().st_size)
+        self.assertIn("暂无待审批请求",json.loads(log.read_text().splitlines()[0]))
+        proc = self.hook("pwd")
+        ident = self.pending()
+        self.message("同意 "+ident)
+        self.outcome(proc,"allow")
+        status = self.call("status")
+        self.assertTrue(status["contact"])
+        self.assertIn("已提交",status["diagnostics"]["outbound"])
+        self.assertIn("已同意一次",status["diagnostics"]["hook"])
+        for secret in ("private-context","owner@im.wechat","synthetic-secret"):
+            self.assertNotIn(secret,json.dumps(status))
 
     def test_timeout_and_expired_login(self):
         self.pair()

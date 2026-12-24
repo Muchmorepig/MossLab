@@ -92,15 +92,93 @@ def bind(db, account):
     put(db, "epoch", secrets.token_hex(16))
 
 
+def running():
+    # A recent heartbeat alone can be stale after a process exits.
+    with (HOME / "listener.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
+
+
 def online(db):
-    return 0 <= time.time() - read(db, "heartbeat", 0) < 90
+    return 0 <= time.time() - read(db, "heartbeat", 0) < 90 and running()
 
 
 def start_worker(db):
-    if read(db, "epoch") and not read(db, "expired") and not online(db):
+    if read(db, "epoch") and not read(db, "expired") and not running():
         subprocess.Popen([sys.executable, "-I", str(HOME / "approval.py"), "listen"],
                          cwd=str(HOME), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+
+
+def repair(db):
+    # The original listener checks epoch after each long poll and exits when
+    # it is empty. Drain it before starting new code, retaining the cursor.
+    # A second repair can recover even if the first SSH client disappeared.
+    with (HOME / "repair.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {"error": "正在修复，请稍后刷新状态。"}
+        with transaction(db):
+            if not read(db, "account") or read(db, "expired"):
+                return {"error": "此服务器账号没有有效的微信绑定。"}
+            expire(db)
+            if db.execute(f"SELECT 1 FROM requests WHERE state IN {ACTIVE} LIMIT 1").fetchone():
+                return {"error": "仍有审批在等待，请处理或等到超时后再修复。"}
+            marker = secrets.token_hex(16)
+            put(db, "repair", marker)
+            put(db, "epoch", None)
+            put(db, "heartbeat", 0)
+        limit = time.monotonic() + 44
+        stopped = False
+        try:
+            while running() and time.monotonic() < limit:
+                time.sleep(.15)
+            stopped = not running()
+        finally:
+            with transaction(db):
+                # Unbinding or pairing again during a repair takes precedence.
+                current = read(db, "repair") == marker and bool(read(db, "account"))
+                if current:
+                    put(db, "epoch", secrets.token_hex(16))
+                    db.execute("DELETE FROM state WHERE key='repair' OR key LIKE 'diag:%'")
+            if current:
+                start_worker(db)
+        if not current:
+            return {"error": "绑定已变更，请刷新状态。"}
+        if not stopped:
+            return {"error": "旧服务仍在退出，请稍后再点修复微信连接。"}
+        limit = time.monotonic() + 3
+        while not running() and time.monotonic() < limit:
+            time.sleep(.08)
+        if not running():
+            return {"error": "后台服务未启动，请检查服务器是否允许后台进程。"}
+        return {"ok": True}
+
+
+def record(db, field, label):
+    # Call only with fixed summaries or sanitized iLink errors, never payloads.
+    put(db, "diag:" + field, [int(time.time()), label])
+
+
+def diagnostic(db, key, initial):
+    item = read(db, "diag:" + key)
+    if not item:
+        return initial
+    seconds = max(0, int(time.time()) - item[0])
+    age = f"{seconds} 秒前" if seconds < 60 else f"{seconds // 60} 分钟前"
+    return age + " · " + item[1]
+
+
+def diagnostics(db, slot):
+    return dict(listener="正在运行" if running() else "未运行，请刷新或修复连接",
+                poll=diagnostic(db, "poll", "等待首次轮询"),
+                inbound=diagnostic(db, "inbound", "尚未收到消息，请私聊发送待审批"),
+                outbound=diagnostic(db, "outbound", "尚无回复"),
+                hook=diagnostic(db, "hook:" + slot, "本课题尚未触发审批"))
 
 
 def status(db, slot):
@@ -116,6 +194,8 @@ def status(db, slot):
                 item["decision"] = LABELS[row["state"]]
                 history.append(item)
         return dict(bound=bool(read(db, "account")), expired=bool(read(db, "expired")),
+                    diagnostics=diagnostics(db, slot),
+                    starting=running() and not read(db, "diag:poll"),
                     contact=bool(read(db, "context")), online=online(db), pending=pending,
                     enabled=bool(db.execute("SELECT 1 FROM projects WHERE slot=?", (slot,)).fetchone()),
                     history=history[:20])
@@ -150,6 +230,7 @@ def handle_message(db, epoch, msg):
         return
     if not db.execute("INSERT OR IGNORE INTO processed VALUES(?)", (msg["id"],)).rowcount:
         return
+    record(db, "inbound", "收到待审批查询" if msg["text"] == "待审批" else "收到本人文字消息")
     put(db, "context", msg["context"])
     expire(db)
     if msg["text"] == "待审批":
@@ -164,6 +245,21 @@ def handle_message(db, epoch, msg):
     if not changed:
         return f"MossLab · {ident} 不存在、已处理或已过期。"
     return f"MossLab · 已收到「{verb} {ident}」。执行结果以 Codex 终端为准。"
+
+
+def deliver(db, epoch, account, context, text):
+    try:
+        receipt = wx.send(account, context, text)
+        result = "已提交，已取得消息编号" if receipt else "已提交，接口未返回消息编号"
+    except wx.IlinkError as exc:
+        with transaction(db):
+            if epoch == read(db, "epoch"):
+                record(db, "outbound", str(exc) or "发送失败")
+        return False
+    with transaction(db):
+        if epoch == read(db, "epoch"):
+            record(db, "outbound", result)
+    return True
 
 
 def listen(db):
@@ -182,12 +278,17 @@ def listen(db):
                 return
             account = read(db, "account")
             try:
-                cursor, messages = wx.receive(account, read(db, "cursor", ""))
+                report = {}
+                cursor, messages = wx.receive(account, read(db, "cursor", ""), report)
                 replies = []
                 with transaction(db):
                     if epoch != read(db, "epoch"):
                         continue
-                    put(db, "heartbeat", time.time())
+                    if not report.get("timeout"):
+                        put(db, "heartbeat", time.time())
+                    record(db, "poll", report.get("poll", "轮询正常"))
+                    if "inbound" in report:
+                        record(db, "inbound", report["inbound"])
                     for msg in messages:
                         reply = handle_message(db, epoch, msg)
                         if reply:
@@ -197,7 +298,7 @@ def listen(db):
                 for context, text in replies:
                     if epoch != read(db, "epoch"):
                         break
-                    wx.send(account, context, text)
+                    deliver(db, epoch, account, context, text)
                 delay = 1
                 time.sleep(0.3)
             except wx.IlinkExpired:
@@ -206,7 +307,11 @@ def listen(db):
                         revoke(db)
                         put(db, "expired", True)
                         return
-            except wx.IlinkError:
+            except wx.IlinkError as exc:
+                with transaction(db):
+                    if epoch == read(db, "epoch"):
+                        record(db, "poll", str(exc) or "轮询失败")
+                        put(db, "heartbeat", 0)
                 time.sleep(delay)
                 delay = min(delay * 2, 30)
 
@@ -226,14 +331,23 @@ def eligible(event):
 
 
 def request(db, event, slot, root, parent):
-    if not eligible(event) or event.get("cwd") != root or not os.path.isabs(root):
+    if not os.path.isabs(root) or not re.fullmatch("[0-9a-f]{16,32}", slot):
         return
     with transaction(db):
         bound = db.execute("SELECT root FROM projects WHERE slot=?", (slot,)).fetchone()
         epoch, context = read(db, "epoch"), read(db, "context")
-        if not bound or bound[0] != root or not epoch or not context or read(db, "expired"):
+        if not bound or bound[0] != root or not epoch or read(db, "expired"):
+            return
+        field = "hook:" + slot
+        if not eligible(event) or event.get("cwd") != root:
+            record(db, field, "命令或目录不在允许范围，交回终端")
+            return
+        if not context:
+            record(db, field, "缺少私聊上下文，请在微信发送待审批")
+            start_worker(db)
             return
         if not online(db):
+            record(db, field, "微信离线，交回终端")
             start_worker(db)
             return
         expire(db)
@@ -245,10 +359,11 @@ def request(db, event, slot, root, parent):
                    (ident, epoch, slot, event["session_id"], event["turn_id"],
                     event["tool_input"]["command"], now, now + TTL))
         notice = notices(db, ident)
-    try:
-        wx.send(account, context, notice)
-    except wx.IlinkError:
+        record(db, field, "请求已生成，等待微信回复")
+    if not deliver(db, epoch, account, context, notice):
         with transaction(db):
+            if epoch == read(db, "epoch"):
+                record(db, field, "发送失败，交回终端")
             db.execute("UPDATE requests SET state='local' WHERE id=? AND state='pending'", (ident,))
     while True:
         row = db.execute("SELECT state,expires FROM requests WHERE id=?", (ident,)).fetchone()
@@ -268,6 +383,7 @@ def request(db, event, slot, root, parent):
             else:
                 decision = {"yes": "allow", "no": "deny"}.get(row["state"], "local")
             db.execute("UPDATE requests SET state=? WHERE id=?", (decision, ident))
+            record(db, field, LABELS[decision])
             if decision in ("allow", "deny"):
                 return {"hookSpecificOutput": {"hookEventName": "PermissionRequest",
                                                "decision": {"behavior": decision}}}
@@ -277,7 +393,7 @@ def request(db, event, slot, root, parent):
 def hook():
     try:
         event = json.loads(sys.stdin.buffer.read(65537))
-        if not eligible(event):
+        if not isinstance(event, dict) or event.get("hook_event_name") != "PermissionRequest":
             return
         result = request(connect(), event, os.environ["MOSSLAB_SLOT"],
                          os.environ["MOSSLAB_PROJECT_ROOT"], os.getppid())

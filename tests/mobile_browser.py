@@ -28,6 +28,14 @@ def check_mobile(page):
         elif action == "cancel":
             assert body["nonce"] == "scan-token" and "verify_code" not in body
             result = {"ok": True}
+        elif action == "repair":
+            assert host["bound"] and set(body) == {"project", "host", "root", "action"}
+            if sum(c["action"] == "repair" for c in calls) == 1:
+                route.fulfill(status=400, json={"error": "微信服务正在更新，请稍后重试。"})
+                return
+            host["diagnostics"] = dict(listener="已启动", poll="轮询中", inbound="<b>等待私聊</b>",
+                                       outbound="尚未发送", hook="等待审批请求", unexpected="不显示")
+            result = {"ok": True}
         elif action == "unbind":
             host.update(bound=False, online=False, contact=False, enabled=False)
             state.update(wechat=False)
@@ -52,6 +60,8 @@ def check_mobile(page):
         assert not calls
         loc("#termMobile").click()
         expect(loc("#mobileStatus")).to_contain_text("微信未绑定")
+        diagnostics, repair = loc("#mobileDiagnostics"), loc("#mobileRepair")
+        expect(diagnostics).to_be_hidden()
         persistent, wechat = loc("#mobilePersistent"), loc("#mobileWechat")
         expect(persistent).not_to_be_checked()
         expect(wechat).to_be_disabled()
@@ -68,10 +78,31 @@ def check_mobile(page):
         expect(qr).to_be_hidden()
         expect(code).to_have_value("")
         expect(loc("#mobileAccount")).to_contain_text("待审批")
+        expect(diagnostics).to_contain_text("未提供诊断信息")
+        repair.click()
+        expect(loc("#mobileError")).to_contain_text("微信服务正在更新")
+        expect(repair).to_be_enabled()
+        assert repair.evaluate("""b => {
+            b.click();
+            const disabled = b.disabled;
+            b.click();
+            return disabled;
+        }""")
+        expect(loc("#mobileNote")).to_contain_text("重新私聊")
+        assert [c["action"] for c in calls[-3:]] == ["repair", "repair", "status"]
+        expect(diagnostics.locator("dd")).to_have_count(5)
+        expect(diagnostics).to_contain_text("<b>等待私聊</b>")
+        expect(diagnostics.locator("b")).to_have_count(0)
+        expect(diagnostics).not_to_contain_text("不显示")
+        expect(diagnostics).to_contain_text("手机是否收到")
+        expect(persistent).to_be_checked()
+        expect(wechat).not_to_be_checked()
+        host["diagnostics"].update(inbound="已收到私聊", outbound="已提交")
         host.update(contact=True, pending=[{"id": "DEMO", "command": "<b>pwd</b>"}],
                     history=[{"id": "DEMO2", "command": "ls", "time": "10:20 UTC", "decision": "拒绝"}])
         loc("#mobileRefresh").click()
         expect(loc("#mobilePending")).to_contain_text("<b>pwd</b>")
+        expect(diagnostics).to_contain_text("已收到私聊")
         expect(loc("#mobilePending b")).to_have_count(0)
         loc("#mobileHistory summary").click()
         expect(loc("#mobileHistory")).to_contain_text("拒绝")
@@ -93,6 +124,7 @@ def check_mobile(page):
         page.once("dialog", lambda d: d.accept())
         loc("#mobileUnbind").click()
         expect(loc("#mobileBind")).to_be_visible()
+        expect(diagnostics).to_be_hidden()
         expect(wechat).not_to_be_checked()
         expect(persistent).to_be_checked()
         loc("#mobileBind").click()
@@ -106,7 +138,7 @@ def check_mobile(page):
         loc("#mobileClose").click()
         loc("#termSettingsClose").click()
         loc('#tabs [data-panel="server"]').click()
-        print("PASS mobile configuration, QR, verification, safe display, revocation and cancellation")
+        print("PASS mobile configuration, QR, verification, repair, diagnostics, safe display and revocation")
     finally:
         page.unroute(route, intercept)
 

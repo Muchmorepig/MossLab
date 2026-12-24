@@ -216,7 +216,7 @@ if __name__ == "__main__":
     from codex_launch import check_launch
     check_launch()
     import unittest
-    for name in ("test_persistent_pty.py", "test_wechat_ilink.py", "test_mobile_approval.py"):
+    for name in ("test_persistent_pty.py", "test_wechat_ilink.py", "test_mobile_approval.py", "test_listener_upgrade.py"):
         suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"), pattern=name)
         if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
             raise SystemExit(1)

@@ -11,6 +11,7 @@ import re
 import secrets
 import socket
 import ssl
+import time
 from urllib.parse import urlencode
 
 
@@ -115,7 +116,9 @@ def _request(base_url, endpoint, payload=None, token=None, long_poll=False):
     if -14 in codes:
         raise IlinkExpired("微信登录已失效，请重新扫码")
     if any(type(code) is not int or code != 0 for code in codes):
-        raise IlinkError("微信服务拒绝了请求，请检查绑定和会话状态")
+        code = next((c for c in codes if type(c) is int and c and abs(c) < 100000), None)
+        suffix = f"（{code}）" if code is not None else ""
+        raise IlinkError("微信服务拒绝了请求" + suffix)
     return result
 
 
@@ -158,39 +161,54 @@ def poll(qrcode, verify_code="", base_url=_BASE):
     raise IlinkError("微信返回了未知的登录状态")
 
 
-def _message(account, msg):
-    # Approval input must be an unambiguous, completed, direct text message.
-    # Never extract commands from captions, transcripts, replies or quotes.
-    if (not isinstance(msg, dict) or msg.get("from_user_id") != account["user_id"]
-            or msg.get("to_user_id") != account["bot_id"] or msg.get("group_id", "") != ""
-            or type(msg.get("message_type")) is not int or msg["message_type"] != 1
+def _message(account, msg, report=None):
+    # Report only fixed labels, never sender IDs, context or message contents.
+    def reject(reason):
+        if report is not None:
+            report["inbound"] = "已忽略，" + reason
+
+    if not isinstance(msg, dict) or msg.get("from_user_id") != account["user_id"]:
+        return reject("发信人与绑定人不符")
+    if msg.get("to_user_id") != account["bot_id"] or msg.get("group_id", "") != "":
+        return reject("非当前机器人私聊")
+    if (type(msg.get("message_type")) is not int or msg["message_type"] != 1
             or type(msg.get("message_state")) is not int or msg["message_state"] != 2
-            or msg.get("delete_time_ms", 0) != 0 or "ref_msg" in msg
-            or not _opaque(msg.get("context_token"))):
-        return None
+            or msg.get("delete_time_ms", 0) != 0 or "ref_msg" in msg):
+        return reject("非完整的本人消息")
+    if not _opaque(msg.get("context_token")):
+        return reject("缺少有效会话信息")
+    items = msg.get("item_list")
+    if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
+        return reject("请单独发送一条纯文字")
+    item = items[0]
+    # iLink includes these repeated fields on ordinary private text messages.
+    # Accept only their empty forms. Never process buttons, mentions or quotes.
+    metadata = {"button_item_list", "at_bot_username_list"}
+    if (type(item.get("type")) is not int or item["type"] != 1
+            or item.get("is_completed", True) is not True
+            or any(item.get(key, []) != [] for key in metadata)
+            or item.keys() - metadata - {"type", "text_item", "is_completed", "msg_id",
+                                         "create_time_ms", "update_time_ms"}):
+        return reject("非单条纯文字或含引用、按钮等附加内容")
     mid = msg.get("message_id")
     if type(mid) is int and 0 < mid < 2**64:
         mid = str(mid)
+    if "message_id" not in msg:
+        mid = item.get("msg_id")
+        if isinstance(mid, str) and mid.startswith("v1:"):
+            mid = mid[3:]
     if not (isinstance(mid, str) and re.fullmatch(r"[1-9][0-9]{0,19}", mid) and int(mid) < 2**64):
-        return None
-    items = msg.get("item_list")
-    if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
-        return None
-    item = items[0]
-    if (type(item.get("type")) is not int or item["type"] != 1
-            or item.get("is_completed", True) is not True
-            or item.keys() - {"type", "text_item", "is_completed", "msg_id", "create_time_ms", "update_time_ms"}):
-        return None
+        return reject("消息编号无效")
     body = item.get("text_item")
     if not isinstance(body, dict) or body.keys() != {"text"}:
-        return None
+        return reject("文字格式不符")
     text = body["text"]
     if not isinstance(text, str) or not 0 < len(text) <= 4096 or not text.isprintable() or not text.strip():
-        return None
+        return reject("请发送单行纯文字")
     return {"sender": account["user_id"], "text": text, "id": mid, "context": msg["context_token"]}
 
 
-def receive(account, cursor):
+def receive(account, cursor, report=None):
     """Long-poll once. Preserve the previous cursor on idle timeouts."""
     account = _account(account)
     if cursor != "" and not _opaque(cursor, 65536):
@@ -198,6 +216,9 @@ def receive(account, cursor):
     data = _request(account["base_url"], "getupdates", {"get_updates_buf": cursor},
                     account["token"], long_poll=True)
     if data is None:
+        if report is not None:
+            report["timeout"] = True
+            report["poll"] = "长轮询超时，等待重试"
         return cursor, []
     messages = data.get("msgs", [])
     next_cursor = data.get("get_updates_buf", "")
@@ -205,9 +226,11 @@ def receive(account, cursor):
         raise IlinkError("微信消息响应无效")
     valid = []
     for msg in messages:
-        parsed = _message(account, msg)
+        parsed = _message(account, msg, report)
         if parsed:
             valid.append(parsed)
+    if report is not None and messages:
+        report["poll"] = f"收到 {len(messages)} 条，符合格式 {len(valid)} 条"
     return next_cursor or cursor, valid
 
 
@@ -219,7 +242,9 @@ def send(account, context, text):
     if not isinstance(text, str) or not 0 < len(text) <= 4096 or not text.strip():
         raise IlinkError("微信消息内容无效或过长")
     msg = {"from_user_id": "", "to_user_id": account["user_id"],
-           "client_id": "mosslab-" + secrets.token_hex(16),
+           "client_id": f"mosslab:{int(time.time() * 1000)}-{secrets.token_hex(4)}",
            "message_type": 2, "message_state": 2, "context_token": context,
            "item_list": [{"type": 1, "text_item": {"text": text}}]}
-    _request(account["base_url"], "sendmessage", {"msg": msg}, account["token"])
+    response = _request(account["base_url"], "sendmessage", {"msg": msg}, account["token"])
+    # The receipt only establishes server acceptance, never handset delivery.
+    return bool(response.get("message_id"))

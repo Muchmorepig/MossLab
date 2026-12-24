@@ -48,7 +48,7 @@ pub(super) fn settings(path: &Path, v: &Value, create: bool) -> Result<Settings>
 
 async fn remote(host: &str, mut request: Value) -> Result<Value> {
     // No host-provided string is used as a shell program, including the verification code.
-    if matches!(request["action"].as_str(), Some("begin" | "enable")) {
+    if matches!(request["action"].as_str(), Some("begin" | "enable" | "repair")) {
         request["scripts"] = json!({"approval.py": APPROVAL, "wechat_ilink.py": TRANSPORT});
     }
     let mut child = Command::from(directory::ssh_connection(host))
@@ -78,11 +78,11 @@ async fn remote(host: &str, mut request: Value) -> Result<Value> {
 pub(super) async fn handle(app: App, body: &[u8]) -> Result<Response> {
     let v: Value = serde_json::from_slice(body).map_err(|_| bad("请求无效"))?;
     let action = match v["action"].as_str() {
-        Some(a @ ("prefs" | "status" | "save" | "begin" | "poll" | "cancel" | "unbind")) => a.to_owned(),
+        Some(a @ ("prefs" | "status" | "save" | "begin" | "poll" | "cancel" | "unbind" | "repair")) => a.to_owned(),
         _ => return Err(bad("未知的远程设置操作")),
     };
     let _permit = app.slots.clone().try_acquire_owned().map_err(|_| bad("请稍后重试"))?;
-    let _serial = if matches!(action.as_str(), "save" | "unbind") {
+    let _serial = if matches!(action.as_str(), "save" | "unbind" | "repair") {
         Some(SAVE.lock().await)
     } else { None };
     let path = app.db.clone();

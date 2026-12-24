@@ -7,6 +7,7 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
   const persistent = $('mobilePersistent'), wechat = $('mobileWechat');
   const scan = $('mobilePair'), verify = $('mobileVerify'), code = $('mobileCode');
   const note = $('mobileNote'), error = $('mobileError'), status = $('mobileStatus');
+  const diagnostics = $('mobileDiagnostics'), repair = $('mobileRepair');
   let prefs, server, active, nonce, timer;
 
   function render() {
@@ -21,11 +22,14 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     $('mobileBind').hidden = !server || !!bound || !!nonce;
     $('mobileUnbind').hidden = !server?.bound || !!nonce;
     $('mobileBind').disabled = $('mobileUnbind').disabled = busy;
+    diagnostics.hidden = !bound || !!nonce;
+    repair.disabled = !bound || busy;
     $('mobileSetup').hidden = !wechat.checked;
     $('mobileAccount').textContent = !server ? '可刷新状态，检查远端环境。'
       : server.expired ? '登录已失效，请重新绑定。'
       : !bound ? '使用专用 ClawBot。请勿复用正在运行的 OpenClaw 机器人。'
       : !server.contact ? '已绑定。请先给 ClawBot 发送「待审批」，再刷新状态。'
+      : server.starting ? '后台已启动，正在等待微信响应。'
       : !server.online ? '已绑定，微信服务离线。审批将返回终端。'
       : '私聊已建立。此服务器账号的所有课题共用绑定。';
     if (!busy) {
@@ -101,6 +105,23 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     if (!rows.length) list.textContent = empty;
   }
 
+  function showDiagnostics(info) {
+    const list = diagnostics.querySelector('dl');
+    list.replaceChildren();
+    for (const [field,label] of [['listener','后台服务'],['poll','微信连接'],['inbound','收到私聊'],
+                                 ['outbound','发送回复'],['hook','Codex 审批']]) {
+      const value = info?.[field];
+      if (typeof value!=='string' || !value.trim()) continue;
+      const title = document.createElement('dt'), detail = document.createElement('dd');
+      title.textContent = label;
+      detail.textContent = value;
+      list.append(title, detail);
+    }
+    $('mobileDiagnosticsHint').textContent = list.childElementCount
+      ? '「已提交」仅表示微信接口接受了请求，手机是否收到请在微信中确认。'
+      : '当前服务未提供诊断信息。点击「修复微信连接」更新并重启服务，会保留现有绑定。';
+  }
+
   async function refresh(api, reload = false) {
     if (reload || !prefs) {
       prefs = await api('prefs');
@@ -110,6 +131,7 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     server = null;
     status.textContent = '正在检查服务器…';
     status.classList.remove('available');
+    diagnostics.hidden = true;
     $('mobileActivity').hidden = true;
     try {
       server = await api('status');
@@ -124,8 +146,9 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
       wechat.checked = false;
     }
     status.textContent = (server.tmux ? 'tmux 可用' : '未找到 tmux') + ' · ' +
-      (server.expired ? '微信已过期' : !server.bound ? '微信未绑定' : server.online ? '微信在线' : '微信离线');
+      (server.expired ? '微信已过期' : !server.bound ? '微信未绑定' : server.online ? '微信在线' : server.starting ? '正在连接微信' : '微信离线');
     status.classList.toggle('available', server.tmux && (!server.bound || server.online));
+    if (server.bound && !server.expired) showDiagnostics(server.diagnostics);
     records($('mobilePending'), server.pending, '');
     records($('mobileHistory'), server.history, '暂无审批记录');
     $('mobilePending').hidden = !server.pending.length;
@@ -208,6 +231,14 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     });
   };
   $('mobileRefresh').onclick = () => run('刷新中…', api=>refresh(api));
+  repair.onclick = () => run('正在更新并重启微信服务，请稍候，可能需要几十秒。', async api => {
+    const result = await api('repair');
+    if (result.ok !== true) throw Error('未能确认服务更新，请刷新状态后重试。');
+    await refresh(api);
+    if (server.bound && !server.expired) {
+      return '已更新微信服务。请重新私聊 ClawBot 发送「待审批」，再点「刷新状态」查看诊断。';
+    }
+  });
   $('mobileSave').onclick = () => run('正在保存…', async api => {
     prefs = await api('save',{persistent:persistent.checked,wechat:wechat.checked});
     persistent.checked = prefs.persistent;
@@ -227,6 +258,8 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     active?.abort();
     active = null;
     cancelScan();
+    diagnostics.hidden = true;
+    diagnostics.querySelector('dl').replaceChildren();
     $('mobilePending').querySelector('ul').replaceChildren();
     $('mobileHistory').querySelector('ul').replaceChildren();
     $('termMobile').focus();

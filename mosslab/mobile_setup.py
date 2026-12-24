@@ -1,4 +1,4 @@
-"""Sent on SSH stdin. Install helpers only on explicit bind or enable."""
+"""Sent on SSH stdin. Install helpers only on explicit bind, enable or repair."""
 import json
 import os
 from pathlib import Path
@@ -29,7 +29,7 @@ def setup(req):
     if (action == "enable" or req.get("persistent")) and not tmux:
         return {"error": "未找到 tmux，请检查服务器非交互式 SSH 的 PATH。"}
     os.umask(0o077)
-    if not BASE.exists() and action not in ("enable", "begin"):
+    if not BASE.exists() and action not in ("enable", "begin", "repair"):
         if action == "status":
             return dict(tmux=tmux, bound=False, contact=False, online=False, enabled=False,
                         expired=False, pending=[], history=[])
@@ -39,7 +39,7 @@ def setup(req):
     BASE.mkdir(mode=0o700, parents=True, exist_ok=True)
     if BASE.is_symlink() or BASE.stat().st_uid != os.getuid() or BASE.stat().st_mode & 0o077:
         return {"error": "微信审批目录需由当前用户独占，权限应为 0700。"}
-    if action in ("enable", "begin"):
+    if action in ("enable", "begin", "repair"):
         root = Path(req["root"]).resolve(strict=True)
         if root == BASE.resolve() or root in BASE.resolve().parents:
             return {"error": "请关联独立课题目录。课题不可包含微信审批凭据目录。"}
@@ -49,6 +49,8 @@ def setup(req):
     import wechat_ilink as wx
     db = a.connect()
     try:
+        if action == "repair":
+            return a.repair(db)
         if action == "status":
             result = a.status(db, slot)
             if result["bound"] and not result["online"]:
