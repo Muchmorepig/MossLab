@@ -60,10 +60,20 @@ def setup(req):
             with a.transaction(db):
                 a.revoke(db, slot if action == "disable" else None)
         elif action == "enable":
+            native = req.get("native") is True
+            # An old running listener cannot safely format the expanded messages.
+            # It may be shared by other projects, so drain it only when necessary.
+            if native and a.running() and a.read(db, "native_worker") != a.read(db, "epoch"):
+                repaired = a.repair(db)
+                if not repaired.get("ok"):
+                    return repaired
             with a.transaction(db):
-                if not a.read(db, "account") or a.read(db, "expired"):
+                if not a.read(db, "account") or a.read(db, "expired") or not a.read(db, "epoch"):
                     return {"error": "请先扫码绑定微信。"}
+                if not native and a.read(db, "native:" + slot):
+                    a.revoke(db, slot)
                 db.execute("INSERT OR REPLACE INTO projects VALUES(?,?)", (slot, str(root)))
+                a.put(db, "native:" + slot, native)
             a.start_worker(db)
         elif action == "begin":
             if a.read(db, "account"):
@@ -119,4 +129,4 @@ if __name__ == "__main__":
         response = setup(json.load(sys.stdin))
     except Exception:
         response = {"error": "远端配置失败，请检查服务器 Python、SQLite、课题目录和主目录权限。"}
-    print(json.dumps(response))
+    print(json.dumps(response, ensure_ascii=False))

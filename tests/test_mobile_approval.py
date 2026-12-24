@@ -152,6 +152,132 @@ class ApprovalTest(unittest.TestCase):
     def pending(self, slot=SLOT):
         return wait_for(lambda: self.call("status",slot=slot)["pending"])[0]["id"]
 
+    def notices(self):
+        # The hook and listener append to the mailbox from different processes.
+        # Only inspect records that end in a complete newline.
+        log = self.folder / "outbox"
+        return [json.loads(row) for row in log.read_text().split("\n")[:-1]] if log.exists() else []
+
+    def test_escalated_pwd_and_native_compound_request(self):
+        self.pair()
+        status = self.call("status")
+        self.assertTrue(status["nativeAvailable"])
+        self.assertFalse(status["native"])
+        # Codex 0.180 adds sandbox_permissions to explicitly escalated requests.
+        tool = dict(command="pwd", description="DO_NOT_SEND", sandbox_permissions="require_escalated")
+        proc = self.hook(tool_input=tool)
+        first = self.pending()
+        self.message("同意 " + first)
+        self.outcome(proc, "allow")
+
+        # A sandbox retry can contain a whole sequence. Preserve the full text
+        # and answer exactly once for the original PermissionRequest.
+        command = ("ls -la demo; sha256sum plots/sample.pdf demo/sample.pdf original/sample.pdf; "
+                   "head -3 stats/variance.tsv; wc -l stats/values.tsv; "
+                   "mutool draw -F txt -o - demo/sample.pdf")
+        tool["command"] = command
+        self.outcome(self.hook(tool_input=tool))
+        self.assertFalse(any(command in text for text in self.notices()))
+        self.assertTrue(self.call("enable", native=True)["ok"])
+        self.assertTrue(self.call("status")["native"])
+        proc = self.hook(tool_input=tool)
+        ident = self.pending()
+        self.assertNotEqual(ident, first)
+        self.assertEqual(len(self.call("status")["pending"]), 1)
+        wait_for(lambda: any(ident in text and command in text for text in self.notices()))
+        self.message("待审批")
+        wait_for(lambda: sum(ident in text and command in text for text in self.notices()) >= 2)
+        self.assertNotIn("DO_NOT_SEND", "".join(self.notices()))
+        self.message("同意 " + first)  # an old decision cannot resolve a later request
+        self.message("拒绝 " + ident)
+        self.outcome(proc, "deny")
+        self.assertFalse(self.call("status")["pending"])
+
+    def test_native_file_requests_and_patch(self):
+        self.pair()
+        self.assertTrue(self.call("enable", native=True)["ok"])
+        patch = "*** Begin Patch\n*** Update File: demo.txt\n@@\n-old title\n+新标题\n*** End Patch"
+        for tool, command, reply, decision in (
+            ("Bash", "touch demo.txt", "同意", "allow"),
+            ("Bash", "rm demo.txt", "拒绝", "deny"),
+            ("apply_patch", patch, "拒绝", "deny"),
+        ):
+            with self.subTest(tool=tool, decision=decision):
+                proc = self.hook(tool_name=tool, tool_input={"command": command})
+                ident = self.pending()
+                wait_for(lambda: any(ident in text and command in text.replace("\n│ ", "\n")
+                                     for text in self.notices()))
+                self.message(reply + " " + ident)
+                self.outcome(proc, decision)
+                self.assertFalse(self.call("status")["pending"])
+        self.assertFalse((self.project / "demo.txt").exists())
+
+    def test_native_query_never_truncates_an_operation(self):
+        self.pair()
+        self.assertTrue(self.call("enable", native=True)["ok"])
+        cmds = ["echo " + letter * 1760 + "; pwd" for letter in "AB"]
+        a = self.hook(cmds[0])
+        first = self.pending()
+        b = self.hook(cmds[1])
+        wait_for(lambda: len(self.call("status")["pending"]) == 2)
+        second, = [r["id"] for r in self.call("status")["pending"] if r["id"] != first]
+        self.message("待审批")
+        summary = wait_for(lambda: next((x for x in self.notices() if "还有其他申请" in x), None))
+        self.assertLessEqual(len(summary.encode("utf-8")), 4096)
+        self.assertIn(cmds[0], summary)
+        self.assertNotIn(second, summary)
+        self.assertNotIn("BBBBB", summary)
+        self.message("拒绝 " + first)
+        self.outcome(a, "deny")
+        self.message("待审批")
+        wait_for(lambda: sum(cmds[1] in x and second in x for x in self.notices()) >= 2)
+        self.message("拒绝 " + second)
+        self.outcome(b, "deny")
+
+    def test_native_scope_and_revocation(self):
+        self.pair()
+        self.assertTrue(self.call("enable", native=True)["ok"])
+        self.assertTrue(self.call("enable", slot=OTHER)["ok"])
+        self.assertFalse(self.call("status", slot=OTHER)["native"])
+        self.outcome(self.hook("touch separate.txt", slot=OTHER))
+        self.assertNotIn("separate.txt", "".join(self.notices()))
+        proc = self.hook("touch demo.txt")
+        ident = self.pending()
+        self.assertFalse(self.call("status", slot=OTHER)["pending"])
+        self.assertTrue(self.call("enable", native=False)["ok"])
+        self.message("同意 " + ident)
+        self.outcome(proc)
+        status = self.call("status")
+        self.assertTrue(status["enabled"])
+        self.assertFalse(status["native"])
+        self.assertFalse(status["pending"])
+        self.outcome(self.hook("touch demo.txt"))
+
+    def test_native_unsafe_inputs_stay_local_without_disclosure(self):
+        self.pair()
+        self.assertTrue(self.call("enable", native=True)["ok"])
+        initial = self.call("status")["diagnostics"]["hook"]
+        cmd = "echo CANARY_57"
+        for change in (
+            dict(tool_input=dict(command=cmd, unknown=True)),
+            dict(tool_input=dict(command=cmd, sandbox_permissions="with_additional_permissions")),
+            dict(command="curl -H 'Authorization: Bearer CANARY_57' https://example.invalid"),
+            dict(command=cmd + "字" * 600),  # over 1800 bytes, under 1800 characters
+            dict(command=cmd + "\x1b[2J"),
+            dict(command=cmd + "\u202e"),
+            dict(command=cmd, cwd=str(self.home)),
+            dict(command=cmd, networkApprovalContext={}),
+            dict(tool_input=dict(command=cmd, description="network-access example.invalid")),
+        ):
+            with self.subTest(change=repr(change)[:80]):
+                self.outcome(self.hook(**change))
+                status = self.call("status")
+                self.assertFalse(status["pending"] or status["history"])
+                self.assertNotEqual(status["diagnostics"]["hook"], initial)
+                self.assertNotIn("CANARY_57", json.dumps(status))
+        self.outcome(self.hook(cmd, hook_event_name="PreToolUse"))
+        self.assertNotIn("CANARY_57", "".join(self.notices()))
+
     def test_pair_cancel_and_replacement(self):
         first = self.call("begin")["nonce"]
         self.assertEqual(self.call("poll", slot=OTHER, nonce=first)["status"], "expired")

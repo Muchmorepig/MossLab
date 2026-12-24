@@ -225,14 +225,33 @@ def wechat_override():
     if not os.path.isabs(script):
         launch_error("微信审批需要有效的远程 HOME 目录。")
     command = "python3 -I " + shlex.quote(script) + " hook"
-    return ('hooks.PermissionRequest=[{matcher="^Bash$",hooks=[{type="command",command='
+    return ('hooks.PermissionRequest=[{matcher="^(Bash|apply_patch)$",hooks=[{type="command",command='
             + json.dumps(command, ensure_ascii=False) + ',timeout=330}]}]')
+
+
+def tmux_log_directory():
+    # tmux writes its own diagnostic logs relative to its process cwd. Only the
+    # PTY child changes directory; the parent still handles project attachments.
+    try:
+        with project_directory(".mosslab") as (root, _), project_directory("tmux", root) as (folder, new):
+            st = os.fstat(folder)
+            if st.st_uid != os.getuid() or st.st_mode & 0o077:
+                launch_error("请确认 .mosslab/tmux 归当前用户所有，且权限为 0700。")
+            if new:
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+                with os.fdopen(os.open(".gitignore", flags, 0o600, dir_fd=folder), "wb") as ignore:
+                    ignore.write(b"*\n")
+            os.fchdir(folder)
+            os.environ["PWD"] = os.getcwd()
+    except OSError:
+        launch_error("无法打开 .mosslab/tmux，请检查课题目录的写入权限与符号链接。")
 
 
 def persistent_codex(argv, slot, wechat):
     tmux = shutil.which("tmux")
     if not tmux:
         launch_error("远程服务器未找到 tmux。请安装 tmux 或关闭持久会话后重试。")
+    tmux = os.path.abspath(tmux)
     # A private server per (canonical project, slot) avoids picking up another
     # project's server environment or changing the user's default tmux server.
     key = os.getcwdb() + b"\0" + slot.encode("ascii")
@@ -240,10 +259,14 @@ def persistent_codex(argv, slot, wechat):
     os.environ.pop("TMUX", None)
     os.environ.pop("TMUX_PANE", None)
     os.environ["MOSSLAB_WECHAT"] = "1" if wechat else "0"
-    # -A atomically attaches or starts the command with the client's cwd.
-    # Multiple argv entries skip tmux's extra shell parsing. Don't interpolate
-    # the project path into a tmux format or a shell command.
+    # Restrict tmux-created logs without changing the user's shell/Codex umask.
+    mask = os.umask(0o077)
+    tmux_log_directory()
+    argv = ["/bin/sh", "-c", 'umask "$1" && shift && exec "$@"', "sh", f"{mask:04o}", *argv]
+    # The pane's -c is a tmux format. Look up the original directory once so
+    # literal # sequences, spaces and shell metacharacters in paths stay data.
     args = [tmux, "-L", name, "-f", "/dev/null", "new-session", "-A", "-s", name,
+            "-c", "#{MOSSLAB_PROJECT_ROOT}",
             "--", *argv, ";", "set-option", "-g", "status", "off",
             ";", "set-option", "-g", "prefix", "None",
             ";", "set-option", "-s", "escape-time", "30"]

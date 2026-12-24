@@ -112,6 +112,33 @@ class ListenerUpgradeTest(unittest.TestCase):
         fixture.wait_for((self.folder / "outbox").exists)
         self.assertTrue(self.client.call("status")["online"])
 
+    def test_enable_native_upgrades_shared_listener_once(self):
+        proc = subprocess.Popen([sys.executable, "-I", "-c", LEGACY], cwd=self.folder,
+                                env=self.client.env)
+        try:
+            fixture.wait_for((self.folder / "ready").exists)
+            self.assertTrue(self.client.call("enable", native=True)["ok"])
+            self.assertEqual(proc.wait(timeout=2), 0)
+            self.assertTrue((self.folder / "retired").exists())
+        finally:
+            (self.folder / "stop").touch()
+            proc.wait(timeout=2)
+        fixture.wait_for(lambda: self.client.call("status")["online"])
+        status = self.client.call("status")
+        self.assertTrue(all(status[k] for k in ("bound", "contact", "enabled", "native")))
+        with closing(sqlite3.connect(self.store)) as db:
+            fields = {k: json.loads(v) for k, v in db.execute("SELECT key,value FROM state")}
+            for key, value in self.saved.items():
+                self.assertEqual(fields[key], value)
+        p = self.client.hook("ls -la demo; wc -l demo/sample.tsv")
+        ident = self.client.pending()
+        # Enabling a second project must not restart the updated worker and
+        # disturb the first project's already pending request.
+        self.assertTrue(self.client.call("enable", slot=fixture.OTHER, native=True)["ok"])
+        self.client.message("拒绝 " + ident)
+        self.client.outcome(p, "deny")
+        self.assertNotIn("sample.tsv", json.dumps(self.client.call("status")["history"]))
+
 
 if __name__ == "__main__":
     unittest.main()

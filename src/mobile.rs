@@ -56,7 +56,7 @@ async fn remote(host: &str, mut request: Value) -> Result<Value> {
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
         .kill_on_drop(true).spawn().map_err(|_| bad(FAILED))?;
     let mut tx = child.stdin.take().ok_or_else(|| bad(FAILED))?;
-    let mut rx = child.stdout.take().ok_or_else(|| bad(FAILED))?.take(65537);
+    let mut rx = child.stdout.take().ok_or_else(|| bad(FAILED))?.take(262145);
     let payload = request.to_string();
     let mut data = Vec::new();
     let status = timeout(Duration::from_secs(65), async {
@@ -64,7 +64,7 @@ async fn remote(host: &str, mut request: Value) -> Result<Value> {
         tx.write_all(payload.as_bytes()).await?;
         drop(tx);
         rx.read_to_end(&mut data).await?;
-        if data.len() > 65536 {
+        if data.len() > 262144 {
             return Err(std::io::Error::other("large SSH response"));
         }
         child.wait().await
@@ -106,6 +106,8 @@ pub(super) async fn handle(app: App, body: &[u8]) -> Result<Response> {
         if wechat && !persistent { return Err(bad("微信审批需要 tmux 持久会话")); }
         req["action"] = json!(if wechat {"enable"} else {"disable"});
         req["persistent"] = json!(persistent);
+        // The opt-in is bound to the remote project slot and cleared on unbind.
+        req["native"] = json!(wechat && v["native"].as_bool() == Some(true));
     }
     let result = remote(&host, req).await?;
     if result.get("error").is_some() {

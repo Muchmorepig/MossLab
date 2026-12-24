@@ -25,6 +25,14 @@ import wechat_ilink as wx
 TTL = 300
 ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 ANSWER = re.compile(r"(同意|拒绝) ([" + ALPHABET + r"]{10})")
+MAX_BODY = 1800  # UTF-8 bytes, always send the entire request or defer locally.
+# Defence in depth for the optional full-text mode, not a general secret scanner.
+SENSITIVE = re.compile(
+    r"(?i)(?:authorization|bearer\s|password|passwd|api[_-]?key|access[_-]?key|token|secret|"
+    r"cookie|credential|private[_ -]?key|sk-[A-Za-z0-9_-]{12}|gh[pousr]_[a-z0-9]{12}|"
+    r"github_pat_|AKIA[A-Z0-9]{16}|://[^\s/]+@|\.env\b|\.netrc\b|\.ssh\b|id_(?:rsa|ed25519)|"
+    r"auth\.json|mosslab-mobile|mobile\.sqlite3|(?:^|\s)(?:-u|--user)\s+\S+:)"
+)
 # Match the entire raw input. Don't unquote, split shell lists, or infer safety
 # from a basename, the model's reason, a terminal escape sequence or a prefix.
 READ_ONLY = re.compile(
@@ -39,9 +47,16 @@ CREATE TABLE IF NOT EXISTS requests (
  session TEXT NOT NULL, turn TEXT NOT NULL, command TEXT NOT NULL,
  created INTEGER NOT NULL, expires INTEGER NOT NULL, state TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS processed (id TEXT PRIMARY KEY);
+-- Extended messages have a fixed first line followed by a quoted body.
+-- Keep only the operation type in history, including revocations and timeouts.
+CREATE TRIGGER IF NOT EXISTS discard_approval_body AFTER UPDATE OF state ON requests
+ WHEN NEW.state NOT IN ('pending','yes','no') AND instr(NEW.command, char(10)) > 0
+ BEGIN
+   UPDATE requests SET command=substr(NEW.command,1,instr(NEW.command,char(10))-1) WHERE id=NEW.id;
+ END;
 """
 LABELS = {"allow": "已同意一次", "deny": "已拒绝", "expired": "已超时",
-          "revoked": "已撤销", "cancelled": "已取消", "local": "交回终端"}
+          "revoked": "已撤销", "cancelled": "已取消", "local": "交回 Codex"}
 ACTIVE = "('pending','yes','no')"
 
 
@@ -81,7 +96,9 @@ def revoke(db, slot=None):
     db.execute("DELETE FROM projects" + where, args)
     db.execute(f"UPDATE requests SET state='revoked' WHERE state IN {ACTIVE}"
                + (" AND slot=?" if slot else ""), args)
-    if not slot:
+    if slot:
+        db.execute("DELETE FROM state WHERE key=?", ("native:" + slot,))
+    else:
         db.execute("DELETE FROM state")
         db.execute("DELETE FROM processed")
 
@@ -198,6 +215,7 @@ def status(db, slot):
                     starting=running() and not read(db, "diag:poll"),
                     contact=bool(read(db, "context")), online=online(db), pending=pending,
                     enabled=bool(db.execute("SELECT 1 FROM projects WHERE slot=?", (slot,)).fetchone()),
+                    nativeAvailable=True, native=read(db, "native:" + slot, False) is True,
                     history=history[:20])
 
 
@@ -209,17 +227,23 @@ def describe(row):
 
 def notices(db, ident=None):
     rows = db.execute("""SELECT r.*, p.root FROM requests r JOIN projects p ON p.slot=r.slot
-        WHERE r.state='pending' AND r.expires>? AND (? IS NULL OR r.id=?) ORDER BY r.rowid LIMIT 10""",
+        WHERE r.state='pending' AND r.expires>? AND (? IS NULL OR r.id=?) ORDER BY r.rowid LIMIT 11""",
         (time.time(), ident, ident))
     lines = []
+    size = 0
     for row in rows:
         # Server/project identifiers never contain formatting controls or multiline text.
         label = socket.gethostname().split(".")[0][:32] + " / " + Path(row["root"]).name[:40]
-        lines.append(describe(dict(row, label=re.sub(r"[^\w. -]", "_", label))))
+        text = describe(dict(row, label=re.sub(r"[^\w. -]", "_", label)))
+        size += len(text.encode("utf-8")) + 2
+        if lines and (size > 3700 or len(lines) == 10):
+            lines.append("还有其他申请，处理后请再发「待审批」。")
+            break
+        lines.append(text)
     if not lines:
-        return "MossLab · 暂无待审批请求"
-    return ("MossLab · Codex 申请执行命令（可能超出沙箱）\n" + "\n\n".join(lines)
-            + "\n仅限本次。请回复「同意 编号」或「拒绝 编号」。超时交回终端。")
+        return "MossLab · 暂无待审批请求。已交回 Codex 的申请请在终端处理。"
+    return ("MossLab · Codex 单次审批（可能超出沙箱）\n" + "\n\n".join(lines)
+            + "\n请核对全部操作，再回复「同意 编号」或「拒绝 编号」。超时交回 Codex。")
 
 
 def handle_message(db, epoch, msg):
@@ -271,6 +295,10 @@ def listen(db):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
+        with transaction(db):
+            if epoch != read(db, "epoch"):
+                return
+            put(db, "native_worker", epoch)
         delay = 1
         while True:
             epoch = read(db, "epoch")
@@ -316,18 +344,52 @@ def listen(db):
                 delay = min(delay * 2, 30)
 
 
-def eligible(event):
-    if (event.get("hook_event_name") != "PermissionRequest" or event.get("tool_name") != "Bash"
+def review_text(event, native):
+    """Validate the hook envelope, never interpret or execute its contents."""
+    name = event.get("tool_name")
+    if (event.get("hook_event_name") != "PermissionRequest" or name not in ("Bash", "apply_patch")
             or not all(isinstance(event.get(k), str) and re.fullmatch(r"[\w-]{1,128}", event[k])
                        for k in ("session_id", "turn_id"))):
-        return False
+        return None, "无法识别审批事件"
     tool = event.get("tool_input")
-    if not isinstance(tool, dict) or tool.keys() - {"command", "description"}:
-        return False
+    allowed = {"command", "description", "sandbox_permissions"} if name == "Bash" else {"command"}
+    if (not isinstance(tool, dict) or tool.keys() - allowed
+            or any(k in event for k in ("network_approval_context", "networkApprovalContext",
+                                        "permissions", "additional_permissions", "sandbox_permissions"))):
+        return None, "含有额外权限或未知字段"
+    # Codex 0.180 also encodes network approvals as Bash with this description.
+    reason = tool.get("description")
+    if reason is not None and (not isinstance(reason, str) or reason.lstrip().startswith("network-access ")):
+        return None, "网络权限或未知审批类型"
+    permission = tool.get("sandbox_permissions", "use_default")
+    if permission not in ("use_default", "require_escalated"):
+        return None, "不支持此沙箱权限"
     command = tool.get("command")
-    return (isinstance(command, str) and READ_ONLY.fullmatch(command) is not None
-            and not any(k in event for k in ("network_approval_context", "networkApprovalContext",
-                                             "permissions", "additional_permissions")))
+    if not isinstance(command, str) or not command.strip():
+        return None, "缺少完整命令或文件补丁"
+    if len(command.encode("utf-8", "replace")) > MAX_BODY or command.count("\n") > 80:
+        return None, "正文超过 1800 字节或 80 个换行，未截断发送"
+    if not command.replace("\n", "").isprintable() or re.search(r"\s{64}", command):
+        return None, "正文包含不可见字符或过长空白"
+    if SENSITIVE.search(command):
+        return None, "可能包含凭据，未发送"
+    if name == "apply_patch":
+        if not native:
+            return None, "本课题未开启文件补丁转发"
+        if not (command.startswith("*** Begin Patch\n") and command.rstrip("\n").endswith("\n*** End Patch")):
+            return None, "文件补丁格式不完整"
+        title = "apply_patch · 可能新增、修改或删除文件"
+    else:
+        simple = READ_ONLY.fullmatch(command) is not None
+        if not simple and not native:
+            return None, "超出只读白名单，可开启「转发复合命令与文件补丁」"
+        if simple and permission == "use_default":
+            return command, None
+        title = "Bash · " + ("申请沙箱外执行" if permission == "require_escalated" else "命令审批")
+        if not simple:
+            title += " · 可能写入或删除文件"
+    # Prevent embedded newlines from impersonating a separate request or footer.
+    return title + "\n│ " + command.replace("\n", "\n│ "), None
 
 
 def request(db, event, slot, root, parent):
@@ -339,15 +401,19 @@ def request(db, event, slot, root, parent):
         if not bound or bound[0] != root or not epoch or read(db, "expired"):
             return
         field = "hook:" + slot
-        if not eligible(event) or event.get("cwd") != root:
-            record(db, field, "命令或目录不在允许范围，交回终端")
+        if event.get("cwd") != root:
+            record(db, field, "工作目录与课题根目录不一致，交回 Codex")
+            return
+        display, problem = review_text(event, read(db, "native:" + slot) is True)
+        if problem:
+            record(db, field, problem + "，交回 Codex")
             return
         if not context:
             record(db, field, "缺少私聊上下文，请在微信发送待审批")
             start_worker(db)
             return
         if not online(db):
-            record(db, field, "微信离线，交回终端")
+            record(db, field, "微信离线，交回 Codex")
             start_worker(db)
             return
         expire(db)
@@ -357,13 +423,13 @@ def request(db, event, slot, root, parent):
         deadline = time.monotonic() + TTL
         db.execute("INSERT INTO requests VALUES(?,?,?,?,?,?,?,?,'pending')",
                    (ident, epoch, slot, event["session_id"], event["turn_id"],
-                    event["tool_input"]["command"], now, now + TTL))
+                    display, now, now + TTL))
         notice = notices(db, ident)
         record(db, field, "请求已生成，等待微信回复")
     if not deliver(db, epoch, account, context, notice):
         with transaction(db):
             if epoch == read(db, "epoch"):
-                record(db, field, "发送失败，交回终端")
+                record(db, field, "发送失败，交回 Codex")
             db.execute("UPDATE requests SET state='local' WHERE id=? AND state='pending'", (ident,))
     while True:
         row = db.execute("SELECT state,expires FROM requests WHERE id=?", (ident,)).fetchone()
@@ -392,7 +458,16 @@ def request(db, event, slot, root, parent):
 
 def hook():
     try:
-        event = json.loads(sys.stdin.buffer.read(65537))
+        raw = sys.stdin.buffer.read(65537)
+        if len(raw) > 65536:
+            slot = os.environ["MOSSLAB_SLOT"]
+            db = connect()
+            with transaction(db):
+                if db.execute("SELECT 1 FROM projects WHERE slot=? AND root=?",
+                              (slot, os.environ["MOSSLAB_PROJECT_ROOT"])).fetchone():
+                    record(db, "hook:" + slot, "审批数据过大，交回 Codex")
+            return
+        event = json.loads(raw)
         if not isinstance(event, dict) or event.get("hook_event_name") != "PermissionRequest":
             return
         result = request(connect(), event, os.environ["MOSSLAB_SLOT"],

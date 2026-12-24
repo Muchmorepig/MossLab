@@ -15,14 +15,14 @@
 #mobileDialog code { font:13px/1.5 Consolas,monospace; }
 #mobileProject { margin-top:10px; }
 #mobileProject small { font-family:Consolas,monospace; max-height:4.8em; overflow:auto; }
-#mobileDialog .mobile-row, #mobileDialog .mobile-options label, #mobileFoot {
+#mobileDialog .mobile-row, #mobileDialog .mobile-options label:not([hidden]), #mobileFoot {
   display:flex; align-items:center; justify-content:space-between; gap:14px;
 }
 #mobileDialog > .mobile-row { margin:14px 0 10px; }
 #mobileStatus { color:var(--muted); font-size:13px; }
 #mobileStatus.available { color:var(--accent); }
 #mobileDialog .mobile-options { padding:0 15px; border-radius:10px; background:var(--ml-soft,#eff4ed); }
-#mobileDialog .mobile-options label { padding:13px 0; margin:0; cursor:pointer; }
+#mobileDialog .mobile-options label { padding:11px 0; margin:0; cursor:pointer; }
 #mobileDialog .mobile-options label+label { border-top:1px solid var(--line); }
 #mobileDialog .mobile-options .mobile-row { padding-bottom:14px; }
 #mobileDialog #mobileBind { color:var(--accent); font-weight:600; border-color:var(--ml-line,#accaaf); }

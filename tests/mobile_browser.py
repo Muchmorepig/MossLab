@@ -37,7 +37,7 @@ def check_mobile(page):
                                        outbound="尚未发送", hook="等待审批请求", unexpected="不显示")
             result = {"ok": True}
         elif action == "unbind":
-            host.update(bound=False, online=False, contact=False, enabled=False)
+            host.update(bound=False, online=False, contact=False, enabled=False, native=False)
             state.update(wechat=False)
             result = {"ok": True}
         elif action == "status":
@@ -46,8 +46,9 @@ def check_mobile(page):
             assert action in ("prefs", "save")
             if action == "save":
                 assert not body["wechat"] or (body["persistent"] and host["bound"])
+                assert isinstance(body["native"], bool) and (not body["native"] or body["wechat"])
                 state.update(persistent=body["persistent"], wechat=body["wechat"])
-                host.update(enabled=body["wechat"])
+                host.update(enabled=body["wechat"], native=body["native"], nativeAvailable=True)
             result = state
         route.fulfill(json=result)
 
@@ -63,8 +64,10 @@ def check_mobile(page):
         diagnostics, repair = loc("#mobileDiagnostics"), loc("#mobileRepair")
         expect(diagnostics).to_be_hidden()
         persistent, wechat = loc("#mobilePersistent"), loc("#mobileWechat")
+        native, save = loc("#mobileNative"), loc("#mobileSave")
         expect(persistent).not_to_be_checked()
         expect(wechat).to_be_disabled()
+        expect(native).to_be_hidden()
         persistent.check()
         expect(wechat).to_be_disabled()
         loc("#mobileBind").click()
@@ -107,19 +110,52 @@ def check_mobile(page):
         loc("#mobileHistory summary").click()
         expect(loc("#mobileHistory")).to_contain_text("拒绝")
         wechat.check()
-        loc("#mobileSave").click()
+        expect(native).to_be_visible()
+        expect(native).not_to_be_checked()
+        expect(loc("#mobileSetup")).to_contain_text("Ask for approval")
+        save.click()
         expect(loc("#mobileNote")).to_contain_text("/hooks")
+        assert calls[-2]["action"] == "save" and not calls[-2]["native"]
+        assert calls[-1]["action"] == "status"
         assert state == {"persistent": True, "wechat": True}
+        # An existing project can opt in even on a server with legacy status.
+        del host["native"], host["nativeAvailable"]
+        loc("#mobileRefresh").click()
+        expect(diagnostics).to_contain_text("旧版")
+        expect(save).to_be_disabled()
+        native.check()
+        expect(loc("#mobileNote")).to_contain_text("自动更新")
+        loc("#mobileRefresh").click()
+        expect(save).to_be_enabled()
+        expect(native).to_be_checked()
+        save.click()
+        expect(loc("#mobileNote")).to_contain_text("/exit")
+        assert calls[-2]["native"] and calls[-1]["action"] == "status"
+        expect(diagnostics).not_to_contain_text("旧版")
+        expect(save).to_be_disabled()
+        native.uncheck()
+        loc("#mobileRefresh").click()
+        expect(save).to_be_enabled()
+        expect(native).not_to_be_checked()
         persistent.uncheck()
         expect(wechat).not_to_be_checked()
         expect(wechat).to_be_disabled()
+        expect(native).to_be_hidden()
         loc("#mobileClose").click()
         loc("#termMobile").click()
         expect(wechat).to_be_checked()
-        host["enabled"] = False
+        expect(native).to_be_checked()
+        native.uncheck()
+        save.click()
+        expect(loc("#mobileNote")).to_contain_text("/hooks")
+        assert not calls[-2]["native"] and not host["native"]
+        native.check()
+        host.update(enabled=False, native=False)
         loc("#mobileRefresh").click()
         expect(wechat).not_to_be_checked()
+        expect(native).to_be_hidden()
         wechat.check()
+        expect(native).not_to_be_checked()
         expect(loc("#mobileSave")).to_be_enabled()
         page.once("dialog", lambda d: d.accept())
         loc("#mobileUnbind").click()
@@ -138,7 +174,7 @@ def check_mobile(page):
         loc("#mobileClose").click()
         loc("#termSettingsClose").click()
         loc('#tabs [data-panel="server"]').click()
-        print("PASS mobile configuration, QR, verification, repair, diagnostics, safe display and revocation")
+        print("PASS mobile settings, QR, verification, repair, diagnostics, forwarding scope and revocation")
     finally:
         page.unroute(route, intercept)
 

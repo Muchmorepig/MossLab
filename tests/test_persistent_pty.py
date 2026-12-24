@@ -36,8 +36,13 @@ for line in sys.stdin:
 FAKE_TMUX = r'''#!/usr/bin/python3 -I
 import json, os, sys
 assert "TMUX" not in os.environ and "TMUX_PANE" not in os.environ
+assert os.environ["PWD"] == os.getcwd()
 with open("tmux.jsonl", "a") as f:
     print(json.dumps(sys.argv[1:]), file=f)
+open("tmux-client-%d.log" % os.getpid(), "a").close()
+assert sys.argv[sys.argv.index("-c") + 1] == "#{MOSSLAB_PROJECT_ROOT}"
+os.chdir(os.environ["MOSSLAB_PROJECT_ROOT"])
+os.environ["PWD"] = os.getcwd()
 argv = sys.argv[sys.argv.index("--") + 1:sys.argv.index(";")]
 os.execv(argv[0], argv)
 '''
@@ -82,6 +87,7 @@ class PersistentPTY(unittest.TestCase):
         self.home = self.base / "home ' $(touch injected)"
         self.project = self.base / "项目 ' $(touch injected) #{session_name}"
         self.project.mkdir()
+        self.logs = self.project / ".mosslab/tmux"
         self.home.mkdir()
         self.bin = self.base / "bin"
         self.bin.mkdir()
@@ -130,23 +136,54 @@ class PersistentPTY(unittest.TestCase):
             self.assertEqual(t.until(), 0)
             self.assertIn(b"plain-shell", t.output)
         self.assertFalse((self.project / "started.jsonl").exists())
+        self.assertFalse(self.logs.exists())
+
+    def test_unsafe_tmux_log_directory(self):
+        self.fake_tmux()
+        outside = self.base / "outside"
+        outside.mkdir(mode=0o700)
+        for path in (self.logs.parent, self.logs):
+            path.parent.mkdir(mode=0o700, exist_ok=True)
+            path.symlink_to(outside)
+            with self.launch() as t:
+                self.assertNotEqual(t.until(), 0)
+                self.assertIn(b".mosslab/tmux", t.output)
+            path.unlink()
+        self.assertFalse(list(outside.iterdir()))
+        self.logs.mkdir()
+        self.logs.chmod(0o755)
+        with self.launch() as t:
+            self.assertNotEqual(t.until(), 0)
+            self.assertIn(b"0700", t.output)
+        self.assertFalse((self.project / "started.jsonl").exists())
 
     def test_slot_root_binding_and_hook_quoting(self):
         self.fake_tmux()
         other = self.base / "other"
         other.mkdir()
+        legacy = self.project / "tmux-server-1.log"
+        legacy.write_text("existing log")
         for params in ({}, dict(wechat=True, mode="resume"), dict(slot="a" * 32),
                        dict(root=other), dict(persistent=False, wechat=True)):
             with self.launch(**params) as t:
                 t.until(b"codex-ready")
                 t.send(b"quit\r")
                 self.assertEqual(t.until(), 0)
-        one, two, three = self.records("tmux.jsonl")
-        four, = self.records("tmux.jsonl", other)
+        self.assertEqual(list(self.project.glob("tmux-*.log")), [legacy])
+        self.assertEqual(legacy.read_text(), "existing log")
+        self.assertEqual(self.logs.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((self.logs / ".gitignore").read_text(), "*\n")
+        self.assertEqual(len(list(self.logs.glob("tmux-client-*.log"))), 3)
+        for log in self.logs.glob("tmux-client-*.log"):
+            self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+        self.assertEqual((self.project / "started.jsonl").stat().st_mode & 0o777,
+                         legacy.stat().st_mode & 0o777)
+        one, two, three = self.records(".mosslab/tmux/tmux.jsonl")
+        four, = self.records(".mosslab/tmux/tmux.jsonl", other)
         for argv in (one, two, three, four):
             self.assertRegex(argv[1], r"^mosslab-[a-f0-9]{24}$")
-            self.assertEqual(argv[:9], ["-L", argv[1], "-f", "/dev/null", "new-session",
-                                       "-A", "-s", argv[1], "--"])
+            self.assertEqual(argv[:11], ["-L", argv[1], "-f", "/dev/null", "new-session",
+                                        "-A", "-s", argv[1], "-c", "#{MOSSLAB_PROJECT_ROOT}", "--"])
         self.assertEqual(one[1], two[1])
         self.assertEqual(len({one[1], three[1], four[1]}), 3)
         plain, resume, _, transient = self.records()
@@ -159,7 +196,7 @@ class PersistentPTY(unittest.TestCase):
             self.assertEqual(args[args.index("-C") + 1], str(self.project))
             self.assertEqual(args[:2], ["--no-daemon", "--no-alt-screen"])
             override, = [item for item in args if item.startswith("hooks.")]
-            prefix = 'hooks.PermissionRequest=[{matcher="^Bash$",hooks=[{type="command",command='
+            prefix = 'hooks.PermissionRequest=[{matcher="^(Bash|apply_patch)$",hooks=[{type="command",command='
             suffix = ',timeout=330}]}]'
             self.assertTrue(override.startswith(prefix) and override.endswith(suffix))
             command = json.loads(override[len(prefix):-len(suffix)])
@@ -169,7 +206,10 @@ class PersistentPTY(unittest.TestCase):
 
     @unittest.skipUnless(TMUX, "tmux not installed")
     def test_real_disconnect_and_reattach(self):
-        (self.bin / "tmux").symlink_to(TMUX)
+        # Force verbose logging in this fixture only.
+        launcher = self.bin / "tmux"
+        launcher.write_text('#!/bin/sh\nexec ' + shlex.quote(TMUX) + ' -vv "$@"\n')
+        launcher.chmod(0o700)
         # Even on assertion failure, only clean up sockets under this fixture.
         def cleanup():
             for sock in self.base.glob("tmux-*/mosslab-*"):
@@ -188,6 +228,11 @@ class PersistentPTY(unittest.TestCase):
             second.send(b"quit\r")
             self.assertEqual(second.until(), 0)
         self.assertEqual([entry[3] for entry in self.records()], [SLOT, "b" * 16])
+        self.assertFalse(list(self.project.glob("tmux-*.log")))
+        for prefix in ("client", "server", "out"):
+            self.assertTrue(list(self.logs.glob(f"tmux-{prefix}-*.log")), prefix)
+        for log in self.logs.glob("tmux-*.log"):
+            self.assertFalse(log.stat().st_mode & 0o077)
 
 
 if __name__ == "__main__":

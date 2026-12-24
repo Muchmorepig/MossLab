@@ -688,8 +688,12 @@
       <input id="mobilePersistent" type="checkbox" role="switch" disabled>
     </label>
     <label for="mobileWechat">
-      <span>微信 ClawBot 审批<small>需开启 tmux 并绑定微信。私聊会收到服务器名、课题目录名、会话短编号和白名单内的只读命令。5 分钟未处理则转回终端。</small></span>
+      <span>微信 ClawBot 审批<small>仅转发 Codex 发起的审批。默认只发白名单内的只读命令，附服务器名、课题目录名和会话短编号。5 分钟未处理则交回 Codex。</small></span>
       <input id="mobileWechat" type="checkbox" role="switch" disabled>
+    </label>
+    <label id="mobileNativeRow" for="mobileNative" hidden>
+      <span>转发复合命令与文件补丁<small>将完整 Bash 命令（含写入和删除）及完整补丁发到绑定的微信私聊，可能含课题数据。仅限课题根目录。超过 1800 字节或检测到凭据等风险时交回 Codex。</small></span>
+      <input id="mobileNative" type="checkbox" role="switch" disabled>
     </label>
     <div class="mobile-row">
       <small id="mobileAccount"></small>
@@ -721,11 +725,12 @@
     </div>
   </div>
   <div id="mobileSetup" hidden>
-    <strong>首次启用</strong>
+    <strong>启用或升级后</strong>
     <ol>
       <li>在微信给 ClawBot 发「待审批」，建立私聊。</li>
       <li>新启动 Codex，输入 <code>/hooks</code>，核对并信任 MossLab 的 <code>PermissionRequest</code> 钩子。已有会话需先 <code>/exit</code> 再启动。</li>
-      <li>微信回复「同意 编号」或「拒绝 编号」，仅处理这一次申请。</li>
+      <li>建议在 <code>/permissions</code> 选择 <code>Ask for approval</code>，以便亲自处理交回 Codex 的请求。MossLab 不更改权限设置。</li>
+      <li>核对完整操作后，微信回复「同意 编号」或「拒绝 编号」，仅处理本次申请。</li>
     </ol>
   </div>
   <div id="mobileActivity" hidden>
