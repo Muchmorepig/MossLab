@@ -108,7 +108,8 @@ def run():
                             "help": "Ctrl+Shift+/", "terminalJump": "Alt+Shift+L"}
                 assert prefs["shortcuts"] == (bindings if attempt else {})
                 assert prefs["nav_icons_only"] is bool(attempt)
-                assert prefs["theme"] == "dark" and prefs["history"] == (1 if attempt else 3)
+                assert prefs["theme"] == ("one-dark-pro" if attempt else "dark")
+                assert prefs["history"] == (1 if attempt else 3)
                 assert prefs["figure_layout"] == ("window" if attempt else "top")
                 if not attempt:
                     assert request(base, "/api/preferences", {"shortcuts": bindings}, {"Origin": base})[0] == 403
@@ -139,6 +140,11 @@ def run():
                         assert preferences(figure_layout=layout) == dict(updated, figure_layout=layout)
                         assert json.loads(request(base, "/api/workspace")[1])["figure_layout"] == layout
                     print("PASS shared preview preferences without a project, validation and rollback")
+                    for theme in ("clear-light", "one-dark-pro"):
+                        assert preferences(theme=theme) == dict(updated, theme=theme)
+                        assert preferences()["theme"] == theme
+                    assert request(base, "/api/preferences", {"theme": "unknown"}, headers)[0] == 400
+                    assert preferences()["theme"] == "one-dark-pro"
                 else:
                     assert preferences(nav_icons_only=False) == dict(prefs, nav_icons_only=False)
                     print("PASS navigation preference upgrade, partial updates, validation and restart")

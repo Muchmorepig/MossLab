@@ -1348,6 +1348,23 @@ window.projectTerminal = (() => {
     });
     return reviewAssets;
   }
+  function terminalTheme(){
+    const style=getComputedStyle(document.documentElement);
+    const color=name=>style.getPropertyValue('--term-'+name).trim();
+    const theme={background:color('bg')||'#111e1c',foreground:color('fg'),cursor:color('cursor'),
+      selectionBackground:color('selection')};
+    const names=['black','red','green','yellow','blue','magenta','cyan','white'];
+    for (const [i,value] of color('ansi').split(/\s+/).entries()) theme[names[i]]=value;
+    for (const [i,value] of color('bright').split(/\s+/).entries()) {
+      const name=names[i];
+      theme['bright'+name[0].toUpperCase()+name.slice(1)]=value;
+    }
+    return theme;
+  }
+  window.addEventListener('mossthemechange',()=>{
+    const theme=terminalTheme();
+    for (const s of sessions) if (s.term) s.term.options.theme=theme;
+  });
   function createScreen(s) {
     const term = s.term = new Terminal({
       scrollback: 50000, smoothScrollDuration: 0, scrollOnUserInput: false,
@@ -1358,11 +1375,7 @@ window.projectTerminal = (() => {
         const relative=window.figureLinks.fromFileUri(uri,s.root);
         if (relative) review.show(relative);
       }},
-      theme: {
-        background:'#111e1c', foreground:'#e0eae4', cursor:'#c2efa8', selectionBackground:'#527663',
-        black:'#243631', red:'#ff9791', green:'#9ddb96', yellow:'#f8d78b', blue:'#8fbdf4',
-        magenta:'#d8adf4', cyan:'#7ad5c3', white:'#dfebe3', brightBlack:'#91aaa0'
-      }
+      theme:terminalTheme()
     });
     s.fit = new FitAddon.FitAddon();
     term.loadAddon(s.fit);

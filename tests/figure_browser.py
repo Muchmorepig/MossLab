@@ -119,6 +119,29 @@ def check_figure(page, visible, project):
     detached = popup.locator("#figureStage canvas")
     expect(detached).to_be_visible(timeout=15000)
     assert detached.evaluate(pixel) == [0, 0, 255, 255]
+    # Apply themes to a live PTY and an existing detached reader. Recolour
+    # only the chrome, keeping the same PDF canvas, scale and source pixels.
+    detached.evaluate("canvas => window.themeCanvas = canvas")
+    page.bring_to_front()
+    page.locator("#deskSettings").click()
+    page.locator("[data-pref=general]").click()
+    theme = page.locator("#appTheme")
+    original_theme = theme.input_value()
+    for name, background in (("one-dark-pro", "rgb(40, 44, 52)"),
+                             ("clear-light", "rgb(248, 250, 253)"),
+                             ("dark", "rgb(25, 31, 34)"),
+                             ("light", "rgb(17, 30, 28)")):
+        theme.select_option(name)
+        expect(popup.locator("html")).to_have_attribute("data-theme", name)
+        expect(page.locator("#termLive")).to_have_css("background-color", background)
+        expect(popup.locator("#figurePage")).to_have_value("2")
+        assert detached.evaluate("c => c === window.themeCanvas")
+        assert detached.evaluate(pixel) == [0, 0, 255, 255]
+    theme.select_option(original_theme)
+    expect(theme).to_be_enabled()
+    page.locator("#closeSettings").click()
+    popup.bring_to_front()
+    print("PASS four workspace and terminal palettes, detached theme sync, original PDF pixels")
     # Downloads stay with the main page, which owns the SSH file capability.
     with page.expect_download() as result:
         popup.locator("#figureDownload").click()

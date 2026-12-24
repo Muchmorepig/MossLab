@@ -4,7 +4,7 @@
   --key-accent:var(--ml-accent,#246141); --key-hover:var(--ml-hover,#e7f0e3);
   width:min(660px,95vw); max-width:95vw; height:min(678px,90dvh); max-height:95dvh;
   padding:0; overflow:hidden; border:1px solid var(--key-line); border-radius:16px;
-  background:var(--key-paper); color:var(--ml-ink,#1e392c); box-shadow:0 20px 60px #10291a38;
+  background:var(--key-paper); color:var(--ml-ink,#1e392c); box-shadow:0 20px 60px var(--ml-panel-shadow,#10291a38);
   font-size:14px; --key-pad:24px;
 }
 #shortcutDialog[open] { display:flex; flex-direction:column; }
@@ -108,7 +108,7 @@
 #shortcutDialog #shortcutResetAll:disabled { color:var(--key-muted); opacity:.6; }
 #shortcutEditor {
   width:min(400px,93vw); border-radius:16px; padding:22px; color:var(--ml-ink,#1e392c);
-  border:1px solid var(--ml-line,#d7e0d2); background:var(--ml-paper,#fffefa); box-shadow:0 18px 54px #081d1642;
+  border:1px solid var(--ml-line,#d7e0d2); background:var(--ml-paper,#fffefa); box-shadow:0 18px 54px var(--ml-panel-shadow,#081d1642);
 }
 #shortcutEditor h3 { margin:0; font-size:17px; color:inherit; }
 #shortcutRecord {
@@ -118,8 +118,7 @@
 }
 #shortcutRecord:focus { outline:2px solid var(--ml-accent,#246141); outline-offset:2px; }
 #shortcutError { font-size:13px; margin:14px 0 22px; line-height:1.6; color:var(--ml-muted,#536d5d); }
-#shortcutError.error { color:#a3382a; }
-:root[data-theme=dark] #shortcutError.error { color:#ffb8a5; }
+#shortcutError.error { color:var(--ml-error,#a3382a); }
 .shortcut-actions { display:flex; align-items:center; justify-content:flex-end; gap:8px; flex-wrap:wrap; }
 #shortcutDefault { border:0; background:transparent; color:var(--ml-accent,#246141); margin-right:auto; padding-inline:2px; }
 #shortcutEditor button:disabled { opacity:.5; }

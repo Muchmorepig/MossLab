@@ -135,3 +135,13 @@
   #chatIncluded { font-size:12px; }
   #chat .chat-controls button { font-size:13px; gap:4px; }
 }
+
+/* The original warm palette and the Python client use the colours above. */
+:root:is([data-theme=dark],[data-theme=one-dark-pro],[data-theme=clear-light]) {
+  & .sprout circle { fill:var(--ml-hover); }
+  & .sprout path:first-of-type { fill:color-mix(in srgb,var(--ml-success) 55%,var(--ml-hover)); }
+  & .sprout path:nth-of-type(2) { fill:var(--ml-success); }
+  & .sprout path:last-of-type { stroke:var(--ml-ink); }
+  & #chatForm { box-shadow:0 3px 14px color-mix(in srgb,var(--ml-backdrop) 9%,transparent); }
+  & #chatSettings:hover, & .questions button:hover { border-color:var(--ml-accent); }
+}

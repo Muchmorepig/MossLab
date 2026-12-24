@@ -184,6 +184,9 @@
     setLayout(layout);
     $('figureLayout').onchange=e=>options.change(e.target.value);
     opener.onclick=()=>panel.hidden?show():close();
+    window.addEventListener('mossthemechange',()=>{
+      if(popup?.ready)post(popup,{type:'theme',theme:document.documentElement.dataset.theme});
+    });
     window.addEventListener('mosskeyschange',()=>{
       if(popup?.ready)post(popup,{type:'key',searchKey:window.mossKeys.label('fileSearch')});
     });
@@ -253,6 +256,10 @@
     });
     $('figureLayout').onchange=e=>send({type:'layout',value:e.target.value});
     channel.onmessage=({data:m})=>{
+      if(m.type==='theme'){
+        document.documentElement.dataset.theme=m.theme;
+        return;
+      }
       if (m.type==='show'||m.type==='key') {
         searchKey=m.searchKey;
         $('figureSearch').title='搜索课题文件 ('+searchKey+')';

@@ -79,7 +79,8 @@ def check_center_layout(page, center):
     backgrounds = set()
     try:
         page.mouse.move(0, 0)
-        for width, theme in ((1280, "light"), (1280, "dark"), (510, "light"), (320, "dark")):
+        for width, theme in ((1280, "light"), (1280, "dark"), (510, "light"), (320, "dark"),
+                             (760, "one-dark-pro"), (375, "clear-light")):
             page.set_viewport_size({"width": width, "height": 640})
             # Simulate both themes without changing saved preferences in this SSH workflow.
             root.evaluate("(el,theme) => el.dataset.theme = theme", theme)
@@ -102,7 +103,7 @@ def check_center_layout(page, center):
                         return button.contains(document.elementFromPoint(b.left+b.width/2, b.top+b.height/2));
                     });
             }"""), (width, theme)
-        assert len(backgrounds) == 2, backgrounds
+        assert len(backgrounds) == 4, backgrounds
     finally:
         page.set_viewport_size(original)
         root.evaluate("""(el,theme) => {

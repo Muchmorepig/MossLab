@@ -334,7 +334,10 @@ window.mossSettings = (() => {
 
   const media=matchMedia('(prefers-color-scheme: dark)');
   function applyTheme(){
-    document.documentElement.dataset.theme=prefs.theme==='auto'?(media.matches?'dark':'light'):prefs.theme;
+    const theme=prefs.theme==='auto'?(media.matches?'dark':'light'):prefs.theme;
+    if(document.documentElement.dataset.theme===theme)return;
+    document.documentElement.dataset.theme=theme;
+    window.dispatchEvent(new Event('mossthemechange'));
   }
   media.addEventListener('change',()=>{if(prefs)applyTheme()});
   function preferences(data){
