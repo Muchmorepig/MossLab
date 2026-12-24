@@ -87,14 +87,17 @@ def check_settings(page, url):
     settings = page.locator("#appSettings")
     page.locator("#landingSettings").click()
     expect(settings).to_be_visible()
-    page.locator("[data-pref=general]").click()
+    expect(settings.locator("[data-pref=general]")).to_have_attribute("aria-current", "page")
+    expect(settings.locator("#pref-general")).to_be_visible()
     html = page.locator("html")
     for theme, color in (("one-dark-pro", "#282c34"), ("night-flat", "#16191d"),
-                         ("clear-light", "#f4f6fa"), ("dark", "#1b2023")):
+                         ("clear-light", "#f4f6fa"), ("dark", "#151c1e")):
         page.locator("#appTheme").select_option(theme)
         expect(html).to_have_attribute("data-theme", theme)
         assert html.evaluate("el => getComputedStyle(el).getPropertyValue('--ml-base').trim().toLowerCase()") == color
         expect(html).to_have_css("background-color", "rgb" + str(tuple(bytes.fromhex(color[1:]))))
+        contrast = html.evaluate("el => getComputedStyle(el).getPropertyValue('--term-min-contrast').trim()")
+        assert contrast == ("4.5" if theme == "dark" else "")
         if theme == "night-flat":
             expect(page.locator("#appTheme option:checked")).to_have_text("One Dark Pro Night Flat")
             assert html.evaluate("el => getComputedStyle(el).getPropertyValue('--ml-paper').trim().toLowerCase()") == color
@@ -142,7 +145,8 @@ def check_settings(page, url):
     expect(gear).to_have_accessible_name("MossLab 设置")
     assert not gear.inner_text().strip()
     gear.click()
-    page.locator("[data-pref=general]").click()
+    expect(settings.locator("[data-pref=general]")).to_have_attribute("aria-current", "page")
+    expect(settings.locator("#pref-general")).to_be_visible()
     expect(icons).to_be_checked()
     check_shortcut_icons(page)
     if os.name != "nt":
@@ -204,6 +208,8 @@ def check_settings(page, url):
         expect(page.locator("#chatModelName")).to_have_text("推理")
         expect(page.locator("#chatInput")).to_have_value("保留草稿")
         gear.click()
+        expect(settings.locator("#pref-general")).to_be_visible()
+        settings.locator("[data-pref=models]").click()
         card = page.locator(".pref-service").filter(has_text="实验室")
         card.locator(".keyBadge").click()
         expect(page.locator("#keyModels")).to_contain_text("日常对话、推理")
@@ -218,6 +224,8 @@ def check_settings(page, url):
         assert auth == "Bearer fixture-only-B" and payload["model"] == "second-model"
         assert [m["content"] for m in payload["messages"][1:]] == ["保留草稿"]
         gear.click()
+        expect(settings.locator("#pref-general")).to_be_visible()
+        settings.locator("[data-pref=models]").click()
         card.locator(".keyBadge").click()
         page.once("dialog", lambda dialog: dialog.accept())
         page.locator("#forgetKey").click()

@@ -3,8 +3,8 @@
     <div class="settings-side">
       <h2 id="settingsHeading">MossLab 设置</h2>
       <nav aria-label="设置分类">
-        <button data-pref="general">通用</button>
-        <button data-pref="models" aria-current="page">模型与密钥</button>
+        <button data-pref="general" aria-current="page">通用</button>
+        <button data-pref="models">模型与密钥</button>
         <button data-pref="context">对话与资料</button>
         <button data-pref="ssh">SSH 终端</button>
         <button id="settingsShortcuts" type="button" aria-haspopup="dialog" aria-controls="shortcutDialog" title="查看快捷键 (Ctrl+Shift+/)" aria-keyshortcuts="Control+Shift+/">
@@ -16,7 +16,7 @@
       <button class="closeDialog" id="closeSettings" aria-label="关闭设置" title="关闭 (Esc)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
       </button>
-      <section id="pref-models">
+      <section id="pref-models" hidden>
         <h2>模型与密钥</h2>
         <div class="pref-line"><small id="modelScope"></small><button id="addModel" class="primary">添加模型</button></div>
         <div id="modelGroups"></div>
@@ -26,7 +26,7 @@
         </div>
         <small class="credentialPolicy"></small>
       </section>
-      <section id="pref-general" hidden>
+      <section id="pref-general">
         <h2>通用</h2>
         <div class="pref-card pref-line">
           <div><strong>外观</strong><small>应用于本机所有课题。</small></div>

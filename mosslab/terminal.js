@@ -1348,7 +1348,7 @@ window.projectTerminal = (() => {
     });
     return reviewAssets;
   }
-  function terminalTheme(){
+  function terminalAppearance(){
     const style=getComputedStyle(document.documentElement);
     const color=name=>style.getPropertyValue('--term-'+name).trim();
     const theme={background:color('bg')||'#111e1c',foreground:color('fg'),cursor:color('cursor'),
@@ -1359,11 +1359,12 @@ window.projectTerminal = (() => {
       const name=names[i];
       theme['bright'+name[0].toUpperCase()+name.slice(1)]=value;
     }
-    return theme;
+    // Let xterm lift faint foregrounds without changing ANSI background colours.
+    return {theme, minimumContrastRatio:Number(color('min-contrast')) || 1};
   }
   window.addEventListener('mossthemechange',()=>{
-    const theme=terminalTheme();
-    for (const s of sessions) if (s.term) s.term.options.theme=theme;
+    const appearance=terminalAppearance();
+    for (const s of sessions) if (s.term) s.term.options=appearance;
   });
   function createScreen(s) {
     const term = s.term = new Terminal({
@@ -1375,7 +1376,7 @@ window.projectTerminal = (() => {
         const relative=window.figureLinks.fromFileUri(uri,s.root);
         if (relative) review.show(relative);
       }},
-      theme:terminalTheme()
+      ...terminalAppearance()
     });
     s.fit = new FitAddon.FitAddon();
     term.loadAddon(s.fit);
