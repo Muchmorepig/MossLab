@@ -128,7 +128,29 @@ def check_dual(page, project_path, tmp):
         expect(page.locator("#termAlert")).to_be_hidden()
         expect(page.locator("#termLatest")).to_be_hidden()
 
+    # Exercise the account-specific missing and inconclusive states independently
+    # of runner preinstalls. Neither may open a Codex PTY or prevent Shell access.
+    endpoint = "**/api/remote/codex-status"
+    for value, result in [(None, "无法确认"), (False, "没有找到 Codex")]:
+        page.route(endpoint, lambda route: route.fulfill(json={"available": value}))
+        page.locator("#termStartSettings").click()
+        expect(page.locator("#appSettings #pref-ssh")).to_be_visible()
+        page.locator("#termRecheckCodex").click()
+        expect(page.locator("#termRecheckCodex")).to_be_enabled()
+        expect(page.locator("#termProbeResult")).to_contain_text(result)
+        page.locator("#closeSettings").click()
+        page.unroute(endpoint)
+        expect(page.locator("#termCodex")).to_be_disabled()
+        expect(page.locator("#termResume")).to_be_disabled()
+        expect(page.locator("#termShell")).to_be_enabled()
+        page.keyboard.press("Control+Alt+c")
+        expect(page.locator("#termStart")).to_be_visible()
+        assert not sockets
     with mock_codex(tmp):
+        page.locator("#termProbeRetry").click()
+        expect(page.locator("#termCodex")).to_be_enabled(timeout=20000)
+        expect(page.locator("#termResume")).to_be_enabled()
+        print("PASS missing Codex, SSH errors, disabled shortcuts and live account recheck")
         page.keyboard.press("Control+Alt+c")
         expect(rows).to_contain_text("codex-ready", timeout=25000)
         page.keyboard.press("Control+Alt+c")

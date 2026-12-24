@@ -249,7 +249,6 @@ impl Folder {
     }
 }
 
-#[cfg(windows)]
 pub(super) fn project_folder(db: &Connection, project: i64) -> Result<PathBuf> {
     let folder = Folder::load(db, project)?.ok_or_else(|| bad("请先设置课题目录"))?;
     folder.verify()?;

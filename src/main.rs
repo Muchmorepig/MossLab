@@ -15,6 +15,8 @@ mod remote_files;
 mod workbook;
 mod storage;
 mod terminal;
+mod mobile;
+mod codex_sessions;
 
 use axum::{
     body::{to_bytes, Body}, extract::{Request, State},
@@ -39,6 +41,16 @@ CREATE TABLE IF NOT EXISTS project(id INTEGER PRIMARY KEY, name TEXT NOT NULL UN
 CREATE TABLE IF NOT EXISTS project_directory(
  project INTEGER PRIMARY KEY REFERENCES project(id), host TEXT NOT NULL, root TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS mobile_terminal(
+ project INTEGER NOT NULL REFERENCES project(id), host TEXT NOT NULL, root TEXT NOT NULL,
+ slot TEXT NOT NULL UNIQUE, persistent INTEGER NOT NULL DEFAULT 0, wechat INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(project,host,root)
+);
+CREATE TABLE IF NOT EXISTS codex_terminal_names(
+ slot TEXT NOT NULL REFERENCES mobile_terminal(slot) ON DELETE CASCADE,
+ lane INTEGER NOT NULL CHECK(lane BETWEEN 0 AND 4), name TEXT NOT NULL,
+ PRIMARY KEY(slot,lane)
+);
 CREATE TABLE IF NOT EXISTS app_preferences(
  id INTEGER PRIMARY KEY CHECK(id=1), theme TEXT NOT NULL DEFAULT 'auto', history INTEGER NOT NULL DEFAULT 6,
  nav_icons_only INTEGER NOT NULL DEFAULT 0 CHECK(nav_icons_only IN (0,1))
@@ -59,6 +71,8 @@ struct App {
     slots: Arc<Semaphore>,
     terminals: Arc<Semaphore>,
     transfers: Arc<Semaphore>,
+    search_slots: Arc<Semaphore>,
+    local_search_slots: Arc<Semaphore>,
     nas_slots: Arc<Semaphore>,
     tickets: remote_files::Tickets,
     workbooks: remote_files::Workbooks,
@@ -148,8 +162,10 @@ fn list_workspace(db: &Connection) -> Result<Value> {
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let status_bar = db.query_row("SELECT status_bar FROM terminal_settings WHERE id=1", [],
         |r| r.get::<_,bool>(0)).optional()?.unwrap_or(true);
+    let figure_layout = db.query_row("SELECT figure_layout FROM terminal_figure_settings WHERE id=1", [],
+        |r| r.get::<_,String>(0)).optional()?.unwrap_or_else(|| "top".to_owned());
     Ok(json!({"projects":projects, "templates":templates, "default_location":storage::default_location(db)?,
-              "terminal_status_bar":status_bar}))
+              "terminal_status_bar":status_bar, "figure_layout":figure_layout}))
 }
 fn template_archive(db: &Connection, id: i64) -> Result<Vec<u8>> {
     let meta = db.query_row("SELECT title,source,note,color,created FROM template WHERE id=?", [id],
@@ -227,7 +243,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     let path = request.uri().path().to_owned();
     if method == Method::GET && path == "/" {
         let mut page = response(StatusCode::OK, "text/html; charset=utf-8", PAGE.replace("<!--native-settings-->", include_str!("../mosslab/settings.html")).replace(
-            "<!--native-terminal-->", &format!(r#"<link rel="stylesheet" href="/remote-files.css"><link rel="stylesheet" href="/settings.css"><link rel="stylesheet" href="/theme.css"><script src="/settings.js"></script><script src="/remote-files.js"></script><script src="/nas.js"></script><script src="/terminal.js" data-terminal-limit="{TERMINAL_LIMIT}"></script>"#)));
+            "<!--native-terminal-->", &format!(r#"<link rel="stylesheet" href="/remote-files.css"><link rel="stylesheet" href="/settings.css"><link rel="stylesheet" href="/theme.css"><script src="/settings.js"></script><script src="/remote-files.js"></script><link rel="stylesheet" href="/file-search.css"><script src="/file-search.js"></script><script src="/nas.js"></script><link rel="stylesheet" href="/codex-center.css"><script src="/codex-center.js"></script><script src="/terminal.js" data-terminal-limit="{TERMINAL_LIMIT}"></script>"#)));
         let csp = page.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap()
             .replace("connect-src 'self'", &format!("connect-src 'self' ws://127.0.0.1:{0} ws://localhost:{0}", app.port));
         page.headers_mut().insert(header::CONTENT_SECURITY_POLICY, csp.parse().unwrap());
@@ -239,8 +255,15 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     if method == Method::GET {
         let asset: Option<(&str, &'static [u8])> = match path.as_str() {
             "/research.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/research.js"))),
+            "/keybindings.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/keybindings.js"))),
+            "/shortcuts.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/shortcuts.js"))),
+            "/shortcuts.css" => Some(("text/css",include_bytes!("../mosslab/shortcuts.css"))),
+            "/file-search.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/file-search.js"))),
+            "/file-search.css" => Some(("text/css",include_bytes!("../mosslab/file-search.css"))),
             "/workbench.css" => Some(("text/css",include_bytes!("../mosslab/workbench.css"))),
             "/chat.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/chat.js"))),
+            "/chat-view.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/chat-view.js"))),
+            "/chat-markdown.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/chat-markdown.js"))),
             "/settings.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/settings.js"))),
             "/settings.css" => Some(("text/css",include_bytes!("../mosslab/settings.css"))),
             "/theme.css" => Some(("text/css",include_bytes!("../mosslab/theme.css"))),
@@ -261,14 +284,18 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     }
     let launched = request.headers().contains_key(header::ORIGIN)
         && request.headers().get("X-MossLab-SSH").map(|v| v.as_bytes()) == Some(app.terminal_key.as_bytes());
-    if method == Method::POST && matches!(path.as_str(), "/api/remote/preview" | "/api/remote/prepare" | "/api/remote/nas" | "/api/remote/sheet") {
+    if method == Method::POST && matches!(path.as_str(), "/api/remote/mobile" | "/api/remote/codex-status" | "/api/remote/codex-sessions" | "/api/remote/preview" | "/api/remote/prepare" | "/api/remote/nas" | "/api/remote/sheet" | "/api/remote/search") {
         if !launched {
             return Err(Problem(StatusCode::FORBIDDEN,"请从桌面版或本次启动的 SSH 专用地址打开。"));
         }
         let body = tokio::time::timeout(Duration::from_secs(15), to_bytes(request.into_body(), 128 * 1024))
             .await.map_err(|_| bad("请求超时"))?.map_err(|_| bad("文件请求过大"))?;
+        if path == "/api/remote/mobile" { return mobile::handle(app, &body).await; }
+        if path == "/api/remote/codex-status" { return terminal::codex_status(app, &body).await; }
+        if path == "/api/remote/codex-sessions" { return codex_sessions::handle(app, &body).await; }
         if path == "/api/remote/nas" { return nas::handle(app, &body).await; }
         if path == "/api/remote/sheet" { return remote_files::sheet(app, &body).await; }
+        if path == "/api/remote/search" { return remote_files::search(app, &body).await; }
         return remote_files::handle(app, &body, path == "/api/remote/prepare").await;
     }
     let slot = app.slots.clone().try_acquire_owned().map_err(|_| Problem(StatusCode::SERVICE_UNAVAILABLE, "请稍后重试"))?;
@@ -288,7 +315,6 @@ async fn handle(app: App, request: Request) -> Result<Response> {
         None
     } else { return Err(Problem(StatusCode::NOT_FOUND, "未找到")); };
     tokio::task::spawn_blocking(move || {
-        let _slot = slot;
         let data = data.map(|bytes| serde_json::from_slice::<Value>(&bytes))
             .transpose().map_err(|_| bad("无效 JSON"))?;
         if let Some(obj) = data.as_ref().filter(|_| chat_request) {
@@ -303,9 +329,9 @@ async fn handle(app: App, request: Request) -> Result<Response> {
                 if path == "/api/preferences" { return preferences::handle(&db, obj); }
                 let key = models::resolve(&db, obj)?.map(zeroize::Zeroizing::new);
                 drop(db);
-                return chat::handle(&path, obj, key.as_ref().map(|value| value.as_str()));
+                return chat::handle(&path, obj, key.as_ref().map(|value| value.as_str()), slot);
             }
-            return chat::handle(&path, obj, None);
+            return chat::handle(&path, obj, None, slot);
         }
         let db = connection(&app.db)?;
         match data {
@@ -370,6 +396,8 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let state = App {
         db:Arc::new(path.clone()), port, slots:Arc::new(Semaphore::new(8)),
         nas_slots:Arc::new(Semaphore::new(4)),
+        search_slots:Arc::new(Semaphore::new(2)),
+        local_search_slots:Arc::new(Semaphore::new(2)),
         transfers:Arc::new(Semaphore::new(4)), tickets:Default::default(), workbooks:Default::default(),
         terminals:Arc::new(Semaphore::new(TERMINAL_LIMIT)), terminal_key:Arc::from(key.as_str()),
     };

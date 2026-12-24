@@ -8,8 +8,8 @@ window.projectTerminal = (() => {
   if (fragment.has('terminal')) history.replaceState(null, '', location.pathname);
   $('terminalTab').hidden = false;
 
-  // Each tab owns a socket, a PTY and an xterm buffer. Only the toolbar,
-  // search controls and the surrounding dock follow the foreground tab.
+  // Each tab owns a socket, a PTY and an xterm buffer. Only the toolbar
+  // and the surrounding dock follow the foreground tab.
   const sessions = [];
   const maxSessions = Number(document.currentScript.dataset.terminalLimit);
   const limitMessage = '终端已达上限（'+maxSessions+'/'+maxSessions+'，含 Codex）。请先关闭一个标签。';
@@ -23,20 +23,25 @@ window.projectTerminal = (() => {
   }
   let session = null, visit = 0;
   const present = s => sessions.includes(s);
-  const codex = () => sessions.find(s => s.mode !== 'shell');
+  // The pinned primary and the four extra Codex lanes stay independent of
+  // shell shortcut digits. Closing or sorting tabs must never change a lane.
+  const codex = (lane=0) => sessions.find(s => s.lane===lane);
+  const codices = () => sessions.filter(s => s.mode!=='shell').sort((a,b)=>a.lane-b.lane);
   const shells = () => sessions.filter(s => s.mode === 'shell').sort((a,b) => a.slot-b.slot);
-  const orderedTabs = () => [codex(), ...shells()].filter(Boolean);
-  const defaultName = slot => slot ? 'Shell '+slot : 'Codex';
-  const tabName = s => s.name===defaultName(s.slot) ? s.name : defaultName(s.slot)+' · '+s.name;
-  const hotkey = s => 'Ctrl+Alt+'+s.slot;
+  const orderedTabs = () => [...codices(), ...shells()];
+  const scrollTabs = () => orderedTabs().filter(s=>s.lane!==0);
+  const laneName = lane => lane===0 ? 'Codex' : 'Codex '+(lane+1);
+  const defaultName = s => s.mode==='shell' ? 'Shell '+s.slot : laneName(s.lane);
+  const tabName = s => s.name===defaultName(s) ? s.name : defaultName(s)+' · '+s.name;
+  const keys = window.mossKeys;
+  const hotkey = s => s.mode==='shell' ? 'Ctrl+Alt+'+s.slot : s.lane===0 ? 'Ctrl+Alt+0' : keys.label('terminalCycle');
+  const launchHint = blocked => (blocked ? '' : keys.label('terminalCodex')+' 启动 Codex · ')+keys.label('terminalShell')+' 新建 Shell';
   const shellTabs = $('termShellTabs'), codexTab = $('termTabCodex');
   const visible = s => s === session && !live.hidden;
 
-  let assets, review, reviewAssets;
+  let assets, review, reviewAssets, mobileAssets;
   const encoder = new TextEncoder();
   const screen = $('termScreen');
-  const searchBar = $('termSearch');
-  const query = $('termQuery');
   const latest = $('termLatest');
   const autoCollapse = $('termAutoCollapse');
   const pasteImage = $('termPasteImage'), imageStatus = $('termImageStatus');
@@ -56,17 +61,155 @@ window.projectTerminal = (() => {
 
   const panel = $('terminal'), live = $('termLive'), peek = $('termPeek');
   const bar = $('termStatusBar'), details = $('termDetails'), connection = $('termConnection');
-  const settings = $('termSettingsDialog'), showStatus = $('termShowStatus');
+  const settings = $('appSettings'), settingsAuto = $('settingsAutoCollapse');
   const divider = $('termDivider'), pin = $('termPin'), alert = $('termAlert');
   const onPage = () => $('terminalTab').hasAttribute('aria-current');
   let previous = 'chat', split = false, pinned = false, ratio = 35;
   let returnFocus = null, returnToBar = false;
   // A deliberate close keeps only the launch choice in this project. Never
   // keep a WebSocket, terminal buffer or queued input for the next connection.
-  let closedMode = null;
+  let closedMode = null, closedPersistent = false, closedRequest = null;
   const launchButtons = {shell:$('termShell'), codex:$('termCodex'), resume:$('termResume')};
   const launchLabels = {shell:'打开 Shell',codex:'启动 Codex',resume:'继续会话'};
   const reconnectLabels = {shell:'重新连接 Shell', codex:'重新连接 Codex', resume:'重新选择会话'};
+  let probe=null;
+  const sameTarget=(q,p=currentProject())=>!!q && q.id===p?.id && q.host===p.host && q.root===p.root;
+  const codexBlocked=()=>sameTarget(probe) && probe.state!=='ready';
+
+  // Names belong to a project binding, not to a thread. They are refreshed
+  // from the desktop store without writing an echoed rename back to it.
+  let binding=null, laneNames=[], previousSnapshot='', tabsQueued=false;
+  const validLane=lane=>Number.isInteger(lane) && lane>=0 && lane<maxSessions;
+  const displayName=lane=>laneNames[lane] || laneName(lane);
+  function notifyProject() {
+    const p=currentProject();
+    if (!key || !p?.root || sameTarget(binding,p)) return;
+    const target=binding={id:p.id,host:p.host,root:p.root};
+    laneNames=[];
+    // The first choosePanel('chat') runs before #desk is made visible.
+    queueMicrotask(()=>{
+      if (target===binding && sameTarget(target) && !$('desk').hidden)
+        window.dispatchEvent(new CustomEvent('mosslab:codex-project',{detail:{...target}}));
+    });
+  }
+  function validAlias(name) {
+    return typeof name==='string' && name.length<=24 && !/[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(name) &&
+      !/^(?:codex|shell)\s*\d*$/i.test(name);
+  }
+  function setNames(values) {
+    if (!sameTarget(binding) || !Array.isArray(values)) return false;
+    laneNames=values.slice(0,maxSessions).map(name=>validAlias(name) ? name.trim() : '');
+    for (const s of codices()) {
+      s.name=displayName(s.lane);
+      labelTab(s);
+    }
+    updateStatus();
+    revealTab();
+    return true;
+  }
+  function renameLane(lane,value) {
+    if (!sameTarget(binding) || !validLane(lane) || typeof value!=='string') return false;
+    const name=value.trim()===laneName(lane) ? '' : value.trim();
+    if (!validAlias(name) || (name && (laneNames.some((n,i)=>i!==lane && n.toLowerCase()===name.toLowerCase()) ||
+        shells().some(s=>s.name.toLowerCase()===name.toLowerCase())))) return false;
+    laneNames[lane]=name;
+    const s=codex(lane);
+    if (s) {
+      s.name=displayName(lane);
+      labelTab(s);
+    }
+    window.dispatchEvent(new CustomEvent('mosslab:codex-renamed',{detail:{lane,name}}));
+    updateStatus();
+    revealTab();
+    return true;
+  }
+  function snapshot() {
+    const bound=!!(key && sameTarget(binding) && !$('desk').hidden);
+    return {bound, blocked:!bound || !sameTarget(probe) || probe.state!=='ready',
+      full:sessions.length>=maxSessions,max:maxSessions,total:sessions.length,
+      items:codices().map(s=>({
+        lane:s.lane,name:s.name,ready:s.ready,persistent:!!s.persistent,ended:s.ended,
+        active:s===session,attention:!!needsAttention(s),thread:s.thread,
+        state:program(s)?.label || (s.attention ? '待查看' : s.message)
+      }))};
+  }
+  function notifyTabs() {
+    // Rebuilding the tab strip and activating a new PTY are one UI change.
+    if (tabsQueued) return;
+    tabsQueued=true;
+    queueMicrotask(()=>{
+      tabsQueued=false;
+      const next=JSON.stringify(snapshot());
+      if (next===previousSnapshot) return;
+      previousSnapshot=next;
+      window.dispatchEvent(new Event('mosslab:codex-tabs'));
+    });
+  }
+
+  function reflectProbe() {
+    const p=currentProject(), enabled=!!(key && p?.root);
+    const state=sameTarget(probe,p)?probe.state:'checking';
+    const note={
+      checking:'正在检测当前 SSH 账号的 Codex…',
+      ready:'当前 SSH 账号可使用 Codex',
+      missing:'当前 SSH 账号的 PATH 中没有找到 Codex。仍可使用 Shell。',
+      failed:'无法确认 Codex 是否可用，请检查 SSH 连接后重试。'
+    }[state];
+    const blocked=state!=='ready';
+    $('termProbe').hidden=!enabled || !blocked;
+    $('termProbeSettings').hidden=!enabled;
+    $('termProbeStatus').textContent=$('termProbeResult').textContent=note;
+    $('termProbeRetry').disabled=$('termRecheckCodex').disabled=state==='checking';
+    for (const mode of ['codex','resume']) {
+      launchButtons[mode].disabled=blocked;
+      launchButtons[mode].title=blocked?note:mode==='resume'?'从远端 Codex 的会话列表中选择':'启动 Codex ('+keys.label('terminalCodex')+')';
+    }
+    const primary=blocked?'shell':closedMode || 'codex';
+    for (const [mode,button] of Object.entries(launchButtons)) button.classList.toggle('primary',mode===primary);
+    if (enabled && !session?.collapsed) $('termTip').textContent=launchHint(blocked);
+    const cli=codex(), full=sessions.length>=maxSessions;
+    for (const s of codices()) s.retry.disabled=blocked;
+    if (!cli) {
+      codexTab.disabled=$('termTabResume').disabled=full || blocked;
+      const reason=full?limitMessage:blocked?note+' 可在终端设置重新检测。':'';
+      codexTab.title=reason || '启动 Codex ('+keys.label('terminalCodex')+')，保留已打开的 Shell';
+      $('termTabResume').title=reason || '继续远端 Codex 会话';
+    }
+    notifyTabs();
+  }
+
+  // A shell remains available throughout the check. A late response can never
+  // enable another project's buttons, or restart an old terminal.
+  function checkCodex(force=false) {
+    const p=currentProject();
+    if (!key || !p?.root) { reflectProbe(); return; }
+    if (sameTarget(probe,p) && (probe.state==='checking' ||
+        (!force && Date.now()-probe.checked<30000))) {
+      reflectProbe();
+      return probe.pending;
+    }
+    probe?.controller.abort();
+    const {id,host,root}=p;
+    const q=probe={id,host,root,state:'checking',controller:new AbortController()};
+    reflectProbe();
+    q.pending=(async()=>{
+      try {
+        const response=await fetch('/api/remote/codex-status',{
+          method:'POST',signal:q.controller.signal,
+          headers:{'Content-Type':'application/json','X-MossLab-SSH':key},
+          body:JSON.stringify({project:id,host,root})
+        });
+        const result=response.ok?(await response.json()).available:null;
+        q.state=result===true?'ready':result===false?'missing':'failed';
+      } catch { q.state='failed'; }
+      if (q!==probe || !sameTarget(q)) return;
+      q.checked=Date.now();
+      reflectProbe();
+      updateStatus();
+    })();
+    return q.pending;
+  }
+  $('termProbeRetry').onclick=$('termRecheckCodex').onclick=()=>checkCodex(true);
 
   // Only enum values from OSC 7501 reach the UI. A startup dialog has its
   // own lifecycle and can block an otherwise idle foreground Codex process.
@@ -107,23 +250,28 @@ window.projectTerminal = (() => {
     }
   }, {root:shellTabs, threshold:0.95});
   function makeTab(s) {
-    const shell = s.mode==='shell';
-    const tab = s.tab = shell ? document.createElement('div') : $('termCodexGroup');
-    const button = s.button = shell ? btn('', () => activate(s)) : codexTab;
-    if (shell) {
-      tab.className = 'session-tab shell-tab';
-      button.dataset.kind = 'shell';
-      button.ondblclick = () => renameShell(s);
+    const shell = s.mode==='shell', primary = s.lane===0;
+    const tab = s.tab = primary ? $('termCodexGroup') : document.createElement('div');
+    const button = s.button = primary ? codexTab : btn('', () => activate(s));
+    if (!primary) {
+      tab.className = 'session-tab '+(shell ? 'shell-tab' : 'codex-tab');
       labelVisibility.observe(button);
     }
-    button.setAttribute('aria-keyshortcuts',shell ? 'Control+Alt+'+s.slot : 'Control+Alt+0 Control+Alt+C');
+    button.dataset.kind = shell ? 'shell' : 'codex';
+    if (!shell) button.dataset.lane=s.lane;
+    button.ondblclick = () => renameTab(s);
+    if (shell) button.setAttribute('aria-keyshortcuts','Control+Alt+'+s.slot);
     tab.replaceChildren(button, $('termTabControls').content.cloneNode(true));
     s.retry = tab.querySelector('.tab-retry');
     s.close = tab.querySelector('.tab-close');
     if (shell) s.close.classList.add('shell-close');
-    else s.close.id = 'termCloseCodex';
+    else if (primary) s.close.id = 'termCloseCodex';
     s.close.onclick = () => closeSession(s);
-    s.retry.onclick = () => { if (present(s) && s.ended) start(s.mode,s); };
+    s.retry.onclick = () => {
+      if (!present(s) || !s.ended) return;
+      const req=reconnect(s);
+      start(req.mode,s,req);
+    };
     labelTab(s);
   }
   function labelTab(s) {
@@ -133,50 +281,53 @@ window.projectTerminal = (() => {
     const name = document.createElement('span');
     name.textContent = s.name;
     s.button.replaceChildren(name);
-    if (s.name!==defaultName(s.slot)) {
+    if (s.name!==defaultName(s)) {
       const number = document.createElement('small');
-      number.textContent = s.slot;
+      number.textContent = s.mode==='shell' ? s.slot : 'C'+(s.lane+1);
       s.button.prepend(number);
     }
+    if (s===session && s.collapsed) $('termLastLabel').textContent=s.name+' · '+s.host;
     s.retry.setAttribute('aria-label','重新连接 '+label);
     s.retry.title = '重新连接 '+label+'，清空上次输出';
     s.close.setAttribute('aria-label','关闭 '+label);
     s.close.title = '关闭 '+label;
   }
   function rebuildTabs() {
-    const list = shells(), cli = codex();
+    const list = scrollTabs(), cli = codex(), firstShell=shells()[0];
     const full = sessions.length>=maxSessions;
     if (!full) $('termLimitNotice').hidden = true;
     $('termCapacity').textContent = sessions.length+'/'+maxSessions;
     $('termSessions').title = '全部会话与重命名 · 最多 '+maxSessions+' 个标签，含 Codex';
-    codexTab.disabled = $('termTabResume').disabled = !cli && full;
+    codexTab.disabled = false;
     if (!cli) {
       $('termCodexGroup').replaceChildren(codexTab);
       codexTab.textContent = '＋ Codex';
+      delete codexTab.dataset.lane;
+      delete codexTab.dataset.kind;
+      codexTab.ondblclick = null;
       codexTab.removeAttribute('aria-label');
-      codexTab.setAttribute('aria-keyshortcuts','Control+Alt+C');
-      codexTab.title = full ? limitMessage : '启动 Codex (Ctrl+Alt+C)，保留已打开的 Shell';
     }
+    codexTab.setAttribute('aria-keyshortcuts',(cli ? 'Control+Alt+0 ' : '')+keys.aria('terminalCodex'));
     $('termTabResume').hidden = !!cli;
-    $('termTabResume').title = full ? limitMessage : '继续远端 Codex 会话';
+    reflectProbe();
     $('termSessions').hidden = $('termNewShell').hidden = !list.length;
     $('termNewShell').disabled = full;
-    $('termNewShell').title = full ? limitMessage : '新建 Shell (Ctrl+Alt+T)';
-    const buttons = list.map((s,i) => {
-      s.button.id = i===0 ? 'termTabShell' : '';
+    $('termNewShell').title = full ? limitMessage : '新建 Shell ('+keys.label('terminalShell')+')';
+    const buttons = list.map(s => {
+      s.button.id = s===firstShell ? 'termTabShell' : '';
       return s.tab;
     });
     if (!list.length) {
       const add = btn('＋ Shell', () => start('shell'));
       add.id = 'termTabShell';
-      add.title = '新建 Shell，保持 Codex 运行 (Ctrl+Alt+T)';
-      add.setAttribute('aria-keyshortcuts','Control+Alt+T');
+      add.title = '新建 Shell，保持 Codex 运行 ('+keys.label('terminalShell')+')';
+      add.setAttribute('aria-keyshortcuts',keys.aria('terminalShell'));
       buttons.push(add);
     }
     shellTabs.replaceChildren(...buttons);
   }
   function revealTab() {
-    if (!session || session.mode!=='shell' || live.hidden) return;
+    if (!session || session.lane===0 || live.hidden) return;
     const box = shellTabs.getBoundingClientRect(), tab = session.tab.getBoundingClientRect();
     if (tab.left<box.left) shellTabs.scrollLeft += tab.left-box.left;
     else if (tab.right>box.right) shellTabs.scrollLeft += tab.right-box.right;
@@ -193,13 +344,15 @@ window.projectTerminal = (() => {
   const renameDialog = $('termRenameDialog'), renameInput = $('termRenameInput');
   const sessionDialog = $('termSessionsDialog');
   let editing = null;
-  function renameShell(s) {
-    if (!present(s) || s.mode!=='shell') return;
+  function renameTab(s) {
+    if (!present(s)) return;
     editing = s;
     renameInput.setCustomValidity('');
     renameInput.value = s.name;
-    $('termRenameTitle').textContent = '重命名 '+defaultName(s.slot);
-    $('termRenameHint').textContent = '仅用于本次会话。留空恢复默认名称，快捷键仍是 '+hotkey(s)+'。';
+    $('termRenameTitle').textContent = '重命名 '+defaultName(s);
+    $('termRenameHint').textContent = s.mode==='shell'
+      ? '仅用于本次会话。留空恢复默认名称，快捷键仍是 '+hotkey(s)+'。'
+      : '为当前课题的这个 Codex 标签命名。留空恢复默认名称。';
     renameDialog.showModal();
     renameInput.select();
   }
@@ -210,17 +363,21 @@ window.projectTerminal = (() => {
     e.preventDefault();
     const s = editing;
     if (!present(s)) { renameDialog.close(); return; }
-    const name = renameInput.value.trim() || defaultName(s.slot);
-    if (name!==defaultName(s.slot) && (/^(codex|shell\s*\d+)$/i.test(name) ||
-        sessions.some(t => t!==s && t.name.toLowerCase()===name.toLowerCase()))) {
-      renameInput.setCustomValidity('该名称已使用或预留，请换一个名称。');
+    const name = renameInput.value.trim() || defaultName(s);
+    const ok = s.mode!=='shell' ? renameLane(s.lane,name) : name===defaultName(s) ||
+      (validAlias(name) && !laneNames.some(n=>n.toLowerCase()===name.toLowerCase()) &&
+        !sessions.some(t=>t!==s && t.name.toLowerCase()===name.toLowerCase()));
+    if (!ok) {
+      renameInput.setCustomValidity('该名称不可用或已被使用，请换一个名称。');
       renameInput.reportValidity();
       return;
     }
-    s.name = name;
-    labelTab(s);
-    updateStatus();
-    revealTab();
+    if (s.mode==='shell') {
+      s.name = name;
+      labelTab(s);
+      updateStatus();
+      revealTab();
+    }
     renameDialog.close();
   };
 
@@ -235,13 +392,11 @@ window.projectTerminal = (() => {
       keyHint.textContent = hotkey(s);
       select.append(label,keyHint);
       row.append(select);
-      if (s.mode==='shell') {
-        const edit = btn('', () => { sessionDialog.close(); renameShell(s); });
-        edit.title = '重命名 '+tabName(s);
-        edit.setAttribute('aria-label',edit.title);
-        edit.append($('termEditIcon').content.cloneNode(true));
-        row.append(edit);
-      }
+      const edit = btn('', () => { sessionDialog.close(); renameTab(s); });
+      edit.title = '重命名 '+tabName(s);
+      edit.setAttribute('aria-label',edit.title);
+      edit.append($('termEditIcon').content.cloneNode(true));
+      row.append(edit);
       return row;
     });
     $('termSessionList').replaceChildren(...rows);
@@ -262,9 +417,9 @@ window.projectTerminal = (() => {
     peek.classList.toggle('attention', !!pending);
     alert.hidden = !pending;
     const attentionText = report?.blocked ? report.label : '待查看';
-    $('terminalTab').title = '终端 · Alt+7'+(pending ? ' · '+attentionText+' (Ctrl+Alt+J)' : connected() ? ' · 已连接' : '');
-    alert.textContent = (pending && pending!==session ? defaultName(pending.slot)+' · ' : '') + attentionText;
-    if (pending) alert.title = tabName(pending)+' · '+attentionText+' (Ctrl+Alt+J)';
+    $('terminalTab').title = '终端 · Alt+7'+(pending ? ' · '+attentionText+' ('+keys.label('terminalJump')+')' : connected() ? ' · 已连接' : '');
+    alert.textContent = (pending && pending!==session ? defaultName(pending)+' · ' : '') + attentionText;
+    if (pending) alert.title = tabName(pending)+' · '+attentionText+' ('+keys.label('terminalJump')+')';
     $('termProgram').textContent = activeReport && !activeReport.blocked ? 'Codex · ' + activeReport.label : '';
     const p = currentProject();
     const label = $('termPeekLabel'), indicator = $('termPeekState');
@@ -272,19 +427,20 @@ window.projectTerminal = (() => {
     label.textContent = target ? target.name+' · '+target.host : p?.host ? 'SSH · ' + p.host : 'SSH 终端';
     label.title = label.textContent;
     $('termCount').hidden = sessions.length<2;
-    $('termCycleHint').hidden = shells().length<2;
+    $('termCycleHint').hidden = scrollTabs().length<2;
     $('termCount').textContent = sessions.length+'/'+maxSessions;
     indicator.dataset.state = report?.state==='error' ? 'error' : target?.state || '';
     const activity = target?.backgroundOutput && target.ready ? ' · 有新输出' : '';
-    const idle = !p?.root ? '未关联服务器' : closedMode ? '已关闭' : '未连接';
+    const idle = !p?.root ? '未关联服务器' : closedMode ? (closedPersistent ? '已断开' : '已关闭') : '未连接';
     indicator.textContent = pending ? attentionText : report?.label || (target ? target.message + activity : idle);
     indicator.title = indicator.textContent;
-    peek.disabled = onPage() && live.hidden && !closedMode;
+    const unavailable=closedMode && closedMode!=='shell' && codexBlocked();
+    peek.disabled = onPage() && live.hidden && (!closedMode || unavailable);
     action.parentElement.hidden = peek.disabled;
-    action.textContent = closedMode ? reconnectLabels[closedMode] : target?.collapsed ? '连接选项' : target?.ended ? '查看输出'
+    action.textContent = unavailable ? '连接选项' : closedMode ? reconnectLabel() : target?.collapsed ? '连接选项' : target?.ended ? '查看输出'
       : target ? '查看终端' : '打开终端';
     hint.hidden = peek.disabled || !!closedMode;
-    hint.textContent = pending ? 'Ctrl+Alt+J' : 'Ctrl+`';
+    hint.textContent = keys.label(pending ? 'terminalJump' : 'terminalToggle');
     peek.title = peek.disabled ? '请在上方选择连接方式' :
       action.textContent + (hint.hidden ? '' : ' (' + hint.textContent + ')');
     if (!codex()) {
@@ -294,13 +450,14 @@ window.projectTerminal = (() => {
     for (const s of sessions) {
       const b = s.button;
       s.retry.hidden = !s.ended;
-      s.close.title = '关闭 '+tabName(s)+(s===session ? ' (Ctrl+Alt+W)' : '');
+      s.close.title = '关闭 '+tabName(s)+(s.persistent && s.ready ? '，保留 tmux 会话' : '')+(s===session ? ' ('+keys.label('terminalClose')+')' : '');
       b.setAttribute('aria-pressed',String(s===session));
       b.dataset.state = needsAttention(s) ? 'attention' : s.ended ? s.state :
         s===session ? 'active' : s.backgroundOutput ? 'unread' : s.state;
-      b.title = tabName(s)+' · '+s.host+' · '+(program(s)?.label || (s.attention ? '待查看' : s.message))+
-        (s.backgroundOutput ? ' · 有新输出' : '')+' · '+hotkey(s)+(s.slot ? ' · 双击重命名' : '');
+      b.title = tabName(s)+' · '+s.host+' · '+s.root+' · '+(program(s)?.label || (s.attention ? '待查看' : s.message))+
+        (s.backgroundOutput ? ' · 有新输出' : '')+' · '+hotkey(s)+' · 双击重命名';
     }
+    notifyTabs();
   }
 
   function attention(s) {
@@ -341,6 +498,7 @@ window.projectTerminal = (() => {
     updateStatus();
     const next = live.hidden ? null : session;
     if (displayed && next!==displayed) {
+      cancelHistory(displayed);
       cancelImage(displayed);
       imageStatus.hidden = true;
     }
@@ -361,45 +519,93 @@ window.projectTerminal = (() => {
     if (next) { fitScreen(); revealTab(); }
   }
 
-  function openSettings() {
-    showStatus.checked = workspace.terminal_status_bar !== false;
-    $('termSettingsError').textContent = '';
-    settings.showModal();
+  // currentProject() can still reference the previous selection on the start
+  // screen. Only a visible workspace may probe SSH or change per-project options.
+  const settingsProject=()=>$('desk').hidden ? null : currentProject();
+  function prepareSettings() {
+    const project=settingsProject(), bound=!!(key && project?.root);
+    $('sshProjectName').textContent=project?.name || '';
+    const hint=$('sshProjectHint');
+    hint.hidden=bound;
+    hint.textContent=bound?'':project?'请先为当前课题关联 SSH 服务器目录。':'打开已关联 SSH 服务器的课题后，可配置以下选项。';
+    $('termSettingsError').textContent='';
+    $('termProbeSettings').hidden=!bound;
+    settingsAuto.checked=!!project?.terminal_auto_collapse;
+    settingsAuto.disabled=!bound || autoCollapse.disabled;
+    $('termMobile').disabled=!bound || loadingMobile;
+    if(bound)checkCodex();
   }
-  for (const id of ['termStartSettings','termLiveSettings','termSettings']) $(id).onclick = openSettings;
-  $('termSettingsClose').onclick = () => settings.close();
-  settings.onclose = () => {
+  function applyFigureLayout(value) {
+    review?.setLayout(value);
+  }
+  async function changeFigureLayout(value) {
+    const project=currentProject(), setting=$('termFigureLayout');
+    if (!project || setting.disabled || !['top','window','side'].includes(value)) return;
+    setting.value=value;
+    setting.disabled=$('figureLayout').disabled=true;
+    $('termSettingsError').textContent='';
+    try {
+      // A browser may only allow a popup in the original user gesture.
+      review?.setLayout(value);
+      const result=await request('/api/research/terminal-settings',{project:project.id,figure_layout:value});
+      window.mossSettings.syncFigureLayout(result.figure_layout);
+    } catch {
+      const text='图表预览布局未保存，请重试。';
+      if (settings.open) $('termSettingsError').textContent=text;
+      else imageNotice(text,true);
+      setting.value=workspace.figure_layout || 'top';
+      applyFigureLayout(setting.value);
+    } finally {
+      setting.disabled=$('figureLayout').disabled=false;
+    }
+  }
+  let loadingMobile=false;
+  $('termMobile').onclick = async () => {
+    const project = settingsProject();
+    const error = $('termSettingsError');
+    if (!key) { error.textContent = '请从桌面版或本次启动的 SSH 专用地址打开。'; return; }
+    if (!project?.root) { error.textContent = '请先在本课题关联服务器目录。'; return; }
+    error.textContent = '';
+    loadingMobile=$('termMobile').disabled=true;
+    try {
+      mobileAssets ??= Promise.all(['/mobile.css','/mobile.js'].map(loadFile));
+      await mobileAssets;
+      if (settings.open && !$('pref-ssh').hidden && settingsProject()===project) window.openMobileSettings(project, key, loadFile);
+    } catch {
+      mobileAssets = null;
+      error.textContent = '无法加载远程设置，请重试。';
+    } finally {
+      loadingMobile=false;
+      $('termMobile').disabled=!settingsProject()?.root;
+    }
+  };
+  settings.addEventListener('close',()=>{
+    if ($('desk').hidden || settings.open) return;
+    const focus=document.activeElement;
+    if (focus!==$('termSettings') && focus!==document.body) return;
     if (!live.hidden) focusTerminal();
     else if (!onPage()) restoreWorkFocus();
     else $('termStartSettings').focus({preventScroll:true});
-  };
-  showStatus.onchange = async () => {
-    const project = currentProject();
-    $('termSettingsError').textContent = '';
-    showStatus.disabled = true;
-    try {
-      const result = await request('/api/research/terminal-settings', {project:project.id, status_bar:showStatus.checked});
-      workspace.terminal_status_bar = result.status_bar;
-      layout();
-    } catch {
-      showStatus.checked = workspace.terminal_status_bar !== false;
-      $('termSettingsError').textContent = '状态栏设置未保存，请重试。';
-    } finally {
-      showStatus.disabled = false;
-    }
-  };
+  });
+  // Loading labels while a dialog is open temporarily disables crop insertion.
+  // Restore it only for the current, visible lane after the last modal closes.
+  document.addEventListener('close',e=>{
+    if (e.target.id==='codexCenter' && !e.target.open && !live.hidden &&
+        session && displayed===session && !document.querySelector('dialog:modal'))
+      review?.sync(true,canAttach(session),false);
+  },true);
 
   function focusTerminal(reveal = false) {
     if (live.hidden || document.querySelector('dialog:modal')) return;
     const term = session?.term;
     if (reveal && (session?.attention || program()?.blocked)) {
       // Only explicit navigation to a notification can jump past scrollback.
-      if (!searchBar.hidden) closeSearch();
+      leaveHistory(session);
       term?.scrollToBottom();
       acknowledge();
     }
-    if (searchBar.hidden) term?.focus();
-    else query.focus({preventScroll:true});
+    if (session?.historyView) session.historyView.focus({preventScroll:true});
+    else term?.focus();
   }
 
   function openSplit() {
@@ -440,7 +646,8 @@ window.projectTerminal = (() => {
     openSplit();
   }
   peek.onclick = () => {
-    if (closedMode) start(closedMode);
+    if (closedMode && closedMode!=='shell' && codexBlocked()) choosePanel('terminal');
+    else if (closedMode) start(closedMode,null,closedRequest);
     else if (!session || session.collapsed) choosePanel('terminal');
     else jumpToAlert();
   };
@@ -479,56 +686,58 @@ window.projectTerminal = (() => {
   // Reserve only the workbench shortcuts. All other keys, including Escape
   // and Ctrl+C, still belong to the focused terminal application.
   document.addEventListener('keydown', e => {
-    if ($('desk').hidden || !e.ctrlKey || e.metaKey || e.isComposing ||
-        e.getModifierState('AltGraph') || document.querySelector('dialog:modal')) return;
-    const toggle = e.code==='Backquote' && !e.shiftKey && !e.altKey;
-    const focus = e.code==='KeyJ' && e.shiftKey && !e.altKey;
-    const jump = e.code==='KeyJ' && e.altKey && !e.shiftKey;
-    const cycle = e.code==='KeyK' && e.altKey && !e.shiftKey && sessions.length>1;
+    if ($('desk').hidden || !keys.usable(e)) return;
+    const id = keys.action(e);
+    const fixed = e.ctrlKey && e.altKey && !e.shiftKey;
+    if ((!id && !fixed) || document.querySelector('dialog:modal')) return;
     const available = session && !session.collapsed;
-    if (e.altKey && !e.shiftKey) {
-      const list = shells(), index = list.indexOf(session);
-      const inTerminal = !live.hidden && live.contains(e.target);
-      let action;
-      if (['KeyT','KeyC'].includes(e.code) && key && currentProject()?.root) {
-        action = () => {
-          const cli = codex();
-          if (e.code==='KeyT') start('shell');
-          else if (cli && !cli.ended) activate(cli);
-          else if (!cli || confirm('重新启动 Codex 将清空该标签的旧输出。继续？')) start('codex');
-        };
-      } else if (available && /^(Digit|Numpad)[0-5]$/.test(e.code)) {
-        const target = sessions.find(s => s.slot===Number(e.code.slice(-1)));
+    let action;
+    if ((id==='terminalShell' || id==='terminalCodex') && key && currentProject()?.root) {
+      action = () => {
+        const cli = codex();
+        if (id==='terminalShell') start('shell');
+        else if (cli && !cli.ended) activate(cli);
+        else if (codexBlocked() && sessions.length<maxSessions) {
+          if (live.hidden) choosePanel('terminal');
+          else imageNotice($('termProbeStatus').textContent,true);
+        }
+        else if (!cli || confirm('重新启动 Codex 将清空该标签的旧输出。继续？')) start('codex');
+      };
+    } else if (id==='terminalToggle') {
+      action = () => {
+        if (!available) choosePanel(onPage() ? previous : 'terminal');
+        else if (live.hidden) openSplit();
+        else minimize();
+      };
+    } else if (available) {
+      if (id==='terminalFocus') action = toggleFocus;
+      else if (id==='terminalJump') action = jumpToAlert;
+      else if (id==='terminalCycle' && sessions.length>1) {
+        const tabs = orderedTabs();
+        action = () => activate(tabs[(tabs.indexOf(session)+1)%tabs.length]);
+      } else if (fixed && /^(Digit|Numpad)[0-5]$/.test(e.code)) {
+        const digit = Number(e.code.slice(-1));
+        const target = digit===0 ? codex() : shells().find(s => s.slot===digit);
         if (target) action = () => activate(target);
-      } else if (available && list.length && ['ArrowLeft','ArrowRight'].includes(e.code)) {
+      } else if (fixed && ['ArrowLeft','ArrowRight'].includes(e.code)) {
+        const list = scrollTabs(), index = list.indexOf(session);
+        if (!list.length) return;
         const forward = e.code==='ArrowRight';
         const i = index<0 ? (forward ? 0 : list.length-1) : (index+(forward ? 1 : -1)+list.length)%list.length;
         action = () => activate(list[i]);
-      } else if (inTerminal && e.code==='KeyW') action = () => closeSession(session);
-      else if (inTerminal && e.code==='KeyR' && session?.slot) action = () => renameShell(session);
-      if (action) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!e.repeat) action();
-        return;
+      } else if (!live.hidden && live.contains(e.target)) {
+        if (id==='terminalClose') action = () => closeSession(session);
+        else if (id==='terminalRename') action = () => renameTab(session);
       }
     }
-    if (!toggle && (!available || (!focus && !jump && !cycle))) return;
+    if (!action) return;
     e.preventDefault();
     e.stopPropagation();
-    if (e.repeat) return;
-    if (!available) choosePanel(onPage() ? previous : 'terminal');
-    else if (focus) toggleFocus();
-    else if (cycle) {
-      const tabs = orderedTabs();
-      activate(tabs[(tabs.indexOf(session)+1)%tabs.length]);
-    }
-    else if (jump) jumpToAlert();
-    else if (live.hidden) openSplit();
-    else minimize();
+    if (!e.repeat) action();
   }, true);
 
   function show(section) {
+    notifyProject();
     if (section && section!=='terminal') {
       previous = section;
       split = pinned;
@@ -537,6 +746,7 @@ window.projectTerminal = (() => {
     }
     layout();
     if (!onPage()) return;
+    checkCodex();
     if (session && !session.collapsed) {
       focusTerminal();
       return;
@@ -552,43 +762,49 @@ window.projectTerminal = (() => {
     autoCollapse.checked = !!p?.terminal_auto_collapse;
     for (const [mode,button] of Object.entries(launchButtons)) {
       button.hidden = !bound || !key;
-      button.classList.toggle('primary', mode === (closedMode || 'codex'));
-      button.textContent = mode === closedMode ? reconnectLabels[mode] : launchLabels[mode];
+      button.textContent = mode === closedMode ? reconnectLabel() : launchLabels[mode];
     }
     $('termIntro').textContent = !bound
       ? '关联服务器上的课题目录，之后就能在这里运行 Codex 或使用 Shell。'
+      : closedMode && closedPersistent ? '已断开终端。重新连接 Codex 可接回仍在运行的 tmux 会话。'
       : closedMode ? '会话已关闭。重新连接将在当前课题目录中开启新会话。'
       : session?.collapsed ? '可回看上次输出，或在当前课题目录中开启新会话。'
-      : '最多打开 '+maxSessions+' 个终端标签，Codex 占用其中一个。';
+      : 'Codex 与 Shell 共用 '+maxSessions+' 个终端标签，可同时运行多个 Codex。';
     $('termTip').textContent = !bound
       ? '沿用本机 OpenSSH 的主机别名、密钥或 agent。'
       : !key ? '请使用 MossLab 启动时打印的 SSH 专用地址打开终端。'
       : session?.collapsed ? '启动新会话或离开课题会清空上次输出。'
-      : 'Ctrl+Alt+C 启动 Codex · Ctrl+Alt+T 新建 Shell';
+      : launchHint(codexBlocked());
   }
 
-  autoCollapse.onchange = async () => {
-    const project = currentProject();
-    const value = autoCollapse.checked;
-    autoCollapse.disabled = true;
-    $('termError').textContent = '';
+  autoCollapse.onchange = settingsAuto.onchange = async e => {
+    const project = settingsProject();
+    if (!project?.root || !key) return;
+    const value = e.target.checked;
+    autoCollapse.disabled = settingsAuto.disabled = true;
+    $('termError').textContent = $('termSettingsError').textContent = '';
     try {
       await request('/api/research/terminal-settings', {project:project.id, auto_collapse:value});
-      if (currentProject()?.id === project.id) {
-        currentProject().terminal_auto_collapse = value;
-        autoCollapse.checked = value;
-      }
+      if (settingsProject()?.id === project.id) currentProject().terminal_auto_collapse = value;
     } catch {
-      if (currentProject()?.id === project.id) {
-        autoCollapse.checked = !!currentProject().terminal_auto_collapse;
-        $('termError').textContent = '自动收起设置未保存，请重试。';
+      if (settingsProject()?.id === project.id) {
+        $(settings.open?'termSettingsError':'termError').textContent = '自动收起设置未保存，请重试。';
       }
     } finally {
+      const current = settingsProject();
+      autoCollapse.checked = settingsAuto.checked = !!current?.terminal_auto_collapse;
       autoCollapse.disabled = false;
+      settingsAuto.disabled = !current?.root;
     }
   };
 
   function connected() { return sessions.some(s => !s.ended); }
+  function disconnectNotice() {
+    const kept=codices().filter(s=>s.persistent && s.ready).length;
+    if (!kept) return '所有 SSH 会话都会断开，远端程序可能停止。';
+    return 'SSH 连接将断开，'+kept+' 个 Codex 会话将保留在服务器的 tmux 中。' +
+      (sessions.some(s=>!s.ended && !(s.persistent && s.ready)) ? '其他终端中的程序可能停止。' : '');
+  }
 
   function state(s, kind, text) {
     s.state = kind;
@@ -637,10 +853,11 @@ window.projectTerminal = (() => {
 
   function expand(on) {
     $('termLive').classList.toggle('expanded', on);
+    $('termFocusShortcuts').hidden = !on || !window.mossShortcuts;
     $('termFocus').setAttribute('aria-pressed', String(on));
     const label = on ? '退出专注模式' : '专注模式';
     $('termFocusHint').textContent = on ? '退出专注' : '专注';
-    $('termFocus').title = label + ' (Ctrl+Shift+J)';
+    $('termFocus').title = label+' ('+keys.label('terminalFocus')+')';
     $('termFocus').setAttribute('aria-label', label);
     $('termFocus').querySelector('path').setAttribute('d', on
       ? 'M4 9h5V4m6 0v5h5m0 6h-5v5m-6 0v-5H4' : 'M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5');
@@ -652,20 +869,16 @@ window.projectTerminal = (() => {
   function activate(next, focus=true) {
     if (!present(next)) return;
     if (next===session) {
+      if (next.collapsed) $('termRestore').click();
       if (focus) openSplit();
       return;
     }
-    if (session && session!==next) {
-      session.searchOpen = !searchBar.hidden;
-      session.query = query.value;
-      session.results = $('termResults').textContent;
-      session.surface.hidden = true;
-    }
+    if (session) session.surface.hidden = true;
     session = next;
     next.visited = ++visit;
     next.collapsed = false;
     next.surface.hidden = false;
-    closedMode = null;
+    closedMode = closedRequest = null;
     if (focus && !onPage()) split = true;
     $('termLast').hidden = true;
     $('termLabel').textContent = next.host;
@@ -674,9 +887,6 @@ window.projectTerminal = (() => {
     $('termState').dataset.state = next.state;
     $('termState').textContent = $('termState').title = next.message;
     $('termCollapse').hidden = !next.ended;
-    searchBar.hidden = !next.searchOpen;
-    query.value = next.query || '';
-    $('termResults').textContent = next.results || '';
     latest.hidden = true;
     layout();
     if (next.term) {
@@ -688,10 +898,11 @@ window.projectTerminal = (() => {
   // Remove the tab before closing its transport. Late onclose, parser and
   // clipboard callbacks cannot write to a replacement shell with the same name.
   function dispose(s) {
+    cancelHistory(s);
     cancelImage(s);
     sessions.splice(sessions.indexOf(s),1);
     if (session===s) session = null;
-    if (s.slot) labelVisibility.unobserve(s.button);
+    if (s.lane!==0) labelVisibility.unobserve(s.button);
     s.socket?.close();
     if (s.scrollFrame) cancelAnimationFrame(s.scrollFrame);
     s.links?.dispose();
@@ -703,10 +914,9 @@ window.projectTerminal = (() => {
     split = pinned = returnToBar = false;
     expand(false);
     $('termLast').hidden = true;
-    latest.hidden = searchBar.hidden = true;
-    query.value = '';
+    latest.hidden = true;
     $('termState').removeAttribute('data-state');
-    for (const id of ['termLabel','termRoot','termState','termSize','termResults','termError','termHost','termPath',
+    for (const id of ['termLabel','termRoot','termState','termSize','termError','termHost','termPath',
                       'termLastLabel','termLastStatus']) {
       $(id).textContent = '';
       $(id).title = '';
@@ -714,7 +924,15 @@ window.projectTerminal = (() => {
     rebuildTabs();
   }
   function leave() {
-    closedMode = returnFocus = null;
+    probe?.controller.abort();
+    probe=null;
+    closedMode = closedRequest = returnFocus = null;
+    binding = null;
+    laneNames = [];
+    window.dispatchEvent(new CustomEvent('mosslab:codex-project',{detail:null}));
+    closedPersistent = false;
+    if ($('mobileDialog').open) $('mobileDialog').close();
+    if (settings.open) settings.close();
     setHeight(35);
     for (const s of [...sessions]) dispose(s);
     if (renameDialog.open) renameDialog.close();
@@ -727,29 +945,48 @@ window.projectTerminal = (() => {
   function recentSession() {
     return [...sessions].sort((a,b) => Number(a.ended)-Number(b.ended) || b.visited-a.visited)[0];
   }
+  function reconnect(s) {
+    if (s.mode==='shell') return {mode:'shell'};
+    const lane=s.lane;
+    // Never replay a fork. After a dropped persistent connection or explicit
+    // detach, only attach to that lane. Do not silently create a replacement.
+    if (s.intent==='attach' || (s.persistent && (s.ready || s.disconnected)))
+      return {lane,mode:'codex',intent:'attach'};
+    if (s.mode==='fork') return {lane,mode:'resume',intent:'new'};
+    return {lane,mode:s.mode,thread:s.thread,intent:s.intent};
+  }
+  function reconnectLabel() {
+    return closedRequest?.lane>0 ? '重新连接 '+displayName(closedRequest.lane) : reconnectLabels[closedMode];
+  }
   function closeSession(s) {
-    if (!present(s)) return;
-    if (s.ready && !confirm('关闭 '+tabName(s)+' 将清空本次输出，远程前台程序可能停止。确定关闭？')) {
+    if (!present(s)) return false;
+    const prompt = s.persistent
+      ? '断开 '+tabName(s)+' 会清空本地输出，此会话将保留在服务器的 tmux 中。要结束会话，请返回 Codex 输入 /exit。确定断开？'
+      : '关闭 '+tabName(s)+' 将清空本次输出，远程前台程序可能停止。确定关闭？';
+    if (s.ready && !confirm(prompt)) {
       focusTerminal();
-      return;
+      return false;
     }
     dispose(s);
     if (sessions.length) {
       rebuildTabs();
       if (!session) activate(recentSession());
       else {
-        // Preserve the foreground terminal, search and scrollback exactly.
+        // Preserve the foreground terminal and its scrollback exactly.
         updateStatus();
         revealTab();
         focusTerminal();
       }
-      return;
+      return true;
     }
-    closedMode = s.mode;
+    closedRequest = reconnect(s);
+    closedMode = closedRequest.mode;
+    closedPersistent = closedRequest.intent==='attach';
     resetDock();
     show();
     if (onPage()) launchButtons[closedMode].focus({preventScroll:true});
     else restoreWorkFocus();
+    return true;
   }
 
   function collapse() {
@@ -777,12 +1014,16 @@ window.projectTerminal = (() => {
     if (session.term) session.term.refresh(0,session.term.rows-1);
   };
 
-  function end(s, type, message) {
+  function end(s, type, message, disconnected=false) {
     if (!present(s) || s.ended) return;
     cancelImage(s);
     const buffer = s.term?.buffer.active;
-    const reading = !searchBar.hidden || s.term?.hasSelection() ||
+    cancelHistory(s);
+    const reading = s.historyView || s.term?.hasSelection() ||
       (buffer && buffer.viewportY < buffer.baseY);
+    // A failed tmux new-session can also exit nonzero. Retrying that
+    // failure must never attach to the unrelated process that won the race.
+    s.disconnected = disconnected && s.ready;
     s.ready = false;
     s.ended = true;
     s.attention = false;
@@ -797,26 +1038,6 @@ window.projectTerminal = (() => {
     if (session!==s) return;
     $('termCollapse').hidden = false;
     if (autoCollapse.checked && !s.failed && !reading) collapse();
-  }
-
-  function openSearch() {
-    if (!session?.term) return;
-    searchBar.hidden = false;
-    query.focus();
-    query.select();
-  }
-  function closeSearch() {
-    searchBar.hidden = true;
-    $('termResults').textContent = '';
-    session?.term?.focus();
-  }
-  function find(previous) {
-    if (!session?.search || !query.value) return;
-    const search = session.search;
-    // Only search on explicit navigation. No full-buffer rescans as text arrives.
-    const found = previous ? search.findPrevious(query.value) : search.findNext(query.value);
-    $('termResults').textContent = found ? '' : '未找到';
-    query.focus();
   }
 
   // Only explicit paste actions on the active Codex tab may send clipboard
@@ -936,7 +1157,8 @@ window.projectTerminal = (() => {
 
   pasteImage.onclick = () => {
     if (!session?.ready || session.mode==='shell') return;
-    closeSearch();
+    leaveHistory(session);
+    session.term.focus();
     readClipboard(session,true);
   };
 
@@ -952,15 +1174,124 @@ window.projectTerminal = (() => {
     }
     // Allow WebView2's native paste event to expose the clipboard File.
     if (s.mode!=='shell' && e.ctrlKey && !e.shiftKey && !e.altKey && e.code==='KeyV') return false;
-    if (!e.ctrlKey || !e.shiftKey || !['KeyF','KeyC','KeyV'].includes(e.code)) return true;
+    if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey || !['KeyC','KeyV'].includes(e.code)) return true;
     e.preventDefault();
     if (e.type !== 'keydown') return false;
-    if (e.code === 'KeyF') openSearch();
-    else if (e.code === 'KeyC') {
+    if (e.code === 'KeyC') {
       if (s.term.hasSelection()) navigator.clipboard.writeText(s.term.getSelection())
         .catch(() => state(s, 'error', '无法复制，请检查剪贴板权限。'));
     } else if (s.ready && !e.repeat) readClipboard(s);
     return false;
+  }
+
+  // tmux paints its own screen. Read a bounded snapshot over the existing
+  // control channel, never send wheel escape sequences to the Codex prompt.
+  let historyId=0;
+  function cancelHistory(s) {
+    clearTimeout(s.historyRequest?.timer);
+    s.historyRequest=null;
+  }
+  function leaveHistory(s,focus=false) {
+    cancelHistory(s);
+    if (s.historyView) {
+      s.historyView.remove();
+      s.historyView=null;
+      s.term.element.inert=false;
+      markPosition(s);
+    }
+    if (focus && visible(s)) focusTerminal();
+  }
+  function requestHistory(s,distance) {
+    if (s.historyRequest) {
+      const job=s.historyRequest;
+      job.distance+=distance;
+      if (job.distance<=0) cancelHistory(s);
+      return;
+    }
+    if (distance<=0 || s.imageJob || !s.ready || !visible(s)) return;
+    const id=++historyId;
+    const job=s.historyRequest={id,distance};
+    function fetchHistory() {
+      if (!s.ready || !visible(s)) return cancelHistory(s);
+      s.lastCapture=performance.now();
+      job.timer=setTimeout(()=>{
+        if (s.historyRequest!==job) return;
+        cancelHistory(s);
+        if (visible(s)) imageNotice('读取 tmux 历史超时，请重新上滚。',true);
+      },8000);
+      send(s,JSON.stringify({scrollback:{id}}));
+    }
+    // A quick return followed by another wheel gesture should not hit the
+    // relay's rate limit. Continue accumulating wheel distance while waiting.
+    const delay=(s.lastCapture??-500)+500-performance.now();
+    if (delay>0) job.timer=setTimeout(fetchHistory,delay);
+    else fetchHistory();
+  }
+  function historyReply(s,reply) {
+    const job=s.historyRequest;
+    if (!job || job.id!==reply.id) return;
+    cancelHistory(s);
+    if (!visible(s) || !s.ready || document.querySelector('dialog:modal')) return;
+    if (reply.error || typeof reply.text!=='string') {
+      imageNotice('无法读取当前 tmux 会话的历史，请稍后重试。',true);
+      return;
+    }
+    const view=document.createElement('div');
+    view.className='term-history';
+    view.tabIndex=0;
+    view.setAttribute('role','region');
+    view.setAttribute('aria-label','tmux 历史输出，只读。按 Esc 回到最新。');
+    view.textContent=reply.text.replace(/\n$/,'');
+    s.surface.append(view);
+    const bottom=view.scrollHeight-view.clientHeight;
+    if (bottom<=1) {
+      view.remove();
+      imageNotice('当前会话还没有更早的终端输出。');
+      return;
+    }
+    const focused=s.surface.contains(document.activeElement);
+    s.historyView=view;
+    s.term.element.inert=true;
+    view.scrollTop=Math.max(0,bottom-Math.max(20,job.distance));
+    view.onscroll=()=>{
+      if (s.historyView===view && view.clientHeight && view.scrollTop+view.clientHeight>=view.scrollHeight-1)
+        leaveHistory(s,view.contains(document.activeElement));
+    };
+    view.onkeydown=e=>{
+      if (e.key==='Escape'||e.key==='End') {
+        e.preventDefault();
+        leaveHistory(s,true);
+      } else if (e.ctrlKey && e.shiftKey && e.code==='KeyC') {
+        e.preventDefault();
+        const selection=window.getSelection();
+        if (selection?.toString() && view.contains(selection.anchorNode))
+          navigator.clipboard.writeText(selection.toString()).catch(()=>imageNotice('无法复制，请检查剪贴板权限。',true));
+      }
+    };
+    if (focused) view.focus({preventScroll:true});
+    markPosition(s);
+  }
+  function enableHistory(s) {
+    s.surface.addEventListener('wheel',e=>{
+      if (!s.persistent || !visible(s) || !s.ready || s.historyView ||
+          !e.deltaY || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.defaultPrevented) return;
+      // Coalesce a touchpad gesture while the first snapshot is in flight.
+      e.preventDefault();
+      e.stopPropagation();
+      const scale=e.deltaMode===1?19:e.deltaMode===2?s.surface.clientHeight:1;
+      requestHistory(s,-e.deltaY*scale);
+    },{capture:true,passive:false});
+    s.surface.addEventListener('keydown',e=>{
+      if (!s.persistent || s.historyView || !s.ready || e.isComposing) return;
+      if (e.shiftKey && e.key==='PageUp' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        requestHistory(s,s.surface.clientHeight*.9);
+      } else if (s.historyRequest) {
+        // A late response must never obscure a new keystroke or paste.
+        cancelHistory(s);
+      }
+    },true);
   }
 
   function markPosition(s, output = false) {
@@ -970,7 +1301,7 @@ window.projectTerminal = (() => {
       updateStatus();
     }
     if (s!==session) {
-      if (output && s.term.buffer.active.viewportY<s.term.buffer.active.baseY) s.unread = true;
+      if (output && (s.historyView || s.term.buffer.active.viewportY<s.term.buffer.active.baseY)) s.unread = true;
       return;
     }
     if (output && !latest.hidden) s.unread = true;
@@ -979,10 +1310,11 @@ window.projectTerminal = (() => {
       s.scrollFrame = 0;
       if (s !== session) return;
       const buffer = s.term.buffer.active;
-      const following = buffer.viewportY >= buffer.baseY;
+      const following = !s.historyView && buffer.viewportY >= buffer.baseY;
       if (following) s.unread = false;
       if (latest.hidden !== following) latest.hidden = following;
-      const label = s.unread ? '↓ 有新输出，回到最新' : '↓ 回到最新';
+      const label = s.unread ? '↓ 有新输出，回到最新' :
+        s.historyView ? '只读回看 · ↓ 回到最新' : '↓ 回到最新';
       if (latest.textContent !== label) latest.textContent = label;
     });
   }
@@ -990,9 +1322,12 @@ window.projectTerminal = (() => {
   // Defer the review UI until the first PTY. Failure must not block SSH.
   function loadReview() {
     if (!reviewAssets) reviewAssets = Promise.all([
-      '/figure-review.css','/figure-links.js','/figure-crop.js','/figure-review.js'
+      '/figure-review.css','/figure-links.js','/figure-crop.js','/figure-review.js','/figure-window.js'
     ].map(loadFile)).then(()=>{
-      review = window.createFigureReview({
+      review = window.createReviewLayout({
+        layout:workspace.figure_layout || 'top',
+        change:changeFigureLayout,
+        warn:text=>imageNotice(text,true),
         prepare() {
           if (!onPage() && !live.classList.contains('expanded')) choosePanel('terminal');
         },
@@ -1000,7 +1335,8 @@ window.projectTerminal = (() => {
         attach(blob,context) {
           const s=session;
           if (!s || !canAttach(s) || s.imageJob || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(context)) return false;
-          closeSearch();
+          leaveHistory(s);
+          s.term.focus();
           uploadImage(s,blob,context);
           return true;
         }
@@ -1012,6 +1348,23 @@ window.projectTerminal = (() => {
     });
     return reviewAssets;
   }
+  function terminalTheme(){
+    const style=getComputedStyle(document.documentElement);
+    const color=name=>style.getPropertyValue('--term-'+name).trim();
+    const theme={background:color('bg')||'#111e1c',foreground:color('fg'),cursor:color('cursor'),
+      selectionBackground:color('selection')};
+    const names=['black','red','green','yellow','blue','magenta','cyan','white'];
+    for (const [i,value] of color('ansi').split(/\s+/).entries()) theme[names[i]]=value;
+    for (const [i,value] of color('bright').split(/\s+/).entries()) {
+      const name=names[i];
+      theme['bright'+name[0].toUpperCase()+name.slice(1)]=value;
+    }
+    return theme;
+  }
+  window.addEventListener('mossthemechange',()=>{
+    const theme=terminalTheme();
+    for (const s of sessions) if (s.term) s.term.options.theme=theme;
+  });
   function createScreen(s) {
     const term = s.term = new Terminal({
       scrollback: 50000, smoothScrollDuration: 0, scrollOnUserInput: false,
@@ -1022,17 +1375,12 @@ window.projectTerminal = (() => {
         const relative=window.figureLinks.fromFileUri(uri,s.root);
         if (relative) review.show(relative);
       }},
-      theme: {
-        background:'#111e1c', foreground:'#e0eae4', cursor:'#c2efa8', selectionBackground:'#527663',
-        black:'#243631', red:'#ff9791', green:'#9ddb96', yellow:'#f8d78b', blue:'#8fbdf4',
-        magenta:'#d8adf4', cyan:'#7ad5c3', white:'#dfebe3', brightBlack:'#91aaa0'
-      }
+      theme:terminalTheme()
     });
     s.fit = new FitAddon.FitAddon();
-    s.search = new SearchAddon.SearchAddon();
     term.loadAddon(s.fit);
-    term.loadAddon(s.search);
     term.open(s.surface);
+    if (s.mode!=='shell') enableHistory(s);
     loadReview().then(()=>{
       if (!present(s) || !review) return;
       s.links=window.figureLinks.register(term,s.root,relative=>{
@@ -1068,26 +1416,46 @@ window.projectTerminal = (() => {
     }
   }
 
-  async function start(mode, retry=null) {
-    if (!key) return;
-    const {id, host, root} = currentProject();
-    if (!root) return;
+  async function start(mode, retry=null, request={}) {
+    const project=settingsProject();
+    if (!key || !project?.root || (retry && !present(retry))) return false;
+    const {id, host, root} = project;
     const shell = mode==='shell';
-    const old = retry || (!shell ? codex() : session?.collapsed && session.mode==='shell' ? session : null);
-    if (old && !old.ended) { activate(old); return; }
-    if (!old && sessions.length>=maxSessions) { showLimit(); return; }
+    const lane = shell ? null : request.lane ?? 0;
+    const thread=request.thread ?? null, intent=request.intent ?? 'auto';
+    const old = retry || (!shell ? codex(lane) : session?.collapsed && session.mode==='shell' ? session : null);
+    if (old && !old.ended) {
+      if (intent!=='auto' || thread) return false;
+      activate(old);
+      return true;
+    }
+    if (!old && sessions.length>=maxSessions) { showLimit(); return false; }
+    if (shell) checkCodex();
+    else {
+      const pending=checkCodex(), target=probe;
+      if (target?.state==='checking') await pending;
+      if (target!==probe || !sameTarget(target) || (codex(lane) || null)!==(old || null)) return false;
+      if (codexBlocked()) {
+        if (live.hidden) choosePanel('terminal');
+        else imageNotice($('termProbeStatus').textContent,true);
+        return false;
+      }
+      if (!old && sessions.length>=maxSessions) { showLimit(); return false; }
+    }
     const index = old ? sessions.indexOf(old) : sessions.length;
     if (old) dispose(old);
     // Stable digits are also the direct shortcuts. Reuse a free number
     // without renumbering any still-open shell or its remote process.
-    let slot = old?.slot ?? (shell ? 1 : 0);
-    while (sessions.some(t => t.slot===slot)) slot++;
-    const name = old?.name || defaultName(slot);
+    let slot = shell ? old?.slot ?? 1 : null;
+    if (shell) while (sessions.some(t => t.slot===slot)) slot++;
+    const name = shell ? old?.name || 'Shell '+slot : displayName(lane);
     const surface = document.createElement('div');
     surface.className = 'term-surface';
+    if (!shell) surface.dataset.lane=lane;
     screen.append(surface);
     autoCollapse.checked = !!currentProject().terminal_auto_collapse;
-    const s = {mode, host, root, name, slot, surface, state:'pending', message:'正在连接…',
+    const s = {mode, host, root, name, slot, lane, intent, thread:mode==='resume'?thread:null,
+      surface, state:'pending', message:'正在连接…',
       ready:false, ended:false, collapsed:false, scrollFrame:0, unread:false};
     makeTab(s);
     sessions.splice(index,0,s);
@@ -1098,14 +1466,16 @@ window.projectTerminal = (() => {
     // Hand focus to the connecting tab until xterm's input is ready.
     s.button.focus({preventScroll:true});
     try {
-      assets ??= Promise.all(['/xterm.css','/xterm.js','/addon-fit.js','/addon-search.js'].map(loadFile));
+      assets ??= Promise.all(['/xterm.css','/xterm.js','/addon-fit.js'].map(loadFile));
       await assets;
-      if (!present(s) || s.ended) return;
+      if (!present(s) || s.ended) return false;
       createScreen(s);
       const ws = s.socket = new WebSocket('ws://' + location.host + '/api/terminal', 'mosslab.' + key);
       ws.binaryType = 'arraybuffer';
       ws.onopen = () => {
-        send(s, JSON.stringify({project:id, host, root, mode, cols:s.term.cols, rows:s.term.rows}));
+        const hello={project:id, host, root, mode, cols:s.term.cols, rows:s.term.rows};
+        if (!shell) Object.assign(hello,{lane,thread,intent});
+        send(s, JSON.stringify(hello));
       };
       ws.onmessage = event => {
         if (!present(s) || s.ended) return;
@@ -1117,44 +1487,65 @@ window.projectTerminal = (() => {
           return;
         }
         const result = JSON.parse(event.data);
-        if (result.image) imageReply(s,result.image);
+        if (result.scrollback) historyReply(s,result.scrollback);
+        else if (result.image) imageReply(s,result.image);
         else if (result.ready) {
           s.ready = true;
+          s.persistent = !shell && result.persistent === true;
           s.term.options.disableStdin = false;
           send(s, JSON.stringify({cols:s.term.cols, rows:s.term.rows}));
-          state(s,'ready', '已连接');
-          if (visible(s) && searchBar.hidden && (panel.contains(document.activeElement) ||
+          state(s,'ready', s.persistent ? '已连接 · tmux' : '已连接');
+          if (visible(s) && (panel.contains(document.activeElement) ||
               document.activeElement === document.body)) focusTerminal();
-        } else if (result.error) end(s, 'error', result.error);
+        } else if (result.error) end(s, 'error', result.error, true);
         else if (result.exit === 0) end(s, 'closed', '会话已结束');
         else end(s, 'error', '会话已结束，退出码 ' + result.exit);
       };
-      ws.onclose = () => end(s, 'error', '连接已中断，请重新连接。');
+      ws.onclose = () => end(s, 'error', '连接已中断，请重新连接。', true);
+      return true;
     } catch (err) {
-      if (!present(s)) return;
+      if (!present(s)) return false;
       assets = null;
       end(s,'error','无法打开终端，请重试或检查本机终端组件。');
+      return false;
     }
   }
 
   $('termBind').onclick = () => $('linkDirectory').click();
-  for (const [mode,button] of Object.entries(launchButtons)) button.onclick = () => start(mode);
-  $('termFind').onclick = openSearch;
-  $('termPrev').onclick = () => find(true);
-  $('termNext').onclick = () => find(false);
-  $('termCloseSearch').onclick = closeSearch;
-  query.oninput = () => { $('termResults').textContent = ''; };
-  query.onkeydown = e => {
-    if (e.isComposing) return;
-    if (e.key === 'Enter') { e.preventDefault(); find(e.shiftKey); }
-    if (e.key === 'Escape') { e.preventDefault(); closeSearch(); }
-  };
-  $('termFocus').title = '专注模式 (Ctrl+Shift+J)';
+  for (const [mode,button] of Object.entries(launchButtons)) button.onclick = () =>
+    start(mode,null,mode===closedMode ? closedRequest : {});
+  window.addEventListener('mosskeyschange', () => {
+    $('termFocus').title = $('termFocus').getAttribute('aria-label')+' ('+keys.label('terminalFocus')+')';
+    rebuildTabs();
+    updateStatus();
+  });
   $('termFocus').onclick = toggleFocus;
   latest.onclick = () => {
+    if (session) leaveHistory(session);
     session?.term?.scrollToBottom();
     session?.term?.focus();
   };
   window.addEventListener('pagehide', leave);
-  return {show, leave, connected, layout};
+  const center={
+    snapshot, setNames, rename:renameLane,
+    name:lane=>validLane(lane) ? displayName(lane) : '',
+    check:()=>snapshot().bound ? checkCodex() : undefined,
+    async launch(lane,mode='codex',thread=null,intent='auto') {
+      if (!validLane(lane) || !snapshot().bound || !['codex','resume','fork'].includes(mode) ||
+          !['auto','new','attach'].includes(intent) ||
+          (thread!==null && (typeof thread!=='string' ||
+            !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(thread))) ||
+          (mode==='codex' && thread) || (mode==='fork' && !thread) ||
+          (intent==='attach' && mode!=='codex')) return false;
+      return start(mode,null,{lane,thread,intent:thread ? 'new' : intent});
+    },
+    activate(lane) {
+      const s=validLane(lane) && codex(lane);
+      if (!s || !snapshot().bound) return false;
+      activate(s);
+      return true;
+    },
+    close:lane=>validLane(lane) && snapshot().bound && closeSession(codex(lane)),
+  };
+  return {show, leave, connected, layout, disconnectNotice, prepareSettings, changeFigureLayout, applyFigureLayout, center};
 })();

@@ -42,7 +42,10 @@ def check_browser(url, project_path, tmp):
         page.goto(url)
         saved = page.locator("#savedProjects")
         expect(saved).to_be_hidden()
-        expect(page.locator("#landing").get_by_role("button")).to_have_count(2 if "#terminal=" in url else 1)
+        expect(page.locator("#landing").get_by_role("button")).to_have_count(3 if "#terminal=" in url else 2)
+        help_button = page.locator("#landingShortcuts")
+        expect(help_button).to_have_accessible_name("查看快捷键")
+        expect(help_button.locator("svg")).to_be_visible()
         if "#terminal=" in url:
             expect(page.locator("#landingSettings")).to_have_accessible_name("MossLab 设置")
             assert not page.locator("#landingSettings").inner_text().strip()
@@ -75,6 +78,13 @@ def check_browser(url, project_path, tmp):
             assert page.evaluate("document.documentElement.scrollWidth") == width
             expect(page.get_by_role("button", name="新建课题", exact=True)).to_be_visible()
             expect(page.locator("#createStart .folder-icon")).to_be_visible()
+        # This also exercises the read-only shortcut sheet without the private launch token.
+        help_button.click()
+        help_sheet = page.locator("#shortcutDialog")
+        expect(help_sheet).to_be_visible()
+        assert help_sheet.evaluate("d=>d.scrollWidth<=d.clientWidth+1 && d.getBoundingClientRect().right<=innerWidth")
+        page.locator("#shortcutClose").click()
+        expect(help_sheet).to_be_hidden()
         page.set_viewport_size({"width": 1280, "height": 800})
         page.locator("#createStart").click()
         page.locator("#name").fill("我的目录")
@@ -89,6 +99,9 @@ def check_browser(url, project_path, tmp):
         assert bind.value.ok, (bind.value.status, bind.value.text().encode("unicode_escape"))
         expect(page.locator("#chat")).to_be_visible()
         check_navigation(page, has_settings="#terminal=" in url)
+        if "#terminal=" not in url:
+            page.keyboard.press("Control+Alt+p")
+            expect(page.locator("#fileSearchDialog")).to_be_hidden()
         first = project_folder(page)
         assert first.parent.samefile(local)
         page.get_by_role("button", name="服务器文件").click()
@@ -109,7 +122,14 @@ def check_browser(url, project_path, tmp):
             remote_files_browser.check_files(page, url, Path(project_path))
             remote_files_browser.check_access(url, Path(project_path))
             check_nas(page, tmp)
+            from mobile_browser import check_mobile, check_mobile_api
+            check_mobile_api(page, url)
+            check_mobile(page)
             check_scrollback(page, project_path)
+            from search_browser import check_search
+            check_search(page, url, Path(project_path), first)
+            from session_center_browser import check_center
+            check_center(page, url, Path(project_path), tmp)
             previous = page.viewport_size
             try:
                 page.set_viewport_size({"width": 760, "height": 640})
@@ -130,6 +150,9 @@ def check_browser(url, project_path, tmp):
         expect(page.locator("#chat")).to_be_visible()
         second = project_folder(page)
         assert second.parent.samefile(local) and not first.samefile(second)
+        if os.name != "nt":
+            from search_browser import check_cross_project
+            check_cross_project(url, first)
         check_research(page, second)
         check_chat(page, second)
         # Moving one project preserves the old snapshot and the shared default.
@@ -212,6 +235,12 @@ def check(tmp):
 if __name__ == "__main__":
     from codex_launch import check_launch
     check_launch()
+    import unittest
+    for name in ("test_persistent_pty.py", "test_wechat_ilink.py", "test_mobile_approval.py", "test_listener_upgrade.py",
+                 "test_codex_socket.py", "test_wechat_tasks.py", "test_search_project.py", "test_codex_sessions.py"):
+        suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"), pattern=name)
+        if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
+            raise SystemExit(1)
     with tempfile.TemporaryDirectory() as directory:
         check(Path(directory))
     print("PASS native file tree over OpenSSH in Chrome")

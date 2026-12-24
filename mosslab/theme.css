@@ -1,34 +1,110 @@
-/* Keep original document pixels, the plot canvas and the live PTY on their native palettes. */
+/* "light" and the original system-light default keep MossLab's warm palette
+   from settings.css. These are also the original terminal defaults. */
+:root {
+  --term-fg:#e0eae4; --term-cursor:#c2efa8; --term-selection:#527663;
+  --term-ansi:#243631 #ff9791 #9ddb96 #f8d78b #8fbdf4 #d8adf4 #7ad5c3 #dfebe3;
+  --term-bright:#91aaa0;
+}
 :root[data-theme=dark] {
   color-scheme:dark;
-  --ml-paper:#1c2b25;
-  --ml-soft:#24372e;
-  --ml-line:#435a4d;
-  --ml-ink:#e7efe5;
-  --ml-muted:#b2c5b8;
-  --ml-accent:#9bddb3;
-  --ml-hover:#304b3b;
-  --ml-base:#14201b;
+  --ml-base:#1b2023; --ml-paper:#232a2d; --ml-soft:#2b3336; --ml-line:#404c50;
+  --ml-ink:#d9e1de; --ml-muted:#aab8b6; --ml-accent:#8fcdb4; --ml-hover:#30453f;
+  --ml-primary:#356950; --ml-primary-hover:#407958; --ml-on-primary:#f1f8f4;
+  --ml-warning:#ebbd83; --ml-error:#f4a399; --ml-success:#94ceac;
+  --ml-media:#15191c; --ml-backdrop:#090e128f; --ml-code:#b0cbe6;
+  --term-bg:#191f22; --term-fg:#d5dcdb; --term-cursor:#96d3b5; --term-selection:#3c5953;
+  --term-ansi:#475155 #eb9289 #91c69e #dfbd83 #91bce4 #c7a5d8 #80c3bd #d5dcdb;
+  --term-bright:#97a5a7 #efaba4 #a7d4b5 #ead19e #a8cced #dabbe7 #9dd7cf #edf1ef;
+}
+/* One Dark Pro and Night Flat UI and ANSI palettes adapted from Binaryify/OneDark-Pro.
+   https://github.com/Binaryify/OneDark-Pro/blob/c2f18e25bd971c25dbbdb15df153d5fefd62b5cf/themes/OneDark-Pro.json
+   https://github.com/Binaryify/OneDark-Pro/blob/c2f18e25bd971c25dbbdb15df153d5fefd62b5cf/themes/OneDark-Pro-night-flat.json
+The MIT License (MIT)
+
+Copyright (c) 2013-2022 Binaryify
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+*/
+:root:is([data-theme=one-dark-pro],[data-theme=night-flat]) {
+  color-scheme:dark;
+  --ml-base:#282c34; --ml-paper:#21252b; --ml-soft:#2c313c; --ml-line:#3e4452;
+  --ml-ink:#d7dae0; --ml-muted:#abb2bf; --ml-accent:#61afef; --ml-hover:#303d50;
+  --ml-primary:#36679f; --ml-primary-hover:#4074ac; --ml-on-primary:#f8fafd;
+  --ml-warning:#e5c07b; --ml-error:#f198a1; --ml-success:#98c379;
+  --ml-media:#1b1d23; --ml-backdrop:#0c0f1699; --ml-code:#cfa3e8;
+  --term-bg:#282c34; --term-fg:#abb2bf; --term-cursor:#528bff; --term-selection:#abb2bf30;
+  --term-ansi:#3f4451 #e05561 #8cc265 #d18f52 #4aa5f0 #c162de #42b3c2 #d7dae0;
+  --term-bright:#4f5666 #ff616e #a5e075 #f0a45d #4dc4ff #de73ff #4cd1e0 #e6e6e6;
+}
+/* Night Flat shares One Dark Pro's ANSI colours. Its workbench, sidebar,
+   status bar and terminal use one continuous background. */
+:root[data-theme=night-flat] {
+  --ml-base:#16191d; --ml-paper:var(--ml-base); --ml-soft:#1e2227;
+  --ml-muted:#9da5b4; --ml-hover:#2c313a; --ml-active-tab:#23272e;
+  --ml-primary:#404754; --ml-primary-hover:#525761;
+  --ml-media:var(--ml-base); --ml-input:#1d1f23; --ml-selection:#67769660;
+  --term-bg:var(--ml-base);
+  & .settings-side { background:var(--ml-base); }
+  & #appTheme { background:var(--ml-soft); }
+  & #termStatusBar { color:var(--ml-muted); }
+}
+:root[data-theme=clear-light] {
+  color-scheme:light;
+  --ml-base:#f4f6fa; --ml-paper:#ffffff; --ml-soft:#eef2f8; --ml-line:#d4dce8;
+  --ml-ink:#263447; --ml-muted:#526478; --ml-accent:#255ca4; --ml-hover:#e0ebfb;
+  --ml-primary:#285faa; --ml-primary-hover:#204d8c; --ml-on-primary:#ffffff;
+  --ml-warning:#8d500b; --ml-error:#ac303c; --ml-success:#24684d;
+  --ml-media:#dce2eb; --ml-backdrop:#14264055; --ml-code:#6c3f9d;
+  --term-bg:#f8fafd; --term-fg:#283446; --term-cursor:#255ca4; --term-selection:#c8ddfa;
+  --term-ansi:#273243 #b43648 #267043 #865113 #235ea5 #813f9e #146877 #5d6b79;
+  --term-bright:#617081 #b82941 #15773d #855007 #1f64ba #8d3aa3 #036b7e #364559;
+}
+
+:root:is([data-theme=dark],[data-theme=one-dark-pro],[data-theme=night-flat]) .start img {
+  mix-blend-mode:normal; filter:contrast(.65) brightness(2.35);
+}
+:root:is([data-theme=dark],[data-theme=one-dark-pro],[data-theme=night-flat],[data-theme=clear-light]) {
   color:var(--ml-ink);
   background:var(--ml-base);
-
+  accent-color:var(--ml-accent);
+  scrollbar-color:var(--ml-line) transparent;
+  & ::selection { background:var(--ml-selection,color-mix(in srgb,var(--ml-accent) 28%,transparent)); }
+  & :focus-visible { outline-color:var(--ml-accent); }
   & body { background:var(--ml-base); }
-  & .landing { background:radial-gradient(ellipse at center, #20352a, var(--ml-base) 75%); }
-  & .start img { mix-blend-mode:normal; filter:contrast(.65) brightness(2.35); }
+  & .landing { background:radial-gradient(ellipse at center, var(--ml-paper),var(--ml-base) 75%); }
+  & .folder-front { fill:var(--ml-on-primary); stroke:var(--ml-primary); }
+  & .folder-back { fill:color-mix(in srgb,var(--ml-on-primary) 65%,var(--ml-primary)); }
+  & .folder-mark { stroke:var(--ml-primary); }
   & .project-item svg { stroke:var(--ml-muted); }
   & .project-item svg:first-child { fill:var(--ml-hover); }
   & #savedHeading::after, & #tabs .group-start::before { background:var(--ml-line); }
 
   & dialog,
-  & :is(#dialog,#storageDialog,#reader[open],#nasDialog,#termSettingsDialog,
+  & :is(#dialog,#storageDialog,#reader[open],#nasDialog,
          .desk-top,.desk-header,.paper,.files,.sheet,#chatForm,#remotePreview,#termDestination) {
     color:var(--ml-ink); background:var(--ml-paper); border-color:var(--ml-line);
   }
-  & dialog::backdrop { background:#080f0bc2; }
+  & dialog::backdrop { background:var(--ml-backdrop); }
   & :is(.card,.idea,.record,.branches,#dialog #registerServer,#reader #readBody,#server #tree,
-         .file-heading,#fileFoot,#termSettingsDialog dl div,#termPath,#deskName) { border-color:var(--ml-line); }
+         .file-heading,#fileFoot,#termPath,#deskName) { border-color:var(--ml-line); }
   & :is(.folder-card,.preview,.question,.answer pre,#contextPreview,#fileSource,#fileTools,
-         #termSettingsDialog label,#termSettingsDialog kbd,.remote-md pre,.remote-md code) {
+         .remote-md pre,.remote-md code) {
     color:var(--ml-ink); background:var(--ml-soft); border-color:var(--ml-line);
   }
   & :is(#deskName,#chatWelcome h1,.answer,.remote-text,.remote-md,#termDestination strong,
@@ -36,46 +112,55 @@
   & :is(.hint,small,.tree-note,.reply-info),
   & :is(#savedHeading,#chatGuide,#chatIncluded,#chatDestination,#folderStatus,#memoryStatus,
          #modelStatus,#contextStatus,#readSource,
-         #filePath,#fileFoot,.file-empty,.remote-md blockquote,#termIntro,#termPreference,#termPath,
-         #termSettingsDialog small,#termSettingsDialog dd) { color:var(--ml-muted); }
+         #filePath,#fileFoot,.file-empty,.remote-md blockquote,#termIntro,#termPreference,#termPath) { color:var(--ml-muted); }
   & :is(a,dialog summary), & #message { color:var(--ml-accent); }
-  & :is(.error,#message.error,#dialog #projectError,#chatStatus,.pref-danger) { color:#ffb8a5; }
-  & #storageWarning { background:#49371c; color:#ffdda0; }
+  & :is(.error,#message.error,#dialog #projectError,#chatStatus,.pref-danger) { color:var(--ml-error); }
+  & #storageWarning { background:color-mix(in srgb,var(--ml-warning) 12%,var(--ml-paper)); color:var(--ml-warning); }
 
-  & :is(input:not([type=checkbox],[type=radio],:where(#termQuery)),textarea,select) {
-    background:var(--ml-base); border-color:var(--ml-line); color:var(--ml-ink);
+  & :is(input:not([type=checkbox],[type=radio]),textarea,select) {
+    background:var(--ml-input,var(--ml-base)); border-color:var(--ml-line); color:var(--ml-ink);
   }
-  & ::placeholder { color:#91a79a; }
+  & ::placeholder { color:var(--ml-muted); }
   & #chatInput { background:transparent; }
-  & #chatInput::placeholder { color:#91a79a; }
-  & #chatForm:focus-within { border-color:#77ad8d; box-shadow:0 0 0 3px #70b38826; }
+  & #chatInput::placeholder { color:var(--ml-muted); }
+  & #chatForm:focus-within { border-color:var(--ml-accent); box-shadow:0 0 0 3px color-mix(in srgb,var(--ml-accent) 13%,transparent); }
   & :where(button,.download), & :is(#storageButton,#chatSettings,.questions button,#chatContext) {
     background:var(--ml-soft); color:var(--ml-ink); border-color:var(--ml-line);
   }
   & :is(.desk-header button,#tabs button,.project-item,.settings-trigger,.copy-chat,#clearChat,#olderChat,#fileClose,
-         #unlinkNas,#fileSource button,#termStartSettings,#termSettingsClose) {
+         #unlinkNas,#fileSource button,#termStartSettings) {
     color:var(--ml-muted); background:transparent;
   }
   & :where(button:enabled,.download,.files summary,.remote-row):hover,
   & :is(#server .remote-save,#fileSource button,.desk-header button,#tabs button,#storageButton,
-         #chatContext,#chatSettings,#fileClose,#clearChat,.copy-chat,#termStartSettings,#termSettingsClose,
+         #chatContext,#chatSettings,#fileClose,#clearChat,.copy-chat,#termStartSettings,
          #storageDialog .closeDialog,.project-item,.settings-trigger,.questions button,#olderChat):hover,
   & .remote-row:focus-within { background:var(--ml-hover); color:var(--ml-ink); }
   & :is(#tabs button[aria-current=page],#fileSource button[aria-pressed=true],#server.previewing .remote-open[aria-current]) {
     color:var(--ml-accent); background:var(--ml-hover);
   }
   & #tabs button:not([aria-current]):hover { background:var(--ml-soft); }
-  & #tabs button[aria-current=page] { box-shadow:inset 0 -2px var(--ml-accent); }
-  & :is(.primary,#chatSend) { background:#306548; border-color:#467e5b; color:#f2faf2; }
-  & :is(.primary,#chatSend):hover { background:#3b7956; }
+  & #tabs button[aria-current=page] { background:var(--ml-active-tab,var(--ml-hover)); box-shadow:inset 0 -2px var(--ml-accent); }
+  & :is(.primary,#chatSend) { background:var(--ml-primary); border-color:var(--ml-primary); color:var(--ml-on-primary); }
+  & :is(.primary,#chatSend):hover { background:var(--ml-primary-hover); }
 
   & #fileView { background:var(--ml-base); scrollbar-color:var(--ml-line) var(--ml-base); }
   & #fileTools :is(input,select,button) { border-color:var(--ml-line); }
-  & :is(#fileView.file-pdf,#fileView.file-image) { background:#101813; }
+  & :is(#fileView.file-pdf,#fileView.file-image) { background:var(--ml-media); }
   & #fileView :is(th,td) { background:var(--ml-paper); color:var(--ml-ink); border-color:var(--ml-line); }
   & #fileView :is(th,tr:nth-child(even) td) { background:var(--ml-soft); }
   & #fileView tr:hover td { background:var(--ml-hover); }
   & .remote-md h1 { border-color:var(--ml-line); }
+  & :is(.remote-md,.answer) :not(pre)>code { color:var(--ml-code); }
+  & .remote-md a { color:var(--ml-accent); }
   & .chart { color:#203d2b; color-scheme:light; }
   & .chart small { color:#506456; }
 }
+.theme-sample { display:flex; align-items:center; margin-inline:4px; }
+.theme-sample i {
+  width:19px; height:19px; margin-left:-4px; border-radius:50%; background:var(--ml-soft);
+  border:2px solid var(--ml-paper); box-shadow:0 0 0 1px var(--ml-line);
+}
+.theme-sample i:nth-child(2) { background:var(--ml-accent); }
+.theme-sample i:last-child { background:var(--ml-ink); }
+@media(max-width:720px) { .theme-sample { display:none; } }

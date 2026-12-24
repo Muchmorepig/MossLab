@@ -41,14 +41,17 @@ def check_fold(page, marker):
 
 def set_status_bar(page, opener, visible):
     page.locator(opener).click()
-    dialog = page.locator("#termSettingsDialog")
-    expect(dialog).to_be_visible()
-    expect(dialog).to_contain_text(re.compile("Ctrl", re.I))
-    toggle = dialog.locator("#termShowStatus")
+    if opener == "#deskSettings":
+        page.locator("[data-pref=ssh]").click()
+    dialog = page.locator("#appSettings")
+    expect(dialog.locator("#pref-ssh")).to_be_visible()
+    expect(dialog.locator("[data-pref=ssh]")).to_have_attribute("aria-current", "page")
+    toggle = dialog.locator("#settingsBar")
     expect(toggle).to_be_checked(checked=not visible)
-    with page.expect_response(lambda r: r.url.endswith("/api/research/terminal-settings")) as saved:
+    with page.expect_response(lambda r: r.url.endswith("/api/preferences") and
+                              r.request.post_data_json.get("status_bar") is visible) as saved:
         toggle.set_checked(visible)
-    assert saved.value.ok
+    assert saved.value.ok and saved.value.json()["status_bar"] is visible
     expect(toggle).to_be_enabled()
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
@@ -90,7 +93,8 @@ def check_dock(page, directory, command):
     set_status_bar(page, "#termSettings", False)
     page.keyboard.press("Control+Backquote")
     expect(term).to_be_visible()
-    set_status_bar(page, "#termLiveSettings", True)
+    expect(page.locator("#termInline #termState")).to_be_visible()
+    set_status_bar(page, "#deskSettings", True)
     page.locator("#termMinimize").click()
     view.focus()
     (project/".signal").touch()
@@ -103,10 +107,7 @@ def check_dock(page, directory, command):
     expect(page.locator("#termScreen textarea")).to_be_focused()
     command("allow-once")
     expect(rows).to_contain_text("answer=allow-once")
-    page.keyboard.press("Control+Shift+f")
-    page.keyboard.press("Escape")
-    expect(view).to_be_visible()
-    expect(page.locator("#termSearch")).to_be_hidden()
+    expect(page.locator("#termFind, #termSearch")).to_have_count(0)
     view.click()
     expect(term).to_be_hidden()
     expect(peek).to_contain_text("已连接")
@@ -212,6 +213,9 @@ def check_scrollback(page, directory):
     status = page.locator("#termState")
     expect(status).to_have_text("已连接", timeout=25000)
     expect(page.locator("#termStatusBar")).to_be_visible()
+    expect(page.locator("#termDetails #termLabel")).to_be_visible()
+    expect(page.locator("#termDetails #termRoot")).to_have_text(directory)
+    expect(page.locator(".term-bar .term-identity")).to_have_count(0)
     expect(page.locator("#termCollapse")).to_be_hidden()
     rows = page.locator("#termScreen .xterm-rows")
 
@@ -230,14 +234,48 @@ def check_scrollback(page, directory):
     cols, lines = initial_size.split(" × ")
     command("printf 'page-size=%s\\n' \"$(stty size)\"")
     expect(rows).to_contain_text(f"page-size={lines} {cols}")
-    page.locator("#termFocus").click()
+    expect(page.locator("#termFocusShortcuts")).to_be_hidden()
+    # A new binding takes effect even in xterm. In particular, Ctrl+Shift+F
+    # is available again, and the terminal must not receive any control bytes.
+    terminal_input = page.locator("#termScreen textarea")
+    expect(terminal_input).to_be_focused()
+    page.keyboard.insert_text("printf 'binding-check=%s\\n' left")
+    focus = page.locator("#termFocus")
+    for chord, pressed in (("Ctrl+Shift+F", "true"), ("F2", "false"),
+                           ("Ctrl+P", "true"), ("Ctrl+Shift+P", "false")):
+        page.evaluate("value=>window.mossKeys.apply({terminalFocus:value})", chord)
+        expect(focus).to_have_attribute("title", re.compile(re.escape(chord)))
+        page.keyboard.press(chord.replace("Ctrl", "Control"))
+        expect(focus).to_have_attribute("aria-pressed", pressed)
+        expect(terminal_input).to_be_focused()
+    page.evaluate("window.mossKeys.apply({})")
+    expect(focus).to_have_attribute("aria-keyshortcuts", "Control+Shift+J")
+    command("right")
+    expect(rows).to_contain_text("binding-check=leftright")
+    page.keyboard.press("Control+Shift+j")
     expect(page.locator("#termSize")).not_to_have_text(initial_size)
     expect(page.locator("#termFocus")).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#termSize")).to_have_text(re.compile(r"\d+ × \d+"))
+    expect(page.locator("#termFocusShortcuts")).to_be_visible()
+    # Help must not send its shortcut, search terms or Escape to a partially typed command.
+    expect(terminal_input).to_be_focused()
+    page.keyboard.insert_text("printf 'help-check=%s\\n' pre")
+    page.keyboard.press("Control+Shift+/")
+    expect(page.locator("#shortcutSearch")).to_be_focused()
+    page.keyboard.type("Ctrl+Alt+C")
+    page.locator("#shortcutSearch").fill("")
+    page.keyboard.press("Escape")
+    expect(page.locator("#shortcutDialog")).to_be_hidden()
+    expect(terminal_input).to_be_focused()
+    expect(page.locator("#termFocus")).to_have_attribute("aria-pressed", "true")
+    command("served")
+    expect(rows).to_contain_text("help-check=preserved")
+    print("PASS keyboard shortcut help preserves focused SSH input and terminal mode")
     cols, lines = page.locator("#termSize").inner_text().split(" × ")
     command("stty size")
     expect(rows).to_contain_text(f"{lines} {cols}")
     page.locator("#termFocus").click()
+    expect(page.locator("#termFocusShortcuts")).to_be_hidden()
     expect(page.locator("#termSize")).to_have_text(initial_size)
     # Cross several flow-control windows. The DOM should have one row per
     # visible terminal line, and scrolling up must not stop incoming data.
@@ -249,12 +287,7 @@ def check_scrollback(page, directory):
     page.mouse.wheel(0, -1500)
     latest = page.locator("#termLatest")
     expect(latest).to_be_visible()
-    page.keyboard.press("Control+Shift+f")
-    query = page.locator("#termQuery")
-    query.fill("row-020000")
-    query.press("Enter")
-    expect(rows).to_contain_text("row-020000")
-    query.press("Escape")
+    expect(rows).not_to_contain_text("row-040000")
     # Confirm the tail made it over SSH even while history was visible.
     before = rows.inner_text()
     command("seq -f 'more-%06g' 1 5000")
@@ -271,15 +304,20 @@ def check_scrollback(page, directory):
     command("printf 'interrupt-%d\\n' 34; exit")
     expect(rows).to_contain_text("interrupt-34")
     expect(status).to_have_text("会话已结束")
-    print(f"PASS OpenSSH PTY, interrupt, resize and search in 45000 output lines with {count} DOM rows")
+    print(f"PASS OpenSSH PTY, interrupt, resize and scrollback in 45000 output lines with {count} DOM rows")
     check_fold(page, "interrupt-34")
-    page.locator("#termFind").click()
-    query.fill("row-020000")
-    query.press("Enter")
-    expect(rows).to_contain_text("row-020000")
-    check_fold(page, "row-020000")
-    expect(query).to_have_value("row-020000")
-    query.press("Escape")
+    page.locator("#termScreen .xterm-screen").hover()
+    # One physical notch can scroll a single row on a restored terminal.
+    # Move past the final blank line and compare an actual earlier data row.
+    for _ in range(6):
+        page.mouse.wheel(0, -240)
+    expect(latest).to_be_visible()
+    expect(rows).not_to_contain_text("interrupt-34")
+    marker = re.search(r"(?:row|more)-[0-9]{6}", rows.inner_text())
+    assert marker
+    check_fold(page, marker.group())
+    latest.click()
+    expect(rows).to_contain_text("interrupt-34")
     page.locator("#termCollapse").click()
     with page.expect_response(lambda r: r.url.endswith("/api/research/terminal-settings")) as saved:
         auto.check()
@@ -289,7 +327,7 @@ def check_scrollback(page, directory):
         page.locator("#termShell").click()
         expect(status).to_have_text("已连接", timeout=25000)
         expect(page.locator("#termRestore")).to_be_hidden()
-        expect(rows).not_to_contain_text("row-020000")
+        expect(rows).not_to_contain_text("interrupt-34")
 
     launch()
     page.locator("#termFocus").click()
@@ -358,14 +396,17 @@ def check_scrollback(page, directory):
     expect(rows).to_contain_text("reopen-fresh")
     expect(rows).not_to_contain_text("cancel-running")
     close_session(page)
-    print("PASS status bar, close and reconnect, output restore, search, focus and automatic collapse")
+    print("PASS status bar, close and reconnect, output restore, focus and automatic collapse")
 
 
 WINDOWS_PASTE_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOISuH+DwADrgHJDBBcpAAAAABJRU5ErkJggg=="
 
 
-def check_windows_terminal(page, tmp):
+def check_windows_terminal(page, tmp, close_native):
     """Windows WebView2 talks to the local AsyncSSH test peer in windows_tree."""
+    from figure_browser import choose_layout
+    from playwright.sync_api import Error as PlaywrightError
+
     frames = []
 
     def observe(ws):
@@ -391,8 +432,54 @@ def check_windows_terminal(page, tmp):
     }""", WINDOWS_PASTE_PNG)
     expect(rows).to_contain_text("image-pasted", timeout=15000)
     print("PASS WebView2 image paste and bracketed Codex path over Windows OpenSSH", flush=True)
-    page.locator("#termFigure").click()
+    opener = page.locator("#termFigure")
+    opener.click()
+    layout = page.locator("#figureLayout")
+    expect(layout).to_have_value("top")
+    choose_layout(page, "#figureLayout", "window")
+    expect(opener).to_have_attribute("data-window-ready", "true", timeout=15000)
+    expect(opener).to_have_attribute("aria-expanded", "true")
+    expect(page.locator("#figurePanel")).to_be_hidden()
+    expect(layout).to_be_enabled()
+    # A native WebView has no JS opener. Some WebView2 builds also omit it
+    # from CDP, so allow time for target discovery after the channel handshake.
+    for _ in range(20):
+        popup = next((p for ctx in page.context.browser.contexts for p in ctx.pages
+                      if urlsplit(p.url).path == "/figure-window.html"), None)
+        if popup:
+            break
+        page.wait_for_timeout(100)
+    if popup:
+        expect(popup.locator("#figurePanel")).to_be_visible(timeout=15000)
+        assert re.fullmatch(re.escape(page.url) + r"figure-window\.html#[0-9a-f]{32}", popup.evaluate("location.href"))
+        assert popup.evaluate("!('mossTerminalKey' in window)")
+        with page.expect_response(lambda r: r.url.endswith("/api/research/terminal-settings")) as saved:
+            try:
+                popup.locator("#figureLayout").select_option("top")
+            except PlaywrightError:
+                # The host can destroy the WebView before CDP returns the selection.
+                if not popup.is_closed():
+                    raise
+        assert saved.value.ok and saved.value.json()["figure_layout"] == "top"
+    else:
+        # Verify the actual top-level HWND belongs to the test process and that
+        # closing its title bar notifies the workbench before reopening inline.
+        close_native("MossLab · Codex 图表预览")
+        expect(opener).to_have_attribute("aria-expanded", "false", timeout=15000)
+        page.locator("#deskSettings").click()
+        page.locator("[data-pref=ssh]").click()
+        choose_layout(page, "#termFigureLayout", "top")
+        expect(page.locator("#termFigureLayout")).to_be_enabled()
+        page.keyboard.press("Escape")
+        opener.click()
+    expect(layout).to_be_visible()
+    expect(layout).to_have_value("top")
+    expect(page.locator("#figureDivider")).to_have_attribute("aria-orientation", "horizontal")
+    expect(status).to_have_text("已连接")
     field = page.locator("#figurePath")
+    field.focus()
+    expect(field).to_be_focused()
+    print("PASS WebView2 native figure window and return to top layout", flush=True)
     field.fill("测序图 1.pdf")
     field.press("Enter")
     figure = page.locator("#figureStage canvas")

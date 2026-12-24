@@ -18,6 +18,7 @@ const projectChat = (() => {
     scroller.scrollTop=scroller.scrollHeight;
     updateLatest();
   }
+  const replies=createChatView(scroller,log,nearLatest,scrollToLatest);
   latest.onclick=()=>{
     scrollToLatest();
     input.focus({preventScroll:true});
@@ -30,11 +31,12 @@ const projectChat = (() => {
   const same = s => session===s;
   const store = (s,action,fields={}) => api('chat-'+action,fields,s.project);
   const failure = e => e.name==='AbortError'?'已停止等待，问题已保留。':e.message;
-  async function relay(action,fields,signal){
+  async function relay(action,fields,signal,read){
     const response=await fetch('/api/chat/'+action,{
       method:'POST', headers:{'Content-Type':'application/json'},
       body:JSON.stringify(fields), signal
     });
+    if(read)return read(response);
     const data=await response.json();
     if(!response.ok)throw Error(data.error||'连接失败，请检查模型设置。');
     return data;
@@ -85,10 +87,11 @@ const projectChat = (() => {
     $('chatIncluded').textContent=$('chatIncluded').title=info.join(' · ');
     $('chatDestination').textContent=c?'发送至 '+new URL(c.base_url).host+
       (info.length?' · 可在「引用资料」中预览':' · 仅发送当前问题'):'';
-    input.readOnly=locked;
+    input.readOnly=!!s.loading;
+    input.placeholder=pending?'可以先写下一条问题，当前回复结束后再发送':'输入问题，Shift + Enter 换行';
     updateLatest();
   }
-  function turnElement(t){
+  function turnElement(t,previous){
     const article=textNode('article','');article.className='chat-turn';
     const question=textNode('div',t.question);question.className='question';
     article.append(question);
@@ -107,24 +110,12 @@ const projectChat = (() => {
     author.title=t.model+' · '+t.base_url;
     info.append(author,actions);
     const answer=textNode('div','');answer.className='answer';
-    // Render model output as text. Only style fenced code and paired emphasis.
-    t.reply.split('```').forEach((part,i)=>{
-      if(i%2){
-        const pre=textNode('pre','');
-        pre.append(textNode('code',part.replace(/^[\w.+#-]*\r?\n/,'')));
-        answer.append(pre);
-      }else{
-        for(const chunk of part.split(/(\*\*[^*\n]+\*\*)/g)){
-          if(chunk.startsWith('**')&&chunk.endsWith('**')&&chunk.length>4)answer.append(textNode('strong',chunk.slice(2,-2)));
-          else answer.append(document.createTextNode(chunk));
-        }
-      }
-    });
+    replies.render(answer,t.reply,previous);
     article.append(info,answer);return article;
   }
   async function open(project){
     const s=session={project,config:null,turns:[],selection:emptySelection(),loading:true};
-    log.replaceChildren();status('');input.value=drafts.get(project)||'';
+    replies.reset();log.replaceChildren();status('');input.value=drafts.get(project)||'';
     update(s);resize();
     try{
       const [data,config]=await Promise.all([store(s,'history'),window.mossSettings?.load(project)]);
@@ -134,7 +125,7 @@ const projectChat = (() => {
       s.turns=data.turns;
       if(window.mossSettings)for(const t of s.turns)t.label=window.mossSettings.label(t);
       s.more=data.more;
-      log.append(...s.turns.map(turnElement));
+      log.append(...s.turns.map(t=>turnElement(t)));
     }catch(e){
       if(!same(s))return;
       status('读取对话失败。'+e.message);
@@ -145,10 +136,11 @@ const projectChat = (() => {
   }
   function leave(){
     if(!session)return;
-    if(input.value)drafts.set(session.project,input.value);
+    const draft=input.value||session.pendingQuestion;
+    if(draft)drafts.set(session.project,draft);
     else drafts.delete(session.project);
     window.mossSettings?.closeMenu();
-    session.controller?.abort();
+    session.controller?.abort();replies.reset();
     listRequest?.abort();previewSerial++;
     session=null;log.replaceChildren();input.value='';
     $('contextPreview').textContent='';$('chatDocList').replaceChildren();
@@ -162,7 +154,7 @@ const projectChat = (() => {
       const before=scroller.scrollHeight;
       if(window.mossSettings)for(const t of page.turns)t.label=window.mossSettings.label(t);
       s.turns.unshift(...page.turns);s.more=page.more;
-      log.prepend(...page.turns.map(turnElement));
+      log.prepend(...page.turns.map(t=>turnElement(t)));
       scroller.scrollTop+=scroller.scrollHeight-before;
     }catch(e){if(same(s))status(e.message)}
     finally{if(same(s)){s.loading=false;update(s)}}
@@ -174,7 +166,7 @@ const projectChat = (() => {
     try{
       await store(s,'clear');
       if(!same(s))return;
-      s.turns=[];s.more=false;s.selection=emptySelection();log.replaceChildren();status('');
+      s.turns=[];s.more=false;s.selection=emptySelection();replies.reset();log.replaceChildren();status('');
     }catch(e){if(same(s))status(e.message)}
     finally{if(same(s)){s.loading=false;update(s)}}
   };
@@ -330,7 +322,8 @@ const projectChat = (() => {
   input.oninput=resize;
   input.onkeydown=e=>{
     if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){
-      e.preventDefault();if(!input.readOnly)$('chatForm').requestSubmit();
+      e.preventDefault();
+      if(!input.readOnly && !session?.controller)$('chatForm').requestSubmit();
     }
   };
   $('chatStop').onclick=()=>session.controller?.abort();
@@ -347,15 +340,21 @@ const projectChat = (() => {
     const messages=[{role:'system',content:system},...history(s,s.selection.history),{role:'user',content:query}];
     const controller=s.controller=new AbortController();
     const pending=turnElement({question});
+    s.pendingQuestion=input.value;
+    input.value='';resize();
+    const live=replies.live(pending);
+    const read=response=>readChatCompletion(response,controller.signal,live.append);
     log.append(pending);status('');update(s);scrollToLatest();
+    input.focus({preventScroll:true});
     try{
       const {reply}=window.mossSettings?
-        await window.mossSettings.complete(c,messages,controller.signal):
-        await relay('complete',{...c,messages,api_key:keys.get(credential(s.project,c))||''},controller.signal);
+        await window.mossSettings.complete(c,messages,controller.signal,read):
+        await relay('complete',{...c,messages,api_key:keys.get(credential(s.project,c))||'',stream:true},controller.signal,read);
       if(!same(s))return;
       controller.signal.throwIfAborted();
       const record={...c,question,reply};
-      s.saving=true;update(s);
+      live.finish(reply);
+      s.pendingQuestion='';s.saving=true;update(s);
       try{
         const {id}=await store(s,'turn',record);
         if(!same(s))return;
@@ -365,16 +364,22 @@ const projectChat = (() => {
         status('回答未能保存，请先复制内容。'+e.message);
         s.turns.push(record);
       }
-      // Leave earlier answers in view if the reader scrolled away while waiting.
-      const follow=nearLatest();
-      pending.replaceWith(turnElement(record));input.value='';resize();
-      if(follow)scrollToLatest();
+      replies.change(pending,()=>pending.replaceWith(turnElement(record,live.node)));
     }catch(e){
-      if(same(s)){pending.remove();status(failure(e))}
-    }finally{
       if(same(s)){
-        s.controller=null;s.saving=false;update(s);
-        if(tab==='chat' && !$('terminal').contains(document.activeElement)) input.focus({preventScroll:true});
+        pending.remove();status(failure(e));
+        if(!input.value){input.value=s.pendingQuestion;resize();}
+        else if(s.pendingQuestion){
+          const original=document.createElement('details');
+          original.append(textNode('summary','查看上次提问'),textNode('div',s.pendingQuestion));
+          $('chatStatus').append(original);
+        }
+      }
+    }finally{
+      live.stop();
+      if(same(s)){
+        s.pendingQuestion='';s.controller=null;s.saving=false;update(s);
+        if(tab==='chat' && document.activeElement===document.body)input.focus({preventScroll:true});
       }
     }
   };

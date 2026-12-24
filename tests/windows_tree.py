@@ -51,6 +51,26 @@ async def serve(tmp):
     # The Linux CI job executes the production directory reader. Here the SSH
     # peer models its reply so the Windows job can exercise the actual client.
     async def directory(process):
+        if process.command and process.command.endswith(" codex-sessions"):
+            source = (ROOT / "mosslab/codex_sessions.py").read_bytes()
+            assert await process.stdin.readexactly(len(source)) == source
+            query = json.loads(await process.stdin.readline())
+            assert query["root"] == REMOTE_ROOT and re.fullmatch("[0-9a-f]{32}", query["slot"])
+            reply = dict(lanes=[], tmux=True, diagnostics=True, partial=False,
+                         history=[dict(id="0193b02a-1111-7777-8888-aabbccddeeff",
+                                       title="分析历史", updated=1700000000, locked=True,
+                                       owner="Codex 后台服务", pid=1200, lane=None)])
+            process.stdout.write(json.dumps(reply).encode())
+            process.exit(0)
+            return
+        if process.command and process.command.endswith(" codex-status"):
+            source = (ROOT / "mosslab/codex_status.py").read_bytes()
+            assert process.command == f"python3 -I -u -c 'import sys;exec(sys.stdin.buffer.read({len(source)}))' codex-status"
+            assert await process.stdin.readexactly(len(source)) == source
+            assert json.loads(await process.stdin.readline()) == {"root": REMOTE_ROOT}
+            process.stdout.write(b"MLCODEX1\n")
+            process.exit(0)
+            return
         if process.command and process.command.startswith("python3 -I -u -c "):
             source = (ROOT / "mosslab/remote_pty.py").read_bytes()
             assert await process.stdin.readexactly(len(source)) == source
@@ -268,13 +288,31 @@ def check_desktop(env):
         expect(page.locator("#newLocation")).to_have_value(str(expected))
         page.get_by_role("button", name="创建", exact=True).click()
         expect(page.locator("#chat")).to_be_visible()
+        page.locator("#deskShortcuts").click()
+        help_sheet = page.locator("#shortcutDialog")
+        expect(help_sheet).to_be_visible()
+        page.locator("#shortcutSearch").fill("Ctrl+Alt+C")
+        expect(help_sheet.locator(".shortcut-row:visible")).to_contain_text("Codex")
+        page.locator("#shortcutClose").click()
+        page.locator("#deskSettings").click()
+        page.locator("[data-pref=general]").click()
+        page.locator("#appTheme").select_option("night-flat")
+        expect(page.locator("html")).to_have_attribute("data-theme", "night-flat")
+        expect(page.locator("#appSettings .settings-side")).to_have_css("background-color", "rgb(22, 25, 29)")
+        page.locator("[data-pref=ssh]").click()
+        expect(page.locator("#pref-ssh #termFigureLayout")).to_be_enabled()
+        expect(page.locator("#pref-ssh #termMobile")).to_be_disabled()
+        expect(page.locator("#pref-ssh #settingsAutoCollapse")).to_be_disabled()
+        page.locator("#closeSettings").click()
+        print("PASS WebView2 shortcut search and SSH settings without a connected project", flush=True)
         page.locator("#storageButton").click()
         expect(page.locator("#openFolder")).to_be_visible()
         folder = Path(page.locator("#folderPath").inner_text().strip())
         assert folder.is_dir() and folder.parent.samefile(expected)
         page.locator("#storageDialog .closeDialog").click()
         print("Confirmed native folder picker cancellation and persisted project location", flush=True)
-        with model_server() as (url, calls):
+        finish = threading.Event()
+        with model_server({"讨论桌面课题": ("本地", finish, "回答")}) as (url, calls):
             page.locator("#chatSettings").click()
             # Earlier compatibility tests have already created model connections.
             page.locator("#quickAddModel").click()
@@ -291,10 +329,14 @@ def check_desktop(env):
             composer.fill("讨论桌面课题")
             expect(composer).to_have_value("讨论桌面课题")
             with page.expect_response(lambda r: r.url.endswith("/api/chat/complete")) as completion:
-                page.locator("#chatSend").click()
+                try:
+                    page.locator("#chatSend").click()
+                    expect(page.locator("#chatMessages .chat-stream")).to_contain_text("本地")
+                finally:
+                    finish.set()
             assert completion.value.ok, (completion.value.status, ascii(completion.value.text()))
             expect(page.locator("#chatMessages .answer")).to_have_text("本地回答", timeout=15000)
-            assert len(calls) == 1 and calls[0][0] == "/api/chat"
+            assert len(calls) == 1 and calls[0][0] == "/api/chat" and calls[0][2]["stream"] is True
             # Verify Enter separately from the button and record whether WebView2
             # actually received a key event from the automation driver.
             composer.click()
@@ -331,6 +373,38 @@ def check_desktop(env):
         original, = (folder / "文献/原件").glob("*.pdf")
         assert original.read_bytes() == tiny_pdf()
         page.locator("#reader .closeDialog").click()
+        # A local literature PDF must also be available before attaching SSH.
+        page.locator("#storageButton").click()
+        page.locator("#localFileSearch").click()
+        lookup = page.locator("#fileSearchInput")
+        expect(lookup).to_be_focused()
+        lookup.fill("文献 原件 桌面导入 .PDF")
+        hit = page.locator("#fileSearchResults [role=option]")
+        expect(hit).to_have_count(1, timeout=12000)
+        expect(hit).to_contain_text(original.name)
+        hit.click()
+        expect(page.locator("#fileTitle")).to_have_text(original.name)
+        expect(page.locator("#filePathText")).to_contain_text("本地")
+        expect(page.locator("#fileView canvas").first).to_be_visible(timeout=20000)
+        expect(page.locator("#fileQuickPreview")).to_be_visible()
+        expect(page.locator("#tabs [data-panel=library]")).to_have_attribute("aria-current", "page")
+        page.locator("#fileSearchAgain").click()
+        expect(lookup).to_be_focused()
+        page.locator("#fileSearchClose").click()
+        expect(page.locator("#fileView canvas").first).to_be_visible()
+        page.locator("#fileClose").click()
+        expect(page.locator("#library")).to_be_visible()
+        page.locator("#deskFileSearch").click()
+        expect(lookup).to_be_focused()
+        page.locator("#fileSearchClose").click()
+        print("PASS WebView2 local-only lookup and PDF preview before SSH binding", flush=True)
+        page.locator("#deskShortcuts").click()
+        page.locator("[data-edit-key=fileSearch]").click()
+        page.locator("#shortcutRecord").dispatch_event("keydown", {
+            "ctrlKey": True, "shiftKey": True, "key": "P", "code": "KeyP", "cancelable": True})
+        page.locator("#shortcutSave").click()
+        expect(page.locator("#deskFileSearch")).to_have_attribute("aria-keyshortcuts", "Control+Shift+P")
+        page.locator("#shortcutClose").click()
         page.get_by_role("button", name="图表模板").click()
         page.locator("#title").fill("桌面参考图")
         page.locator("#source").fill("Fig. 1")
@@ -355,6 +429,39 @@ def check_desktop(env):
         desktop_project.click()
         expect(page.locator("#chat")).to_be_visible()
         expect(page.locator("#chatMessages .answer")).to_have_text(["本地回答", "本地回答"])
+        expect(page.locator("#deskFileSearch")).to_have_attribute("aria-keyshortcuts", "Control+Shift+P")
+        draft = page.locator("#chatInput")
+        draft.focus()
+        page.evaluate("""() => {
+            window.addEventListener('keydown',e=>{
+                if (e.code==='KeyP') document.body.dataset.chord='yes';
+            }, true);
+        }""")
+        page.keyboard.press("Control+Shift+p")
+        if page.locator("body").get_attribute("data-chord") is None:
+            print("CDP has no OS focus. Dispatching a key-only search event.", flush=True)
+            draft.dispatch_event("keydown", {"ctrlKey": True, "shiftKey": True, "key": "P"})
+        expect(lookup).to_be_focused()
+        page.locator("#fileSearchClose").click()
+        page.locator("#deskShortcuts").click()
+        page.locator("[data-edit-key=fileSearch]").click()
+        page.locator("#shortcutDefault").click()
+        page.locator("#shortcutSave").click()
+        expect(page.locator("#deskFileSearch")).to_have_attribute("aria-keyshortcuts", "Control+Alt+P")
+        page.locator("#shortcutClose").click()
+        print("PASS WebView2 remapped file search after reload and single-key reset", flush=True)
+        page.locator("#terminalTab").click()
+        page.locator("#termCenterStart").click()
+        expect(page.locator("html")).to_have_attribute("data-theme", "night-flat")
+        expect(page.locator("#codexCenter .cc-top")).to_have_css("background-color", "rgb(22, 25, 29)")
+        print("PASS WebView2 Night Flat selection, reload and session center", flush=True)
+        occupied = page.locator("#centerHistory [data-locked=true]")
+        expect(occupied).to_contain_text("Codex 后台服务", timeout=20000)
+        expect(occupied).to_contain_text("PID 1200")
+        expect(occupied.locator("[data-action=resume]")).to_be_disabled()
+        expect(occupied.locator("[data-action=fork]")).to_be_enabled(timeout=20000)
+        page.locator("#centerClose").click()
+        print("PASS WebView2 project session center and occupied thread controls", flush=True)
         page.locator("#tabs").get_by_role("button", name="概况", exact=True).click()
         expect(page.locator("#direction")).to_have_value("地钱发育")
         page.get_by_role("button", name="服务器文件").click()
@@ -385,7 +492,7 @@ def check_desktop(env):
         page.locator("#fileClose").click()
         print("PASS desktop SSH file preview and native Save As cancellation", flush=True)
         check_nas(page, Path(env["MOSSLAB_DATA_DIR"]).parent, lambda title: close_window(app, title))
-        check_windows_terminal(page, Path(env["MOSSLAB_DATA_DIR"]).parent)
+        check_windows_terminal(page, Path(env["MOSSLAB_DATA_DIR"]).parent, lambda title: close_window(app, title))
         print("Confirmed WebView2 project persistence, unsaved-close cancellation and SSH", flush=True)
         close_window(app)
         assert app.wait(timeout=15) == 0, "Closing MossLab failed"

@@ -62,6 +62,30 @@ function harness(broken=false) {
   return {api,$,watches,reads,sent,update(fail=false){revision++;broken=fail;watches.at(-1).done({changed:true});}};
 }
 
+test('top and side dividers have independent values and do not fetch a second copy',async t=>{
+  const {api,$,reads}=harness();
+  t.after(()=>api.close(false));
+  api.show('plots/test.png');
+  await wait(20);
+  const divider=$('figureDivider'), panes=$('termPanes');
+  const press=key=>divider.onkeydown({key,preventDefault(){}});
+  assert.equal(panes['review-top'],true);
+  assert.equal(divider['aria-orientation'],'horizontal');
+  press('ArrowDown');
+  assert.equal(divider['aria-valuenow'],'57');
+  api.setLayout('side');
+  assert.equal(divider['aria-orientation'],'vertical');
+  press('ArrowLeft');
+  assert.equal(divider['aria-valuenow'],'55');
+  api.setLayout('top');
+  assert.equal(divider['aria-valuenow'],'57');
+  divider.ondblclick();
+  assert.equal(divider['aria-valuenow'],'52');
+  api.setLayout('side');
+  assert.equal(divider['aria-valuenow'],'55');
+  assert.equal(reads.length,1);
+});
+
 test('refresh preserves zoom and viewport, discards corrupt replacements and stops on close',async t=>{
   const {api,$,reads,update,watches}=harness();
   t.after(()=>api.close(false));

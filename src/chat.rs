@@ -5,10 +5,16 @@ use std::time::Duration;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use url::{Host, Url};
 
+#[path = "chat_stream.rs"]
+mod stream;
+
 const BAD_URL: &str = "请填写有效的模型服务基础地址，地址中不能含账号、密码、查询参数或片段";
 const BAD_RESPONSE: &str = "模型服务返回格式异常，请检查接口类型和基础地址";
 const TIMEOUT: &str = "模型服务请求超时，请稍后重试";
 const BODY_LIMIT: u64 = 2 * 1024 * 1024;
+const REPLY_LIMIT: usize = 100_000;
+const TOO_LONG: &str = "模型回答超过 10 万字符，请要求模型缩短回答";
+const REFLECTED: &str = "服务返回了密钥内容，已拦截。请检查服务地址并更换密钥。";
 
 fn checked_url(raw: &str) -> Result<Url> {
     let authority = raw.split_once("://").map(|(_, rest)| rest.split('/').next().unwrap_or(""));
@@ -40,7 +46,7 @@ pub(super) fn validate_url(base_url: &str) -> Result<()> {
 
 // Rebuild the outgoing payload so provider settings, keys and unknown fields
 // (including any model tools) cannot be forwarded as part of a conversation.
-fn payload(obj: &Value) -> Result<Value> {
+fn payload(obj: &Value, streaming: bool) -> Result<Value> {
     let model = field(obj, "model", 256, false)?;
     if model.chars().any(char::is_control) {
         return Err(bad("模型名称含有无效字符"));
@@ -61,7 +67,7 @@ fn payload(obj: &Value) -> Result<Value> {
         }
         messages.push(json!({"role": role, "content": content}));
     }
-    Ok(json!({"model": model, "messages": messages, "stream": false}))
+    Ok(json!({"model": model, "messages": messages, "stream": streaming}))
 }
 
 fn upstream(message: &'static str) -> Problem {
@@ -112,13 +118,14 @@ fn extract(data: &Value, ollama: bool, listing: bool) -> Result<Value> {
     let msg = if ollama { &data["message"] } else { &data["choices"][0]["message"] };
     let reply = msg["content"].as_str().map(str::trim)
         .filter(|s| !s.is_empty()).ok_or_else(|| upstream(BAD_RESPONSE))?;
-    if reply.chars().count() > 100_000 {
-        return Err(upstream("模型回答超过 10 万字符，请要求模型缩短回答"));
+    if reply.chars().count() > REPLY_LIMIT {
+        return Err(upstream(TOO_LONG));
     }
     Ok(json!({"reply": reply}))
 }
 
-pub(super) fn handle(path: &str, obj: &Value, stored: Option<&str>) -> Result<Response> {
+pub(super) fn handle(path: &str, obj: &Value, stored: Option<&str>,
+                     slot: tokio::sync::OwnedSemaphorePermit) -> Result<Response> {
     let ollama = match obj["provider"].as_str() {
         Some("ollama") => true,
         Some("openai") => false,
@@ -127,6 +134,12 @@ pub(super) fn handle(path: &str, obj: &Value, stored: Option<&str>) -> Result<Re
     let base = checked_url(field(obj, "base_url", 2000, false)?)?;
     let key = stored.unwrap_or(field(obj, "api_key", 4096, true)?);
     let listing = path == "/api/chat/models";
+    let streaming = !listing && obj["stream"] == true;
+    let accept = match (streaming, ollama) {
+        (true, true) => "application/x-ndjson, application/json",
+        (true, false) => "text/event-stream, application/json",
+        _ => "application/json",
+    };
     let suffix = match (ollama, listing) {
         (true, true) => "/api/tags",
         (true, false) => "/api/chat",
@@ -135,7 +148,7 @@ pub(super) fn handle(path: &str, obj: &Value, stored: Option<&str>) -> Result<Re
     };
     let uri = format!("{}{suffix}", base.as_str().trim_end_matches('/'));
     let mut req = ureq::http::Request::builder().uri(uri)
-        .header("Accept", "application/json").header("Accept-Encoding", "identity");
+        .header("Accept", accept).header("Accept-Encoding", "identity");
     if !key.is_empty() {
         if !key.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(bad("API 密钥格式无效"));
@@ -160,12 +173,15 @@ pub(super) fn handle(path: &str, obj: &Value, stored: Option<&str>) -> Result<Re
     let mut response = if listing {
         agent.run(req.method("GET").body(()).map_err(|_| bad(BAD_URL))?)
     } else {
-        let body = payload(obj)?.to_string();
+        let body = payload(obj, streaming)?.to_string();
         agent.run(req.method("POST").header("Content-Type", "application/json")
             .body(body).map_err(|_| bad(BAD_URL))?)
     }.map_err(network_error)?;
     if !response.status().is_success() {
         return Err(status_error(response.status().as_u16()));
+    }
+    if streaming {
+        return Ok(stream::start(response.into_body(), ollama, key, slot));
     }
     let bytes = response.body_mut().with_config().limit(BODY_LIMIT).read_to_vec().map_err(network_error)?;
     let data = serde_json::from_slice(&bytes).map_err(|_| upstream(BAD_RESPONSE))?;
@@ -174,7 +190,7 @@ pub(super) fn handle(path: &str, obj: &Value, stored: Option<&str>) -> Result<Re
     if !key.is_empty() && (result["reply"].as_str().is_some_and(|r| r.contains(key))
         || result["models"].as_array().is_some_and(|items| items.iter().any(|item|
             item.as_str().is_some_and(|name| name.contains(key))))) {
-        return Err(upstream("服务返回了密钥内容，已拦截。请检查服务地址并更换密钥。"));
+        return Err(upstream(REFLECTED));
     }
     Ok(json_response(StatusCode::OK, result))
 }

@@ -10,6 +10,7 @@ from urllib.request import urlopen
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "target" / "mosslab-web"
 PACKAGES = {
+    ("qrcode-generator", "1.4.4"): {"qrcode.js": "qrcode.js"},
     ("markdown-it", "14.1.1"): {"dist/markdown-it.min.js": "markdown-it.js", "LICENSE": "markdown-it-LICENSE.txt"},
     ("papaparse", "5.5.3"): {"papaparse.min.js": "papaparse.js", "LICENSE": "papaparse-LICENSE.txt"},
     # The desktop runtime can lag behind Chrome. Bundle PDF.js's own compatibility
@@ -19,7 +20,6 @@ PACKAGES = {
     ("@xterm/xterm", "6.0.0"): {"lib/xterm.js": "xterm.js", "css/xterm.css": "xterm.css",
                                 "LICENSE": "xterm-LICENSE.txt"},
     ("@xterm/addon-fit", "0.11.0"): {"lib/addon-fit.js": "addon-fit.js", "LICENSE": "fit-LICENSE.txt"},
-    ("@xterm/addon-search", "0.16.0"): {"lib/addon-search.js": "addon-search.js", "LICENSE": "search-LICENSE.txt"},
     ("utif", "3.1.0"): {"UTIF.js": "utif.js", "LICENSE": "utif-LICENSE.txt"},
     ("pako", "2.1.0"): {"dist/pako.min.js": "pako.js", "LICENSE": "pako-LICENSE.txt"},
     ("jszip", "3.10.1"): {"dist/jszip.min.js": "jszip.js", "LICENSE.markdown": "jszip-LICENSE.txt"},

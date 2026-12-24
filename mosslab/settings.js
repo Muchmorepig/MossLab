@@ -36,11 +36,12 @@ window.mossSettings = (() => {
   function mark(s){
     return item('span','pref-mark '+s.provider,s.provider==='ollama'?'PC':'API');
   }
-  async function post(route,body,signal){
+  async function post(route,body,signal,read){
     const response = await fetch('/api/'+route,{
       method:'POST',headers:{'Content-Type':'application/json','X-MossLab-SSH':token},
       body:JSON.stringify(body),signal
     });
+    if(read)return read(response);
     const data=await response.json();
     if(!response.ok)throw Error(data.error||'请重试。');
     return data;
@@ -79,14 +80,14 @@ window.mossSettings = (() => {
       if(dialog.open)renderModels();
     }finally{busy=false;if(project && project===active)$('chatSend').disabled=false}
   }
-  function complete(config,messages,signal){
+  function complete(config,messages,signal,read){
     if(busy)throw Error('正在保存模型，请稍后再发送。');
     const s=service(config.service_id);
     if(!s||!ready(s)){
       if(s)openKey(s);
       throw Error('请先在“模型与密钥”中补充此连接的 API 密钥。');
     }
-    return post('chat/complete',{...endpoint(s),model:config.model,messages,...sessionAuth(s.id)},signal);
+    return post('chat/complete',{...endpoint(s),model:config.model,messages,...sessionAuth(s.id),stream:!!read},signal,read);
   }
   function renderModels(){
     stat('modelScope',active?'所有课题共用模型列表，'+currentProject().name+' 单独记住上次选择。':'添加服务后，可为新课题指定默认模型。');
@@ -333,11 +334,15 @@ window.mossSettings = (() => {
 
   const media=matchMedia('(prefers-color-scheme: dark)');
   function applyTheme(){
-    document.documentElement.dataset.theme=prefs.theme==='auto'?(media.matches?'dark':'light'):prefs.theme;
+    const theme=prefs.theme==='auto'?(media.matches?'dark':'light'):prefs.theme;
+    if(document.documentElement.dataset.theme===theme)return;
+    document.documentElement.dataset.theme=theme;
+    window.dispatchEvent(new Event('mossthemechange'));
   }
   media.addEventListener('change',()=>{if(prefs)applyTheme()});
   function preferences(data){
     prefs=data;
+    window.mossKeys.apply(data.shortcuts);
     applyTheme();
     projectChat.setHistory(prefs.history);
     $('appTheme').value=prefs.theme;
@@ -345,12 +350,19 @@ window.mossSettings = (() => {
     document.documentElement.dataset.navIcons=String(!!prefs.nav_icons_only);
     $('chatHistoryLimit').value=prefs.history;
     $('settingsBar').checked=prefs.status_bar;
+    if(workspace.figure_layout!==prefs.figure_layout)window.projectTerminal?.applyFigureLayout(prefs.figure_layout);
+    syncFigureLayout(prefs.figure_layout);
     $('defaultFolder').value=prefs.default_location;
     workspace.default_location=prefs.default_location;
     if(workspace.terminal_status_bar!==prefs.status_bar){
       workspace.terminal_status_bar=prefs.status_bar;
       if(window.projectTerminal&&!$('desk').hidden)window.projectTerminal.layout();
     }
+  }
+  function syncFigureLayout(value){
+    workspace.figure_layout=value||'top';
+    if(prefs)prefs.figure_layout=workspace.figure_layout;
+    $('termFigureLayout').value=workspace.figure_layout;
   }
   const initial=post('preferences',{}).then(preferences).catch(()=>{});
   async function savePrefs(fields,control){
@@ -370,12 +382,15 @@ window.mossSettings = (() => {
   $('appTheme').onchange=e=>savePrefs({theme:e.target.value},e.target);
   $('chatHistoryLimit').onchange=e=>savePrefs({history:Number(e.target.value)},e.target);
   $('settingsBar').onchange=e=>savePrefs({status_bar:e.target.checked},e.target);
+  $('termFigureLayout').onchange=e=>{
+    if(active)window.projectTerminal.changeFigureLayout(e.target.value);
+    else savePrefs({figure_layout:e.target.value},e.target);
+  };
   $('defaultFolderForm').onsubmit=e=>{
     e.preventDefault();
     savePrefs({location:$('defaultFolder').value.trim()},e.submitter||$('defaultFolder'));
   };
   $('toChat').onclick=()=>{dialog.close();choosePanel('chat');$('chatInput').focus()};
-  $('settingsShortcuts').append($('termSettingsDialog').querySelector('dl').cloneNode(true));
   function panel(section){
     notice('');
     for(const b of dialog.querySelectorAll('[data-pref]')){
@@ -384,10 +399,14 @@ window.mossSettings = (() => {
       if(current)b.setAttribute('aria-current','page');
       else b.removeAttribute('aria-current');
     }
+    if(section==='ssh')window.projectTerminal.prepareSettings();
     $('settingsMain').scrollTop=0;
   }
   for(const b of dialog.querySelectorAll('[data-pref]'))b.onclick=()=>panel(b.dataset.pref);
+  let opening=0;
   async function openSettings(section='models'){
+    if(dialog.open)return;
+    const generation=++opening;
     closeMenu();
     $('toChat').hidden=!active;
     panel(section);
@@ -397,24 +416,38 @@ window.mossSettings = (() => {
       const [data,settings]=await Promise.all([
         post('chat/settings',{action:'list',project:active||null}),post('preferences',{})
       ]);
-      if(!dialog.open)return;
+      if(!dialog.open||generation!==opening)return;
       accept(data);
       $('addModel').disabled=$('defaultModel').disabled=false;
       preferences(settings);
       renderModels();
     }catch(e){
+      if(!dialog.open||generation!==opening)return;
       notice(e.message,true);
       $('addModel').disabled=!catalog;
       $('defaultModel').disabled=!catalog;
     }finally{
-      dialog.querySelector('.settings-frame').inert=false;
-      if(dialog.open)dialog.querySelector('[aria-current=page]').focus();
+      if(generation===opening){
+        dialog.querySelector('.settings-frame').inert=false;
+        if(dialog.open)dialog.querySelector('[aria-current=page]').focus();
+      }
     }
   }
   for(const button of [$('deskSettings'),$('landingSettings')]){
     button.hidden=false;
+    button.onmousedown=e=>{if(e.button===0)e.preventDefault()};
     button.onclick=()=>openSettings();
   }
+  for(const button of [$('termStartSettings'),$('termSettings')]){
+    button.hidden=false;
+    button.onclick=()=>openSettings('ssh');
+  }
   const label = t => choices(t.service_id).find(m=>m.model===t.model)?.label;
-  return {load,complete,closeMenu,label};
+  async function saveShortcuts(shortcuts){
+    await initial;
+    const saved=await post('preferences',{shortcuts});
+    if(prefs)prefs.shortcuts=saved.shortcuts;
+    window.mossKeys.apply(saved.shortcuts);
+  }
+  return {load,complete,closeMenu,label,syncFigureLayout,saveShortcuts};
 })();
