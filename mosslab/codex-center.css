@@ -1,0 +1,73 @@
+#codexCenter {
+  width:min(800px,95vw); max-height:min(790px,90dvh); padding:0;
+  border:1px solid var(--ml-line); border-radius:16px; overflow:hidden;
+  font:14px/1.55 system-ui,"Microsoft YaHei",sans-serif; text-align:left;
+  color:var(--ml-ink); background:var(--ml-paper); box-shadow:0 20px 55px #0f2b2340;
+  --pad:22px; --cc-attention:#8b561b;
+}
+:root[data-theme=dark] #codexCenter { --cc-attention:#ffc784; }
+#codexCenter[open] { display:flex; flex-direction:column; }
+#codexCenter :is(header,.cc-heading,.cc-actions,article,#centerRename) {
+  display:flex; align-items:center; gap:10px;
+}
+#codexCenter header {
+  padding:16px var(--pad); flex:none; border-bottom:1px solid var(--ml-line);
+}
+#codexCenter header > div { min-width:0; flex:1; }
+#codexCenter h2 { font:650 19px/1.5 system-ui,"Microsoft YaHei",sans-serif; margin:0; }
+#codexCenter h3 { font-size:15px; font-weight:650; margin:0; flex:none; }
+#codexCenter :is(#centerTarget,small,#centerCount,footer,p,#centerReport) { color:var(--ml-muted); font-size:13px; }
+#codexCenter :is(#centerTarget,.cc-copy strong,.cc-copy small) { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#codexCenter :is(button,input) {
+  padding:6px 12px; font:inherit; line-height:1.5; border:1px solid var(--ml-line);
+  border-radius:8px; color:var(--ml-ink); background:transparent;
+}
+#codexCenter button { flex:none; font-weight:500; }
+#codexCenter button:enabled:hover,#codexCenter button[aria-pressed=true] { background:var(--ml-hover); color:var(--ml-accent); }
+#codexCenter button.primary { color:white; border-color:#2b6548; background:#2b6548; }
+#codexCenter button.primary:enabled:hover { background:#357953; }
+#codexCenter button:disabled { opacity:.45; cursor:not-allowed; }
+#codexCenter #centerClose { background:none; border:0; font:22px/1 system-ui; padding:5px 7px; margin-right:-6px; }
+#codexCenter #centerScroll { min-height:0; overflow-y:auto; padding:0 var(--pad) 12px; scrollbar-width:thin; overscroll-behavior:contain; }
+#codexCenter .cc-heading { margin:16px 0 10px; }
+#codexCenter #centerCount { margin-left:auto; }
+#codexCenter .cc-history { flex-wrap:wrap; margin-top:22px; }
+#codexCenter input { font-size:14px; background:var(--ml-soft); min-width:0; }
+#codexCenter input:focus { outline:2px solid var(--ml-accent); outline-offset:1px; }
+#codexCenter #centerFilter { width:min(260px,45%); margin-left:auto; }
+#codexCenter article { gap:14px; padding:12px 0; border-bottom:1px solid var(--ml-line); }
+#codexCenter #centerLive article {
+  background:var(--ml-soft); padding:11px 12px; border:1px solid transparent; border-radius:10px; margin-bottom:6px;
+}
+#codexCenter #centerLive .cc-current { border-color:color-mix(in srgb,var(--ml-accent) 55%,transparent); }
+#codexCenter .cc-state { flex:none; color:var(--ml-muted); font-size:13px; display:flex; align-items:center; gap:6px; max-width:105px; overflow-wrap:anywhere; }
+#codexCenter .cc-state::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; flex:none; }
+#codexCenter .cc-state.live { color:var(--ml-accent); }
+#codexCenter .cc-state.warn,#codexCenter .cc-error { color:var(--cc-attention); }
+#codexCenter .cc-copy { min-width:0; flex:1; }
+#codexCenter .cc-copy strong { font-size:14px; font-weight:600; }
+#codexCenter .cc-copy small { margin-top:2px; }
+#codexCenter .cc-actions { gap:4px; flex-wrap:wrap; }
+#codexCenter :is(.cc-actions button,#centerLocked) { padding:5px 9px; font-size:13px; }
+#codexCenter :is([data-action=focus],[data-action=attach],[data-action=resume]) { color:var(--ml-accent); font-weight:600; }
+#codexCenter [data-action=close]:hover { color:var(--cc-attention); }
+#codexCenter #centerRename { flex-wrap:wrap; padding:12px 0 4px; }
+#centerName { flex:1; }
+#centerNameHint { width:100%; }
+#codexCenter p { margin:8px 0; }
+#codexCenter .cc-empty { padding:16px; text-align:center; background:var(--ml-soft); border-radius:10px; }
+#codexCenter footer { border-top:1px solid var(--ml-line); padding:11px var(--pad); }
+@media(max-width:680px) {
+  #codexCenter { --pad:13px; max-height:94dvh; }
+  #codexCenter header { padding-block:10px; gap:6px; flex-wrap:wrap; }
+  #codexCenter h2 { font-size:17px; }
+  #codexCenter article { flex-wrap:wrap; gap:6px; }
+  #codexCenter .cc-actions { width:100%; justify-content:flex-end; }
+  #codexCenter #centerFilter { width:100%; }
+}
+@media(max-width:475px) {
+  #codexCenter header>div { flex:1 1 calc(100% - 48px); }
+  #codexCenter #centerClose { order:-1; margin:0; }
+  #codexCenter #centerCount { font-size:12px; }
+}
+@media(max-height:450px) { #codexCenter footer { display:none; } }

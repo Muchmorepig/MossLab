@@ -56,13 +56,14 @@ window.mossShortcuts = (() => {
     );
     if(window.projectTerminal) rows.push(
       ['terminal','展开或收起终端','Ctrl+`'],
+      ['terminal','Codex 会话中心','Ctrl+Alt+M','并行 新建 历史 占用 诊断 分支'],
       ['terminal','启动或切回 Codex CLI','Ctrl+Alt+C'],
-      ['terminal','切换到已打开的 Codex','Ctrl+Alt+0'],
+      ['terminal','切换到 Codex 主会话','Ctrl+Alt+0'],
       ['terminal','新建 Shell','Ctrl+Alt+T'],
       ['terminal','按编号切换 Shell','Ctrl+Alt+1–5','Ctrl+Alt+1 Ctrl+Alt+2 Ctrl+Alt+3 Ctrl+Alt+4 Ctrl+Alt+5'],
-      ['terminal','上一个或下一个 Shell','Ctrl+Alt+← / →','Ctrl+Alt+→'],
+      ['terminal','切换其他终端标签','Ctrl+Alt+← / →','Ctrl+Alt+→'],
       ['terminal','切换已打开的会话','Ctrl+Alt+K','循环'],
-      ['terminal','重命名当前 Shell','Ctrl+Alt+R','改名'],
+      ['terminal','重命名当前终端标签','Ctrl+Alt+R','改名'],
       ['terminal','关闭当前终端标签','Ctrl+Alt+W'],
       ['terminal','定位到终端提醒','Ctrl+Alt+J'],
       ['terminal','切换专注模式','Ctrl+Shift+J'],

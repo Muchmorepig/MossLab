@@ -1,5 +1,6 @@
 """Exercise real MLPTY2 framing with a fake Codex and optional real tmux on Linux."""
 from contextlib import contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -25,7 +26,7 @@ if sys.argv[1:] == ["--help"]:
 with open("started.jsonl", "a") as f:
     print(json.dumps([sys.argv[1:], os.getcwd(), os.environ["MOSSLAB_PROJECT_ROOT"],
                       os.environ.get("MOSSLAB_SLOT"), os.getpid()]), file=f)
-print("codex-ready", flush=True)
+print("codex-ready lane=" + os.environ["MOSSLAB_LANE"], flush=True)
 for line in sys.stdin:
     if line.strip() == "quit":
         break
@@ -40,6 +41,8 @@ assert os.environ["PWD"] == os.getcwd()
 with open("tmux.jsonl", "a") as f:
     print(json.dumps(sys.argv[1:]), file=f)
 open("tmux-client-%d.log" % os.getpid(), "a").close()
+if "attach-session" in sys.argv:
+    sys.exit(10)  # No server is held open by this mock.
 assert sys.argv[sys.argv.index("-c") + 1] == "#{MOSSLAB_PROJECT_ROOT}"
 os.chdir(os.environ["MOSSLAB_PROJECT_ROOT"])
 os.environ["PWD"] = os.getcwd()
@@ -99,9 +102,9 @@ class PersistentPTY(unittest.TestCase):
         (self.home / "codex").chmod(0o700)
 
     @contextmanager
-    def launch(self, mode="codex", slot=SLOT, persistent=True, wechat=False, root=None):
+    def launch(self, mode="codex", slot=SLOT, persistent=True, wechat=False, root=None, **options):
         config = dict(root=str(root or self.project), rows=32, cols=120, mode=mode,
-                      persistent=persistent, slot=slot, wechat=wechat)
+                      persistent=persistent, slot=slot, wechat=wechat, **options)
         cmd = [sys.executable, "-I", "-u", "-c", f"import sys;exec(sys.stdin.buffer.read({len(PTY)}))"]
         with subprocess.Popen(cmd, env=dict(self.env, MODE=mode), bufsize=0,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
@@ -204,17 +207,101 @@ class PersistentPTY(unittest.TestCase):
             self.assertEqual(shlex.split(command), ["python3", "-I", str(script), "hook"])
         self.assertFalse(any(self.base.rglob("injected")))
 
-    @unittest.skipUnless(TMUX, "tmux not installed")
-    def test_real_disconnect_and_reattach(self):
-        # Force verbose logging in this fixture only.
+    def test_legacy_lane_identity_explicit_launch_and_wechat_target(self):
+        self.fake_tmux()
+        relay = self.home / ".local/share/mosslab-mobile/wechat_tasks.py"
+        relay.parent.mkdir(parents=True)
+        relay.write_text("import os, sys\n"
+                         "with open('relay-lanes', 'a') as f: print(os.environ['MOSSLAB_LANE'], file=f)\n"
+                         "os.execvp('codex', ['codex', *sys.argv[1:]])\n")
+        thread = "0193b02a-1111-7777-8888-aabbccddeeff"
+        for params in ({}, dict(lane=0, wechat=True),
+                       dict(lane=1, intent="new", wechat=True, mode="resume", thread=thread),
+                       dict(lane=1, intent="new", wechat=True, mode="fork", thread=thread)):
+            with self.launch(**params) as t:
+                t.until(("codex-ready lane=" + str(params.get("lane", 0))).encode())
+                t.send(b"quit\r")
+                self.assertEqual(t.until(), 0)
+        with self.launch(lane=1, intent="attach") as t:
+            self.assertEqual(t.until(), 10)
+        self.assertEqual((self.project / "relay-lanes").read_text().splitlines(), ["0"])
+        key = os.fsencode(self.project.resolve()) + b"\0" + SLOT.encode("ascii")
+        primary = "mosslab-" + hashlib.sha256(key).hexdigest()[:24]
+        extra = "mosslab-" + hashlib.sha256(key + b"\0" + b"1").hexdigest()[:24]
+        legacy, zero, resume, fork, attach = self.records(".mosslab/tmux/tmux.jsonl")
+        self.assertEqual([legacy[1], zero[1], resume[1], fork[1]], [primary, primary, extra, extra])
+        for args in (resume, fork):
+            self.assertEqual(args[:8], ["-L", extra, "-f", "/dev/null", "new-session", "-s", extra, "-c"])
+        self.assertEqual(attach, ["-L", extra, "-f", "/dev/null", "attach-session", "-t", "=" + extra])
+        _, _, first, second = self.records()
+        for row, mode in [(first, "resume"), (second, "fork")]:
+            self.assertEqual(row[3], SLOT)
+            self.assertEqual(row[0][-2:], [mode, thread])
+            self.assertTrue(any(s.startswith("hooks.PermissionRequest") for s in row[0]))
+
+    def test_bad_lane_intent_and_thread_do_not_spawn_anything(self):
+        self.fake_tmux()
+        tid = "0193b02a-1111-7777-8888-aabbccddeeff"
+        bad = [dict(lane=i) for i in (-1, 5, None, True, "1", "1; touch injected")]
+        bad += [dict(intent="oops"), dict(intent="attach", persistent=False),
+                dict(intent="attach", mode="resume"), dict(intent="new", mode="fork"),
+                dict(intent="new", thread=tid), dict(mode="resume", thread=tid)]
+        bad += [dict(intent="new", mode="resume", thread=i)
+                for i in [tid + "\n", tid + "; touch injected", "--last", "", 33]]
+        for options in bad:
+            with self.subTest(options=options), self.launch(**options) as t:
+                self.assertNotEqual(t.until(), 0)
+                self.assertIn(b"MossLab:", t.output)
+        self.assertFalse(self.logs.exists())
+        self.assertFalse((self.project / "started.jsonl").exists())
+        self.assertFalse(any(self.base.rglob("injected")))
+
+    def real_tmux(self, verbose=False):
         launcher = self.bin / "tmux"
-        launcher.write_text('#!/bin/sh\nexec ' + shlex.quote(TMUX) + ' -vv "$@"\n')
+        launcher.write_text('#!/bin/sh\nexec ' + shlex.quote(TMUX) + (' -vv' if verbose else '') + ' "$@"\n')
         launcher.chmod(0o700)
         # Even on assertion failure, only clean up sockets under this fixture.
         def cleanup():
             for sock in self.base.glob("tmux-*/mosslab-*"):
                 subprocess.run([TMUX, "-S", str(sock), "kill-server"], capture_output=True, timeout=5)
         self.addCleanup(cleanup)
+
+    @unittest.skipUnless(TMUX, "tmux not installed")
+    def test_two_real_lanes_attach_only_and_new_only(self):
+        self.real_tmux()
+        with self.launch(lane=1, intent="attach") as missing:
+            self.assertNotEqual(missing.until(), 0)
+        self.assertFalse((self.project / "started.jsonl").exists())
+        with self.launch() as first:
+            first.until(b"codex-ready lane=0")
+            with self.launch(lane=1, intent="new") as other:
+                other.until(b"codex-ready lane=1")
+                with self.launch(lane=1, intent="new") as duplicate:
+                    self.assertNotEqual(duplicate.until(), 0)
+                other.send(b"second\r")
+                other.until(b"reply-second")
+            first.send(b"main\r")
+            first.until(b"reply-main")
+            self.assertNotIn(b"reply-second", first.output)
+            with self.launch(lane=1, intent="attach") as again:
+                again.until(b"reply-second")
+                again.send(b"back\r")
+                again.until(b"reply-back")
+                self.assertNotIn(b"reply-main", again.output)
+                again.send(b"quit\r")
+                self.assertEqual(again.until(), 0)
+            first.send(b"alive\r")
+            first.until(b"reply-alive")
+            first.send(b"quit\r")
+            self.assertEqual(first.until(), 0)
+        primary, extra = self.records()
+        self.assertEqual((primary[3], extra[3]), (SLOT, SLOT))
+        self.assertNotEqual(primary[4], extra[4])
+
+    @unittest.skipUnless(TMUX, "tmux not installed")
+    def test_real_disconnect_and_reattach(self):
+        # Force verbose logging in this fixture only.
+        self.real_tmux(verbose=True)
         with self.launch() as first:
             first.until(b"codex-ready")
         with self.launch(slot="b" * 16) as sibling:

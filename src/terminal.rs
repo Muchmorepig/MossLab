@@ -36,6 +36,8 @@ pub(super) fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/mobile.css" => (css, include_bytes!("../mosslab/mobile.css")),
         "/qrcode.js" => (js, include_bytes!("../target/mosslab-web/qrcode.js")),
         "/terminal.js" => (js, include_bytes!("../mosslab/terminal.js")),
+        "/codex-center.js" => (js, include_bytes!("../mosslab/codex-center.js")),
+        "/codex-center.css" => (css, include_bytes!("../mosslab/codex-center.css")),
         "/terminal.css" => (css, include_bytes!("../mosslab/terminal.css")),
         "/figure-links.js" => (js, include_bytes!("../mosslab/figure-links.js")),
         "/figure-review.js" => (js, include_bytes!("../mosslab/figure-review.js")),
@@ -203,19 +205,47 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
         Some("shell") => "shell",
         Some("codex") => "codex",
         Some("resume") => "resume",
+        Some("fork") => "fork",
         _ => return Err(INVALID),
     };
-    let (host, root, prefs) = tokio::task::spawn_blocking(move || {
-        let (host, root) = target(&app.db, &v)?;
+    let lane = match v.get("lane") {
+        None => 0,
+        Some(n) => n.as_u64().filter(|n| *n < super::TERMINAL_LIMIT as u64).ok_or(INVALID)?,
+    };
+    let intent = match v.get("intent").map(Value::as_str) {
+        None | Some(Some("auto")) => "auto",
+        Some(Some("attach")) => "attach",
+        Some(Some("new")) => "new",
+        _ => return Err(INVALID),
+    };
+    let thread = match &v["thread"] {
+        Value::Null => None,
+        Value::String(id) if super::codex_sessions::valid_thread(id) => Some(id.clone()),
+        _ => return Err(INVALID),
+    };
+    if (mode == "shell" && (lane != 0 || intent != "auto"))
+        || (mode == "fork" && thread.is_none())
+        || (thread.is_some() && (!matches!(mode, "resume" | "fork") || intent != "new"))
+        || (intent == "attach" && mode != "codex") {
+        return Err(INVALID);
+    }
+    let db = app.db.clone();
+    let (host, root, mut prefs, v) = tokio::task::spawn_blocking(move || {
+        let (host, root) = target(&db, &v)?;
         let prefs = if mode == "shell" {
             super::mobile::Settings::default()
         } else {
-            super::mobile::settings(&app.db, &v, false).map_err(|_| "无法读取持久会话设置。")?
+            super::mobile::settings(&db, &v, true).map_err(|_| "无法读取持久会话设置。")?
         };
-        Ok::<_, &'static str>((host, root, prefs))
+        Ok::<_, &'static str>((host, root, prefs, v))
     })
         .await
         .map_err(|_| INVALID)??;
+    if intent == "attach" { prefs.persistent = true; }
+    if let Some(id) = &thread {
+        super::codex_sessions::check_thread(&host, &root, &prefs.slot, id, mode == "fork").await?;
+        tokio::task::spawn_blocking(move || target(&app.db, &v)).await.map_err(|_| INVALID)??;
+    }
     // The remote command contains only a compile-time byte count. Paths and
     // other parameters are separate JSON on stdin, never shell arguments.
     let mut child = Command::from(directory::ssh_connection(&host))
@@ -232,6 +262,7 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
     let mut tx = child.stdin.take().ok_or(CONNECTION)?;
     let mut rx = child.stdout.take().ok_or(CONNECTION)?;
     let config = json!({"mode":mode,"root":root,"rows":rows,"cols":cols,
+        "lane":lane,"intent":intent,"thread":thread,
         "slot":prefs.slot,"persistent":prefs.persistent,"wechat":prefs.wechat});
     let init = async {
         tx.write_all(PTY).await?;

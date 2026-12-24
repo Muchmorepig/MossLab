@@ -16,6 +16,7 @@ mod workbook;
 mod storage;
 mod terminal;
 mod mobile;
+mod codex_sessions;
 
 use axum::{
     body::{to_bytes, Body}, extract::{Request, State},
@@ -44,6 +45,11 @@ CREATE TABLE IF NOT EXISTS mobile_terminal(
  project INTEGER NOT NULL REFERENCES project(id), host TEXT NOT NULL, root TEXT NOT NULL,
  slot TEXT NOT NULL UNIQUE, persistent INTEGER NOT NULL DEFAULT 0, wechat INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(project,host,root)
+);
+CREATE TABLE IF NOT EXISTS codex_terminal_names(
+ slot TEXT NOT NULL REFERENCES mobile_terminal(slot) ON DELETE CASCADE,
+ lane INTEGER NOT NULL CHECK(lane BETWEEN 0 AND 4), name TEXT NOT NULL,
+ PRIMARY KEY(slot,lane)
 );
 CREATE TABLE IF NOT EXISTS app_preferences(
  id INTEGER PRIMARY KEY CHECK(id=1), theme TEXT NOT NULL DEFAULT 'auto', history INTEGER NOT NULL DEFAULT 6,
@@ -237,7 +243,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     let path = request.uri().path().to_owned();
     if method == Method::GET && path == "/" {
         let mut page = response(StatusCode::OK, "text/html; charset=utf-8", PAGE.replace("<!--native-settings-->", include_str!("../mosslab/settings.html")).replace(
-            "<!--native-terminal-->", &format!(r#"<link rel="stylesheet" href="/remote-files.css"><link rel="stylesheet" href="/settings.css"><link rel="stylesheet" href="/theme.css"><script src="/settings.js"></script><script src="/remote-files.js"></script><link rel="stylesheet" href="/file-search.css"><script src="/file-search.js"></script><script src="/nas.js"></script><script src="/terminal.js" data-terminal-limit="{TERMINAL_LIMIT}"></script>"#)));
+            "<!--native-terminal-->", &format!(r#"<link rel="stylesheet" href="/remote-files.css"><link rel="stylesheet" href="/settings.css"><link rel="stylesheet" href="/theme.css"><script src="/settings.js"></script><script src="/remote-files.js"></script><link rel="stylesheet" href="/file-search.css"><script src="/file-search.js"></script><script src="/nas.js"></script><link rel="stylesheet" href="/codex-center.css"><script src="/codex-center.js"></script><script src="/terminal.js" data-terminal-limit="{TERMINAL_LIMIT}"></script>"#)));
         let csp = page.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap()
             .replace("connect-src 'self'", &format!("connect-src 'self' ws://127.0.0.1:{0} ws://localhost:{0}", app.port));
         page.headers_mut().insert(header::CONTENT_SECURITY_POLICY, csp.parse().unwrap());
@@ -277,7 +283,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     }
     let launched = request.headers().contains_key(header::ORIGIN)
         && request.headers().get("X-MossLab-SSH").map(|v| v.as_bytes()) == Some(app.terminal_key.as_bytes());
-    if method == Method::POST && matches!(path.as_str(), "/api/remote/mobile" | "/api/remote/codex-status" | "/api/remote/preview" | "/api/remote/prepare" | "/api/remote/nas" | "/api/remote/sheet" | "/api/remote/search") {
+    if method == Method::POST && matches!(path.as_str(), "/api/remote/mobile" | "/api/remote/codex-status" | "/api/remote/codex-sessions" | "/api/remote/preview" | "/api/remote/prepare" | "/api/remote/nas" | "/api/remote/sheet" | "/api/remote/search") {
         if !launched {
             return Err(Problem(StatusCode::FORBIDDEN,"请从桌面版或本次启动的 SSH 专用地址打开。"));
         }
@@ -285,6 +291,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
             .await.map_err(|_| bad("请求超时"))?.map_err(|_| bad("文件请求过大"))?;
         if path == "/api/remote/mobile" { return mobile::handle(app, &body).await; }
         if path == "/api/remote/codex-status" { return terminal::codex_status(app, &body).await; }
+        if path == "/api/remote/codex-sessions" { return codex_sessions::handle(app, &body).await; }
         if path == "/api/remote/nas" { return nas::handle(app, &body).await; }
         if path == "/api/remote/sheet" { return remote_files::sheet(app, &body).await; }
         if path == "/api/remote/search" { return remote_files::search(app, &body).await; }

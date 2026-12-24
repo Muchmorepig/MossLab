@@ -93,13 +93,28 @@ def check_search(page, url, remote, local):
         finally:
             shutil.rmtree(remote_sample)
     page.locator(f'#tabs [data-panel="{previous}"]').click()
-    print("PASS Ctrl+Alt+P, focus restore, mixed local/SSH names, filters and keyboard preview")
+    print("PASS independent header search, path search, preview layers, terminal focus and local/SSH files")
 
 
 def exercise_search(page, name):
     dialog = page.locator("#fileSearchDialog")
+    quick = page.locator("#fileQuickPreview")
     field = page.locator("#fileSearchInput")
     rows = page.locator("#fileSearchResults [role=option]")
+    header = page.locator("#deskFileSearch")
+    expect(header.locator("svg")).to_be_visible()
+    expect(header).to_have_attribute("aria-keyshortcuts", "Control+Alt+P")
+    original = page.viewport_size
+    try:
+        for width in (320, 375, 441, 760, 947, 1280):
+            page.set_viewport_size({"width": width, "height": 720})
+            assert header.evaluate("""button => {
+                const b = button.getBoundingClientRect();
+                return button.closest('.desk-top').scrollWidth<=innerWidth+1 &&
+                    button.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2));
+            }"""), width
+    finally:
+        page.set_viewport_size(original)
     page.locator("#termShell").click()
     expect(page.locator("#termState")).to_have_text("已连接", timeout=25000)
     terminal = page.locator("#termScreen textarea")
@@ -109,6 +124,26 @@ def exercise_search(page, name):
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
     expect(terminal).to_be_focused()
+    page.keyboard.type("echo kept-")
+    page.keyboard.press("Control+Alt+p")
+    dialog.locator("[data-file-scope=local]").click()
+    field.fill(QUERY)
+    expect(rows).to_have_count(1, timeout=18000)
+    field.press("Enter")
+    expect(quick.locator("#fileView h1")).to_have_text("本地 甲", timeout=18000)
+    expect(page.locator("#terminalTab")).to_have_attribute("aria-current", "page")
+    expect(page.locator("#server")).to_be_hidden()
+    page.keyboard.press("Control+Alt+p")
+    expect(field).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    expect(quick).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(quick).to_be_hidden()
+    expect(terminal).to_be_focused()
+    page.keyboard.type("draft")
+    page.keyboard.press("Enter")
+    expect(page.locator("#termScreen .xterm-rows")).to_contain_text("kept-draft")
     close_session(page)
 
     page.locator("#tabs [data-panel=server]").click()
@@ -137,10 +172,36 @@ def exercise_search(page, name):
     expect(page.locator("#filePathText")).to_contain_text(f"{name}/{FIRST}")
     expect(page.locator("#filePathText")).to_contain_text("服务器")
     expect(page.locator("#fileView h1")).to_have_text("SSH 甲", timeout=18000)
+    quick.locator(".file-path-row #fileSearchAgain").click()
+    expect(field).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    expect(quick).to_be_visible()
     page.locator("#fileClose").click()
 
-    page.locator("#tabs [data-panel=chat]").click()
-    page.keyboard.press("Control+Alt+p")
+    # Opening a second file from a saved tree preview must not throw away
+    # the first reader's document, its scroll position or the expanded tree.
+    page.locator("#tree").get_by_role("button", name="review.md", exact=True).click()
+    view = page.locator("#fileView")
+    expect(view.locator("h1")).to_have_text("Review", timeout=18000)
+    view.evaluate("v => { window.savedArticle=v.firstChild; v.scrollTop=200; }")
+    page.locator("#server .file-path-row #fileSearchAgain").click()
+    expect(field).to_be_focused()
+    dialog.locator("[data-file-scope=local]").click()
+    field.fill(QUERY)
+    expect(rows).to_have_count(1, timeout=18000)
+    field.press("Enter")
+    expect(quick.locator("#fileView h1")).to_have_text("本地 甲", timeout=18000)
+    expect(page.locator("#remotePreview")).to_have_count(1)
+    page.keyboard.press("Escape")
+    expect(quick).to_be_hidden()
+    expect(page.locator("#server .file-path-row #fileSearchAgain")).to_be_focused()
+    assert view.evaluate("v => v.firstChild===window.savedArticle && v.scrollTop===200")
+    page.locator("#fileClose").click()
+
+    chat_tab = page.locator("#tabs [data-panel=chat]")
+    chat_tab.click()
+    header.click()
     dialog.locator("[data-file-scope=local]").click()
     local_query = "检索样例 样本 甲"
     captured = []
@@ -162,8 +223,12 @@ def exercise_search(page, name):
         expect(page.locator("#fileTitle")).to_have_text(FIRST)
         expect(page.locator("#filePathText")).to_contain_text(f"{name}/{FIRST}")
         expect(page.locator("#filePathText")).to_contain_text("本地")
+        expect(quick).to_be_visible()
+        expect(chat_tab).to_have_attribute("aria-current", "page")
+        expect(page.locator("#server")).to_be_hidden()
         assert captured and all("local" in body and "host" not in body for body in captured)
     finally:
         page.remove_listener("request", observe)
     page.locator("#fileClose").click()
     expect(page.locator("#chat")).to_be_visible()
+    expect(header).to_be_focused()

@@ -51,6 +51,18 @@ async def serve(tmp):
     # The Linux CI job executes the production directory reader. Here the SSH
     # peer models its reply so the Windows job can exercise the actual client.
     async def directory(process):
+        if process.command and process.command.endswith(" codex-sessions"):
+            source = (ROOT / "mosslab/codex_sessions.py").read_bytes()
+            assert await process.stdin.readexactly(len(source)) == source
+            query = json.loads(await process.stdin.readline())
+            assert query["root"] == REMOTE_ROOT and re.fullmatch("[0-9a-f]{32}", query["slot"])
+            reply = dict(lanes=[], tmux=True, diagnostics=True, partial=False,
+                         history=[dict(id="0193b02a-1111-7777-8888-aabbccddeeff",
+                                       title="分析历史", updated=1700000000, locked=True,
+                                       owner="Codex 后台服务", pid=1200, lane=None)])
+            process.stdout.write(json.dumps(reply).encode())
+            process.exit(0)
+            return
         if process.command and process.command.endswith(" codex-status"):
             source = (ROOT / "mosslab/codex_status.py").read_bytes()
             assert process.command == f"python3 -I -u -c 'import sys;exec(sys.stdin.buffer.read({len(source)}))' codex-status"
@@ -370,8 +382,17 @@ def check_desktop(env):
         expect(page.locator("#fileTitle")).to_have_text(original.name)
         expect(page.locator("#filePathText")).to_contain_text("本地")
         expect(page.locator("#fileView canvas").first).to_be_visible(timeout=20000)
+        expect(page.locator("#fileQuickPreview")).to_be_visible()
+        expect(page.locator("#tabs [data-panel=library]")).to_have_attribute("aria-current", "page")
+        page.locator("#fileSearchAgain").click()
+        expect(lookup).to_be_focused()
+        page.locator("#fileSearchClose").click()
+        expect(page.locator("#fileView canvas").first).to_be_visible()
         page.locator("#fileClose").click()
         expect(page.locator("#library")).to_be_visible()
+        page.locator("#deskFileSearch").click()
+        expect(lookup).to_be_focused()
+        page.locator("#fileSearchClose").click()
         print("PASS WebView2 local-only lookup and PDF preview before SSH binding", flush=True)
         page.get_by_role("button", name="图表模板").click()
         page.locator("#title").fill("桌面参考图")
@@ -397,6 +418,15 @@ def check_desktop(env):
         desktop_project.click()
         expect(page.locator("#chat")).to_be_visible()
         expect(page.locator("#chatMessages .answer")).to_have_text(["本地回答", "本地回答"])
+        page.locator("#terminalTab").click()
+        page.locator("#termCenterStart").click()
+        occupied = page.locator("#centerHistory [data-locked=true]")
+        expect(occupied).to_contain_text("Codex 后台服务", timeout=20000)
+        expect(occupied).to_contain_text("PID 1200")
+        expect(occupied.locator("[data-action=resume]")).to_be_disabled()
+        expect(occupied.locator("[data-action=fork]")).to_be_enabled(timeout=20000)
+        page.locator("#centerClose").click()
+        print("PASS WebView2 project session center and occupied thread controls", flush=True)
         page.locator("#tabs").get_by_role("button", name="概况", exact=True).click()
         expect(page.locator("#direction")).to_have_value("地钱发育")
         page.get_by_role("button", name="服务器文件").click()

@@ -232,8 +232,8 @@ body:has(#termLive.expanded) { overflow:hidden; }
 :is(#mobilePersistent,#mobileWechat,#mobileNative,#mobileTasks):disabled { opacity:.6; }
 @media(forced-colors:active) { :is(#mobilePersistent,#mobileWechat,#mobileNative,#mobileTasks) { appearance:auto; } }
 
-/* One pinned Codex slot, a horizontally scrolling strip of independent shells,
-   and a stationary reminder. The PTY surfaces themselves never leave the DOM. */
+/* The primary Codex stays pinned. Other Codex tabs and shells scroll
+   together, without moving their PTY surfaces. */
 .term-surface { position:absolute; inset:0; }
 #termLive .term-bar { --tool-size:32px; flex:none; gap:4px; padding:6px 10px; }
 #termTabs,#termShellTabs { display:flex; gap:5px; align-items:center; min-width:0; }
@@ -247,10 +247,11 @@ body:has(#termLive.expanded) { overflow:hidden; }
 }
 #termLive #termTabs button:hover { background:#304a42; color:#fff; }
 .session-tab { display:flex; align-items:center; flex:none; border-radius:6px; }
-.shell-tab { max-width:100%; }
-#termLive #termTabs .shell-tab [data-kind=shell] { min-width:0; flex-shrink:1; }
+#termShellTabs .session-tab { max-width:100%; }
+#termLive #termTabs .session-tab [data-kind] { min-width:0; flex-shrink:1; }
+#termCodexGroup { max-width:clamp(116px,21vw,220px); }
 /* Never show an isolated close button beside the neighbouring tab. */
-.shell-tab.clipped :is(.tab-retry,.tab-close) { visibility:hidden; }
+#termShellTabs .session-tab.clipped :is(.tab-retry,.tab-close) { visibility:hidden; }
 .session-tab:hover { background:#304a42; }
 .session-tab:has([aria-pressed=true]) { background:#345447; box-shadow:inset 0 -2px #97d9a9; }
 #termLive #termTabs .session-tab button[aria-pressed=true] { color:#f5fff2; background:transparent; font-weight:600; }
@@ -260,8 +261,9 @@ body:has(#termLive.expanded) { overflow:hidden; }
 }
 #termLive #termTabs .session-tab small {
   color:#c7e9d7; background:#162a23; font:11px/16px Consolas,monospace;
-  min-width:16px; border-radius:4px;
+  min-width:16px; flex:none; border-radius:4px;
 }
+#termLive #termTabs [data-kind=codex] small { min-width:22px; }
 #termLive #termTabs .session-tab :is(.tab-close,.tab-retry) {
   color:#bfd3c9; margin-right:3px; width:23px; min-height:24px; padding:4px;
   justify-content:center; border-radius:5px;
@@ -291,7 +293,7 @@ body:has(#termLive.expanded) { overflow:hidden; }
   #termSessions svg { display:none; }
 }
 #termCount { flex:none; border-radius:5px; font-size:12px; padding:2px 6px; background:#314c43; color:#d2e4d8; }
-#termLive #termAlert { white-space:nowrap; padding-inline:8px; font-weight:600; overflow:hidden; text-overflow:ellipsis; }
+#termLive #termAlert { white-space:nowrap; padding-inline:8px; font-weight:600; overflow:hidden; text-overflow:ellipsis; max-width:27vw; }
 #termLive #termCollapse { white-space:nowrap; }
 #termLive .term-bar > button:has(>svg:only-child):not(#termCollapse) {
   display:grid; place-items:center; width:var(--tool-size); min-height:var(--tool-size); padding:0;
@@ -325,6 +327,12 @@ body:has(#termLive.expanded) { overflow:hidden; }
   #termLive .term-bar > button { min-height:27px; padding:4px; }
   #termLive #termCollapse { font-size:12px; padding:4px; }
   #terminal[data-mode=split] { height:clamp(215px,var(--split-size,35dvh),65dvh); }
+}
+@media(max-width:420px) {
+  #termLive #termTabs #termCodexGroup { max-width:36%; }
+  #termLive #termTabs .session-tab small { display:none; }
+  #termLive #termTabs .session-tab :is(.tab-close,.tab-retry) { margin-right:0; width:21px; }
+  #termLive #termTabs .session-tab button[aria-pressed] { padding-inline:4px; }
 }
 
 #termSessionsDialog,#termRenameDialog {

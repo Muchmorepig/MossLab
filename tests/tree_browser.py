@@ -128,6 +128,8 @@ def check_browser(url, project_path, tmp):
             check_scrollback(page, project_path)
             from search_browser import check_search
             check_search(page, url, Path(project_path), first)
+            from session_center_browser import check_center
+            check_center(page, url, Path(project_path), tmp)
             previous = page.viewport_size
             try:
                 page.set_viewport_size({"width": 760, "height": 640})
@@ -235,7 +237,7 @@ if __name__ == "__main__":
     check_launch()
     import unittest
     for name in ("test_persistent_pty.py", "test_wechat_ilink.py", "test_mobile_approval.py", "test_listener_upgrade.py",
-                 "test_codex_socket.py", "test_wechat_tasks.py", "test_search_project.py"):
+                 "test_codex_socket.py", "test_wechat_tasks.py", "test_search_project.py", "test_codex_sessions.py"):
         suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"), pattern=name)
         if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
             raise SystemExit(1)

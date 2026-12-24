@@ -23,12 +23,17 @@ window.projectTerminal = (() => {
   }
   let session = null, visit = 0;
   const present = s => sessions.includes(s);
-  const codex = () => sessions.find(s => s.mode !== 'shell');
+  // The pinned primary and the four extra Codex lanes stay independent of
+  // shell shortcut digits. Closing or sorting tabs must never change a lane.
+  const codex = (lane=0) => sessions.find(s => s.lane===lane);
+  const codices = () => sessions.filter(s => s.mode!=='shell').sort((a,b)=>a.lane-b.lane);
   const shells = () => sessions.filter(s => s.mode === 'shell').sort((a,b) => a.slot-b.slot);
-  const orderedTabs = () => [codex(), ...shells()].filter(Boolean);
-  const defaultName = slot => slot ? 'Shell '+slot : 'Codex';
-  const tabName = s => s.name===defaultName(s.slot) ? s.name : defaultName(s.slot)+' · '+s.name;
-  const hotkey = s => 'Ctrl+Alt+'+s.slot;
+  const orderedTabs = () => [...codices(), ...shells()];
+  const scrollTabs = () => orderedTabs().filter(s=>s.lane!==0);
+  const laneName = lane => lane===0 ? 'Codex' : 'Codex '+(lane+1);
+  const defaultName = s => s.mode==='shell' ? 'Shell '+s.slot : laneName(s.lane);
+  const tabName = s => s.name===defaultName(s) ? s.name : defaultName(s)+' · '+s.name;
+  const hotkey = s => s.mode==='shell' ? 'Ctrl+Alt+'+s.slot : s.lane===0 ? 'Ctrl+Alt+0' : 'Ctrl+Alt+K';
   const shellTabs = $('termShellTabs'), codexTab = $('termTabCodex');
   const visible = s => s === session && !live.hidden;
 
@@ -63,13 +68,83 @@ window.projectTerminal = (() => {
   let returnFocus = null, returnToBar = false;
   // A deliberate close keeps only the launch choice in this project. Never
   // keep a WebSocket, terminal buffer or queued input for the next connection.
-  let closedMode = null, closedPersistent = false;
+  let closedMode = null, closedPersistent = false, closedRequest = null;
   const launchButtons = {shell:$('termShell'), codex:$('termCodex'), resume:$('termResume')};
   const launchLabels = {shell:'打开 Shell',codex:'启动 Codex',resume:'继续会话'};
   const reconnectLabels = {shell:'重新连接 Shell', codex:'重新连接 Codex', resume:'重新选择会话'};
   let probe=null;
   const sameTarget=(q,p=currentProject())=>!!q && q.id===p?.id && q.host===p.host && q.root===p.root;
   const codexBlocked=()=>sameTarget(probe) && probe.state!=='ready';
+
+  // Names belong to a project binding, not to a thread. They are refreshed
+  // from the desktop store without writing an echoed rename back to it.
+  let binding=null, laneNames=[], previousSnapshot='', tabsQueued=false;
+  const validLane=lane=>Number.isInteger(lane) && lane>=0 && lane<maxSessions;
+  const displayName=lane=>laneNames[lane] || laneName(lane);
+  function notifyProject() {
+    const p=currentProject();
+    if (!key || !p?.root || sameTarget(binding,p)) return;
+    const target=binding={id:p.id,host:p.host,root:p.root};
+    laneNames=[];
+    // The first choosePanel('chat') runs before #desk is made visible.
+    queueMicrotask(()=>{
+      if (target===binding && sameTarget(target) && !$('desk').hidden)
+        window.dispatchEvent(new CustomEvent('mosslab:codex-project',{detail:{...target}}));
+    });
+  }
+  function validAlias(name) {
+    return typeof name==='string' && name.length<=24 && !/[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(name) &&
+      !/^(?:codex|shell)\s*\d*$/i.test(name);
+  }
+  function setNames(values) {
+    if (!sameTarget(binding) || !Array.isArray(values)) return false;
+    laneNames=values.slice(0,maxSessions).map(name=>validAlias(name) ? name.trim() : '');
+    for (const s of codices()) {
+      s.name=displayName(s.lane);
+      labelTab(s);
+    }
+    updateStatus();
+    revealTab();
+    return true;
+  }
+  function renameLane(lane,value) {
+    if (!sameTarget(binding) || !validLane(lane) || typeof value!=='string') return false;
+    const name=value.trim()===laneName(lane) ? '' : value.trim();
+    if (!validAlias(name) || (name && (laneNames.some((n,i)=>i!==lane && n.toLowerCase()===name.toLowerCase()) ||
+        shells().some(s=>s.name.toLowerCase()===name.toLowerCase())))) return false;
+    laneNames[lane]=name;
+    const s=codex(lane);
+    if (s) {
+      s.name=displayName(lane);
+      labelTab(s);
+    }
+    window.dispatchEvent(new CustomEvent('mosslab:codex-renamed',{detail:{lane,name}}));
+    updateStatus();
+    revealTab();
+    return true;
+  }
+  function snapshot() {
+    const bound=!!(key && sameTarget(binding) && !$('desk').hidden);
+    return {bound, blocked:!bound || !sameTarget(probe) || probe.state!=='ready',
+      full:sessions.length>=maxSessions,max:maxSessions,total:sessions.length,
+      items:codices().map(s=>({
+        lane:s.lane,name:s.name,ready:s.ready,persistent:!!s.persistent,ended:s.ended,
+        active:s===session,attention:!!needsAttention(s),thread:s.thread,
+        state:program(s)?.label || (s.attention ? '待查看' : s.message)
+      }))};
+  }
+  function notifyTabs() {
+    // Rebuilding the tab strip and activating a new PTY are one UI change.
+    if (tabsQueued) return;
+    tabsQueued=true;
+    queueMicrotask(()=>{
+      tabsQueued=false;
+      const next=JSON.stringify(snapshot());
+      if (next===previousSnapshot) return;
+      previousSnapshot=next;
+      window.dispatchEvent(new Event('mosslab:codex-tabs'));
+    });
+  }
 
   function reflectProbe() {
     const p=currentProject(), enabled=!!(key && p?.root);
@@ -94,13 +169,14 @@ window.projectTerminal = (() => {
     if (enabled && !session?.collapsed) $('termTip').textContent=
       (blocked?'':'Ctrl+Alt+C 启动 Codex · ')+'Ctrl+Alt+T 新建 Shell';
     const cli=codex(), full=sessions.length>=maxSessions;
-    if (cli) cli.retry.disabled=blocked;
-    else {
+    for (const s of codices()) s.retry.disabled=blocked;
+    if (!cli) {
       codexTab.disabled=$('termTabResume').disabled=full || blocked;
       const reason=full?limitMessage:blocked?note+' 可在终端设置重新检测。':'';
       codexTab.title=reason || '启动 Codex (Ctrl+Alt+C)，保留已打开的 Shell';
       $('termTabResume').title=reason || '继续远端 Codex 会话';
     }
+    notifyTabs();
   }
 
   // A shell remains available throughout the check. A late response can never
@@ -175,23 +251,28 @@ window.projectTerminal = (() => {
     }
   }, {root:shellTabs, threshold:0.95});
   function makeTab(s) {
-    const shell = s.mode==='shell';
-    const tab = s.tab = shell ? document.createElement('div') : $('termCodexGroup');
-    const button = s.button = shell ? btn('', () => activate(s)) : codexTab;
-    if (shell) {
-      tab.className = 'session-tab shell-tab';
-      button.dataset.kind = 'shell';
-      button.ondblclick = () => renameShell(s);
+    const shell = s.mode==='shell', primary = s.lane===0;
+    const tab = s.tab = primary ? $('termCodexGroup') : document.createElement('div');
+    const button = s.button = primary ? codexTab : btn('', () => activate(s));
+    if (!primary) {
+      tab.className = 'session-tab '+(shell ? 'shell-tab' : 'codex-tab');
       labelVisibility.observe(button);
     }
-    button.setAttribute('aria-keyshortcuts',shell ? 'Control+Alt+'+s.slot : 'Control+Alt+0 Control+Alt+C');
+    button.dataset.kind = shell ? 'shell' : 'codex';
+    if (!shell) button.dataset.lane=s.lane;
+    button.ondblclick = () => renameTab(s);
+    if (primary || shell) button.setAttribute('aria-keyshortcuts',shell ? 'Control+Alt+'+s.slot : 'Control+Alt+0 Control+Alt+C');
     tab.replaceChildren(button, $('termTabControls').content.cloneNode(true));
     s.retry = tab.querySelector('.tab-retry');
     s.close = tab.querySelector('.tab-close');
     if (shell) s.close.classList.add('shell-close');
-    else s.close.id = 'termCloseCodex';
+    else if (primary) s.close.id = 'termCloseCodex';
     s.close.onclick = () => closeSession(s);
-    s.retry.onclick = () => { if (present(s) && s.ended) start(s.mode,s); };
+    s.retry.onclick = () => {
+      if (!present(s) || !s.ended) return;
+      const req=reconnect(s);
+      start(req.mode,s,req);
+    };
     labelTab(s);
   }
   function labelTab(s) {
@@ -201,18 +282,19 @@ window.projectTerminal = (() => {
     const name = document.createElement('span');
     name.textContent = s.name;
     s.button.replaceChildren(name);
-    if (s.name!==defaultName(s.slot)) {
+    if (s.name!==defaultName(s)) {
       const number = document.createElement('small');
-      number.textContent = s.slot;
+      number.textContent = s.mode==='shell' ? s.slot : 'C'+(s.lane+1);
       s.button.prepend(number);
     }
+    if (s===session && s.collapsed) $('termLastLabel').textContent=s.name+' · '+s.host;
     s.retry.setAttribute('aria-label','重新连接 '+label);
     s.retry.title = '重新连接 '+label+'，清空上次输出';
     s.close.setAttribute('aria-label','关闭 '+label);
     s.close.title = '关闭 '+label;
   }
   function rebuildTabs() {
-    const list = shells(), cli = codex();
+    const list = scrollTabs(), cli = codex(), firstShell=shells()[0];
     const full = sessions.length>=maxSessions;
     if (!full) $('termLimitNotice').hidden = true;
     $('termCapacity').textContent = sessions.length+'/'+maxSessions;
@@ -221,6 +303,9 @@ window.projectTerminal = (() => {
     if (!cli) {
       $('termCodexGroup').replaceChildren(codexTab);
       codexTab.textContent = '＋ Codex';
+      delete codexTab.dataset.lane;
+      delete codexTab.dataset.kind;
+      codexTab.ondblclick = null;
       codexTab.removeAttribute('aria-label');
       codexTab.setAttribute('aria-keyshortcuts','Control+Alt+C');
     }
@@ -229,8 +314,8 @@ window.projectTerminal = (() => {
     $('termSessions').hidden = $('termNewShell').hidden = !list.length;
     $('termNewShell').disabled = full;
     $('termNewShell').title = full ? limitMessage : '新建 Shell (Ctrl+Alt+T)';
-    const buttons = list.map((s,i) => {
-      s.button.id = i===0 ? 'termTabShell' : '';
+    const buttons = list.map(s => {
+      s.button.id = s===firstShell ? 'termTabShell' : '';
       return s.tab;
     });
     if (!list.length) {
@@ -243,7 +328,7 @@ window.projectTerminal = (() => {
     shellTabs.replaceChildren(...buttons);
   }
   function revealTab() {
-    if (!session || session.mode!=='shell' || live.hidden) return;
+    if (!session || session.lane===0 || live.hidden) return;
     const box = shellTabs.getBoundingClientRect(), tab = session.tab.getBoundingClientRect();
     if (tab.left<box.left) shellTabs.scrollLeft += tab.left-box.left;
     else if (tab.right>box.right) shellTabs.scrollLeft += tab.right-box.right;
@@ -260,13 +345,15 @@ window.projectTerminal = (() => {
   const renameDialog = $('termRenameDialog'), renameInput = $('termRenameInput');
   const sessionDialog = $('termSessionsDialog');
   let editing = null;
-  function renameShell(s) {
-    if (!present(s) || s.mode!=='shell') return;
+  function renameTab(s) {
+    if (!present(s)) return;
     editing = s;
     renameInput.setCustomValidity('');
     renameInput.value = s.name;
-    $('termRenameTitle').textContent = '重命名 '+defaultName(s.slot);
-    $('termRenameHint').textContent = '仅用于本次会话。留空恢复默认名称，快捷键仍是 '+hotkey(s)+'。';
+    $('termRenameTitle').textContent = '重命名 '+defaultName(s);
+    $('termRenameHint').textContent = s.mode==='shell'
+      ? '仅用于本次会话。留空恢复默认名称，快捷键仍是 '+hotkey(s)+'。'
+      : '为当前课题的这个 Codex 标签命名。留空恢复默认名称。';
     renameDialog.showModal();
     renameInput.select();
   }
@@ -277,17 +364,21 @@ window.projectTerminal = (() => {
     e.preventDefault();
     const s = editing;
     if (!present(s)) { renameDialog.close(); return; }
-    const name = renameInput.value.trim() || defaultName(s.slot);
-    if (name!==defaultName(s.slot) && (/^(codex|shell\s*\d+)$/i.test(name) ||
-        sessions.some(t => t!==s && t.name.toLowerCase()===name.toLowerCase()))) {
-      renameInput.setCustomValidity('该名称已使用或预留，请换一个名称。');
+    const name = renameInput.value.trim() || defaultName(s);
+    const ok = s.mode!=='shell' ? renameLane(s.lane,name) : name===defaultName(s) ||
+      (validAlias(name) && !laneNames.some(n=>n.toLowerCase()===name.toLowerCase()) &&
+        !sessions.some(t=>t!==s && t.name.toLowerCase()===name.toLowerCase()));
+    if (!ok) {
+      renameInput.setCustomValidity('该名称不可用或已被使用，请换一个名称。');
       renameInput.reportValidity();
       return;
     }
-    s.name = name;
-    labelTab(s);
-    updateStatus();
-    revealTab();
+    if (s.mode==='shell') {
+      s.name = name;
+      labelTab(s);
+      updateStatus();
+      revealTab();
+    }
     renameDialog.close();
   };
 
@@ -302,13 +393,11 @@ window.projectTerminal = (() => {
       keyHint.textContent = hotkey(s);
       select.append(label,keyHint);
       row.append(select);
-      if (s.mode==='shell') {
-        const edit = btn('', () => { sessionDialog.close(); renameShell(s); });
-        edit.title = '重命名 '+tabName(s);
-        edit.setAttribute('aria-label',edit.title);
-        edit.append($('termEditIcon').content.cloneNode(true));
-        row.append(edit);
-      }
+      const edit = btn('', () => { sessionDialog.close(); renameTab(s); });
+      edit.title = '重命名 '+tabName(s);
+      edit.setAttribute('aria-label',edit.title);
+      edit.append($('termEditIcon').content.cloneNode(true));
+      row.append(edit);
       return row;
     });
     $('termSessionList').replaceChildren(...rows);
@@ -330,7 +419,7 @@ window.projectTerminal = (() => {
     alert.hidden = !pending;
     const attentionText = report?.blocked ? report.label : '待查看';
     $('terminalTab').title = '终端 · Alt+7'+(pending ? ' · '+attentionText+' (Ctrl+Alt+J)' : connected() ? ' · 已连接' : '');
-    alert.textContent = (pending && pending!==session ? defaultName(pending.slot)+' · ' : '') + attentionText;
+    alert.textContent = (pending && pending!==session ? defaultName(pending)+' · ' : '') + attentionText;
     if (pending) alert.title = tabName(pending)+' · '+attentionText+' (Ctrl+Alt+J)';
     $('termProgram').textContent = activeReport && !activeReport.blocked ? 'Codex · ' + activeReport.label : '';
     const p = currentProject();
@@ -339,7 +428,7 @@ window.projectTerminal = (() => {
     label.textContent = target ? target.name+' · '+target.host : p?.host ? 'SSH · ' + p.host : 'SSH 终端';
     label.title = label.textContent;
     $('termCount').hidden = sessions.length<2;
-    $('termCycleHint').hidden = shells().length<2;
+    $('termCycleHint').hidden = scrollTabs().length<2;
     $('termCount').textContent = sessions.length+'/'+maxSessions;
     indicator.dataset.state = report?.state==='error' ? 'error' : target?.state || '';
     const activity = target?.backgroundOutput && target.ready ? ' · 有新输出' : '';
@@ -349,7 +438,7 @@ window.projectTerminal = (() => {
     const unavailable=closedMode && closedMode!=='shell' && codexBlocked();
     peek.disabled = onPage() && live.hidden && (!closedMode || unavailable);
     action.parentElement.hidden = peek.disabled;
-    action.textContent = unavailable ? '连接选项' : closedMode ? reconnectLabels[closedMode] : target?.collapsed ? '连接选项' : target?.ended ? '查看输出'
+    action.textContent = unavailable ? '连接选项' : closedMode ? reconnectLabel() : target?.collapsed ? '连接选项' : target?.ended ? '查看输出'
       : target ? '查看终端' : '打开终端';
     hint.hidden = peek.disabled || !!closedMode;
     hint.textContent = pending ? 'Ctrl+Alt+J' : 'Ctrl+`';
@@ -367,8 +456,9 @@ window.projectTerminal = (() => {
       b.dataset.state = needsAttention(s) ? 'attention' : s.ended ? s.state :
         s===session ? 'active' : s.backgroundOutput ? 'unread' : s.state;
       b.title = tabName(s)+' · '+s.host+' · '+s.root+' · '+(program(s)?.label || (s.attention ? '待查看' : s.message))+
-        (s.backgroundOutput ? ' · 有新输出' : '')+' · '+hotkey(s)+(s.slot ? ' · 双击重命名' : '');
+        (s.backgroundOutput ? ' · 有新输出' : '')+' · '+hotkey(s)+' · 双击重命名';
     }
+    notifyTabs();
   }
 
   function attention(s) {
@@ -497,6 +587,13 @@ window.projectTerminal = (() => {
     else if (!onPage()) restoreWorkFocus();
     else $('termStartSettings').focus({preventScroll:true});
   });
+  // Loading labels while a dialog is open temporarily disables crop insertion.
+  // Restore it only for the current, visible lane after the last modal closes.
+  document.addEventListener('close',e=>{
+    if (e.target.id==='codexCenter' && !e.target.open && !live.hidden &&
+        session && displayed===session && !document.querySelector('dialog:modal'))
+      review?.sync(true,canAttach(session),false);
+  },true);
 
   function focusTerminal(reveal = false) {
     if (live.hidden || document.querySelector('dialog:modal')) return;
@@ -550,7 +647,7 @@ window.projectTerminal = (() => {
   }
   peek.onclick = () => {
     if (closedMode && closedMode!=='shell' && codexBlocked()) choosePanel('terminal');
-    else if (closedMode) start(closedMode);
+    else if (closedMode) start(closedMode,null,closedRequest);
     else if (!session || session.collapsed) choosePanel('terminal');
     else jumpToAlert();
   };
@@ -597,7 +694,7 @@ window.projectTerminal = (() => {
     const cycle = e.code==='KeyK' && e.altKey && !e.shiftKey && sessions.length>1;
     const available = session && !session.collapsed;
     if (e.altKey && !e.shiftKey) {
-      const list = shells(), index = list.indexOf(session);
+      const list = scrollTabs(), index = list.indexOf(session);
       const inTerminal = !live.hidden && live.contains(e.target);
       let action;
       if (['KeyT','KeyC'].includes(e.code) && key && currentProject()?.root) {
@@ -612,14 +709,15 @@ window.projectTerminal = (() => {
           else if (!cli || confirm('重新启动 Codex 将清空该标签的旧输出。继续？')) start('codex');
         };
       } else if (available && /^(Digit|Numpad)[0-5]$/.test(e.code)) {
-        const target = sessions.find(s => s.slot===Number(e.code.slice(-1)));
+        const digit=Number(e.code.slice(-1));
+        const target = digit===0 ? codex() : shells().find(s => s.slot===digit);
         if (target) action = () => activate(target);
       } else if (available && list.length && ['ArrowLeft','ArrowRight'].includes(e.code)) {
         const forward = e.code==='ArrowRight';
         const i = index<0 ? (forward ? 0 : list.length-1) : (index+(forward ? 1 : -1)+list.length)%list.length;
         action = () => activate(list[i]);
       } else if (inTerminal && e.code==='KeyW') action = () => closeSession(session);
-      else if (inTerminal && e.code==='KeyR' && session?.slot) action = () => renameShell(session);
+      else if (inTerminal && e.code==='KeyR' && session) action = () => renameTab(session);
       if (action) {
         e.preventDefault();
         e.stopPropagation();
@@ -643,6 +741,7 @@ window.projectTerminal = (() => {
   }, true);
 
   function show(section) {
+    notifyProject();
     if (section && section!=='terminal') {
       previous = section;
       split = pinned;
@@ -667,14 +766,14 @@ window.projectTerminal = (() => {
     autoCollapse.checked = !!p?.terminal_auto_collapse;
     for (const [mode,button] of Object.entries(launchButtons)) {
       button.hidden = !bound || !key;
-      button.textContent = mode === closedMode ? reconnectLabels[mode] : launchLabels[mode];
+      button.textContent = mode === closedMode ? reconnectLabel() : launchLabels[mode];
     }
     $('termIntro').textContent = !bound
       ? '关联服务器上的课题目录，之后就能在这里运行 Codex 或使用 Shell。'
       : closedMode && closedPersistent ? '已断开终端。重新连接 Codex 可接回仍在运行的 tmux 会话。'
       : closedMode ? '会话已关闭。重新连接将在当前课题目录中开启新会话。'
       : session?.collapsed ? '可回看上次输出，或在当前课题目录中开启新会话。'
-      : '最多打开 '+maxSessions+' 个终端标签，Codex 占用其中一个。';
+      : 'Codex 与 Shell 共用 '+maxSessions+' 个终端标签，可同时运行多个 Codex。';
     $('termTip').textContent = !bound
       ? '沿用本机 OpenSSH 的主机别名、密钥或 agent。'
       : !key ? '请使用 MossLab 启动时打印的 SSH 专用地址打开终端。'
@@ -705,9 +804,10 @@ window.projectTerminal = (() => {
 
   function connected() { return sessions.some(s => !s.ended); }
   function disconnectNotice() {
-    if (!codex()?.persistent || !codex().ready) return '所有 SSH 会话都会断开，远端程序可能停止。';
-    return 'SSH 连接将断开，Codex 会保留在服务器的 tmux 中。' +
-      (shells().some(s=>!s.ended) ? '普通 Shell 中的程序可能停止。' : '');
+    const kept=codices().filter(s=>s.persistent && s.ready).length;
+    if (!kept) return '所有 SSH 会话都会断开，远端程序可能停止。';
+    return 'SSH 连接将断开，'+kept+' 个 Codex 会话将保留在服务器的 tmux 中。' +
+      (sessions.some(s=>!s.ended && !(s.persistent && s.ready)) ? '其他终端中的程序可能停止。' : '');
   }
 
   function state(s, kind, text) {
@@ -773,6 +873,7 @@ window.projectTerminal = (() => {
   function activate(next, focus=true) {
     if (!present(next)) return;
     if (next===session) {
+      if (next.collapsed) $('termRestore').click();
       if (focus) openSplit();
       return;
     }
@@ -786,7 +887,7 @@ window.projectTerminal = (() => {
     next.visited = ++visit;
     next.collapsed = false;
     next.surface.hidden = false;
-    closedMode = null;
+    closedMode = closedRequest = null;
     if (focus && !onPage()) split = true;
     $('termLast').hidden = true;
     $('termLabel').textContent = next.host;
@@ -812,7 +913,7 @@ window.projectTerminal = (() => {
     cancelImage(s);
     sessions.splice(sessions.indexOf(s),1);
     if (session===s) session = null;
-    if (s.slot) labelVisibility.unobserve(s.button);
+    if (s.lane!==0) labelVisibility.unobserve(s.button);
     s.socket?.close();
     if (s.scrollFrame) cancelAnimationFrame(s.scrollFrame);
     s.links?.dispose();
@@ -837,7 +938,10 @@ window.projectTerminal = (() => {
   function leave() {
     probe?.controller.abort();
     probe=null;
-    closedMode = returnFocus = null;
+    closedMode = closedRequest = returnFocus = null;
+    binding = null;
+    laneNames = [];
+    window.dispatchEvent(new CustomEvent('mosslab:codex-project',{detail:null}));
     closedPersistent = false;
     if ($('mobileDialog').open) $('mobileDialog').close();
     if (settings.open) settings.close();
@@ -853,14 +957,27 @@ window.projectTerminal = (() => {
   function recentSession() {
     return [...sessions].sort((a,b) => Number(a.ended)-Number(b.ended) || b.visited-a.visited)[0];
   }
+  function reconnect(s) {
+    if (s.mode==='shell') return {mode:'shell'};
+    const lane=s.lane;
+    // Never replay a fork. After a dropped persistent connection or explicit
+    // detach, only attach to that lane. Do not silently create a replacement.
+    if (s.intent==='attach' || (s.persistent && (s.ready || s.disconnected)))
+      return {lane,mode:'codex',intent:'attach'};
+    if (s.mode==='fork') return {lane,mode:'resume',intent:'new'};
+    return {lane,mode:s.mode,thread:s.thread,intent:s.intent};
+  }
+  function reconnectLabel() {
+    return closedRequest?.lane>0 ? '重新连接 '+displayName(closedRequest.lane) : reconnectLabels[closedMode];
+  }
   function closeSession(s) {
-    if (!present(s)) return;
+    if (!present(s)) return false;
     const prompt = s.persistent
-      ? '关闭标签会清空本地输出，Codex 将保留在服务器的 tmux 中。要结束会话，请返回 Codex 输入 /exit。确定断开？'
+      ? '断开 '+tabName(s)+' 会清空本地输出，此会话将保留在服务器的 tmux 中。要结束会话，请返回 Codex 输入 /exit。确定断开？'
       : '关闭 '+tabName(s)+' 将清空本次输出，远程前台程序可能停止。确定关闭？';
     if (s.ready && !confirm(prompt)) {
       focusTerminal();
-      return;
+      return false;
     }
     dispose(s);
     if (sessions.length) {
@@ -872,14 +989,16 @@ window.projectTerminal = (() => {
         revealTab();
         focusTerminal();
       }
-      return;
+      return true;
     }
-    closedMode = s.mode;
-    closedPersistent = !!s.persistent && s.ready;
+    closedRequest = reconnect(s);
+    closedMode = closedRequest.mode;
+    closedPersistent = closedRequest.intent==='attach';
     resetDock();
     show();
     if (onPage()) launchButtons[closedMode].focus({preventScroll:true});
     else restoreWorkFocus();
+    return true;
   }
 
   function collapse() {
@@ -907,12 +1026,15 @@ window.projectTerminal = (() => {
     if (session.term) session.term.refresh(0,session.term.rows-1);
   };
 
-  function end(s, type, message) {
+  function end(s, type, message, disconnected=false) {
     if (!present(s) || s.ended) return;
     cancelImage(s);
     const buffer = s.term?.buffer.active;
     const reading = !searchBar.hidden || s.term?.hasSelection() ||
       (buffer && buffer.viewportY < buffer.baseY);
+    // A failed tmux new-session can also exit nonzero. Retrying that
+    // failure must never attach to the unrelated process that won the race.
+    s.disconnected = disconnected && s.ready;
     s.ready = false;
     s.ended = true;
     s.attention = false;
@@ -1201,38 +1323,46 @@ window.projectTerminal = (() => {
     }
   }
 
-  async function start(mode, retry=null) {
-    if (!key) return;
-    const {id, host, root} = currentProject();
-    if (!root) return;
+  async function start(mode, retry=null, request={}) {
+    const project=settingsProject();
+    if (!key || !project?.root || (retry && !present(retry))) return false;
+    const {id, host, root} = project;
     const shell = mode==='shell';
-    const old = retry || (!shell ? codex() : session?.collapsed && session.mode==='shell' ? session : null);
-    if (old && !old.ended) { activate(old); return; }
-    if (!old && sessions.length>=maxSessions) { showLimit(); return; }
+    const lane = shell ? null : request.lane ?? 0;
+    const thread=request.thread ?? null, intent=request.intent ?? 'auto';
+    const old = retry || (!shell ? codex(lane) : session?.collapsed && session.mode==='shell' ? session : null);
+    if (old && !old.ended) {
+      if (intent!=='auto' || thread) return false;
+      activate(old);
+      return true;
+    }
+    if (!old && sessions.length>=maxSessions) { showLimit(); return false; }
     if (shell) checkCodex();
     else {
       const pending=checkCodex(), target=probe;
       if (target?.state==='checking') await pending;
-      if (target!==probe || !sameTarget(target) || (codex() || null)!==(old || null)) return;
+      if (target!==probe || !sameTarget(target) || (codex(lane) || null)!==(old || null)) return false;
       if (codexBlocked()) {
         if (live.hidden) choosePanel('terminal');
         else imageNotice($('termProbeStatus').textContent,true);
-        return;
+        return false;
       }
-      if (!old && sessions.length>=maxSessions) { showLimit(); return; }
+      if (!old && sessions.length>=maxSessions) { showLimit(); return false; }
     }
     const index = old ? sessions.indexOf(old) : sessions.length;
     if (old) dispose(old);
     // Stable digits are also the direct shortcuts. Reuse a free number
     // without renumbering any still-open shell or its remote process.
-    let slot = old?.slot ?? (shell ? 1 : 0);
-    while (sessions.some(t => t.slot===slot)) slot++;
-    const name = old?.name || defaultName(slot);
+    let slot = shell ? old?.slot ?? 1 : null;
+    if (shell) while (sessions.some(t => t.slot===slot)) slot++;
+    const name = shell ? old?.name || 'Shell '+slot : displayName(lane);
     const surface = document.createElement('div');
     surface.className = 'term-surface';
+    if (!shell) surface.dataset.lane=lane;
     screen.append(surface);
     autoCollapse.checked = !!currentProject().terminal_auto_collapse;
-    const s = {mode, host, root, name, slot, surface, state:'pending', message:'正在连接…',
+    const s = {mode, host, root, name, slot, lane, intent, thread:mode==='resume'?thread:null,
+      surface, state:'pending', message:'正在连接…',
       ready:false, ended:false, collapsed:false, scrollFrame:0, unread:false};
     makeTab(s);
     sessions.splice(index,0,s);
@@ -1245,12 +1375,14 @@ window.projectTerminal = (() => {
     try {
       assets ??= Promise.all(['/xterm.css','/xterm.js','/addon-fit.js','/addon-search.js'].map(loadFile));
       await assets;
-      if (!present(s) || s.ended) return;
+      if (!present(s) || s.ended) return false;
       createScreen(s);
       const ws = s.socket = new WebSocket('ws://' + location.host + '/api/terminal', 'mosslab.' + key);
       ws.binaryType = 'arraybuffer';
       ws.onopen = () => {
-        send(s, JSON.stringify({project:id, host, root, mode, cols:s.term.cols, rows:s.term.rows}));
+        const hello={project:id, host, root, mode, cols:s.term.cols, rows:s.term.rows};
+        if (!shell) Object.assign(hello,{lane,thread,intent});
+        send(s, JSON.stringify(hello));
       };
       ws.onmessage = event => {
         if (!present(s) || s.ended) return;
@@ -1271,20 +1403,23 @@ window.projectTerminal = (() => {
           state(s,'ready', s.persistent ? '已连接 · tmux' : '已连接');
           if (visible(s) && searchBar.hidden && (panel.contains(document.activeElement) ||
               document.activeElement === document.body)) focusTerminal();
-        } else if (result.error) end(s, 'error', result.error);
+        } else if (result.error) end(s, 'error', result.error, true);
         else if (result.exit === 0) end(s, 'closed', '会话已结束');
         else end(s, 'error', '会话已结束，退出码 ' + result.exit);
       };
-      ws.onclose = () => end(s, 'error', '连接已中断，请重新连接。');
+      ws.onclose = () => end(s, 'error', '连接已中断，请重新连接。', true);
+      return true;
     } catch (err) {
-      if (!present(s)) return;
+      if (!present(s)) return false;
       assets = null;
       end(s,'error','无法打开终端，请重试或检查本机终端组件。');
+      return false;
     }
   }
 
   $('termBind').onclick = () => $('linkDirectory').click();
-  for (const [mode,button] of Object.entries(launchButtons)) button.onclick = () => start(mode);
+  for (const [mode,button] of Object.entries(launchButtons)) button.onclick = () =>
+    start(mode,null,mode===closedMode ? closedRequest : {});
   $('termFind').onclick = openSearch;
   $('termPrev').onclick = () => find(true);
   $('termNext').onclick = () => find(false);
@@ -1302,5 +1437,26 @@ window.projectTerminal = (() => {
     session?.term?.focus();
   };
   window.addEventListener('pagehide', leave);
-  return {show, leave, connected, layout, disconnectNotice, prepareSettings, changeFigureLayout, applyFigureLayout};
+  const center={
+    snapshot, setNames, rename:renameLane,
+    name:lane=>validLane(lane) ? displayName(lane) : '',
+    check:()=>snapshot().bound ? checkCodex() : undefined,
+    async launch(lane,mode='codex',thread=null,intent='auto') {
+      if (!validLane(lane) || !snapshot().bound || !['codex','resume','fork'].includes(mode) ||
+          !['auto','new','attach'].includes(intent) ||
+          (thread!==null && (typeof thread!=='string' ||
+            !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(thread))) ||
+          (mode==='codex' && thread) || (mode==='fork' && !thread) ||
+          (intent==='attach' && mode!=='codex')) return false;
+      return start(mode,null,{lane,thread,intent:thread ? 'new' : intent});
+    },
+    activate(lane) {
+      const s=validLane(lane) && codex(lane);
+      if (!s || !snapshot().bound) return false;
+      activate(s);
+      return true;
+    },
+    close:lane=>validLane(lane) && snapshot().bound && closeSession(codex(lane)),
+  };
+  return {show, leave, connected, layout, disconnectNotice, prepareSettings, changeFigureLayout, applyFigureLayout, center};
 })();

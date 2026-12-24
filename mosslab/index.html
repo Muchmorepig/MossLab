@@ -94,6 +94,9 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/></svg>
     <span>课题文件夹</span>
   </button>
+  <button id="deskFileSearch" type="button" hidden title="搜索课题文件 (Ctrl+Alt+P)" aria-label="搜索课题文件" aria-keyshortcuts="Control+Alt+P" aria-haspopup="dialog" aria-controls="fileSearchDialog">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+  </button>
   <button id="deskShortcuts" hidden type="button" class="shortcut-trigger" title="查看快捷键 (Ctrl+Shift+/)" aria-label="查看快捷键" aria-keyshortcuts="Control+Shift+/" aria-haspopup="dialog" aria-controls="shortcutDialog">
     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M6 12h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M9 15.5h6"/></svg>
   </button>
@@ -365,10 +368,6 @@
 <section id="remotePreview" aria-labelledby="fileTitle" hidden>
   <div class="file-heading">
     <div class="file-leading">
-      <button id="fileSearchAgain" type="button" hidden aria-label="重新搜索课题文件" aria-haspopup="dialog"
-              aria-controls="fileSearchDialog" title="搜索课题文件 (Ctrl+Alt+P)">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
-      </button>
       <button id="fileTreeToggle" type="button" aria-controls="projectFiles" aria-expanded="true"
               aria-keyshortcuts="Control+B" aria-label="收起文件树" title="收起文件树 (Ctrl+B)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/>
@@ -378,7 +377,13 @@
     </div>
     <div class="file-identity">
       <h2 id="fileTitle"></h2>
-      <button type="button" id="filePath" aria-label="查看路径" aria-haspopup="dialog" aria-controls="pathDialog"><span id="filePathText"></span></button>
+      <div class="file-path-row">
+        <button type="button" id="filePath" aria-label="查看路径" aria-haspopup="dialog" aria-controls="pathDialog"><span id="filePathText"></span></button>
+        <button id="fileSearchAgain" type="button" hidden aria-label="重新搜索课题文件" aria-haspopup="dialog"
+              aria-controls="fileSearchDialog" title="搜索课题文件 (Ctrl+Alt+P)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+      </button>
+      </div>
     </div>
     <button type="button" class="primary" id="fileDownload">下载原文件</button>
     <button type="button" id="fileClose" aria-label="关闭预览" title="关闭预览 (Esc)">×</button>
@@ -476,6 +481,7 @@
     <div class="term-launch">
       <button class="primary" id="termCodex" title="启动 Codex (Ctrl+Alt+C)" aria-keyshortcuts="Control+Alt+C">启动 Codex</button>
       <button id="termResume" title="从远端 Codex 的会话列表中选择">继续会话</button>
+      <button id="termCenterStart" type="button" hidden title="Codex 会话中心 (Ctrl+Alt+M)" aria-keyshortcuts="Control+Alt+M" aria-haspopup="dialog" aria-controls="codexCenter">会话中心</button>
       <button id="termShell" title="新建 Shell (Ctrl+Alt+T)" aria-keyshortcuts="Control+Alt+T">打开 Shell</button>
       <button id="termBind" class="primary" hidden>关联服务器目录</button>
     </div>
@@ -518,6 +524,9 @@
       <button id="termAlert" title="查看最新终端提醒 (Ctrl+Alt+J)" hidden>待查看</button>
       <button id="termPin" aria-pressed="false" aria-label="固定终端" title="固定终端，切换工作区时保持展开" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v3l-1 1v4l3 3v1H6v-1l3-3V7L8 6ZM12 15v6"/></svg><span>固定</span>
+      </button>
+      <button id="termCenter" type="button" hidden title="Codex 会话中心 (Ctrl+Alt+M)" aria-label="Codex 会话中心" aria-keyshortcuts="Control+Alt+M" aria-haspopup="dialog" aria-controls="codexCenter">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="15" height="14" rx="2"/><path d="m7 10 3 3-3 3m5 0h2M7 3h12a2 2 0 0 1 2 2v11"/></svg>
       </button>
       <button id="termFigure" type="button" title="图表预览 · Ctrl + 单击终端中的 PDF 或图片路径" aria-label="图表预览" aria-expanded="false" aria-controls="figurePanel">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v16m3-4 3-4 2 2 2-4"/></svg>
@@ -617,7 +626,7 @@
       </span>
       <span id="termSize"></span>
       <span id="termShortcuts">
-        <span id="termCycleHint" hidden><kbd>Ctrl+Alt+←/→</kbd> 切换 Shell</span>
+        <span id="termCycleHint" hidden><kbd>Ctrl+Alt+←/→</kbd> 切换其他标签</span>
         <span><kbd>Ctrl+Shift+F</kbd> 查找</span>
         <span><kbd>Ctrl+Shift+J</kbd> <span id="termFocusHint">专注</span></span>
         <span><kbd>Ctrl+&#96;</kbd> 收起</span>

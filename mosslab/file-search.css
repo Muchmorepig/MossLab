@@ -64,7 +64,36 @@
   background:var(--ml-soft); font:12px Consolas,monospace;
 }
 #projectFileSearch { width:34px; padding:0; border:none; }
-#server.quick-preview #projectFiles { display:none; }
+#deskFileSearch { width:var(--action); height:var(--action); }
+@media(max-width:440px) {
+  .desk-top:has(#deskFileSearch:not([hidden])) {
+    /* Reserve the back arrow and all four actions before sizing the eight tabs. */
+    --action:clamp(24px,7.4vw,27px);
+    --icon-width:clamp(20px,calc((100vw - 26px - 5 * var(--action)) / 8),32px);
+  }
+}
+.file-path-row { display:flex; gap:5px; align-items:center; min-width:0; }
+.file-path-row #filePath { min-width:0; }
+.file-path-row #fileSearchAgain {
+  flex:none; width:25px; height:24px; border-radius:6px;
+  color:var(--ml-accent); background:var(--ml-soft);
+}
+.file-path-row #fileSearchAgain:hover { background:var(--ml-hover); }
+.file-path-row #fileSearchAgain svg { width:15px; height:15px; }
+.file-preview-slot { flex:1; min-width:0; }
+#fileQuickPreview {
+  width:min(1320px,95vw); height:92dvh; max-width:98vw; max-height:97dvh;
+  margin:auto; padding:0; border:0; border-radius:12px; overflow:hidden;
+  background:var(--ml-paper); color:var(--ml-ink); box-shadow:0 18px 60px #13271a50;
+}
+#fileQuickPreview[open] { display:flex; }
+#fileQuickPreview::backdrop { background:#10281c61; }
+#fileQuickPreview :is(.file-heading,#fileTools,#fileFoot) { padding-block:8px; }
+@media(max-width:640px) {
+  #fileQuickPreview { width:98vw; height:97dvh; }
+  #fileQuickPreview .file-heading { padding-inline:6px; gap:4px; }
+  #fileQuickPreview #fileDownload { padding-inline:6px; }
+}
 @media(max-width:520px),(max-height:510px) {
   #fileSearchDialog { --pad:13px; max-height:94dvh; }
   .lookup-head { padding:6px 0; }

@@ -133,13 +133,15 @@
   }
   function open(localOnly=false){
     const project=currentProject();
-    if(!project||!active||project.id!==active||$('desk').hidden||document.querySelector('dialog:modal'))return;
+    if(!project||!active||project.id!==active||$('desk').hidden||
+       document.querySelector('dialog:modal:not(#fileQuickPreview)'))return;
     window.mossSettings?.closeMenu();
     focus=document.activeElement;
     owner=active;
     sources={};
     if(projectFolder)sources.local={project:owner,local:projectFolder};
-    if(project.root && project.host)sources.ssh={project:owner,root:project.root,host:project.host};
+    if(project.root && project.host && (!localOnly || sources.local))
+      sources.ssh={project:owner,root:project.root,host:project.host};
     $('fileSearchProject').textContent=project.name;
     input.value='';
     dialog.showModal();
@@ -159,13 +161,20 @@
   for(const button of filters)button.onclick=()=>choose(button.dataset.fileScope);
   dialog.onclose=()=>{if(!dialog.open){reset();input.value='';sources=focus=null;}};
   $('fileSearchClose').onclick=()=>dialog.close();
-  $('projectFileSearch').hidden=$('localFileSearch').hidden=false;
-  $('projectFileSearch').onclick=$('fileSearchAgain').onclick=()=>open();
+  for(const id of ['deskFileSearch','projectFileSearch','localFileSearch'])$(id).hidden=false;
+  $('deskFileSearch').onclick=()=>open();
+  // Both readers use the same path controls. Keep the SSH dock where it is
+  // when a search button is clicked inside the workbench.
+  document.addEventListener('click',e=>{
+    if(!e.target.closest?.('#fileSearchAgain,#projectFileSearch'))return;
+    e.stopPropagation();
+    open();
+  },true);
   $('localFileSearch').onclick=()=>{$('storageDialog').close();open(true)};
   window.addEventListener('keydown',e=>{
     if(!e.ctrlKey||!e.altKey||e.shiftKey||e.metaKey||e.code!=='KeyP'||e.isComposing||
        e.defaultPrevented||e.keyCode===229||e.getModifierState('AltGraph')||$('desk').hidden||
-       document.querySelector('dialog:modal:not(#fileSearchDialog)'))return;
+       document.querySelector('dialog:modal:not(#fileSearchDialog,#fileQuickPreview)'))return;
     e.preventDefault();e.stopPropagation();
     if(!e.repeat){if(dialog.open)dialog.close();else open()}
   },true);

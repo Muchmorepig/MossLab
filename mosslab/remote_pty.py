@@ -78,7 +78,7 @@ def save_image(data, fmt):
 class Images:
     """One bounded upload at a time. Never pass a control payload to the PTY."""
     def __init__(self, mode):
-        self.enabled = mode in ("codex", "resume")
+        self.enabled = mode in ("codex", "resume", "fork")
         self.total = self.count = 0
         self.pending = None
         self.data = bytearray()
@@ -247,7 +247,7 @@ def tmux_log_directory():
         launch_error("无法打开 .mosslab/tmux，请检查课题目录的写入权限与符号链接。")
 
 
-def persistent_codex(argv, slot, wechat):
+def persistent_codex(argv, slot, wechat, lane, intent):
     tmux = shutil.which("tmux")
     if not tmux:
         launch_error("远程服务器未找到 tmux。请安装 tmux 或关闭持久会话后重试。")
@@ -255,6 +255,8 @@ def persistent_codex(argv, slot, wechat):
     # A private server per (canonical project, slot) avoids picking up another
     # project's server environment or changing the user's default tmux server.
     key = os.getcwdb() + b"\0" + slot.encode("ascii")
+    if lane:
+        key += b"\0" + str(lane).encode("ascii")
     name = "mosslab-" + hashlib.sha256(key).hexdigest()[:24]
     os.environ.pop("TMUX", None)
     os.environ.pop("TMUX_PANE", None)
@@ -265,7 +267,12 @@ def persistent_codex(argv, slot, wechat):
     argv = ["/bin/sh", "-c", 'umask "$1" && shift && exec "$@"', "sh", f"{mask:04o}", *argv]
     # The pane's -c is a tmux format. Look up the original directory once so
     # literal # sequences, spaces and shell metacharacters in paths stay data.
-    args = [tmux, "-L", name, "-f", "/dev/null", "new-session", "-A", "-s", name,
+    # An explicit new launch must fail if another window won the race. A
+    # reconnect must never start a new task if the original pane disappeared.
+    if intent == "attach":
+        os.execv(tmux, [tmux, "-L", name, "-f", "/dev/null", "attach-session", "-t", "=" + name])
+    args = [tmux, "-L", name, "-f", "/dev/null", "new-session",
+            *(["-A"] if intent == "auto" else []), "-s", name,
             "-c", "#{MOSSLAB_PROJECT_ROOT}",
             "--", *argv, ";", "set-option", "-g", "status", "off",
             ";", "set-option", "-g", "prefix", "None",
@@ -296,9 +303,24 @@ def main():
         persistent = config.get("persistent") is True
         wechat = config.get("wechat") is True
         slot = config.get("slot")
+        lane = config.get("lane", 0)
+        intent = config.get("intent", "auto")
+        thread = config.get("thread")
+        if type(lane) is not int or not 0 <= lane < 5 or intent not in ("auto", "new", "attach"):
+            launch_error("会话编号或连接方式无效。")
+        if thread is not None and (intent != "new" or config["mode"] not in ("resume", "fork")
+                or not isinstance(thread, str) or not re.fullmatch(
+                    r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", thread)):
+            launch_error("历史会话标识无效。")
+        if ((config["mode"] == "fork" and not thread)
+                or (intent == "attach" and (not persistent or config["mode"] != "codex"))):
+            launch_error("该会话无法接回，请刷新会话中心。")
+        os.environ["MOSSLAB_LANE"] = str(lane)
         if persistent or wechat:
             if not isinstance(slot, str) or not re.fullmatch("[0-9a-f]{16,32}", slot):
                 launch_error("无效的终端标识 (slot)，请重新打开此终端。")
+            os.environ["MOSSLAB_SLOT"] = slot
+        elif isinstance(slot, str) and re.fullmatch("[0-9a-f]{16,32}", slot):
             os.environ["MOSSLAB_SLOT"] = slot
         # Per-launch notification options only. Leave the user's approval
         # policy, sandbox and configuration files untouched. MossLab tracks
@@ -314,8 +336,10 @@ def main():
         )
         if wechat:
             command += " -c " + shlex.quote(wechat_override())
-        if config["mode"] == "resume":
-            command += " resume"
+        if config["mode"] in ("resume", "fork"):
+            command += " " + config["mode"]
+            if thread:
+                command += " " + shlex.quote(thread)
         # Probe the same PATH as the eventual launch, after interactive shell
         # initialization. A CLI override already requires embedded mode. Opt in
         # explicitly on versions that advertise it to avoid the startup warning.
@@ -325,7 +349,9 @@ def main():
             "&& printf '%s\\n' \"$help\" | grep -Eq '^[[:space:]]*--no-daemon([[:space:]]|$)' 2>/dev/null; "
             'then set -- --no-daemon "$@"; fi; '
         )
-        if persistent and wechat:
+        # Keep project approvals available in every lane. Only the primary
+        # may register the project-wide WeChat task socket.
+        if persistent and wechat and lane == 0:
             # Older remote installs and non-opted-in panes keep the normal CLI.
             command += ('relay="$HOME/.local/share/mosslab-mobile/wechat_tasks.py"; '
                         'if [ -f "$relay" ]; then exec python3 -I "$relay" "$@"; fi; ')
@@ -333,7 +359,7 @@ def main():
         # Interpret the probe with /bin/sh even when the login shell is fish.
         argv = [shell, "-ic", "exec /bin/sh -c " + shlex.quote(command)]
         if persistent:
-            persistent_codex(argv, slot, wechat)
+            persistent_codex(argv, slot, wechat, lane, intent)
         os.execv(shell, argv)
 
     images = Images(config["mode"])
