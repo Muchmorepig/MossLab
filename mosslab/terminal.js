@@ -1227,6 +1227,71 @@ window.projectTerminal = (() => {
     if (delay>0) job.timer=setTimeout(fetchHistory,delay);
     else fetchHistory();
   }
+  function historySelection(view) {
+    const selection=window.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed ||
+        !view.contains(selection.anchorNode) || !view.contains(selection.focusNode)) return '';
+    // Check full lines, not just the selected substring: a selection may start
+    // at an inline ">" or mid-quote, and may span multiple file links.
+    const range=selection.getRangeAt(0);
+    const selected=range.toString();
+    if (!selected.includes('>')) return selected;
+    const before=range.cloneRange();
+    before.selectNodeContents(view);
+    before.setEnd(range.startContainer,range.startOffset);
+    const start=before.toString().length;
+    const end=start+selected.length;
+    const lines=view.textContent.split('\n');
+    const marks=lines.map(line=>/^([ \t]*)>(?:[ \t]|$)/.exec(line));
+    let result='', pos=0;
+    for (let i=0; pos<end && i<lines.length; i++) {
+      const line=lines[i]+'\n', mark=marks[i];
+      // Require a neighbouring quote at the same indent. Leave isolated
+      // redirects, >>, >= and literal greater-than signs in the prose alone.
+      const quoted=mark && (marks[i-1]?.[1]===mark[1] || marks[i+1]?.[1]===mark[1]);
+      if (pos+line.length>start)
+        result+=line.slice(Math.max(start-pos,quoted ? mark[0].length : 0),end-pos);
+      pos+=line.length;
+    }
+    return result || selected;
+  }
+  function openOutputFile(s,path,line,endLine) {
+    if (!visible(s) || !sameTarget(s) || document.querySelector('dialog:modal')) return;
+    if (window.figureLinks.resolve(path,s.root)) {
+      review?.show(path);
+    } else {
+      window.remoteFiles.openTerminal(s,path,line,endLine,s.historyView || s.term.textarea);
+    }
+  }
+  function historyContent(s,view,text) {
+    // Inline spans preserve the exact snapshot for selection offsets. Never
+    // inject terminal HTML, issue a fetch on hover, or navigate to a URL.
+    let start=0, cursor=0, count=0;
+    if (window.figureLinks) {
+      for (const row of text.split('\n')) {
+        for (const hit of window.figureLinks.scan(row,s.root)) {
+          const left=start+hit.offset;
+          const link=document.createElement('span');
+          link.className='term-path';
+          link.setAttribute('role','link');
+          link.tabIndex=0;
+          link.textContent=hit.text;
+          link.title='预览 '+hit.path+(hit.line ? ' · 第 '+hit.line+' 行' : '');
+          const open=()=>openOutputFile(s,hit.path,hit.line,hit.endLine);
+          link.onclick=()=>{ if (window.getSelection()?.isCollapsed) open(); };
+          link.onkeydown=e=>{
+            if (e.key==='Enter') { e.preventDefault(); open(); }
+          };
+          view.append(text.slice(cursor,left),link);
+          cursor=left+hit.text.length;
+          if (++count>=2000) break;
+        }
+        if (count>=2000) break;
+        start+=row.length+1;
+      }
+    }
+    view.append(text.slice(cursor));
+  }
   function historyReply(s,reply) {
     const job=s.historyRequest;
     if (!job || job.id!==reply.id) return;
@@ -1241,7 +1306,7 @@ window.projectTerminal = (() => {
     view.tabIndex=0;
     view.setAttribute('role','region');
     view.setAttribute('aria-label','tmux 历史输出，只读。按 Esc 回到最新。');
-    view.textContent=reply.text.replace(/\n$/,'');
+    historyContent(s,view,reply.text.replace(/\n$/,''));
     s.surface.append(view);
     const bottom=view.scrollHeight-view.clientHeight;
     if (bottom<=1) {
@@ -1257,15 +1322,20 @@ window.projectTerminal = (() => {
       if (s.historyView===view && view.clientHeight && view.scrollTop+view.clientHeight>=view.scrollHeight-1)
         leaveHistory(s,view.contains(document.activeElement));
     };
+    view.oncopy=e=>{
+      const text=historySelection(view);
+      if (!text || !e.clipboardData) return;
+      e.clipboardData.setData('text/plain',text);
+      e.preventDefault();
+    };
     view.onkeydown=e=>{
       if (e.key==='Escape'||e.key==='End') {
         e.preventDefault();
         leaveHistory(s,true);
       } else if (e.ctrlKey && e.shiftKey && e.code==='KeyC') {
         e.preventDefault();
-        const selection=window.getSelection();
-        if (selection?.toString() && view.contains(selection.anchorNode))
-          navigator.clipboard.writeText(selection.toString()).catch(()=>imageNotice('无法复制，请检查剪贴板权限。',true));
+        const text=historySelection(view);
+        if (text) navigator.clipboard.writeText(text).catch(()=>imageNotice('无法复制，请检查剪贴板权限。',true));
       }
     };
     if (focused) view.focus({preventScroll:true});
@@ -1371,10 +1441,10 @@ window.projectTerminal = (() => {
       scrollback: 50000, smoothScrollDuration: 0, scrollOnUserInput: false,
       cursorBlink: true, cursorStyle: 'bar', fontSize: 15, lineHeight: 1.24,
       fontFamily: '"Cascadia Mono", Consolas, "DejaVu Sans Mono", "Microsoft YaHei", monospace',
-      disableStdin: true, linkHandler: {activate(event,uri) {
-        if (!review || !visible(s) || !(event.ctrlKey || event.metaKey)) return;
-        const relative=window.figureLinks.fromFileUri(uri,s.root);
-        if (relative) review.show(relative);
+      disableStdin: true, linkHandler: {allowNonHttpProtocols:true, activate(event,uri) {
+        if (s.mode==='shell' && !(event.ctrlKey || event.metaKey)) return;
+        const hit=window.figureLinks?.fromFileUri(uri,s.root);
+        if (hit && !term.hasSelection()) openOutputFile(s,hit.path,hit.line,hit.endLine);
       }},
       ...terminalAppearance()
     });
@@ -1384,9 +1454,9 @@ window.projectTerminal = (() => {
     if (s.mode!=='shell') enableHistory(s);
     loadReview().then(()=>{
       if (!present(s) || !review) return;
-      s.links=window.figureLinks.register(term,s.root,relative=>{
-        if (visible(s)) review.show(relative);
-      });
+      s.links=window.figureLinks.register(term,s.root,(path,line,endLine)=>{
+        if (!term.hasSelection()) openOutputFile(s,path,line,endLine);
+      },s.mode!=='shell');
     });
     if (s.mode!=='shell') s.surface.addEventListener('paste', e=>{
       const clip = e.clipboardData;
@@ -1455,7 +1525,7 @@ window.projectTerminal = (() => {
     if (!shell) surface.dataset.lane=lane;
     screen.append(surface);
     autoCollapse.checked = !!currentProject().terminal_auto_collapse;
-    const s = {mode, host, root, name, slot, lane, intent, thread:mode==='resume'?thread:null,
+    const s = {id, mode, host, root, name, slot, lane, intent, thread:mode==='resume'?thread:null,
       surface, state:'pending', message:'正在连接…',
       ready:false, ended:false, collapsed:false, scrollFrame:0, unread:false};
     makeTab(s);

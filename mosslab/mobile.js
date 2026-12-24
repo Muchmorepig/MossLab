@@ -12,7 +12,7 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
   let prefs, server, active, nonce, timer;
   // Forwarding and task routing belong to the remote project binding.
   let savedNative = false, savedTasks = false;
-  const needsUpdate = () => !server?.nativeAvailable || server.quickReplies !== true;
+  const needsUpdate = () => !server?.nativeAvailable || server.quickReplies !== true || server.pacedDelivery !== true;
 
   function render() {
     const busy = !!active || !!nonce, locked = busy || !prefs;
@@ -106,7 +106,7 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     for (const row of rows) {
       const item = document.createElement('li');
       const label = document.createElement('small');
-      label.textContent = [row.code || row.id, row.decision, row.time].filter(Boolean).join(' · ');
+      label.textContent = [row.code || row.id, row.decision, row.delivery, row.time].filter(Boolean).join(' · ');
       const command = document.createElement('code');
       command.textContent = row.command;
       item.append(label, command);
@@ -132,7 +132,8 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
       : '当前服务未提供诊断信息。';
     $('mobileQuick').hidden = server.quickReplies !== true;
     const upgrade = !server.nativeAvailable ? '当前为旧版服务。开启转发并保存时会自动更新，也可点「修复微信连接」。'
-      : server.quickReplies !== true ? '快捷审批尚未启用。请点「修复微信连接」升级服务，保留当前绑定。' : '';
+      : server.quickReplies !== true ? '快捷审批尚未启用。请点「修复微信连接」升级服务，保留当前绑定。'
+      : server.pacedDelivery !== true ? '处理完待办后，点「修复微信连接」启用连续审批逐条发送，保留当前绑定。' : '';
     $('mobileDiagnosticsHint').textContent = upgrade + hint;
   }
 

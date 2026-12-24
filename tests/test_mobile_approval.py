@@ -40,16 +40,40 @@ def receive(account,cursor,report=None):
     time.sleep(.025)
     if Path("expired").exists():
         raise IlinkExpired()
+    if Path("transient").exists():
+        Path("transient").unlink()
+        raise IlinkError("轮询中断")
     rows = Path("inbox").read_text().splitlines() if Path("inbox").exists() else []
     return str(len(rows)), [json.loads(x) for x in rows[int(cursor or "0"):]]
 
 def send(account,context,text):
     if Path(__file__).with_name("offline").exists():
         raise IlinkError()
+    folder = Path(__file__).parent
+    if (folder / "busy-test").exists():
+        # Delayed acknowledgements and concurrent hooks share one channel.
+        gate = folder / "sending"
+        try:
+            gate.touch(exist_ok=False)
+        except FileExistsError:
+            (folder / "collision").touch()
+            raise IlinkError("拥挤")
+        try:
+            time.sleep(.45)
+            if "单次审批" in text:
+                with (folder/"contexts").open("a") as out:
+                    print(context, file=out)
+        finally:
+            gate.unlink()
+    if "单次审批" in text and (folder/"limit-once").exists():
+        (folder/"limit-once").unlink()
+        error = IlinkError("微信服务限制发送频率")
+        error.rate_limited = True
+        raise error
     with Path(__file__).with_name("outbox").open("a") as log:
         print(json.dumps(text),file=log)
     receipt = Path(__file__).with_name("fixture-receipt")
-    if receipt.exists():
+    if receipt.exists() and "单次审批" in text:
         return receipt.read_text() or None
 '''
 
@@ -105,10 +129,10 @@ class ApprovalTest(unittest.TestCase):
         self.assertNotIn(b"opaque", response)
         return json.loads(response)
 
-    def message(self, text, sender="owner", mid=None, **metadata):
+    def message(self, text, sender="owner", mid=None, context="synthetic", **metadata):
         self.counter += 1
         with (self.folder/"inbox").open("a") as stream:
-            print(json.dumps(dict(text=text, sender=sender, context="synthetic", id=mid or str(self.counter),
+            print(json.dumps(dict(text=text, sender=sender, context=context, id=mid or str(self.counter),
                                   **metadata)),
                   file=stream)
 
@@ -165,6 +189,60 @@ class ApprovalTest(unittest.TestCase):
         # Only inspect records that end in a complete newline.
         log = self.folder / "outbox"
         return [json.loads(row) for row in log.read_text().split("\n")[:-1]] if log.exists() else []
+
+    def test_burst_same_turn_ack_and_other_hooks_share_sender(self):
+        self.pair()
+        wait_for(self.notices)
+        (self.folder/"busy-test").touch()
+        first = self.hook("pwd")
+        one = self.pending()
+        wait_for(lambda: any(one in msg for msg in self.notices()))
+        self.message("同意" + one, context="fresh")
+        wait_for((self.folder/"sending").exists)
+        self.outcome(first, "allow")
+        # Even identical commands in one turn must each have a separate target.
+        procs = [self.hook("ls") for _ in range(3)]
+        def approvals():
+            return [msg for msg in self.notices() if "单次审批" in msg]
+        wait_for(lambda: len(approvals()) >= 4 or (self.folder/"collision").exists())
+        self.assertFalse((self.folder/"collision").exists())
+        pending = self.call("status")["pending"]
+        codes = {row["code"] for row in pending}
+        self.assertEqual(len(codes), 3)
+        wait_for(lambda: all("已提交" in row.get("delivery", "")
+                             for row in self.call("status")["pending"]))
+        for code in codes:
+            self.assertEqual(sum("同意" + code in msg for msg in approvals()), 1)
+        self.assertEqual((self.folder/"contexts").read_text().splitlines(), ["synthetic"]+["fresh"]*3)
+        for code in codes:
+            self.message("拒绝" + code)
+        for proc in procs:
+            self.outcome(proc, "deny")
+
+    def test_transient_poll_and_rate_limit_do_not_drop_next_request(self):
+        self.pair()
+        (self.folder/"transient").touch()
+        wait_for(lambda: "轮询中断" in self.call("status")["diagnostics"]["poll"])
+        self.assertTrue(self.call("status")["online"])
+        (self.folder/"limit-once").touch()
+        proc = self.hook("pwd")
+        code = self.pending()
+        wait_for(lambda: any("同意" + code in msg for msg in self.notices()))
+        self.assertEqual(sum("同意" + code in msg for msg in self.notices()), 1)
+        self.message("拒绝" + code)
+        self.outcome(proc, "deny")
+
+    def test_revoked_while_waiting_for_sender(self):
+        import fcntl
+        self.pair()
+        wait_for(self.notices)
+        with (self.folder/"outbound.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            proc = self.hook("pwd")
+            code = self.pending()
+            self.call("disable")
+        self.outcome(proc)
+        self.assertFalse(any("同意" + code in msg for msg in self.notices()))
 
     def test_escalated_pwd_and_native_compound_request(self):
         self.pair()
@@ -395,6 +473,9 @@ class ApprovalTest(unittest.TestCase):
         self.message("1", quote="702")
         self.message("2", quote="701")
         self.outcome(a, "deny")
+        # The hook can finish before the listener submits its acknowledgement.
+        # Only change the transport's next fake receipt once that send is over.
+        wait_for(lambda: any("已收到「拒绝 " + first in x for x in self.notices()))
         control.write_text("704")
         c = self.hook()
         code = self.pending()

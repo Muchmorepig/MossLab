@@ -37,6 +37,14 @@ while IFS= read -r text; do
     case "$text" in
         history-test)
             echo '<em>tmux-early-output</em>'
+            echo '  > Group A > 0'
+            echo '  > report.md'
+            echo '  >'
+            echo '  > Group B'
+            echo 'n >= 1'
+            echo '  > out.txt'
+            echo '  >> log.txt'
+            echo 'review (notes.md#L3)'
             seq -f 'tmux-line-%03g' 1 180
             echo tmux-tail ;;
         /exit) exit 0 ;;
@@ -244,6 +252,36 @@ def check_parallel(page, center, row, thread):
     expect(page.locator("#termStart")).to_be_visible()
 
 
+def check_history_copy(page, history, base):
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
+    original = history.text_content()
+    for chord, start, stop, expected in [
+        ("Control+c", "  > Group A", "Group B", "Group A > 0\nreport.md\n\nGroup B"),
+        ("Control+Shift+c", "> 0", "Group B", "> 0\nreport.md\n\nGroup B"),
+        ("Control+c", "  > report", "report", "report"),
+        ("Control+c", "n >=", "log.txt", "n >= 1\n  > out.txt\n  >> log.txt"),
+    ]:
+        history.evaluate("""(view,[start,stop])=>{
+            view.focus({preventScroll:true});
+            const walker=document.createTreeWalker(view,NodeFilter.SHOW_TEXT);
+            const range=document.createRange();
+            const left=view.textContent.indexOf(start), right=view.textContent.indexOf(stop,left)+stop.length;
+            if (left<0 || right<=left) throw Error('missing copy fixture');
+            let offset=0, node;
+            while ((node=walker.nextNode())) {
+                const end=offset+node.length;
+                if (offset<=left && left<end) range.setStart(node,left-offset);
+                if (right<=end) { range.setEnd(node,right-offset); break; }
+                offset=end;
+            }
+            window.getSelection().removeAllRanges();
+            window.getSelection().addRange(range);
+        }""", [start, stop])
+        page.keyboard.press(chord)
+        page.wait_for_function("async expected=>await navigator.clipboard.readText()===expected", arg=expected)
+    assert history.text_content() == original
+
+
 def check_tmux_scrollback(page, base, headers, body, home):
     """Exercise the real tmux alternate screen over the fixture's loopback SSH."""
     tmux = shutil.which("tmux", path="/usr/bin:/bin")
@@ -287,6 +325,17 @@ def check_tmux_scrollback(page, base, headers, body, home):
         expect(rows).to_contain_text("tmux-tail")
         expect(rows).not_to_contain_text("tmux-early-output")
         scroll_up()
+        check_history_copy(page, history, base)
+        history.evaluate("el=>window.getSelection().removeAllRanges()")
+        source = history.get_by_role("link", name="notes.md#L3", exact=True)
+        source.scroll_into_view_if_needed()
+        before = history.evaluate("el=>el.scrollTop")
+        source.click()
+        expect(page.locator("#fileQuickPreview #fileView pre mark")).to_have_text("**预览**", timeout=15000)
+        page.keyboard.press("Escape")
+        expect(history).to_be_focused()
+        expect(history).to_have_js_property("scrollTop", before)
+        page.context.clear_permissions()
         latest.click()
         expect(history).to_be_hidden()
         expect(latest).to_be_hidden()

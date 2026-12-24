@@ -134,11 +134,20 @@ window.remoteFiles = (() => {
     if (!res.ok) throw Error((await res.json()).error || '无法读取文件。');
     return res;
   }
-  // Keep the launch key private. Resolve figure paths relative to the SSH
+  // Keep the launch key private. Resolve terminal paths relative to the SSH
   // binding, even if the file browser is currently showing a NAS directory.
-  function figureFile(project, relative) {
+  function terminalPath(relative) {
     const names = relative.split('/');
     const parts = names.map(n => btoa(String.fromCharCode(...new TextEncoder().encode(n))));
+    return {names,parts};
+  }
+  function openTerminal({id,host,root},relative,line,endLine,focus) {
+    const project=currentProject();
+    if (!key || !root || id!==project?.id || host!==project.host || root!==project.root) return;
+    return openMatch({project:id,host,root},terminalPath(relative),focus,line,endLine);
+  }
+  function figureFile(project, relative) {
+    const {names,parts}=terminalPath(relative);
     const {id, host, root} = project;
     const body = {project:id, host, root, parts, figure:true};
     const name = names.at(-1);
@@ -410,14 +419,16 @@ window.remoteFiles = (() => {
         else {
           const cut = data.byteLength < size;
           const text = decode(data,cut);
-          if (kind==='table') {
+          // CSV records may span several physical lines. A source citation
+          // must use the file's line numbers, never a parsed record index.
+          if (kind==='table' && !file.line) {
             await library('papaparse');
             if (current!==s) return;
             tablePreview(s,parseTable(text,file.ext,cut));
           } else if (kind==='md') {
             const html=await renderMarkdown(text);
             if (current===s) markdownPreview(text,cut,html);
-          } else textPreview(text,cut);
+          } else textPreview(text,cut,kind==='table'?2:1);
         }
       } catch (err) {
         error(s,err.name==='TypeError'?'读取中断，请检查连接或刷新目录。':err.message);
@@ -434,7 +445,32 @@ window.remoteFiles = (() => {
       try { return new TextDecoder(encoding,{fatal:true}).decode(bytes,{stream:cut}); }
       catch { return new TextDecoder('gb18030').decode(bytes,{stream:cut}); }
     }
-    function textPreview(text,cut) {
+    function showSource(pre,summary) {
+      view.replaceChildren(pre);
+      view.scrollTo(0,0);
+      hint.textContent=summary;
+      const {line,endLine}=current.file;
+      if (!line) return;
+      const last=endLine || line;
+      const label=last===line ? `第 ${line} 行` : `第 ${line}–${last} 行`;
+      let mark=pre.querySelector('mark');
+      if (!mark) {
+        // Keep a single text node on either side of the cited range. Physical
+        // line numbers are independent of wrapping and Markdown rendering.
+        const rows=pre.textContent.replace(/\r\n?/g,'\n').split('\n');
+        const count=rows.length - Number(rows.at(-1)==='');
+        if (last>count) {
+          hint.textContent=label+' 超出预览范围 · '+summary;
+          return;
+        }
+        mark=node('mark',rows.slice(line-1,last).join('\n'));
+        pre.replaceChildren(line>1 ? rows.slice(0,line-1).join('\n')+'\n' : '', mark,
+          last<rows.length ? '\n'+rows.slice(last).join('\n') : '');
+      }
+      hint.textContent=label+' · '+summary;
+      view.scrollTop=mark.getBoundingClientRect().top-view.getBoundingClientRect().top-view.clientHeight*.3;
+    }
+    function textPreview(text,cut,limit) {
       const lines=text.split('\n',10001);
       if (lines.length>10000) {
         text=lines.slice(0,10000).join('\n');
@@ -447,23 +483,24 @@ window.remoteFiles = (() => {
       wrap.setAttribute('aria-pressed','false');
       tools.append(wrap);
       tools.hidden = false;
-      view.append(pre);
-      hint.textContent = cut ? '仅预览开头部分（最多 1 MiB 或 10,000 行），下载可获得完整文件。' : text ? '只读文本' : '空文件';
+      showSource(pre,cut ? `仅预览开头部分（最多 ${limit} MiB 或 10,000 行），下载可获得完整文件。` : text ? '只读文本' : '空文件');
     }
     function markdownPreview(text,cut,html) {
       const article=node('article','','remote-md');
       article.innerHTML=html;
       const source=node('pre',text,'remote-text wrap');
       const rendered=button('阅读',()=>show(false)), raw=button('源码',()=>show(true));
+      const summary=cut ? '仅预览开头 512 KiB，下载可获得完整文件。' : '只读预览 · 未加载外部资源';
       function show(code) {
         rendered.setAttribute('aria-pressed',String(!code));
         raw.setAttribute('aria-pressed',String(code));
-        view.replaceChildren(code ? source : article);
+        if (code) return showSource(source,summary);
+        hint.textContent=summary;
+        view.replaceChildren(article);
         view.scrollTo(0,0);
       }
       tools.append(rendered,raw);tools.hidden=false;
-      hint.textContent = cut ? '仅预览开头 512 KiB，下载可获得完整文件。' : '只读预览 · 未加载外部资源';
-      show(false);
+      show(!!current.file.line);
     }
     function parseTable(text,ext,cut) {
       let delimiter=ext==='csv'?'':'\t';
@@ -697,12 +734,12 @@ window.remoteFiles = (() => {
   async function search(body,signal){
     return (await fetchFile({body},'search',signal)).json();
   }
-  function openMatch(location,match,focus){
+  function openMatch(location,match,focus,line=null,endLine=null){
     const {names,parts}=match, name=names.at(-1);
     const source=location.local?{host:'本地课题文件夹',local:true,root:location.local}:location;
-    const file={name,ext:name.includes('.')?name.split('.').pop().toLowerCase():'',
+    const file={name,line,endLine,ext:name.includes('.')?name.split('.').pop().toLowerCase():'',
       paths:entryPaths(source,names,parts),body:{...location,parts}};
-    quickPreview.preview(file,focus);
+    return quickPreview.preview(file,focus);
   }
-  return {row,figureFile,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing:()=>!!treePreview.active(),busy:()=>!!transferJob,nasRequest,search,openMatch,authorized:!!key};
+  return {row,figureFile,openTerminal,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing:()=>!!treePreview.active(),busy:()=>!!transferJob,nasRequest,search,openMatch,authorized:!!key};
 })();

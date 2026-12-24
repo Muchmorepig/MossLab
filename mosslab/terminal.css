@@ -397,5 +397,9 @@ body:has(#termLive.expanded) { overflow:hidden; }
   font:15px/19px "Cascadia Mono",Consolas,"DejaVu Sans Mono","Microsoft YaHei",monospace;
   user-select:text; cursor:text; scrollbar-color:var(--term-scroll,#52695f) var(--term-bg,#111e1c);
 }
-#termScreen .term-history::selection { background:var(--term-selection,#527663); }
+#termScreen .term-path {
+  color:var(--term-info,#93c9ea); text-decoration:underline; text-underline-offset:2px; cursor:pointer;
+}
+#termScreen .term-path:is(:hover,:focus-visible) { text-decoration-thickness:2px; }
+#termScreen .term-history::selection,#termScreen .term-path::selection { background:var(--term-selection,#527663); }
 #termLive #termLatest { z-index:3; }

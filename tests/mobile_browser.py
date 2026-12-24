@@ -54,7 +54,7 @@ def check_mobile(page):
                     return
                 state.update(persistent=body["persistent"], wechat=body["wechat"])
                 host.update(enabled=body["wechat"], native=body["native"], nativeAvailable=True,
-                            quickReplies=True, tasks=body["tasks"])
+                            quickReplies=True, pacedDelivery=True, tasks=body["tasks"])
             result = state
         route.fulfill(json=result)
 
@@ -133,6 +133,11 @@ def check_mobile(page):
         expect(quick).to_contain_text("引用")
         expect(quick).to_contain_text("同意4824")
         expect(loc("#mobilePending")).to_contain_text("DEMO")
+        host["pending"][0]["delivery"] = "已提交，已取得消息编号"
+        del host["pacedDelivery"]
+        loc("#mobileRefresh").click()
+        expect(loc("#mobileDiagnosticsHint")).to_contain_text("连续审批")
+        expect(loc("#mobilePending")).to_contain_text("已提交，已取得消息编号")
         # An existing project can opt in even on a server with legacy status.
         del host["native"], host["nativeAvailable"], host["quickReplies"], host["tasks"]
         loc("#mobileRefresh").click()

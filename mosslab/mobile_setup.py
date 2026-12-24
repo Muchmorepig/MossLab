@@ -73,7 +73,7 @@ def setup(req):
                 return {"error": "已有其他课题接收微信任务，请先在原课题关闭「接收微信任务」。"}
             # An old running listener cannot safely format the expanded messages.
             # It may be shared by other projects, so drain it only when necessary.
-            if a.running() and a.read(db, "quick_worker") != a.read(db, "epoch"):
+            if a.running() and a.read(db, "paced_worker") != a.read(db, "epoch"):
                 repaired = a.repair(db)
                 if not repaired.get("ok"):
                     return repaired

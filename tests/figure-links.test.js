@@ -23,7 +23,7 @@ test('only paths inside the project resolve, with literal UTF-8 component names'
 
 // A physical xterm row is made of cells, including zero-width continuation
 // cells and empty cells used for padding before a wrapped wide character.
-function terminal(rows, cols=100) {
+function terminal(rows, cols=100, codex=false) {
   const lines = rows.map((row, i) => {
     const cells = [];
     for (const ch of row) {
@@ -38,7 +38,7 @@ function terminal(rows, cols=100) {
   const opened = [];
   const disposable = {dispose() {provider=null;}};
   const term = {cols, buffer:{active:{getLine:i=>lines[i]}}, registerLinkProvider(p){provider=p;return disposable;}};
-  assert.equal(register(term, root, path=>opened.push(path)),disposable);
+  assert.equal(register(term, root, (path,line,endLine)=>opened.push(line?[path,line,endLine]:path),codex),disposable);
   return {opened, links(y=1){
     let links;
     provider.provideLinks(y, result=>{ links = Array.from(result); });
@@ -85,8 +85,45 @@ test('wrapped CJK paths use inclusive, 1-based xterm cells, not JS offsets', () 
 
 test('explicit file links stay bound to the current SSH root',()=>{
   const {fromFileUri}=window.figureLinks;
-  assert.equal(fromFileUri('file:///data/实验/a%20b.pdf',root),'a b.pdf');
+  assert.equal(fromFileUri('file:///data/实验/a%20b.pdf',root).path,'a b.pdf');
   for (const url of ['file://elsewhere/data/实验/test.pdf','https://example.org/test.pdf',
     'file:///tmp/test.pdf','file:///data/实验/%2e%2e/secret.pdf','file:///data/实验/x%0Ay.pdf',
     'file:///data/实验/%zz.pdf','file:///data/实验/.hidden/a.pdf']) assert.equal(fromFileUri(url,root),null);
+});
+
+test('Codex opens file and line references on a single click in prose',()=>{
+  const {links,opened}=terminal(['第 241–247 行 (Results_academic_humanizer.md#L241)，(Results.md#L199) 和 (figures/22_Fig5d_RNA_ATAC_TOGCN_by_day.pdf)。'],160,true);
+  const found=links();
+  assert.deepEqual(found.map(l=>l.text),['Results_academic_humanizer.md#L241','Results.md#L199','figures/22_Fig5d_RNA_ATAC_TOGCN_by_day.pdf']);
+  for (const link of found) link.activate({});
+  assert.deepEqual(opened,[['Results_academic_humanizer.md',241,null],['Results.md',199,null],'figures/22_Fig5d_RNA_ATAC_TOGCN_by_day.pdf']);
+  assert.equal(resolve('Results.md',root),null);
+});
+
+test('history, wrapped terminals and OSC 8 understand the same source anchors',()=>{
+  const {scan,fromFileUri}=window.figureLinks;
+  const row='  > [结果](草图 A.md#L241-L247) 或 scripts/run.R:39，counts.tsv、table.xlsx';
+  const files=[...scan(row,root)];
+  for (const hit of files) assert.equal(row.slice(hit.offset,hit.offset+hit.text.length),hit.text);
+  assert.deepEqual(files.map(hit=>[hit.path,hit.line,hit.endLine]),[
+    ['草图 A.md',241,247],['scripts/run.R',39,null],['counts.tsv',null,null],['table.xlsx',null,null]
+  ]);
+  const hit=fromFileUri('file:///data/实验/草图%20A.md#L241-L247',root);
+  assert.deepEqual([hit.path,hit.line,hit.endLine],['草图 A.md',241,247]);
+  const {links,opened}=terminal(['> notes.md','#L241-L247'],10,true);
+  assert.equal(links(2)[0].range.start.x,3);
+  links(2)[0].activate({});
+  assert.deepEqual(opened,[['notes.md',241,247]]);
+});
+
+test('untrusted terminal links stay within the SSH project and supported preview types',()=>{
+  const {scan,fromFileUri}=window.figureLinks;
+  for (const invalid of ['../demo.md#L22','[notes.md](https://x/notes.md#L2)','/tmp/report.md#L2',
+    'notes.md#L2-L1','notes.md#L0','notes.md#L7z','foo.pdf#L1','foo.xlsx#L2',
+    'file:///tmp/a.md','notes.md?file=x.md','.ssh/p.txt','/data/实验/../a.md','~/a.md','script.exe']) {
+    assert.deepEqual([...scan(invalid,root)],[],invalid);
+  }
+  for (const invalid of ['file:///data/实验/%2e%2e/a.md#L2','file://host/data/实验/a.md#L2',
+    'file:///data/实验/a.md#L1#L2','https://host/a.md','file:///data/实验/.ssh/k.md','file:///tmp/a.md#L1'])
+    assert.equal(fromFileUri(invalid,root),null,invalid);
 });

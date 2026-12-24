@@ -136,6 +136,49 @@ def check_preview_tree(page, view):
         page.set_viewport_size(original)
 
 
+def check_terminal_preview(page):
+    quick = page.locator("#fileQuickPreview")
+    view = quick.locator("#fileView")
+    mark = view.locator("pre mark")
+    origin = page.locator("#treeLocation")
+
+    def open_at(relative, line=None, end=None):
+        # The terminal is always bound to SSH, independent of the tree's active source.
+        page.evaluate("""([path,line,end]) => remoteFiles.openTerminal(
+            {...currentProject(),nas:'other'},path,line,end,document.getElementById('treeLocation'))""",
+                      [relative, line, end])
+        expect(quick).to_be_visible()
+        expect(quick.locator("#filePathText")).to_have_text("服务器 · " + relative)
+
+    page.evaluate("""() => remoteFiles.openTerminal(
+        {...currentProject(),host:'stale-host'},'notes.md',1,null,document.body)""")
+    expect(quick).to_be_hidden()
+    open_at(f"{NESTED_DIR}/{NESTED_FILE}", 145, 147)
+    expect(quick.locator("#fileHint")).to_contain_text("第 145–147 行")
+    assert mark.text_content() == "正文段落\n\n正文段落"
+    expect(mark).to_be_in_viewport()
+    quick.get_by_role("button",name="阅读",exact=True).click()
+    expect(view.locator("h1")).to_have_text("样本记录")
+    quick.get_by_role("button",name="源码",exact=True).click()
+    expect(mark).to_be_in_viewport()
+    page.keyboard.press("Escape")
+    expect(origin).to_be_focused()
+    open_at("notes.md", 5)
+    expect(mark).to_have_text("<script>window.ran=true</script>")
+    assert not page.evaluate("!!window.ran")
+    page.keyboard.press("Escape")
+    open_at("notes.md")
+    expect(view.locator("h1")).to_have_text("课题记录")
+    page.keyboard.press("Escape")
+    open_at(CSV, 4)
+    expect(mark).to_have_text('描述"')
+    page.keyboard.press("Escape")
+    open_at("large.log", 10001)
+    expect(quick.locator("#fileHint")).to_contain_text("超出预览范围")
+    expect(mark).to_have_count(0)
+    page.keyboard.press("Escape")
+
+
 def check_files(page, url, folder):
     errors = []
     page.on("pageerror",lambda e: errors.append(str(e)))
@@ -220,6 +263,8 @@ def check_files(page, url, folder):
         page.remove_listener("request", record_transfer)
         page.context.clear_permissions()
     print("PASS root, directory, file and preview paths, exact clipboard text and preserved reading position")
+    check_terminal_preview(page)
+    print("PASS SSH terminal source line ranges, Markdown mode switching, focus and truncation")
 
     show(CSV)
     expect(view.get_by_text("0001",exact=True)).to_be_visible()

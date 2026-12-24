@@ -243,6 +243,17 @@ class IlinkTests(unittest.TestCase):
                                                 {"type": 1, "text_item": {"text": "审批\n仅一次"}}]}})
         self.assertEqual(len(ids), 2)
 
+    def test_only_explicit_rate_limits_are_identified_for_backoff(self):
+        for status, data in [(429, {}), (200, {"ret": -2, "errmsg": "rate limited"})]:
+            self.reply(data, status)
+            self.assertRaises(ilink.IlinkRateLimit, ilink.send, ACCOUNT, CONTEXT, "申请")
+        for status, data in [(503, {}), (200, {"ret": -2, "errmsg": "prepare failed"})]:
+            self.reply(data, status)
+            with self.assertRaises(ilink.IlinkError) as caught:
+                ilink.send(ACCOUNT, CONTEXT, "申请")
+            self.assertNotIsInstance(caught.exception, ilink.IlinkRateLimit)
+        self.assertEqual(self.connect.call_count, 4)
+
     def test_idle_poll_is_safe_but_sending_does_not_retry(self):
         self.conn.getresponse.side_effect = socket.timeout(TOKEN)
         self.assertEqual(ilink.poll(QR), {"status": "wait"})
