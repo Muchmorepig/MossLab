@@ -31,8 +31,9 @@ def chat_history(db, pid, obj):
             raise ValueError("无效的对话位置")
         last = before - 1
     settings = db.execute("SELECT provider,base_url,model FROM project_chat_settings WHERE project=?", (pid,)).fetchone()
-    rows = db.execute("""SELECT id,provider,base_url,model,question,reply FROM project_chat_turn
-        WHERE project=? AND id<=? ORDER BY id DESC LIMIT 51""", (pid, last)).fetchall()
+    rows = db.execute("""SELECT t.id,t.provider,t.base_url,t.model,t.question,t.reply,
+        COALESCE(p.items,0) AS personal FROM project_chat_turn t LEFT JOIN personal_chat_turn p ON p.turn=t.id
+        WHERE t.project=? AND t.id<=? ORDER BY t.id DESC LIMIT 51""", (pid, last)).fetchall()
     return {"settings": dict(settings) if settings else None,
             "turns": [dict(row) for row in reversed(rows[:50])], "more": len(rows) > 50}
 
@@ -66,6 +67,11 @@ def run(db, path, obj, field):
     if path == "/api/research/chat-turn":
         cur = db.execute("""INSERT INTO project_chat_turn(project,provider,base_url,model,question,reply)
             VALUES(?,?,?,?,?,?)""", (pid, *chat_settings(obj, field), field(obj, "question", 12000), field(obj, "reply", 100000)))
+        count = obj.get("personal", 0)
+        if type(count) is not int or not 0 <= count <= 6:
+            raise ValueError("个人记忆数量无效")
+        if count:
+            db.execute("INSERT INTO personal_chat_turn(turn,items) VALUES(?,?)", (cur.lastrowid, count))
         return storage.changed(db, pid, "chat-turn", {"id": cur.lastrowid})
     if path == "/api/research/chat-clear":
         db.execute("DELETE FROM project_chat_turn WHERE project=?", (pid,))

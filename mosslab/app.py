@@ -6,6 +6,7 @@ import chat
 import io
 import json
 import os
+import personal_store
 import re
 import sqlite3
 import remote_tree
@@ -138,7 +139,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             return self.send_bytes(200, (ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
         local_assets = {"/research.js", "/workbench.css", "/chat.js", "/chat.css", "/chat-view.js",
-                        "/chat-markdown.js", "/keybindings.js", "/shortcuts.js", "/shortcuts.css"}
+                        "/chat-markdown.js", "/keybindings.js", "/shortcuts.js", "/shortcuts.css",
+                        "/personal-core.js", "/personal-space.js", "/personal-chat.js", "/personal.css"}
         if path in local_assets or path in {"/markdown-it.js", "/markdown-it-LICENSE.txt", "/pdf.mjs", "/pdf.worker.mjs", "/jszip.js",
                     "/pdfjs-LICENSE.txt", "/jszip-LICENSE.txt"}:
             base = ROOT if path in local_assets else ROOT.parent / "target/mosslab-web"
@@ -168,6 +170,8 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         if not self.local() or (origin and origin != "http://" + self.headers["Host"]):
             return self.reply(403, {"error":"仅限本机工作台"})
+        if self.path == "/api/personal" and not origin:
+            return self.reply(403, {"error":"个人空间仅限本机工作台访问"})
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, {"error":"需要 JSON"})
         try:
@@ -183,6 +187,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.path in ("/api/chat/models", "/api/chat/complete"):
                 return self.reply(200, chat.handle(self.path, obj, field))
             with closing(connect()) as db, db:
+                if self.path == "/api/personal":
+                    status, result = personal_store.run(db, obj)
+                    db.commit()
+                    return self.reply(status, result)
                 if self.path.startswith("/api/research/"):
                     result = research_store.run(db, self.path, obj, field)
                     db.commit()
@@ -251,6 +259,7 @@ if __name__ == "__main__":
     DATA.mkdir(parents=True, exist_ok=True)
     with closing(connect()) as db:
         db.executescript(SCHEMA)
+        db.executescript(personal_store.SCHEMA)
         db.execute(remote_tree.SCHEMA)
         db.executescript((ROOT / "research.sql").read_text(encoding="utf-8"))
         db.commit()
