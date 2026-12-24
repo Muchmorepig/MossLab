@@ -29,7 +29,7 @@
   const input=$('fileSearchInput'), list=$('fileSearchResults'), status=$('fileSearchStatus');
   const filters=[...dialog.querySelectorAll('[data-file-scope]')];
   const labels={local:'本地',ssh:'服务器'};
-  let owner, sources, scope, focus, work, rows=[], selected=-1;
+  let owner, sources, scope, focus, work, rows=[], selected=-1, openFigure;
   function valid() {
     const p=currentProject();
     return dialog.open && !$('desk').hidden && owner===active && owner===p?.id &&
@@ -55,8 +55,15 @@
     if(!valid()){dialog.close();return}
     const item=rows[index];
     if(!item)return;
-    const target=sources[item.source], trigger=focus;
+    const target=sources[item.source], trigger=focus, display=openFigure;
     cancel();dialog.close();
+    // Only hand a losslessly decoded, valid SSH-relative figure path to
+    // the review tool. Other files stay in the general-purpose reader.
+    if(display && item.source==='ssh'){
+      const path=entryPaths(target,item.match.names,item.match.parts);
+      if(!path.lossy && window.figureLinks.resolve(path.relative,target.root)===path.relative
+          && display(path.relative))return;
+    }
     window.remoteFiles.openMatch(target,item.match,trigger);
   }
   function render(){
@@ -131,11 +138,12 @@
     input.focus({preventScroll:true});
     schedule();
   }
-  function open(localOnly=false){
+  function open(localOnly=false,display=null){
     const project=currentProject();
     if(!project||!active||project.id!==active||$('desk').hidden||
        document.querySelector('dialog:modal:not(#fileQuickPreview)'))return;
     window.mossSettings?.closeMenu();
+    openFigure=display;
     focus=document.activeElement;
     owner=active;
     sources={};
@@ -143,6 +151,7 @@
     if(project.root && project.host && (!localOnly || sources.local))
       sources.ssh={project:owner,root:project.root,host:project.host};
     $('fileSearchProject').textContent=project.name;
+    $('fileSearchHeading').textContent=display?'选择图表或预览文件':'搜索课题文件';
     input.value='';
     dialog.showModal();
     choose(localOnly && sources.local?'local':sources.local&&sources.ssh?'all':sources.local?'local':'ssh');
@@ -159,7 +168,8 @@
     }
   };
   for(const button of filters)button.onclick=()=>choose(button.dataset.fileScope);
-  dialog.onclose=()=>{if(!dialog.open){reset();input.value='';sources=focus=null;}};
+  dialog.onclose=()=>{if(!dialog.open){reset();input.value='';sources=focus=openFigure=null;}};
+  window.searchForFigure=display=>open(false,display);
   $('fileSearchClose').onclick=()=>dialog.close();
   for(const id of ['deskFileSearch','projectFileSearch','localFileSearch'])$(id).hidden=false;
   $('deskFileSearch').onclick=()=>open();

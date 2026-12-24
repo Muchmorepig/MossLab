@@ -66,6 +66,11 @@
       }
       if (m?.type==='close') return dispose(p);
       if (!p.ready) return;
+      if (m.type==='search') {
+        focusParent(p);
+        search(p);
+        return;
+      }
       if (m.type==='layout' && validLayout(m.value)) return options.change(m.value);
       if (m.type==='cancel') return p.jobs.get(m.id)?.abort();
       if (m.type==='state') {
@@ -154,6 +159,16 @@
       if (layout==='window') open({path:path || '',page:1,zoom:1,follow:popup?.state.follow ?? true});
       else embedded.show(path);
     }
+    function search(source) {
+      if (document.querySelector('dialog:modal')) return;
+      window.searchForFigure?.(path=>{
+        if (source ? !isCurrent(source) : panel.hidden) return false;
+        show(path);
+        return true;
+      });
+    }
+    $('figureSearch').hidden=!window.searchForFigure;
+    $('figureSearch').onclick=()=>search(null);
     function close(restore=true) {
       dispose(popup);
       embedded.close(restore);
@@ -188,6 +203,15 @@
     const jobs=new Map();
     let seq=0, root, generation, review;
     const send=data=>channel.postMessage(data);
+    // The child can request the picker, but never gets the SSH key or history.
+    $('figureSearch').hidden=false;
+    $('figureSearch').onclick=()=>send({type:'search'});
+    window.addEventListener('keydown',e=>{
+      if(e.code!=='KeyP'||!e.ctrlKey||!e.altKey||e.metaKey||e.shiftKey||
+          e.isComposing||e.keyCode===229||e.getModifierState('AltGraph'))return;
+      e.preventDefault();
+      if(!e.repeat)send({type:'search'});
+    });
     function ask(type,path,fields={},signal) {
       return new Promise((resolve,reject)=>{
         const id=++seq;
