@@ -282,7 +282,8 @@ def check_desktop(env):
         assert folder.is_dir() and folder.parent.samefile(expected)
         page.locator("#storageDialog .closeDialog").click()
         print("Confirmed native folder picker cancellation and persisted project location", flush=True)
-        with model_server() as (url, calls):
+        finish = threading.Event()
+        with model_server({"讨论桌面课题": ("本地", finish, "回答")}) as (url, calls):
             page.locator("#chatSettings").click()
             # Earlier compatibility tests have already created model connections.
             page.locator("#quickAddModel").click()
@@ -299,10 +300,14 @@ def check_desktop(env):
             composer.fill("讨论桌面课题")
             expect(composer).to_have_value("讨论桌面课题")
             with page.expect_response(lambda r: r.url.endswith("/api/chat/complete")) as completion:
-                page.locator("#chatSend").click()
+                try:
+                    page.locator("#chatSend").click()
+                    expect(page.locator("#chatMessages .chat-stream")).to_contain_text("本地")
+                finally:
+                    finish.set()
             assert completion.value.ok, (completion.value.status, ascii(completion.value.text()))
             expect(page.locator("#chatMessages .answer")).to_have_text("本地回答", timeout=15000)
-            assert len(calls) == 1 and calls[0][0] == "/api/chat"
+            assert len(calls) == 1 and calls[0][0] == "/api/chat" and calls[0][2]["stream"] is True
             # Verify Enter separately from the button and record whether WebView2
             # actually received a key event from the automation driver.
             composer.click()

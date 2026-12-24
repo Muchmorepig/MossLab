@@ -36,11 +36,12 @@ window.mossSettings = (() => {
   function mark(s){
     return item('span','pref-mark '+s.provider,s.provider==='ollama'?'PC':'API');
   }
-  async function post(route,body,signal){
+  async function post(route,body,signal,read){
     const response = await fetch('/api/'+route,{
       method:'POST',headers:{'Content-Type':'application/json','X-MossLab-SSH':token},
       body:JSON.stringify(body),signal
     });
+    if(read)return read(response);
     const data=await response.json();
     if(!response.ok)throw Error(data.error||'请重试。');
     return data;
@@ -79,14 +80,14 @@ window.mossSettings = (() => {
       if(dialog.open)renderModels();
     }finally{busy=false;if(project && project===active)$('chatSend').disabled=false}
   }
-  function complete(config,messages,signal){
+  function complete(config,messages,signal,read){
     if(busy)throw Error('正在保存模型，请稍后再发送。');
     const s=service(config.service_id);
     if(!s||!ready(s)){
       if(s)openKey(s);
       throw Error('请先在“模型与密钥”中补充此连接的 API 密钥。');
     }
-    return post('chat/complete',{...endpoint(s),model:config.model,messages,...sessionAuth(s.id)},signal);
+    return post('chat/complete',{...endpoint(s),model:config.model,messages,...sessionAuth(s.id),stream:!!read},signal,read);
   }
   function renderModels(){
     stat('modelScope',active?'所有课题共用模型列表，'+currentProject().name+' 单独记住上次选择。':'添加服务后，可为新课题指定默认模型。');

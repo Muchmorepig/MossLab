@@ -96,6 +96,37 @@ class Handler(BaseHTTPRequestHandler):
     def reply(self, code, value):
         self.send_bytes(code, json.dumps(value, ensure_ascii=False).encode(), "application/json; charset=utf-8")
 
+    def stream_chat(self, obj):
+        started = False
+
+        def open_stream():
+            nonlocal started
+            # HTTP/1.0 delimits the live response by closing the connection.
+            started = self.close_connection = True
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            return lambda text: send({"delta": text})
+
+        def send(event):
+            self.wfile.write(json.dumps(event, ensure_ascii=False).encode() + b"\n")
+            self.wfile.flush()
+
+        try:
+            try:
+                chat.handle(self.path, obj, field, open_stream)
+            except chat.ModelError as error:
+                if not started:
+                    raise  # The HTTP status can still report an upstream error.
+                send({"error": str(error)})
+            else:
+                send({"done": True})
+        except OSError:
+            self.close_connection = True  # The reader left or stopped generation.
+
     def local(self):
         port = self.server.server_port
         return self.headers.get("Host") in {f"localhost:{port}", f"127.0.0.1:{port}"}
@@ -106,9 +137,10 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/":
             return self.send_bytes(200, (ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
-        if path in {"/research.js", "/workbench.css", "/chat.js", "/chat.css", "/pdf.mjs", "/pdf.worker.mjs", "/jszip.js",
+        if path in {"/research.js", "/workbench.css", "/chat.js", "/chat.css", "/chat-view.js", "/chat-markdown.js",
+                    "/markdown-it.js", "/markdown-it-LICENSE.txt", "/pdf.mjs", "/pdf.worker.mjs", "/jszip.js",
                     "/pdfjs-LICENSE.txt", "/jszip-LICENSE.txt"}:
-            base = ROOT if path in {"/research.js","/workbench.css","/chat.js","/chat.css"} else ROOT.parent / "target/mosslab-web"
+            base = ROOT if path in {"/research.js","/workbench.css","/chat.js","/chat.css","/chat-view.js","/chat-markdown.js"} else ROOT.parent / "target/mosslab-web"
             file = base / path[1:]
             if not file.is_file():
                 return self.reply(404, {"error":"运行 python tools/prepare_web.py 准备解析组件"})
@@ -145,6 +177,8 @@ class Handler(BaseHTTPRequestHandler):
             obj = json.loads(self.rfile.read(length))
             if not isinstance(obj, dict):
                 raise ValueError("请求应为对象")
+            if self.path == "/api/chat/complete" and obj.get("stream") is True:
+                return self.stream_chat(obj)
             if self.path in ("/api/chat/models", "/api/chat/complete"):
                 return self.reply(200, chat.handle(self.path, obj, field))
             with closing(connect()) as db, db:

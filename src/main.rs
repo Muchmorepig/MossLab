@@ -249,6 +249,8 @@ async fn handle(app: App, request: Request) -> Result<Response> {
             "/research.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/research.js"))),
             "/workbench.css" => Some(("text/css",include_bytes!("../mosslab/workbench.css"))),
             "/chat.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/chat.js"))),
+            "/chat-view.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/chat-view.js"))),
+            "/chat-markdown.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/chat-markdown.js"))),
             "/settings.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/settings.js"))),
             "/settings.css" => Some(("text/css",include_bytes!("../mosslab/settings.css"))),
             "/theme.css" => Some(("text/css",include_bytes!("../mosslab/theme.css"))),
@@ -298,7 +300,6 @@ async fn handle(app: App, request: Request) -> Result<Response> {
         None
     } else { return Err(Problem(StatusCode::NOT_FOUND, "未找到")); };
     tokio::task::spawn_blocking(move || {
-        let _slot = slot;
         let data = data.map(|bytes| serde_json::from_slice::<Value>(&bytes))
             .transpose().map_err(|_| bad("无效 JSON"))?;
         if let Some(obj) = data.as_ref().filter(|_| chat_request) {
@@ -313,9 +314,9 @@ async fn handle(app: App, request: Request) -> Result<Response> {
                 if path == "/api/preferences" { return preferences::handle(&db, obj); }
                 let key = models::resolve(&db, obj)?.map(zeroize::Zeroizing::new);
                 drop(db);
-                return chat::handle(&path, obj, key.as_ref().map(|value| value.as_str()));
+                return chat::handle(&path, obj, key.as_ref().map(|value| value.as_str()), slot);
             }
-            return chat::handle(&path, obj, None);
+            return chat::handle(&path, obj, None, slot);
         }
         let db = connection(&app.db)?;
         match data {
