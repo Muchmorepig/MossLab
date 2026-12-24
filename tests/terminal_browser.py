@@ -237,6 +237,7 @@ def check_scrollback(page, directory):
     cols, lines = initial_size.split(" × ")
     command("printf 'page-size=%s\\n' \"$(stty size)\"")
     expect(rows).to_contain_text(f"page-size={lines} {cols}")
+    expect(page.locator("#termFocusShortcuts")).to_be_hidden()
     page.locator("#termFocus").click()
     expect(page.locator("#termSize")).not_to_have_text(initial_size)
     expect(page.locator("#termFocus")).to_have_attribute("aria-pressed", "true")

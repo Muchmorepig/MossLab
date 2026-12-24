@@ -147,7 +147,7 @@ window.mossShortcuts = (() => {
   dialog.querySelector('#shortcutClose').onclick=close;
   input.oninput=render;
   for(const button of document.querySelectorAll('[aria-controls="shortcutDialog"]')){
-    button.hidden=false;
+    button.hidden=button.id==='termFocusShortcuts' && !button.closest('#termLive.expanded');
     // Let showModal remember the text field or xterm that had focus before
     // the mouse click. Keyboard activation naturally returns to the button.
     button.onmousedown=e=>{if(e.button===0)e.preventDefault()};

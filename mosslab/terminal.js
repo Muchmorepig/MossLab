@@ -757,6 +757,7 @@ window.projectTerminal = (() => {
 
   function expand(on) {
     $('termLive').classList.toggle('expanded', on);
+    $('termFocusShortcuts').hidden = !on || !window.mossShortcuts;
     $('termFocus').setAttribute('aria-pressed', String(on));
     const label = on ? '退出专注模式' : '专注模式';
     $('termFocusHint').textContent = on ? '退出专注' : '专注';
