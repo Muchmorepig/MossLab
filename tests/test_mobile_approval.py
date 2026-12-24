@@ -214,10 +214,26 @@ class ApprovalTest(unittest.TestCase):
         for code in codes:
             self.assertEqual(sum("同意" + code in msg for msg in approvals()), 1)
         self.assertEqual((self.folder/"contexts").read_text().splitlines(), ["synthetic"]+["fresh"]*3)
-        for code in codes:
-            self.message("拒绝" + code)
+        # In a single poll batch, all decisions are committed before any
+        # acknowledgement leaves the listener.
+        with (self.folder / "inbox").open("a") as stream:
+            stream.write("".join(json.dumps(dict(text="拒绝"+code, sender="owner", context="fresh",
+                                                  id=str(100+i)))+"\n" for i, code in enumerate(codes)))
         for proc in procs:
             self.outcome(proc, "deny")
+        wait_for(lambda: sum("已收到「拒绝" in x for x in self.notices()) == 3)
+        self.assertFalse(any("另有" in x for x in self.notices() if "已收到「拒绝" in x))
+
+    def test_revocation_during_backoff_cancels_retry(self):
+        self.pair()
+        (self.folder/"limit-once").touch()
+        proc = self.hook("pwd")
+        code = self.pending()
+        wait_for(lambda: any("等待重试" in row.get("delivery", "") for row in self.call("status")["pending"]))
+        self.call("disable")
+        self.outcome(proc)
+        self.assertEqual(self.call("status")["history"][0]["delivery"], "未发送")
+        self.assertFalse(any("同意" + code in msg for msg in self.notices()))
 
     def test_transient_poll_and_rate_limit_do_not_drop_next_request(self):
         self.pair()

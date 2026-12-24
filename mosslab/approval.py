@@ -299,6 +299,10 @@ def notices(db, ident=None):
     return "MossLab · Codex 单次审批（可能超出沙箱）\n" + "\n\n".join(lines)
 
 
+class ApprovalConfirmation(str):
+    """An acknowledgement whose pending count is computed just before sending."""
+
+
 def handle_message(db, epoch, msg):
     """Called inside the same transaction as cursor advancement."""
     if epoch != read(db, "epoch") or read(db, "expired"):
@@ -341,9 +345,7 @@ def handle_message(db, epoch, msg):
     if not changed:
         return "MossLab · 申请不存在、已处理或已过期。请发「待审批」查看当前申请。"
     row = db.execute("SELECT code FROM approval_codes WHERE id=?", (ident,)).fetchone()
-    remaining = db.execute("SELECT count(*) FROM requests WHERE epoch=? AND state='pending'", (epoch,)).fetchone()[0]
-    hint = f"\n另有 {remaining} 条待审批，发送「待审批」查看。" if remaining else ""
-    return f"MossLab · 已收到「{verb} {row[0] if row else ident}」。执行结果以 Codex 终端为准。" + hint
+    return ApprovalConfirmation(f"MossLab · 已收到「{verb} {row[0] if row else ident}」。执行结果以 Codex 终端为准。")
 
 
 def deliver(db, epoch, account, context, text, ident=None, parent=None, deadline=None):
@@ -367,6 +369,11 @@ def deliver(db, epoch, account, context, text, ident=None, parent=None, deadline
                         return False
                 elif text is PENDING_QUERY:
                     text = notices(db)
+                elif isinstance(text, ApprovalConfirmation):
+                    remaining = db.execute("""SELECT count(*) FROM requests
+                        WHERE epoch=? AND state='pending' AND expires>?""", (epoch, time.time())).fetchone()[0]
+                    if remaining:
+                        text += f"\n另有 {remaining} 条待审批，发送「待审批」查看。"
             try:
                 receipt = wx.send(account, context, text)
             except wx.IlinkError as exc:
@@ -568,7 +575,8 @@ def request(db, event, slot, root, parent):
                     "UPDATE requests SET state='local' WHERE id=? AND state='pending' AND expires>?",
                     (ident, time.time())).rowcount:
                 record(db, field, "发送失败，交回 Codex")
-            db.execute("UPDATE approval_delivery SET label='未发送' WHERE id=? AND label='等待发送'", (ident,))
+            db.execute("""UPDATE approval_delivery SET label='未发送'
+                          WHERE id=? AND label IN ('等待发送','微信限流，等待重试')""", (ident,))
     while True:
         row = db.execute("SELECT state,expires FROM requests WHERE id=?", (ident,)).fetchone()
         alive = os.getppid() == parent
