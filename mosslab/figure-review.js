@@ -2,13 +2,13 @@
 
 // One view per project, independent of the server file tree. Keep the last
 // successfully rendered page mounted until the next page is ready to swap in.
-window.createFigureReview = ({prepare,focus,attach}) => {
+window.createFigureReview = ({prepare,focus,attach,changed,detached=false}) => {
   const panel=$('figurePanel'), opener=$('termFigure'), path=$('figurePath');
   const divider=$('figureDivider'), panes=$('termPanes'), narrow=matchMedia('(max-width:700px)');
   const view=$('figureView'), stage=$('figureStage'), hint=$('figureHint');
   const page=$('figurePage'), follow=$('figureFollow'), select=$('figureSelect'), insert=$('figureInsert');
   let current=null, shown=false, allowed=false, cropState='off', capturing=false;
-  let width=50, height=58, resizeTimer;
+  let width=50, height=52, resizeTimer, layout='top';
   const crop=window.figureCrop.bind(stage,state=>{
     cropState=state;
     if (!current) return;
@@ -23,8 +23,9 @@ window.createFigureReview = ({prepare,focus,attach}) => {
     }
   });
 
+  const isTop=()=>layout!=='side' || narrow.matches;
   function split(value) {
-    const vertical=!narrow.matches;
+    const vertical=!isTop();
     value=Math.max(28,Math.min(72,Math.round(value)));
     if (vertical) width=value;
     else height=value;
@@ -41,17 +42,28 @@ window.createFigureReview = ({prepare,focus,attach}) => {
   divider.onpointermove=e=>{
     if (!divider.hasPointerCapture(e.pointerId)) return;
     const box=panes.getBoundingClientRect();
-    split(100*(narrow.matches?(box.bottom-e.clientY)/box.height:(box.right-e.clientX)/box.width));
+    split(100*(isTop()?(e.clientY-box.top)/box.height:(box.right-e.clientX)/box.width));
   };
-  divider.ondblclick=()=>split(narrow.matches?58:50);
+  divider.ondblclick=()=>split(isTop()?52:50);
   divider.onkeydown=e=>{
-    const delta=narrow.matches?{ArrowUp:5,ArrowDown:-5}:{ArrowLeft:5,ArrowRight:-5};
+    const delta=isTop()?{ArrowUp:-5,ArrowDown:5}:{ArrowLeft:5,ArrowRight:-5};
     if (!(e.key in delta)) return;
     e.preventDefault();
-    split((narrow.matches?height:width)+delta[e.key]);
+    split((isTop()?height:width)+delta[e.key]);
   };
-  narrow.addEventListener('change',()=>split(narrow.matches?height:width));
-  split(narrow.matches?height:width);
+  function setLayout(value) {
+    layout=value;
+    $('figureLayout').value=value;
+    panes.classList.toggle('review-top',!detached && isTop());
+    split(isTop()?height:width);
+  }
+  narrow.addEventListener('change',()=>setLayout(layout));
+  setLayout(detached?'window':'top');
+
+  function snapshot() {
+    return {path:current?.file.relative || '',page:current?.page || 1,
+      zoom:current?.zoom || 1,follow:follow.checked};
+  }
 
   function message(text='',failed=false) {
     hint.textContent=text;
@@ -66,6 +78,7 @@ window.createFigureReview = ({prepare,focus,attach}) => {
   }
   function controls() {
     const s=current, busy=!!s?.reading || !!s?.painting;
+    if (s) changed?.(snapshot());
     const locked=busy || crop.active();
     $('figureRefresh').disabled=!s || locked;
     $('figureDownload').disabled=!s;
@@ -316,9 +329,11 @@ window.createFigureReview = ({prepare,focus,attach}) => {
     opener.setAttribute('aria-expanded','false');
     if (restore) focus();
   }
-  function show(text) {
+  function show(text,restore) {
     prepare();
-    panel.hidden=divider.hidden=false;
+    panel.hidden=false;
+    divider.hidden=detached;
+    if (restore) follow.checked=restore.follow!==false;
     opener.setAttribute('aria-expanded','true');
     if (!text) { if (current) path.value=current.file.relative; path.focus(); return; }
     const project=currentProject();
@@ -332,7 +347,8 @@ window.createFigureReview = ({prepare,focus,attach}) => {
     if (crop.active()) crop.cancel();
     if (current?.file.relative!==relative) {
       clear();
-      current={file:window.remoteFiles.figureFile(project,relative),page:1,zoom:1};
+      current={file:window.remoteFiles.figureFile(project,relative),
+        page:restore?.page || 1,zoom:restore?.zoom || 1};
     }
     current.misses=0;
     path.value=path.title=relative;
@@ -359,7 +375,7 @@ window.createFigureReview = ({prepare,focus,attach}) => {
     current.file.download();
   };
   $('figureRefresh').onclick=()=>{path.value=current.file.relative;read(current);};
-  follow.onchange=()=>{if (follow.checked) monitor(); else stopWatch();};
+  follow.onchange=()=>{changed?.(snapshot()); if (follow.checked) monitor(); else stopWatch();};
   $('figurePrev').onclick=()=>change(current.page-1,current.zoom);
   $('figureNext').onclick=()=>change(current.page+1,current.zoom);
   $('figureMinus').onclick=()=>change(current.page,current.zoom/1.25);
@@ -381,7 +397,9 @@ window.createFigureReview = ({prepare,focus,attach}) => {
       const {blob,region}=await crop.capture();
       if (s!==current || !allowed || !crop.active()) return;
       const context=' 图表文件 '+JSON.stringify(s.file.relative)+'，第 '+s.page+' 页，选区 '+region+'。';
-      if (attach(blob,context)) crop.cancel();
+      const accepted=await attach(blob,context,{path:s.file.relative,page:s.page,region});
+      if (s!==current || !crop.active()) return;
+      if (accepted) crop.cancel();
       else message('请先等待 Codex 可以输入，再插入选区。',true);
     } catch (err) {
       if (current===s && crop.active()) message(err.message,true);
@@ -396,5 +414,5 @@ window.createFigureReview = ({prepare,focus,attach}) => {
     if (crop.active()) crop.cancel();
     else close();
   });
-  return {show,close,sync};
+  return {show,close,sync,setLayout,snapshot};
 };

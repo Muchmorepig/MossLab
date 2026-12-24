@@ -1,4 +1,4 @@
-//! Native Windows host. The event loop owns the workbench and any paper readers.
+//! Native Windows host. The event loop owns the workbench, figure preview and paper readers.
 use rfd::{FileDialog, MessageDialog, MessageLevel};
 use std::{
     collections::HashMap, error::Error, path::{Component, Path, PathBuf, Prefix},
@@ -15,7 +15,7 @@ use tao::{
     window::{Icon, Window, WindowBuilder, WindowId},
 };
 use url::Url;
-use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows};
+use wry::{NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows};
 
 const TITLE: &str = "苔序 · MossLab";
 type DesktopResult<T> = Result<T, Box<dyn Error>>;
@@ -23,6 +23,10 @@ type DesktopResult<T> = Result<T, Box<dyn Error>>;
 enum Action {
     Read(Url),
     Follow(WindowId, Url),
+    OpenFigure(String),
+    CloseFigure(String),
+    FocusWorkbench(String),
+    ResetFigure,
     Export(i64),
     Download(String),
     CancelDownload(String),
@@ -52,6 +56,7 @@ fn new_window(
     }
     let window = WindowBuilder::new()
         .with_title(title)
+        .with_resizable(true)
         .with_inner_size(size)
         .with_min_inner_size(LogicalSize::new(360, 320))
         .with_window_icon(Icon::from_resource(1, Some(PhysicalSize::new(32, 32))).ok())
@@ -65,6 +70,43 @@ fn new_window(
 struct Reader {
     view: WebView,
     window: Rc<Window>,
+}
+
+fn focus(window: &Window, view: &WebView) {
+    if window.is_minimized() {
+        window.set_minimized(false);
+    }
+    window.set_focus();
+    let _ = view.focus();
+}
+
+fn open_figure(
+    target: &EventLoopWindowTarget<Action>,
+    context: &mut WebContext,
+    origin: &str,
+    token: &str,
+) -> DesktopResult<Reader> {
+    let window = new_window(target, "MossLab · Codex 图表预览")?;
+    // Share the workbench's BroadcastChannel origin, but never its key or IPC handler.
+    let url = format!("{origin}figure-window.html#{token}");
+    let view = WebViewBuilder::new_with_web_context(context)
+        .with_url(url.as_str())
+        .with_navigation_handler(move |uri| uri == url)
+        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+        .with_download_started_handler(|_, _| false)
+        .with_devtools(false)
+        .with_default_context_menus(false)
+        .with_browser_accelerator_keys(false)
+        .with_background_color((246, 246, 239, 255))
+        .build(window.as_ref())?;
+    window.set_visible(true);
+    focus(&window, &view);
+    Ok(Reader { view, window })
+}
+
+fn figure_closed(workbench: &WebView, token: &str) {
+    let token = serde_json::json!(token);
+    let _ = workbench.evaluate_script(&format!("window.figureWindowClosed?.({token})"));
 }
 
 fn reader_title(url: &Url) -> String {
@@ -163,7 +205,9 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
     let read = events.create_proxy();
     let ipc = events.create_proxy();
     let export = events.create_proxy();
+    let reload = events.create_proxy();
     let allowed = origin.clone();
+    let ipc_origin = origin.clone();
     let workbench = WebViewBuilder::new_with_web_context(&mut context)
         .with_initialization_script(format!(
             "if (location.href === '{origin}' && window === top) window.mossTerminalKey = '{terminal_key}';"
@@ -173,6 +217,12 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
         .with_default_context_menus(false)
         .with_browser_accelerator_keys(false)
         .with_background_color((246, 246, 239, 255))
+        .with_on_page_load_handler(move |event, _| {
+            // A new workbench document no longer owns the old preview channel.
+            if matches!(event, PageLoadEvent::Started) {
+                let _ = reload.send_event(Action::ResetFigure);
+            }
+        })
         .with_navigation_handler(move |uri| {
             let Some(path) = uri.strip_prefix(&allowed) else { return false };
             if let Some(id) = path.strip_prefix("templates/")
@@ -194,7 +244,7 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
             NewWindowResponse::Deny
         })
         .with_ipc_handler(move |request| {
-            if request.uri().to_string() != origin { return; }
+            if request.uri().to_string() != ipc_origin { return; }
             if request.body() == "discard-and-close" {
                 let _ = ipc.send_event(Action::Exit);
                 return;
@@ -202,7 +252,13 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
             let Ok(message) = serde_json::from_str::<serde_json::Value>(request.body()) else { return };
             let positive = |key: &str| message[key].as_i64().filter(|&n| n > 0);
             let ticket = || message["ticket"].as_str().filter(|s| s.len()==32).map(str::to_owned);
+            let figure_token = || message["token"].as_str().filter(|s| {
+                s.len() == 32 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            }).map(str::to_owned);
             let action = match message["action"].as_str() {
+                Some("open-figure") => figure_token().map(Action::OpenFigure),
+                Some("close-figure") => figure_token().map(Action::CloseFigure),
+                Some("focus-workbench") => figure_token().map(Action::FocusWorkbench),
                 Some("save-remote") => ticket().map(Action::Download),
                 Some("cancel-remote") => ticket().map(Action::CancelDownload),
                 Some("pick-folder") => positive("id").map(|id| Action::PickFolder(id, message["nas"] == true)),
@@ -214,11 +270,19 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
         .build(window.as_ref())?;
     window.set_visible(true);
     let mut readers = HashMap::new();
+    let mut figure: Option<(String, Reader)> = None;
     let mut downloads = HashMap::<String, tokio::sync::oneshot::Sender<()>>::new();
     let actions = events.create_proxy();
     events.run_return(|event, target, flow| {
         *flow = ControlFlow::Wait;
         match event {
+            Event::WindowEvent { window_id, event: WindowEvent::CloseRequested | WindowEvent::Destroyed, .. }
+                if matches!(&figure, Some((_, reader)) if reader.window.id() == window_id) =>
+            {
+                if let Some((token, _)) = figure.take() {
+                    figure_closed(&workbench, &token);
+                }
+            }
             Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } => {
                 if window_id != window.id() {
                     readers.remove(&window_id);
@@ -235,6 +299,35 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
                 );
                 if check.is_err() { *flow = ControlFlow::Exit; }
             }
+            Event::UserEvent(Action::OpenFigure(token)) => {
+                if let Some((active, reader)) = &figure {
+                    if active == &token {
+                        focus(&reader.window, &reader.view);
+                        return;
+                    }
+                }
+                if let Some((old, _)) = figure.take() {
+                    figure_closed(&workbench, &old);
+                }
+                match open_figure(target, &mut context, &origin, &token) {
+                    Ok(reader) => figure = Some((token, reader)),
+                    Err(error) => {
+                        figure_closed(&workbench, &token);
+                        report_error(error.as_ref());
+                    }
+                }
+            }
+            Event::UserEvent(Action::CloseFigure(token)) => {
+                if matches!(&figure, Some((active, _)) if active == &token) {
+                    figure = None;
+                }
+            }
+            Event::UserEvent(Action::FocusWorkbench(token)) => {
+                if matches!(&figure, Some((active, _)) if active == &token) {
+                    focus(&window, &workbench);
+                }
+            }
+            Event::UserEvent(Action::ResetFigure) => figure = None,
             Event::UserEvent(Action::Read(url)) => {
                 match open_reader(target, &mut context, actions.clone(), url) {
                     Ok(reader) => { readers.insert(reader.window.id(), reader); }

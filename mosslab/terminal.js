@@ -67,6 +67,74 @@ window.projectTerminal = (() => {
   const launchButtons = {shell:$('termShell'), codex:$('termCodex'), resume:$('termResume')};
   const launchLabels = {shell:'打开 Shell',codex:'启动 Codex',resume:'继续会话'};
   const reconnectLabels = {shell:'重新连接 Shell', codex:'重新连接 Codex', resume:'重新选择会话'};
+  let probe=null;
+  const sameTarget=(q,p=currentProject())=>!!q && q.id===p?.id && q.host===p.host && q.root===p.root;
+  const codexBlocked=()=>sameTarget(probe) && probe.state!=='ready';
+
+  function reflectProbe() {
+    const p=currentProject(), enabled=!!(key && p?.root);
+    const state=sameTarget(probe,p)?probe.state:'checking';
+    const note={
+      checking:'正在检测当前 SSH 账号的 Codex…',
+      ready:'当前 SSH 账号可使用 Codex',
+      missing:'当前 SSH 账号的 PATH 中没有找到 Codex。仍可使用 Shell。',
+      failed:'无法确认 Codex 是否可用，请检查 SSH 连接后重试。'
+    }[state];
+    const blocked=state!=='ready';
+    $('termProbe').hidden=!enabled || !blocked;
+    $('termProbeSettings').hidden=!enabled;
+    $('termProbeStatus').textContent=$('termProbeResult').textContent=note;
+    $('termProbeRetry').disabled=$('termRecheckCodex').disabled=state==='checking';
+    for (const mode of ['codex','resume']) {
+      launchButtons[mode].disabled=blocked;
+      launchButtons[mode].title=blocked?note:mode==='resume'?'从远端 Codex 的会话列表中选择':'启动 Codex (Ctrl+Alt+C)';
+    }
+    const primary=blocked?'shell':closedMode || 'codex';
+    for (const [mode,button] of Object.entries(launchButtons)) button.classList.toggle('primary',mode===primary);
+    if (enabled && !session?.collapsed) $('termTip').textContent=
+      (blocked?'':'Ctrl+Alt+C 启动 Codex · ')+'Ctrl+Alt+T 新建 Shell';
+    const cli=codex(), full=sessions.length>=maxSessions;
+    if (cli) cli.retry.disabled=blocked;
+    else {
+      codexTab.disabled=$('termTabResume').disabled=full || blocked;
+      const reason=full?limitMessage:blocked?note+' 可在终端设置重新检测。':'';
+      codexTab.title=reason || '启动 Codex (Ctrl+Alt+C)，保留已打开的 Shell';
+      $('termTabResume').title=reason || '继续远端 Codex 会话';
+    }
+  }
+
+  // A shell remains available throughout the check. A late response can never
+  // enable another project's buttons, or restart an old terminal.
+  function checkCodex(force=false) {
+    const p=currentProject();
+    if (!key || !p?.root) { reflectProbe(); return; }
+    if (sameTarget(probe,p) && (probe.state==='checking' ||
+        (!force && Date.now()-probe.checked<30000))) {
+      reflectProbe();
+      return probe.pending;
+    }
+    probe?.controller.abort();
+    const {id,host,root}=p;
+    const q=probe={id,host,root,state:'checking',controller:new AbortController()};
+    reflectProbe();
+    q.pending=(async()=>{
+      try {
+        const response=await fetch('/api/remote/codex-status',{
+          method:'POST',signal:q.controller.signal,
+          headers:{'Content-Type':'application/json','X-MossLab-SSH':key},
+          body:JSON.stringify({project:id,host,root})
+        });
+        const result=response.ok?(await response.json()).available:null;
+        q.state=result===true?'ready':result===false?'missing':'failed';
+      } catch { q.state='failed'; }
+      if (q!==probe || !sameTarget(q)) return;
+      q.checked=Date.now();
+      reflectProbe();
+      updateStatus();
+    })();
+    return q.pending;
+  }
+  $('termProbeRetry').onclick=$('termRecheckCodex').onclick=()=>checkCodex(true);
 
   // Only enum values from OSC 7501 reach the UI. A startup dialog has its
   // own lifecycle and can block an otherwise idle foreground Codex process.
@@ -149,16 +217,15 @@ window.projectTerminal = (() => {
     if (!full) $('termLimitNotice').hidden = true;
     $('termCapacity').textContent = sessions.length+'/'+maxSessions;
     $('termSessions').title = '全部会话与重命名 · 最多 '+maxSessions+' 个标签，含 Codex';
-    codexTab.disabled = $('termTabResume').disabled = !cli && full;
+    codexTab.disabled = false;
     if (!cli) {
       $('termCodexGroup').replaceChildren(codexTab);
       codexTab.textContent = '＋ Codex';
       codexTab.removeAttribute('aria-label');
       codexTab.setAttribute('aria-keyshortcuts','Control+Alt+C');
-      codexTab.title = full ? limitMessage : '启动 Codex (Ctrl+Alt+C)，保留已打开的 Shell';
     }
     $('termTabResume').hidden = !!cli;
-    $('termTabResume').title = full ? limitMessage : '继续远端 Codex 会话';
+    reflectProbe();
     $('termSessions').hidden = $('termNewShell').hidden = !list.length;
     $('termNewShell').disabled = full;
     $('termNewShell').title = full ? limitMessage : '新建 Shell (Ctrl+Alt+T)';
@@ -279,9 +346,10 @@ window.projectTerminal = (() => {
     const idle = !p?.root ? '未关联服务器' : closedMode ? (closedPersistent ? '已断开' : '已关闭') : '未连接';
     indicator.textContent = pending ? attentionText : report?.label || (target ? target.message + activity : idle);
     indicator.title = indicator.textContent;
-    peek.disabled = onPage() && live.hidden && !closedMode;
+    const unavailable=closedMode && closedMode!=='shell' && codexBlocked();
+    peek.disabled = onPage() && live.hidden && (!closedMode || unavailable);
     action.parentElement.hidden = peek.disabled;
-    action.textContent = closedMode ? reconnectLabels[closedMode] : target?.collapsed ? '连接选项' : target?.ended ? '查看输出'
+    action.textContent = unavailable ? '连接选项' : closedMode ? reconnectLabels[closedMode] : target?.collapsed ? '连接选项' : target?.ended ? '查看输出'
       : target ? '查看终端' : '打开终端';
     hint.hidden = peek.disabled || !!closedMode;
     hint.textContent = pending ? 'Ctrl+Alt+J' : 'Ctrl+`';
@@ -298,7 +366,7 @@ window.projectTerminal = (() => {
       b.setAttribute('aria-pressed',String(s===session));
       b.dataset.state = needsAttention(s) ? 'attention' : s.ended ? s.state :
         s===session ? 'active' : s.backgroundOutput ? 'unread' : s.state;
-      b.title = tabName(s)+' · '+s.host+' · '+(program(s)?.label || (s.attention ? '待查看' : s.message))+
+      b.title = tabName(s)+' · '+s.host+' · '+s.root+' · '+(program(s)?.label || (s.attention ? '待查看' : s.message))+
         (s.backgroundOutput ? ' · 有新输出' : '')+' · '+hotkey(s)+(s.slot ? ' · 双击重命名' : '');
     }
   }
@@ -362,11 +430,34 @@ window.projectTerminal = (() => {
   }
 
   function openSettings() {
+    checkCodex();
     showStatus.checked = workspace.terminal_status_bar !== false;
+    $('termFigureLayout').value = workspace.figure_layout || 'top';
     $('termSettingsError').textContent = '';
     settings.showModal();
   }
   for (const id of ['termStartSettings','termLiveSettings','termSettings']) $(id).onclick = openSettings;
+  async function changeFigureLayout(value) {
+    const project=currentProject(), setting=$('termFigureLayout');
+    if (!project || setting.disabled || !['top','window','side'].includes(value)) return;
+    setting.value=value;
+    setting.disabled=$('figureLayout').disabled=true;
+    $('termSettingsError').textContent='';
+    try {
+      // A browser may only allow a popup in the original user gesture.
+      review?.setLayout(value);
+      const result=await request('/api/research/terminal-settings',{project:project.id,figure_layout:value});
+      workspace.figure_layout=result.figure_layout;
+    } catch {
+      const text='图表预览布局未保存，请重试。';
+      if (settings.open) $('termSettingsError').textContent=text;
+      else imageNotice(text,true);
+      setting.value=workspace.figure_layout || 'top';
+    } finally {
+      setting.disabled=$('figureLayout').disabled=false;
+    }
+  }
+  $('termFigureLayout').onchange=e=>changeFigureLayout(e.target.value);
   $('termMobile').onclick = async () => {
     const project = currentProject();
     const error = $('termSettingsError');
@@ -458,7 +549,8 @@ window.projectTerminal = (() => {
     openSplit();
   }
   peek.onclick = () => {
-    if (closedMode) start(closedMode);
+    if (closedMode && closedMode!=='shell' && codexBlocked()) choosePanel('terminal');
+    else if (closedMode) start(closedMode);
     else if (!session || session.collapsed) choosePanel('terminal');
     else jumpToAlert();
   };
@@ -513,6 +605,10 @@ window.projectTerminal = (() => {
           const cli = codex();
           if (e.code==='KeyT') start('shell');
           else if (cli && !cli.ended) activate(cli);
+          else if (codexBlocked() && sessions.length<maxSessions) {
+            if (live.hidden) choosePanel('terminal');
+            else imageNotice($('termProbeStatus').textContent,true);
+          }
           else if (!cli || confirm('重新启动 Codex 将清空该标签的旧输出。继续？')) start('codex');
         };
       } else if (available && /^(Digit|Numpad)[0-5]$/.test(e.code)) {
@@ -555,6 +651,7 @@ window.projectTerminal = (() => {
     }
     layout();
     if (!onPage()) return;
+    checkCodex();
     if (session && !session.collapsed) {
       focusTerminal();
       return;
@@ -570,7 +667,6 @@ window.projectTerminal = (() => {
     autoCollapse.checked = !!p?.terminal_auto_collapse;
     for (const [mode,button] of Object.entries(launchButtons)) {
       button.hidden = !bound || !key;
-      button.classList.toggle('primary', mode === (closedMode || 'codex'));
       button.textContent = mode === closedMode ? reconnectLabels[mode] : launchLabels[mode];
     }
     $('termIntro').textContent = !bound
@@ -583,7 +679,7 @@ window.projectTerminal = (() => {
       ? '沿用本机 OpenSSH 的主机别名、密钥或 agent。'
       : !key ? '请使用 MossLab 启动时打印的 SSH 专用地址打开终端。'
       : session?.collapsed ? '启动新会话或离开课题会清空上次输出。'
-      : 'Ctrl+Alt+C 启动 Codex · Ctrl+Alt+T 新建 Shell';
+      : (codexBlocked()?'':'Ctrl+Alt+C 启动 Codex · ')+'Ctrl+Alt+T 新建 Shell';
   }
 
   autoCollapse.onchange = async () => {
@@ -738,6 +834,8 @@ window.projectTerminal = (() => {
     rebuildTabs();
   }
   function leave() {
+    probe?.controller.abort();
+    probe=null;
     closedMode = returnFocus = null;
     closedPersistent = false;
     if ($('mobileDialog').open) $('mobileDialog').close();
@@ -1021,9 +1119,12 @@ window.projectTerminal = (() => {
   // Defer the review UI until the first PTY. Failure must not block SSH.
   function loadReview() {
     if (!reviewAssets) reviewAssets = Promise.all([
-      '/figure-review.css','/figure-links.js','/figure-crop.js','/figure-review.js'
+      '/figure-review.css','/figure-links.js','/figure-crop.js','/figure-review.js','/figure-window.js'
     ].map(loadFile)).then(()=>{
-      review = window.createFigureReview({
+      review = window.createReviewLayout({
+        layout:workspace.figure_layout || 'top',
+        change:changeFigureLayout,
+        warn:text=>imageNotice(text,true),
         prepare() {
           if (!onPage() && !live.classList.contains('expanded')) choosePanel('terminal');
         },
@@ -1107,6 +1208,18 @@ window.projectTerminal = (() => {
     const old = retry || (!shell ? codex() : session?.collapsed && session.mode==='shell' ? session : null);
     if (old && !old.ended) { activate(old); return; }
     if (!old && sessions.length>=maxSessions) { showLimit(); return; }
+    if (shell) checkCodex();
+    else {
+      const pending=checkCodex(), target=probe;
+      if (target?.state==='checking') await pending;
+      if (target!==probe || !sameTarget(target) || (codex() || null)!==(old || null)) return;
+      if (codexBlocked()) {
+        if (live.hidden) choosePanel('terminal');
+        else imageNotice($('termProbeStatus').textContent,true);
+        return;
+      }
+      if (!old && sessions.length>=maxSessions) { showLimit(); return; }
+    }
     const index = old ? sessions.indexOf(old) : sessions.length;
     if (old) dispose(old);
     // Stable digits are also the direct shortcuts. Reuse a free number

@@ -18,6 +18,7 @@ use tokio::{
 };
 
 const PTY: &[u8] = include_bytes!("../mosslab/remote_pty.py");
+const CODEX_STATUS: &[u8] = include_bytes!("../mosslab/codex_status.py");
 const WINDOW: usize = 256 * 1024;
 // Image messages are separate from the raw PTY stream in both directions.
 const IMAGE: u32 = 1 << 31;
@@ -38,6 +39,8 @@ pub(super) fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/terminal.css" => (css, include_bytes!("../mosslab/terminal.css")),
         "/figure-links.js" => (js, include_bytes!("../mosslab/figure-links.js")),
         "/figure-review.js" => (js, include_bytes!("../mosslab/figure-review.js")),
+        "/figure-window.js" => (js, include_bytes!("../mosslab/figure-window.js")),
+        "/figure-window.html" => ("text/html; charset=utf-8", include_bytes!("../mosslab/figure-window.html")),
         "/figure-review.css" => (css, include_bytes!("../mosslab/figure-review.css")),
         "/figure-crop.js" => (js, include_bytes!("../mosslab/figure-crop.js")),
         "/figure-crop.css" => (css, include_bytes!("../mosslab/figure-crop.css")),
@@ -148,6 +151,45 @@ pub(super) fn target(db: &Path, request: &Value) -> Result<(String, String)> {
         return Err("课题目录已更改或无效，请重新打开课题并检查服务器设置。");
     }
     Ok((host, root))
+}
+
+pub(super) async fn codex_status(app: App, body: &[u8]) -> super::Result<Response> {
+    let request: Value = serde_json::from_slice(body).map_err(|_| super::bad(INVALID))?;
+    let _permit = app.slots.clone().try_acquire_owned().map_err(|_| super::bad("请稍后重试"))?;
+    let (host, root) = tokio::task::spawn_blocking(move || target(&app.db, &request))
+        .await.map_err(super::internal)?.map_err(super::bad)?;
+    let available = timeout(Duration::from_secs(7), probe_codex(&host, &root))
+        .await.ok().flatten();
+    Ok(super::json_response(StatusCode::OK, json!({"available":available})))
+}
+
+// Only a complete reply from a successful SSH session can disable the launcher.
+// Never treat a connection error, shell banner or failed startup as "missing".
+async fn probe_codex(host: &str, root: &str) -> Option<bool> {
+    let mut child = Command::from(directory::ssh_connection(host))
+        .arg(format!(
+            "python3 -I -u -c 'import sys;exec(sys.stdin.buffer.read({}))' codex-status",
+            CODEX_STATUS.len()
+        ))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn().ok()?;
+    let mut tx = child.stdin.take()?;
+    let mut rx = child.stdout.take()?.take(10);
+    let config = json!({"root":root});
+    tx.write_all(CODEX_STATUS).await.ok()?;
+    tx.write_all(format!("{config}\n").as_bytes()).await.ok()?;
+    drop(tx);
+    let mut bytes = Vec::new();
+    rx.read_to_end(&mut bytes).await.ok()?;
+    let available = match bytes.as_slice() {
+        b"MLCODEX1\n" => true,
+        b"MLCODEX0\n" => false,
+        _ => return None,
+    };
+    child.wait().await.ok()?.success().then_some(available)
 }
 
 async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {

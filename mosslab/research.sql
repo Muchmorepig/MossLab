@@ -27,6 +27,10 @@ CREATE TABLE IF NOT EXISTS terminal_settings(
  id INTEGER PRIMARY KEY CHECK(id=1),
  status_bar INTEGER NOT NULL CHECK(status_bar IN (0,1))
 );
+CREATE TABLE IF NOT EXISTS terminal_figure_settings(
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ figure_layout TEXT NOT NULL DEFAULT 'top' CHECK(figure_layout IN ('top','side','window'))
+);
 CREATE TABLE IF NOT EXISTS project_chat_turn(
  id INTEGER PRIMARY KEY, project INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
  provider TEXT NOT NULL, base_url TEXT NOT NULL, model TEXT NOT NULL,

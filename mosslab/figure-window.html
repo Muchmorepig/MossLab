@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>MossLab · 图表预览</title>
+<link rel="stylesheet" href="/terminal.css">
+<link rel="stylesheet" href="/figure-review.css">
+<style>
+* { box-sizing:border-box }
+[hidden] { display:none!important }
+body { background:#20322e; color:#dce9e1; margin:0; font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif }
+#termLive { height:100dvh; border-radius:0 }
+#termPanes #figurePanel { flex:1 }
+#startup { margin:auto; padding:20px }
+input { border-radius:5px }
+button { cursor:pointer }
+</style>
+</head>
+<body>
+<main id="termLive">
+  <div id="termPanes">
+    <p id="startup" role="status">正在打开图表预览…</p>
+    <button id="termFigure" hidden></button>
+    <div id="figureDivider" hidden></div>
+  </div>
+</main>
+<script src="/figure-links.js"></script>
+<script src="/figure-crop.js"></script>
+<script src="/figure-review.js"></script>
+<script src="/figure-window.js"></script>
+</body>
+</html>

@@ -90,6 +90,7 @@ def check_dock(page, directory, command):
     set_status_bar(page, "#termSettings", False)
     page.keyboard.press("Control+Backquote")
     expect(term).to_be_visible()
+    expect(page.locator("#termInline #termState")).to_be_visible()
     set_status_bar(page, "#termLiveSettings", True)
     page.locator("#termMinimize").click()
     view.focus()
@@ -212,6 +213,9 @@ def check_scrollback(page, directory):
     status = page.locator("#termState")
     expect(status).to_have_text("已连接", timeout=25000)
     expect(page.locator("#termStatusBar")).to_be_visible()
+    expect(page.locator("#termDetails #termLabel")).to_be_visible()
+    expect(page.locator("#termDetails #termRoot")).to_have_text(directory)
+    expect(page.locator(".term-bar .term-identity")).to_have_count(0)
     expect(page.locator("#termCollapse")).to_be_hidden()
     rows = page.locator("#termScreen .xterm-rows")
 
@@ -364,8 +368,11 @@ def check_scrollback(page, directory):
 WINDOWS_PASTE_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOISuH+DwADrgHJDBBcpAAAAABJRU5ErkJggg=="
 
 
-def check_windows_terminal(page, tmp):
+def check_windows_terminal(page, tmp, close_native):
     """Windows WebView2 talks to the local AsyncSSH test peer in windows_tree."""
+    from figure_browser import choose_layout
+    from playwright.sync_api import Error as PlaywrightError
+
     frames = []
 
     def observe(ws):
@@ -391,8 +398,53 @@ def check_windows_terminal(page, tmp):
     }""", WINDOWS_PASTE_PNG)
     expect(rows).to_contain_text("image-pasted", timeout=15000)
     print("PASS WebView2 image paste and bracketed Codex path over Windows OpenSSH", flush=True)
-    page.locator("#termFigure").click()
+    opener = page.locator("#termFigure")
+    opener.click()
+    layout = page.locator("#figureLayout")
+    expect(layout).to_have_value("top")
+    choose_layout(page, "#figureLayout", "window")
+    expect(opener).to_have_attribute("data-window-ready", "true", timeout=15000)
+    expect(opener).to_have_attribute("aria-expanded", "true")
+    expect(page.locator("#figurePanel")).to_be_hidden()
+    expect(layout).to_be_enabled()
+    # A native WebView has no JS opener. Some WebView2 builds also omit it
+    # from CDP, so allow time for target discovery after the channel handshake.
+    for _ in range(20):
+        popup = next((p for ctx in page.context.browser.contexts for p in ctx.pages
+                      if urlsplit(p.url).path == "/figure-window.html"), None)
+        if popup:
+            break
+        page.wait_for_timeout(100)
+    if popup:
+        expect(popup.locator("#figurePanel")).to_be_visible(timeout=15000)
+        assert re.fullmatch(re.escape(page.url) + r"figure-window\.html#[0-9a-f]{32}", popup.evaluate("location.href"))
+        assert popup.evaluate("!('mossTerminalKey' in window)")
+        with page.expect_response(lambda r: r.url.endswith("/api/research/terminal-settings")) as saved:
+            try:
+                popup.locator("#figureLayout").select_option("top")
+            except PlaywrightError:
+                # The host can destroy the WebView before CDP returns the selection.
+                if not popup.is_closed():
+                    raise
+        assert saved.value.ok and saved.value.json()["figure_layout"] == "top"
+    else:
+        # Verify the actual top-level HWND belongs to the test process and that
+        # closing its title bar notifies the workbench before reopening inline.
+        close_native("MossLab · Codex 图表预览")
+        expect(opener).to_have_attribute("aria-expanded", "false", timeout=15000)
+        page.locator("#termLiveSettings").click()
+        choose_layout(page, "#termFigureLayout", "top")
+        expect(page.locator("#termFigureLayout")).to_be_enabled()
+        page.keyboard.press("Escape")
+        opener.click()
+    expect(layout).to_be_visible()
+    expect(layout).to_have_value("top")
+    expect(page.locator("#figureDivider")).to_have_attribute("aria-orientation", "horizontal")
+    expect(status).to_have_text("已连接")
     field = page.locator("#figurePath")
+    field.focus()
+    expect(field).to_be_focused()
+    print("PASS WebView2 native figure window and return to top layout", flush=True)
     field.fill("测序图 1.pdf")
     field.press("Enter")
     figure = page.locator("#figureStage canvas")

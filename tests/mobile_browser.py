@@ -244,6 +244,9 @@ def check_mobile_api(page, url):
     def call(action, auth=headers, **values):
         return page.request.post(endpoint, data=dict(obj, action=action, **values), headers=auth)
 
+    probe = "http://" + target.netloc + "/api/remote/codex-status"
+    assert page.request.post(probe, data=obj).status == 403
+    assert page.request.post(probe, data=dict(obj, host="wrong"), headers=headers).status == 400
     assert call("prefs", {}).status == 403
     assert call("prefs", dict(headers, Origin="https://example.org")).status == 403
     assert call("status", host="wrong").status == 400

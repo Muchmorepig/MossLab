@@ -51,6 +51,14 @@ async def serve(tmp):
     # The Linux CI job executes the production directory reader. Here the SSH
     # peer models its reply so the Windows job can exercise the actual client.
     async def directory(process):
+        if process.command and process.command.endswith(" codex-status"):
+            source = (ROOT / "mosslab/codex_status.py").read_bytes()
+            assert process.command == f"python3 -I -u -c 'import sys;exec(sys.stdin.buffer.read({len(source)}))' codex-status"
+            assert await process.stdin.readexactly(len(source)) == source
+            assert json.loads(await process.stdin.readline()) == {"root": REMOTE_ROOT}
+            process.stdout.write(b"MLCODEX1\n")
+            process.exit(0)
+            return
         if process.command and process.command.startswith("python3 -I -u -c "):
             source = (ROOT / "mosslab/remote_pty.py").read_bytes()
             assert await process.stdin.readexactly(len(source)) == source
@@ -385,7 +393,7 @@ def check_desktop(env):
         page.locator("#fileClose").click()
         print("PASS desktop SSH file preview and native Save As cancellation", flush=True)
         check_nas(page, Path(env["MOSSLAB_DATA_DIR"]).parent, lambda title: close_window(app, title))
-        check_windows_terminal(page, Path(env["MOSSLAB_DATA_DIR"]).parent)
+        check_windows_terminal(page, Path(env["MOSSLAB_DATA_DIR"]).parent, lambda title: close_window(app, title))
         print("Confirmed WebView2 project persistence, unsaved-close cancellation and SSH", flush=True)
         close_window(app)
         assert app.wait(timeout=15) == 0, "Closing MossLab failed"

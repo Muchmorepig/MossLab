@@ -154,8 +154,10 @@ fn list_workspace(db: &Connection) -> Result<Value> {
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let status_bar = db.query_row("SELECT status_bar FROM terminal_settings WHERE id=1", [],
         |r| r.get::<_,bool>(0)).optional()?.unwrap_or(true);
+    let figure_layout = db.query_row("SELECT figure_layout FROM terminal_figure_settings WHERE id=1", [],
+        |r| r.get::<_,String>(0)).optional()?.unwrap_or_else(|| "top".to_owned());
     Ok(json!({"projects":projects, "templates":templates, "default_location":storage::default_location(db)?,
-              "terminal_status_bar":status_bar}))
+              "terminal_status_bar":status_bar, "figure_layout":figure_layout}))
 }
 fn template_archive(db: &Connection, id: i64) -> Result<Vec<u8>> {
     let meta = db.query_row("SELECT title,source,note,color,created FROM template WHERE id=?", [id],
@@ -267,13 +269,14 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     }
     let launched = request.headers().contains_key(header::ORIGIN)
         && request.headers().get("X-MossLab-SSH").map(|v| v.as_bytes()) == Some(app.terminal_key.as_bytes());
-    if method == Method::POST && matches!(path.as_str(), "/api/remote/mobile" | "/api/remote/preview" | "/api/remote/prepare" | "/api/remote/nas" | "/api/remote/sheet") {
+    if method == Method::POST && matches!(path.as_str(), "/api/remote/mobile" | "/api/remote/codex-status" | "/api/remote/preview" | "/api/remote/prepare" | "/api/remote/nas" | "/api/remote/sheet") {
         if !launched {
             return Err(Problem(StatusCode::FORBIDDEN,"请从桌面版或本次启动的 SSH 专用地址打开。"));
         }
         let body = tokio::time::timeout(Duration::from_secs(15), to_bytes(request.into_body(), 128 * 1024))
             .await.map_err(|_| bad("请求超时"))?.map_err(|_| bad("文件请求过大"))?;
         if path == "/api/remote/mobile" { return mobile::handle(app, &body).await; }
+        if path == "/api/remote/codex-status" { return terminal::codex_status(app, &body).await; }
         if path == "/api/remote/nas" { return nas::handle(app, &body).await; }
         if path == "/api/remote/sheet" { return remote_files::sheet(app, &body).await; }
         return remote_files::handle(app, &body, path == "/api/remote/prepare").await;

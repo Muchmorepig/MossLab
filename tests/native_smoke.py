@@ -127,6 +127,7 @@ def run():
                 legacy = next(p for p in workspace["projects"] if p["id"] == 13)
                 assert legacy["terminal_auto_collapse"] is bool(attempt)
                 assert workspace["terminal_status_bar"] is (not attempt)
+                assert workspace["figure_layout"] == ("window" if attempt else "top")
                 pref = "/api/research/terminal-settings"
                 if attempt:
                     assert any(t["id"] == record for t in workspace["templates"])
@@ -135,7 +136,12 @@ def run():
                     assert status == 200 and json.loads(result) == {"status_bar": True}
                     updated = json.loads(request(base, "/api/workspace")[1])
                     assert updated["terminal_status_bar"] is True
+                    assert updated["figure_layout"] == "window"
                     assert updated["projects"] == workspace["projects"]
+                    status, result = request(base, pref, dict(project=13, figure_layout="top"))
+                    assert status == 200 and json.loads(result) == {"figure_layout": "top"}
+                    assert json.loads(request(base, "/api/workspace")[1]) == dict(updated, figure_layout="top")
+                    print("PASS shared figure layout, independent updates and restart")
                     assert not legacy["has_nas"]
                     assert next(p for p in workspace["projects"] if p["id"] == project)["has_nas"]
                     nas = json.loads(request(base, "/api/remote/nas", dict(project=project,action='status'), headers)[1])
@@ -143,6 +149,13 @@ def run():
                     break
                 assert request(base, pref, dict(project=-1, auto_collapse=True))[0] == 400
                 assert request(base, pref, dict(project=-1, status_bar=False))[0] == 400
+                assert request(base, pref, dict(project=-1, figure_layout="side"))[0] == 400
+                status, result = request(base, pref, dict(project=13, figure_layout="side"))
+                assert status == 200 and json.loads(result) == {"figure_layout": "side"}
+                for invalid in ("bottom", "side ", "", None, 1, True, ["top"]):
+                    fields = dict(project=13, auto_collapse=True, status_bar=False, figure_layout=invalid)
+                    assert request(base, pref, fields)[0] == 400
+                assert json.loads(request(base, "/api/workspace")[1]) == dict(workspace, figure_layout="side")
                 status, result = request(base, pref, dict(project=13, status_bar=False))
                 assert status == 200 and json.loads(result) == {"status_bar": False}
                 status, result = request(base, pref, dict(project=13, auto_collapse=True))
@@ -156,6 +169,9 @@ def run():
                 status, result = request(base, "/api/projects", {"name": "new"})
                 assert status == 201
                 project = json.loads(result)["id"]
+                assert json.loads(request(base, "/api/workspace")[1])["figure_layout"] == "side"
+                status, result = request(base, pref, dict(project=project, figure_layout="window", status_bar=False))
+                assert status == 200 and json.loads(result) == {"figure_layout": "window", "status_bar": False}
                 check_nas(base,headers,Path(folder),project)
                 assert request(base, "/api/projects", {"name": "new"})[0] == 409
                 template = dict(project=project, title="Demo", source="Fig 2", color="#223344",

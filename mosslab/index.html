@@ -464,6 +464,10 @@
       <button id="termShell" title="新建 Shell (Ctrl+Alt+T)" aria-keyshortcuts="Control+Alt+T">打开 Shell</button>
       <button id="termBind" class="primary" hidden>关联服务器目录</button>
     </div>
+    <div id="termProbe" hidden>
+      <span id="termProbeStatus" role="status"></span>
+      <button id="termProbeRetry" type="button">重新检测</button>
+    </div>
     <div id="termLast" hidden>
       <div><strong id="termLastLabel"></strong><span id="termLastStatus" role="status"></span></div>
       <button id="termRestore" aria-controls="termLive">
@@ -495,7 +499,7 @@
           <span id="termCapacity"></span>
         </button>
       </div>
-      <div class="term-identity"><strong id="termLabel"></strong><span id="termRoot"></span><span id="termInline"></span></div>
+      <span id="termInline"></span>
       <button id="termAlert" title="查看最新终端提醒 (Ctrl+Alt+J)" hidden>待查看</button>
       <button id="termPin" aria-pressed="false" aria-label="固定终端" title="固定终端，切换工作区时保持展开" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v3l-1 1v4l3 3v1H6v-1l3-3V7L8 6ZM12 15v6"/></svg><span>固定</span>
@@ -542,6 +546,11 @@
           <input id="figurePath" aria-label="图表文件路径" placeholder="粘贴课题内的 PDF 或图片路径" autocomplete="off" spellcheck="false" maxlength="4096">
           <button type="submit">打开</button>
         </form>
+        <select id="figureLayout" title="预览布局" aria-label="预览布局">
+          <option value="top">上方展开</option>
+          <option value="window">独立窗口</option>
+          <option value="side">右侧展开</option>
+        </select>
         <button id="figureRefresh" title="重新读取图表" aria-label="重新读取图表" disabled>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8"/></svg>
         </button>
@@ -587,6 +596,10 @@
     </button>
     <div id="termDetails" hidden>
       <span id="termConnection"><span id="termState" role="status"></span><span id="termProgram" role="status"></span></span>
+      <span class="term-identity">
+        <strong id="termLabel"></strong>
+        <span id="termRoot"></span>
+      </span>
       <span id="termSize"></span>
       <span id="termShortcuts">
         <span id="termCycleHint" hidden><kbd>Ctrl+Alt+←/→</kbd> 切换 Shell</span>
@@ -640,9 +653,21 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
     </button>
   </div>
+  <div id="termProbeSettings" hidden>
+    <span id="termProbeResult" role="status"></span>
+    <button type="button" id="termRecheckCodex">重新检测 Codex</button>
+  </div>
   <label for="termShowStatus">
     <span>显示底部状态栏<small>适用于本机所有课题，隐藏后仍可使用快捷键。</small></span>
     <input type="checkbox" id="termShowStatus" role="switch" checked>
+  </label>
+  <label for="termFigureLayout">
+    <span>图表预览布局<small>上方展开保留终端宽度，独立窗口可自由移动和缩放。适用于本机所有课题。</small></span>
+    <select id="termFigureLayout">
+      <option value="top">上方展开</option>
+      <option value="window">独立窗口</option>
+      <option value="side">右侧展开</option>
+    </select>
   </label>
   <button id="termMobile" type="button" aria-haspopup="dialog" aria-controls="mobileDialog">
     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18.5h4M9 10l2 2 4-4"/></svg>
