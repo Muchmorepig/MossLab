@@ -130,7 +130,7 @@ def check_figure(page, visible, project):
     for name, background in (("one-dark-pro", "rgb(40, 44, 52)"),
                              ("night-flat", "rgb(22, 25, 29)"),
                              ("clear-light", "rgb(248, 250, 253)"),
-                             ("dark", "rgb(25, 31, 34)"),
+                             ("dark", "rgb(16, 22, 24)"),
                              ("light", "rgb(17, 30, 28)")):
         theme.select_option(name)
         expect(popup.locator("html")).to_have_attribute("data-theme", name)

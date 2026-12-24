@@ -7,14 +7,16 @@
 }
 :root[data-theme=dark] {
   color-scheme:dark;
-  --ml-base:#1b2023; --ml-paper:#232a2d; --ml-soft:#2b3336; --ml-line:#404c50;
-  --ml-ink:#d9e1de; --ml-muted:#aab8b6; --ml-accent:#8fcdb4; --ml-hover:#30453f;
+  --ml-base:#151c1e; --ml-paper:#252f32; --ml-soft:#2e3a3e; --ml-line:#536669;
+  --ml-ink:#e3ebe8; --ml-muted:#b6c6c3; --ml-accent:#95ddbd; --ml-hover:#2e4942;
+  --ml-active-tab:#2e5549;
   --ml-primary:#356950; --ml-primary-hover:#407958; --ml-on-primary:#f1f8f4;
   --ml-warning:#ebbd83; --ml-error:#f4a399; --ml-success:#94ceac;
   --ml-media:#15191c; --ml-backdrop:#090e128f; --ml-code:#b0cbe6;
-  --term-bg:#191f22; --term-fg:#d5dcdb; --term-cursor:#96d3b5; --term-selection:#3c5953;
-  --term-ansi:#475155 #eb9289 #91c69e #dfbd83 #91bce4 #c7a5d8 #80c3bd #d5dcdb;
-  --term-bright:#97a5a7 #efaba4 #a7d4b5 #ead19e #a8cced #dabbe7 #9dd7cf #edf1ef;
+  --term-bg:#101618; --term-fg:#cddad7; --term-cursor:#a2e6c4; --term-selection:#416359;
+  --term-min-contrast:4.5;
+  --term-ansi:#475155 #eb9289 #88d39b #f1bd75 #54b4ee #ce93ed #6dcec0 #cddad7;
+  --term-bright:#97a5a7 #efaba4 #a0e6b2 #ffcf83 #56cbff #dfa6fa #89e2d5 #edf1ef;
 }
 /* One Dark Pro and Night Flat UI and ANSI palettes adapted from Binaryify/OneDark-Pro.
    https://github.com/Binaryify/OneDark-Pro/blob/c2f18e25bd971c25dbbdb15df153d5fefd62b5cf/themes/OneDark-Pro.json

@@ -404,7 +404,7 @@ window.mossSettings = (() => {
   }
   for(const b of dialog.querySelectorAll('[data-pref]'))b.onclick=()=>panel(b.dataset.pref);
   let opening=0;
-  async function openSettings(section='models'){
+  async function openSettings(section='general'){
     if(dialog.open)return;
     const generation=++opening;
     closeMenu();
