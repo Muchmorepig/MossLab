@@ -99,6 +99,9 @@ def check_browser(url, project_path, tmp):
         assert bind.value.ok, (bind.value.status, bind.value.text().encode("unicode_escape"))
         expect(page.locator("#chat")).to_be_visible()
         check_navigation(page, has_settings="#terminal=" in url)
+        if "#terminal=" not in url:
+            page.keyboard.press("Control+Alt+p")
+            expect(page.locator("#fileSearchDialog")).to_be_hidden()
         first = project_folder(page)
         assert first.parent.samefile(local)
         page.get_by_role("button", name="服务器文件").click()
@@ -123,6 +126,8 @@ def check_browser(url, project_path, tmp):
             check_mobile_api(page, url)
             check_mobile(page)
             check_scrollback(page, project_path)
+            from search_browser import check_search
+            check_search(page, url, Path(project_path), first)
             previous = page.viewport_size
             try:
                 page.set_viewport_size({"width": 760, "height": 640})
@@ -143,6 +148,9 @@ def check_browser(url, project_path, tmp):
         expect(page.locator("#chat")).to_be_visible()
         second = project_folder(page)
         assert second.parent.samefile(local) and not first.samefile(second)
+        if os.name != "nt":
+            from search_browser import check_cross_project
+            check_cross_project(url, first)
         check_research(page, second)
         check_chat(page, second)
         # Moving one project preserves the old snapshot and the shared default.
@@ -227,7 +235,7 @@ if __name__ == "__main__":
     check_launch()
     import unittest
     for name in ("test_persistent_pty.py", "test_wechat_ilink.py", "test_mobile_approval.py", "test_listener_upgrade.py",
-                 "test_codex_socket.py", "test_wechat_tasks.py"):
+                 "test_codex_socket.py", "test_wechat_tasks.py", "test_search_project.py"):
         suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"), pattern=name)
         if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
             raise SystemExit(1)

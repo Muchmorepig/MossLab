@@ -65,6 +65,8 @@ struct App {
     slots: Arc<Semaphore>,
     terminals: Arc<Semaphore>,
     transfers: Arc<Semaphore>,
+    search_slots: Arc<Semaphore>,
+    local_search_slots: Arc<Semaphore>,
     nas_slots: Arc<Semaphore>,
     tickets: remote_files::Tickets,
     workbooks: remote_files::Workbooks,
@@ -235,7 +237,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     let path = request.uri().path().to_owned();
     if method == Method::GET && path == "/" {
         let mut page = response(StatusCode::OK, "text/html; charset=utf-8", PAGE.replace("<!--native-settings-->", include_str!("../mosslab/settings.html")).replace(
-            "<!--native-terminal-->", &format!(r#"<link rel="stylesheet" href="/remote-files.css"><link rel="stylesheet" href="/settings.css"><link rel="stylesheet" href="/theme.css"><script src="/settings.js"></script><script src="/remote-files.js"></script><script src="/nas.js"></script><script src="/terminal.js" data-terminal-limit="{TERMINAL_LIMIT}"></script>"#)));
+            "<!--native-terminal-->", &format!(r#"<link rel="stylesheet" href="/remote-files.css"><link rel="stylesheet" href="/settings.css"><link rel="stylesheet" href="/theme.css"><script src="/settings.js"></script><script src="/remote-files.js"></script><link rel="stylesheet" href="/file-search.css"><script src="/file-search.js"></script><script src="/nas.js"></script><script src="/terminal.js" data-terminal-limit="{TERMINAL_LIMIT}"></script>"#)));
         let csp = page.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap()
             .replace("connect-src 'self'", &format!("connect-src 'self' ws://127.0.0.1:{0} ws://localhost:{0}", app.port));
         page.headers_mut().insert(header::CONTENT_SECURITY_POLICY, csp.parse().unwrap());
@@ -249,6 +251,8 @@ async fn handle(app: App, request: Request) -> Result<Response> {
             "/research.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/research.js"))),
             "/shortcuts.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/shortcuts.js"))),
             "/shortcuts.css" => Some(("text/css",include_bytes!("../mosslab/shortcuts.css"))),
+            "/file-search.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/file-search.js"))),
+            "/file-search.css" => Some(("text/css",include_bytes!("../mosslab/file-search.css"))),
             "/workbench.css" => Some(("text/css",include_bytes!("../mosslab/workbench.css"))),
             "/chat.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/chat.js"))),
             "/chat-view.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/chat-view.js"))),
@@ -273,7 +277,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     }
     let launched = request.headers().contains_key(header::ORIGIN)
         && request.headers().get("X-MossLab-SSH").map(|v| v.as_bytes()) == Some(app.terminal_key.as_bytes());
-    if method == Method::POST && matches!(path.as_str(), "/api/remote/mobile" | "/api/remote/codex-status" | "/api/remote/preview" | "/api/remote/prepare" | "/api/remote/nas" | "/api/remote/sheet") {
+    if method == Method::POST && matches!(path.as_str(), "/api/remote/mobile" | "/api/remote/codex-status" | "/api/remote/preview" | "/api/remote/prepare" | "/api/remote/nas" | "/api/remote/sheet" | "/api/remote/search") {
         if !launched {
             return Err(Problem(StatusCode::FORBIDDEN,"请从桌面版或本次启动的 SSH 专用地址打开。"));
         }
@@ -283,6 +287,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
         if path == "/api/remote/codex-status" { return terminal::codex_status(app, &body).await; }
         if path == "/api/remote/nas" { return nas::handle(app, &body).await; }
         if path == "/api/remote/sheet" { return remote_files::sheet(app, &body).await; }
+        if path == "/api/remote/search" { return remote_files::search(app, &body).await; }
         return remote_files::handle(app, &body, path == "/api/remote/prepare").await;
     }
     let slot = app.slots.clone().try_acquire_owned().map_err(|_| Problem(StatusCode::SERVICE_UNAVAILABLE, "请稍后重试"))?;
@@ -383,6 +388,8 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let state = App {
         db:Arc::new(path.clone()), port, slots:Arc::new(Semaphore::new(8)),
         nas_slots:Arc::new(Semaphore::new(4)),
+        search_slots:Arc::new(Semaphore::new(2)),
+        local_search_slots:Arc::new(Semaphore::new(2)),
         transfers:Arc::new(Semaphore::new(4)), tickets:Default::default(), workbooks:Default::default(),
         terminals:Arc::new(Semaphore::new(TERMINAL_LIMIT)), terminal_key:Arc::from(key.as_str()),
     };

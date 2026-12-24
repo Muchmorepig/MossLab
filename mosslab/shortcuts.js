@@ -51,6 +51,9 @@ window.mossShortcuts = (() => {
       ['editor','预览时展开或收起文件树','Ctrl+B','服务器文件 侧栏'],
       ['editor','收起浮层或关闭文件预览','Esc','服务器文件']
     );
+    if(window.remoteFiles?.authorized) rows.push(
+      ['editor','搜索课题文件并预览','Ctrl+Alt+P','本地 文献 服务器 查找 快速打开']
+    );
     if(window.projectTerminal) rows.push(
       ['terminal','展开或收起终端','Ctrl+`'],
       ['terminal','启动或切回 Codex CLI','Ctrl+Alt+C'],

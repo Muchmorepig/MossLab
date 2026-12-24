@@ -1,4 +1,4 @@
-//! Read-only, project-bound SSH and NAS files. Never put an SSH key, a remote path
+//! Read-only, project-bound local, SSH and NAS files. Never put an SSH key, a remote path
 //! or a user-supplied local destination in a download URL.
 use super::{
     bad, directory, internal, json_response, response, terminal, workbook::Workbook, App, Result,
@@ -28,6 +28,7 @@ use tokio::{
 };
 
 const SCRIPT: &str = include_str!("../mosslab/read_remote_file.py");
+const SEARCH_SCRIPT: &str = include_str!("../mosslab/search_project.py");
 const MIB: u64 = 1024 * 1024;
 const WAIT: Duration = Duration::from_secs(40);
 const LOST: &str = "文件读取中断或文件已更改，请刷新后重试。";
@@ -192,6 +193,10 @@ async fn ssh_target(app: &App, obj: &Value) -> Result<(String, String)> {
 }
 
 async fn ssh_request(host: &str, request: Value) -> Result<(Child, BufReader<ChildStdout>)> {
+    ssh_script(host, SCRIPT, request).await
+}
+
+async fn ssh_script(host: &str, script: &str, request: Value) -> Result<(Child, BufReader<ChildStdout>)> {
     let payload = STANDARD.encode(request.to_string());
     let mut child = Command::from(directory::ssh_connection(host))
         .arg("python3 -I -")
@@ -203,11 +208,73 @@ async fn ssh_request(host: &str, request: Value) -> Result<(Child, BufReader<Chi
         .map_err(|_| bad("无法启动本机 OpenSSH 客户端。"))?;
     let mut input = child.stdin.take().ok_or_else(|| bad(LOST))?;
     let output = BufReader::new(child.stdout.take().ok_or_else(|| bad(LOST))?);
-    let script = format!("{SCRIPT}\nrun('{payload}')\n");
+    let script = format!("{script}\nrun('{payload}')\n");
     timed(input.write_all(script.as_bytes())).await?;
     timed(input.flush()).await?;
     drop(input);
     Ok((child, output))
+}
+
+pub(super) async fn search(app: App, body: &[u8]) -> Result<Response> {
+    let obj: Value = serde_json::from_slice(body).map_err(|_| bad("文件搜索请求无效。"))?;
+    if obj.get("nas").is_some() {
+        return Err(bad("暂不支持搜索 NAS 目录。"));
+    }
+    let query = obj["query"].as_str().map(str::trim)
+        .filter(|q| !q.is_empty() && !q.contains('\0') && q.chars().count() <= 200)
+        .ok_or_else(|| bad("请输入 1 至 200 个字符的文件名或相对路径。"))?;
+    if obj.get("local").is_some() {
+        if obj.get("host").is_some() || obj.get("root").is_some() {
+            return Err(bad("请只选择一个文件来源。"));
+        }
+        let permit = app.local_search_slots.clone().try_acquire_owned()
+            .map_err(|_| bad("本地搜索仍在进行，请稍后重试。"))?;
+        let db = app.db.clone();
+        let data = timeout(Duration::from_secs(8), tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            super::nas::local_search(&db, &obj)
+        })).await.map_err(|_| bad("本地文件搜索超时，请稍后重试。"))?.map_err(internal)??;
+        return Ok(json_response(StatusCode::OK, data));
+    }
+    let _permit = app.search_slots.clone().try_acquire_owned()
+        .map_err(|_| bad("已有其他文件搜索正在进行，请稍后重试。"))?;
+    let (host, root) = ssh_target(&app, &obj).await?;
+    let result = timeout(Duration::from_secs(15), search_ssh(&host, &root, query))
+        .await.map_err(|_| bad("搜索超时，请检查服务器连接后重试。"))??;
+    ssh_target(&app, &obj).await?;
+    Ok(result)
+}
+
+async fn search_ssh(host: &str, root: &str, query: &str) -> Result<Response> {
+    const LIMIT: u64 = 512 * 1024;
+    const FAILED: &str = "无法搜索课题目录，请检查 SSH 连接、目录权限和远端 Python 3。";
+    let request = json!({"root":root,"query":query});
+    let (mut child, output) = ssh_script(host, SEARCH_SCRIPT, request).await?;
+    let mut bytes = Vec::new();
+    output.take(LIMIT + 1).read_to_end(&mut bytes).await.map_err(|_| bad(FAILED))?;
+    if bytes.len() as u64 > LIMIT || !child.wait().await.map_err(|_| bad(FAILED))?.success() {
+        return Err(bad(FAILED));
+    }
+    // Only expose validated components. The server cannot supply an unrelated
+    // display path or change the project, host or root of a later preview.
+    let data: Value = serde_json::from_slice(&bytes).map_err(|_| bad(FAILED))?;
+    let matches = data["matches"].as_array().filter(|a| a.len() <= 60).ok_or_else(|| bad(FAILED))?;
+    let truncated = data["truncated"].as_bool().ok_or_else(|| bad(FAILED))?;
+    let scanned = data["scanned"].as_u64().filter(|&n| n <= 250_000).ok_or_else(|| bad(FAILED))?;
+    let skipped = data["skipped"].as_u64().ok_or_else(|| bad(FAILED))?;
+    let mut results = Vec::with_capacity(matches.len());
+    for parts in matches {
+        basename(parts)?;
+        let mut names = Vec::new();
+        for part in parts.as_array().ok_or_else(|| bad(FAILED))? {
+            let raw = STANDARD.decode(part.as_str().ok_or_else(|| bad(FAILED))?).map_err(|_| bad(FAILED))?;
+            names.push(String::from_utf8_lossy(&raw).into_owned());
+        }
+        results.push(json!({"parts":parts,"names":names}));
+    }
+    Ok(json_response(StatusCode::OK, json!({
+        "results":results,"truncated":truncated,"scanned":scanned,"skipped":skipped
+    })))
 }
 
 fn valid_revision(s: &str) -> bool {
@@ -252,7 +319,11 @@ impl Source {
     async fn open(app: &App, obj: &Value, name: String, limit: u64, prefix: bool) -> Result<Self> {
         let permit = transfer_slot(app)?;
         use super::nas::{self, Target};
-        let target = if obj.get("nas").is_some() {
+        let target = if obj.get("local").is_some() {
+            let db = app.db.clone();
+            let query = obj.clone();
+            nas::blocking(app, move || nas::local_target(&db, &query)).await?
+        } else if obj.get("nas").is_some() {
             let db = app.db.clone();
             let query = obj.clone();
             nas::blocking(app, move || nas::target(&db, &query)).await?
@@ -357,6 +428,9 @@ impl Source {
 
 pub(super) async fn handle(app: App, body: &[u8], download: bool) -> Result<Response> {
     let obj: Value = serde_json::from_slice(body).map_err(|_| bad("文件请求无效"))?;
+    if obj.get("local").is_some() && ["nas","host","root"].iter().any(|k| obj.get(*k).is_some()) {
+        return Err(bad("请只选择一个文件来源。"));
+    }
     let name = basename(&obj["parts"])?;
     if download {
         let source = Source::open(&app, &obj, name, 0, false).await?;
@@ -374,7 +448,7 @@ pub(super) async fn handle(app: App, body: &[u8], download: bool) -> Result<Resp
         });
         return Ok(json_response(StatusCode::OK, reply));
     }
-    let ssh = obj.get("nas").is_none();
+    let ssh = obj.get("nas").is_none() && obj.get("local").is_none();
     let (kind, limit, prefix) = preview_options(&name, ssh && obj["figure"] == true)?;
     if obj["watch"] == true {
         if !ssh || !matches!(kind, "pdf" | "image") {
@@ -468,7 +542,9 @@ pub(super) async fn sheet(app: App, body: &[u8]) -> Result<Response> {
     // Serialize reads of this archive only. Never lock the cache during parsing.
     let mut book = book.lock_owned().await;
     tokio::task::spawn_blocking(move || {
-        if obj.get("nas").is_some() {
+        if obj.get("local").is_some() {
+            super::nas::check_local(&app.db, &obj)?;
+        } else if obj.get("nas").is_some() {
             super::nas::check_binding(&app.db, &obj)?;
         } else {
             terminal::target(&app.db, &obj).map_err(bad)?;

@@ -335,6 +335,10 @@
       <span class="tree-path"><span id="treeParent"><bdi dir="ltr"></bdi></span><span id="treeFolder"></span></span>
     </button>
     <div class="file-actions">
+      <button id="projectFileSearch" type="button" hidden aria-label="搜索课题文件" aria-keyshortcuts="Control+Alt+P"
+              aria-haspopup="dialog" aria-controls="fileSearchDialog" title="搜索课题文件 (Ctrl+Alt+P)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+      </button>
       <button id="refreshTree" title="刷新目录" aria-label="刷新目录" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg>
       </button>
@@ -361,6 +365,10 @@
 <section id="remotePreview" aria-labelledby="fileTitle" hidden>
   <div class="file-heading">
     <div class="file-leading">
+      <button id="fileSearchAgain" type="button" hidden aria-label="重新搜索课题文件" aria-haspopup="dialog"
+              aria-controls="fileSearchDialog" title="搜索课题文件 (Ctrl+Alt+P)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+      </button>
       <button id="fileTreeToggle" type="button" aria-controls="projectFiles" aria-expanded="true"
               aria-keyshortcuts="Control+B" aria-label="收起文件树" title="收起文件树 (Ctrl+B)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/>
@@ -840,6 +848,7 @@
     <p class="hint">「文献」保存本地原件、提取文本和收录的在线与扩展文献。<br>「memory」保存长期记忆、课题概况、研究方向和对话记录。</p>
     <div class="toolbar">
       <button id="openFolder" type="button" class="primary" hidden>打开文件夹</button>
+      <button id="localFileSearch" type="button" aria-haspopup="dialog" aria-controls="fileSearchDialog" hidden>搜索本地文件</button>
       <button id="syncFolder" type="button">重新同步</button>
     </div>
   </div>
@@ -912,7 +921,7 @@ function currentProject(){
   return workspace.projects.find(p=>p.id===Number($('project').value));
 }
 function entryPaths(project, names, parts){
-  const windows=project.nas && /^(?:[a-zA-Z]:[\\/]|\\\\)/.test(project.root);
+  const windows=(project.nas||project.local) && /^(?:[a-zA-Z]:[\\/]|\\\\)/.test(project.root);
   const path=windows ? project.root.replaceAll('/','\\') : project.root;
   const base=windows ? path.replace(/\\+$/, '') : path.replace(/\/+$/, '');
   const separator=windows?'\\':'/';
@@ -921,7 +930,7 @@ function entryPaths(project, names, parts){
   // with their original bytes, including every parent directory.
   const lossy=names.some((name,i)=>name.includes('\uFFFD') &&
     btoa(String.fromCharCode(...new TextEncoder().encode(name)))!==parts?.[i]);
-  return {host:project.host, nas:!!project.nas, absolute:names.length ? base+separator+relative : path, relative, lossy, separator};
+  return {host:project.host, nas:!!project.nas, local:!!project.local, absolute:names.length ? base+separator+relative : path, relative, lossy, separator};
 }
 function treeNotice(message=''){
   $('treeNotice').hidden=!message;

@@ -1,6 +1,6 @@
 //! Read-only NAS attachments. A project can have both an SSH workspace and
 //! an independent mounted share (or a second SSH directory) at the same time.
-use super::{bad, connection, directory, field, internal, json_response, App, Problem, Result};
+use super::{bad, connection, directory, field, internal, json_response, storage, App, Problem, Result};
 use axum::{http::StatusCode, response::Response};
 use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -13,7 +13,12 @@ use cap_std::{
 };
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
-use std::{fs, io, path::Path, time::Duration};
+use std::{
+    collections::BinaryHeap,
+    fs, io,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 const STALE: &str = "NAS 关联已更改，请刷新后再试。";
 const INVALID: &str = "文件或目录不可用，请刷新 NAS 目录。";
@@ -309,9 +314,13 @@ pub(super) fn target(db: &Path, obj: &Value) -> Result<Target> {
     if let Some(host) = binding.host {
         return Ok(Target::Ssh(host, binding.root));
     }
-    let mut parts = components(&obj["parts"], 257)?;
+    file_target(&binding.root, &obj["parts"])
+}
+
+fn file_target(root: &str, keys: &Value) -> Result<Target> {
+    let mut parts = components(keys, 257)?;
     let name = parts.pop().ok_or_else(|| bad(INVALID))?;
-    let dir = open_folder(&binding.root, &parts)?;
+    let dir = open_folder(root, &parts)?;
     let meta = dir.symlink_metadata(&name).map_err(unavailable)?;
     if hidden(&meta) || link(&meta) || !meta.is_file() {
         return Err(bad(INVALID));
@@ -326,6 +335,149 @@ pub(super) fn target(db: &Path, obj: &Value) -> Result<Target> {
     let file = file.into_std();
     let meta = file.metadata().map_err(unavailable)?;
     Ok(Target::Share(file, meta))
+}
+
+// A local path from the WebView is only a stale-view guard. Use the path
+// verified against SQLite and the project ownership marker for every read.
+fn local_root(db: &Path, obj: &Value) -> Result<String> {
+    let path = storage::project_folder(&connection(db)?, project_id(obj)?)?;
+    let root = path
+        .into_os_string()
+        .into_string()
+        .map_err(|_| bad("课题路径无效。"))?;
+    if obj["local"] != root {
+        return Err(bad("本地课题文件夹已更改，请重新搜索。"));
+    }
+    Ok(root)
+}
+
+pub(super) fn check_local(db: &Path, obj: &Value) -> Result<()> {
+    local_root(db, obj).map(drop)
+}
+
+pub(super) fn local_target(db: &Path, obj: &Value) -> Result<Target> {
+    let root = local_root(db, obj)?;
+    let file = file_target(&root, &obj["parts"])
+        .map_err(|_| bad("本地文件不可用，请检查读取权限或重新搜索。"))?;
+    check_local(db, obj)?;
+    Ok(file)
+}
+
+struct LocalSearch<'a> {
+    query: &'a str,
+    words: Vec<&'a str>,
+    started: Instant,
+    scanned: usize,
+    skipped: usize,
+    truncated: bool,
+    // Keep only the 60 best (rank, folded relative path, original path)
+    // tuples. Traversal order must not decide which matches survive.
+    hits: BinaryHeap<(u8, String, String)>,
+}
+
+impl LocalSearch<'_> {
+    fn consider(&mut self, path: String) {
+        let folded = path.to_lowercase();
+        if !self.words.iter().all(|&w| folded.contains(w)) {
+            return;
+        }
+        let name = folded.rsplit('/').next().unwrap_or_default();
+        let rank = if name == self.query {
+            0
+        } else if name.starts_with(self.query) {
+            1
+        } else if self.words.iter().all(|&w| name.contains(w)) {
+            2
+        } else {
+            3
+        };
+        self.hits.push((rank, folded, path));
+        if self.hits.len() > 60 {
+            self.hits.pop();
+            self.truncated = true;
+        }
+    }
+
+    fn walk(&mut self, dir: &Dir, prefix: &str, depth: usize) -> io::Result<()> {
+        for entry in dir.entries()? {
+            if self.scanned >= 20_000 || self.started.elapsed() >= Duration::from_secs(5) {
+                self.truncated = true;
+                break;
+            }
+            self.scanned += 1;
+            let Some(name) = entry.ok().and_then(|e| e.file_name().into_string().ok()) else {
+                self.skipped += 1;
+                continue;
+            };
+            if !visible(&name) {
+                continue;
+            }
+            if prefix.len() + name.len() > 4095 {
+                self.skipped += 1;
+                continue;
+            }
+            let Ok(meta) = dir.symlink_metadata(&name) else {
+                self.skipped += 1;
+                continue;
+            }
+            if hidden(&meta) || link(&meta) {
+                continue;
+            }
+            if meta.is_file() {
+                self.consider(format!("{prefix}{name}"));
+            } else if meta.is_dir() {
+                if depth >= 32 {
+                    self.skipped += 1;
+                    continue;
+                }
+                if dir
+                    .open_dir_nofollow(&name)
+                    .and_then(|d| self.walk(&d, &format!("{prefix}{name}/"), depth + 1))
+                    .is_err()
+                {
+                    self.skipped += 1;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn local_search(db: &Path, obj: &Value) -> Result<Value> {
+    let query = obj["query"]
+        .as_str()
+        .map(str::trim)
+        .filter(|q| !q.is_empty() && !q.contains('\0') && q.chars().count() <= 200)
+        .ok_or_else(|| bad("请输入 1 至 200 个字符的文件名或相对路径。"))?
+        .to_lowercase();
+    let root = local_root(db, obj)?;
+    let folder = open_folder(&root, &[]).map_err(|_| bad("无法打开本地课题文件夹。"))?;
+    let mut scan = LocalSearch {
+        query: &query,
+        words: query.split_whitespace().collect(),
+        started: Instant::now(),
+        scanned: 0,
+        skipped: 0,
+        truncated: false,
+        hits: BinaryHeap::new(),
+    };
+    scan.walk(&folder, "", 0)
+        .map_err(|_| bad("无法读取本地课题文件夹。"))?;
+    check_local(db, obj)?;
+    let results: Vec<_> = scan
+        .hits
+        .into_sorted_vec()
+        .into_iter()
+        .map(|(_, _, path)| {
+            let names: Vec<_> = path.split('/').collect();
+            let parts: Vec<_> = names.iter().map(|s| STANDARD.encode(s)).collect();
+            json!({"names":names,"parts":parts})
+        })
+        .collect();
+    Ok(json!({
+        "results":results, "truncated":scan.truncated || scan.skipped > 0,
+        "scanned":scan.scanned, "skipped":scan.skipped
+    }))
 }
 
 fn project_id(obj: &Value) -> Result<i64> {

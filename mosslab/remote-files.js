@@ -43,6 +43,7 @@ window.remoteFiles = (() => {
     $('copyAbsolute').disabled = $('copyRelative').disabled = paths.lossy;
     pathStatus.textContent = paths.lossy
       ? '文件或目录名包含无法用 UTF-8 显示的字符。路径仅供查看，已停用复制。'
+      : paths.local ? '相对路径以当前课题的本地文件夹为起点。'
       : '相对路径以课题关联的 '+(paths.nas?'NAS':'SSH')+' 根目录为起点，点号（.）表示根目录本身。';
     pathDialog.showModal();
   }
@@ -242,7 +243,7 @@ window.remoteFiles = (() => {
     if (restore) treeToggle.focus({preventScroll:true});
   }
   function toggleTree() {
-    if (!current) return;
+    if (!current || current.file.quick) return;
     if (compactTree.matches) {
       if (drawer) return hideDrawer(true);
       drawer=true;
@@ -274,14 +275,19 @@ window.remoteFiles = (() => {
   function closePreview(restoreFocus=false) {
     if (pathDialog.open) pathDialog.close();
     if (!current) return;
-    const origin = current.origin;
+    const {origin,file} = current;
     hideDrawer();
     cleanup();
     pane.hidden = true;
-    $('server').classList.remove('previewing');
+    server.classList.remove('previewing','quick-preview');
+    treeToggle.hidden=false;
+    $('fileSearchAgain').hidden=true;
     $('fileTitle').textContent = $('fileTitle').title = $('filePathText').textContent = $('filePath').title = '';
     $('fileBadge').textContent = '';
-    if (restoreFocus && origin.isConnected) origin.focus();
+    if (restoreFocus && file.quick && file.quick.panel!=='server'){
+      choosePanel(file.quick.panel);
+      if(file.quick.focus?.isConnected)file.quick.focus.focus({preventScroll:true});
+    } else if (restoreFocus && origin.isConnected) origin.focus({preventScroll:true});
   }
   $('fileClose').onclick = () => closePreview(true);
   document.addEventListener('keydown', e => {
@@ -303,7 +309,7 @@ window.remoteFiles = (() => {
     if (s!==current) return;
     view.className='file-empty';
     view.replaceChildren(node('strong','无法预览'),node('p',reason),button('重新读取',()=>preview(s.file,s.origin)));
-    hint.textContent = '可点击右上角的「下载原文件」。';
+    hint.textContent = s.file.body.local?'可点击右上角的「另存为」。':'可点击右上角的「下载原文件」。';
     tools.hidden = true;
   }
   async function preview(file,origin) {
@@ -311,17 +317,22 @@ window.remoteFiles = (() => {
     const s = current = {file, origin, controller:new AbortController()};
     origin.setAttribute('aria-current','true');
     $('fileTitle').textContent = $('fileTitle').title = file.name;
-    $('filePathText').textContent = file.paths.relative;
+    $('filePathText').textContent = (file.quick?(file.body.local?'本地 · ':'服务器 · '):'')+file.paths.relative;
+    downloadButton.lastChild.textContent=file.body.local?'另存为':'下载原文件';
     $('filePath').title = file.paths.absolute;
     $('fileBadge').textContent = /^[a-z0-9]{1,5}$/.test(file.ext) ? file.ext.toUpperCase() : 'FILE';
     $('fileBadge').dataset.format = file.ext;
     view.className='file-empty';
     view.setAttribute('aria-busy','true');
-    view.append(node('span',file.body.nas?'正在读取 NAS 文件…':'正在通过 SSH 读取文件…'));
+    view.append(node('span',file.body.local?'正在读取本地文件…':file.body.nas?'正在读取 NAS 文件…':'正在通过 SSH 读取文件…'));
+    server.classList.toggle('quick-preview',!!file.quick);
+    treeToggle.hidden=!!file.quick;
+    $('fileSearchAgain').hidden=!file.quick;
     pane.hidden = false;
     hideDrawer();
     server.classList.add('previewing');
-    origin.scrollIntoView({block:'nearest'});
+    if(file.quick)choosePanel('server');
+    else origin.scrollIntoView({block:'nearest'});
     view.focus({preventScroll:true});
     try {
       const res = await fetchFile(file,'preview',s.controller.signal);
@@ -630,5 +641,16 @@ window.remoteFiles = (() => {
   async function nasRequest(body) {
     return (await fetchFile({body},'nas')).json();
   }
-  return {row,figureFile,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing:()=>!!current,busy:()=>!!transferJob,nasRequest,authorized:!!key};
+  async function search(body,signal){
+    return (await fetchFile({body},'search',signal)).json();
+  }
+  function openMatch(location,match,focus){
+    const {names,parts}=match, name=names.at(-1);
+    const source=location.local?{host:'本地课题文件夹',local:true,root:location.local}:location;
+    const file={name,ext:name.includes('.')?name.split('.').pop().toLowerCase():'',
+      paths:entryPaths(source,names,parts),body:{...location,parts},
+      quick:current?.file.quick || {panel:tab,focus}};
+    preview(file,$('projectFileSearch'));
+  }
+  return {row,figureFile,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing:()=>!!current,busy:()=>!!transferJob,nasRequest,search,openMatch,authorized:!!key};
 })();
