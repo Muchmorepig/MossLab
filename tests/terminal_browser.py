@@ -307,10 +307,15 @@ def check_scrollback(page, directory):
     print(f"PASS OpenSSH PTY, interrupt, resize and scrollback in 45000 output lines with {count} DOM rows")
     check_fold(page, "interrupt-34")
     page.locator("#termScreen .xterm-screen").hover()
-    page.mouse.wheel(0, -1500)
+    # One physical notch can scroll a single row on a restored terminal.
+    # Move past the final blank line and compare an actual earlier data row.
+    for _ in range(6):
+        page.mouse.wheel(0, -240)
     expect(latest).to_be_visible()
     expect(rows).not_to_contain_text("interrupt-34")
-    check_fold(page, rows.inner_text().splitlines()[1].strip())
+    marker = re.search(r"(?:row|more)-[0-9]{6}", rows.inner_text())
+    assert marker
+    check_fold(page, marker.group())
     latest.click()
     expect(rows).to_contain_text("interrupt-34")
     page.locator("#termCollapse").click()

@@ -498,6 +498,7 @@ window.projectTerminal = (() => {
     updateStatus();
     const next = live.hidden ? null : session;
     if (displayed && next!==displayed) {
+      cancelHistory(displayed);
       cancelImage(displayed);
       imageStatus.hidden = true;
     }
@@ -1210,12 +1211,21 @@ window.projectTerminal = (() => {
     if (distance<=0 || s.imageJob || !s.ready || !visible(s)) return;
     const id=++historyId;
     const job=s.historyRequest={id,distance};
-    job.timer=setTimeout(()=>{
-      if (s.historyRequest!==job) return;
-      cancelHistory(s);
-      if (visible(s)) imageNotice('读取 tmux 历史超时，请重新上滚。',true);
-    },8000);
-    send(s,JSON.stringify({scrollback:{id}}));
+    function fetchHistory() {
+      if (!s.ready || !visible(s)) return cancelHistory(s);
+      s.lastCapture=performance.now();
+      job.timer=setTimeout(()=>{
+        if (s.historyRequest!==job) return;
+        cancelHistory(s);
+        if (visible(s)) imageNotice('读取 tmux 历史超时，请重新上滚。',true);
+      },8000);
+      send(s,JSON.stringify({scrollback:{id}}));
+    }
+    // A quick return followed by another wheel gesture should not hit the
+    // relay's rate limit. Continue accumulating wheel distance while waiting.
+    const delay=(s.lastCapture??-500)+500-performance.now();
+    if (delay>0) job.timer=setTimeout(fetchHistory,delay);
+    else fetchHistory();
   }
   function historyReply(s,reply) {
     const job=s.historyRequest;

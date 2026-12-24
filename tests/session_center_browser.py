@@ -291,8 +291,7 @@ def check_tmux_scrollback(page, base, headers, body, home):
         expect(latest).to_be_hidden()
         enter("after-click")
         expect(rows).to_contain_text("received-after-click")
-        # Treat the next upward wheel event as a new gesture after the refresh cooldown.
-        page.wait_for_timeout(650)
+        # A second gesture can arrive within the relay rate limit.
         scroll_up()
         history.hover()
         page.mouse.wheel(0, 100_000)
