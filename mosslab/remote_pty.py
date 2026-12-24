@@ -3,12 +3,15 @@ import base64
 from contextlib import contextmanager
 import errno
 import fcntl
+import hashlib
 import json
 import os
 import pty
+import re
 import secrets
 import select
 import shlex
+import shutil
 import signal
 import struct
 import sys
@@ -209,6 +212,48 @@ def relay(master, images):
     return True
 
 
+def launch_error(message):
+    # The parent has already started MLPTY2. Errors must travel through the PTY.
+    os.write(2, ("MossLab: " + message + "\n").encode("utf-8"))
+    os._exit(1)
+
+
+def wechat_override():
+    # Keep the hook identity stable across projects. Codex still controls hook
+    # review/trust. The hook gets the project and slot from the environment.
+    script = os.path.expanduser("~/.local/share/mosslab-mobile/approval.py")
+    if not os.path.isabs(script):
+        launch_error("微信审批需要有效的远程 HOME 目录。")
+    command = "python3 -I " + shlex.quote(script) + " hook"
+    return ('hooks.PermissionRequest=[{matcher="^Bash$",hooks=[{type="command",command='
+            + json.dumps(command, ensure_ascii=False) + ',timeout=330}]}]')
+
+
+def persistent_codex(argv, slot, wechat):
+    tmux = shutil.which("tmux")
+    if not tmux:
+        launch_error("远程服务器未找到 tmux。请安装 tmux 或关闭持久会话后重试。")
+    # A private server per (canonical project, slot) avoids picking up another
+    # project's server environment or changing the user's default tmux server.
+    key = os.getcwdb() + b"\0" + slot.encode("ascii")
+    name = "mosslab-" + hashlib.sha256(key).hexdigest()[:24]
+    os.environ.pop("TMUX", None)
+    os.environ.pop("TMUX_PANE", None)
+    os.environ["MOSSLAB_WECHAT"] = "1" if wechat else "0"
+    # -A atomically attaches or starts the command with the client's cwd.
+    # Multiple argv entries skip tmux's extra shell parsing. Don't interpolate
+    # the project path into a tmux format or a shell command.
+    args = [tmux, "-L", name, "-f", "/dev/null", "new-session", "-A", "-s", name,
+            "--", *argv, ";", "set-option", "-g", "status", "off",
+            ";", "set-option", "-g", "prefix", "None",
+            ";", "set-option", "-s", "escape-time", "30"]
+    if wechat:
+        # Ordinary attach does not update this server environment variable.
+        args += [";", "if-shell", "-F", "#{!=:#{MOSSLAB_WECHAT},1}",
+                 'display-message -d 8000 "此会话启动时未启用微信审批，请 /exit 后重新启动 Codex。"']
+    os.execv(tmux, args)
+
+
 def main():
     config = json.loads(sys.stdin.buffer.readline())
     try:
@@ -223,19 +268,29 @@ def main():
         shell = os.environ.get("SHELL") or "/bin/sh"
         if config["mode"] == "shell":
             os.execl(shell, shell, "-i")
-        # A constant command, no user-supplied command line or interpolated path.
         # Interactive startup also loads tools installed from .bashrc / .zshrc.
         os.environ["MOSSLAB_PROJECT_ROOT"] = os.getcwd()
+        persistent = config.get("persistent") is True
+        wechat = config.get("wechat") is True
+        slot = config.get("slot")
+        if persistent or wechat:
+            if not isinstance(slot, str) or not re.fullmatch("[0-9a-f]{16,32}", slot):
+                launch_error("无效的终端标识 (slot)，请重新打开此终端。")
+            os.environ["MOSSLAB_SLOT"] = slot
         # Per-launch notification options only. Leave the user's approval
         # policy, sandbox and configuration files untouched. MossLab tracks
         # foreground/background itself, including in the same desktop window.
+        # tmux filters OSC 9 and 7501. MossLab also listens for ordinary BEL.
+        method = "bel" if persistent else "osc9"
         command = (
             "set -- --no-alt-screen "
             "-c 'tui.notifications=[\"approval-requested\"]' "
-            "-c 'tui.notification_method=\"osc9\"' "
+            f"-c 'tui.notification_method=\"{method}\"' "
             "-c 'tui.notification_condition=\"always\"' "
             '-C "$MOSSLAB_PROJECT_ROOT"'
         )
+        if wechat:
+            command += " -c " + shlex.quote(wechat_override())
         if config["mode"] == "resume":
             command += " resume"
         # Probe the same PATH as the eventual launch, after interactive shell
@@ -248,7 +303,10 @@ def main():
             'then set -- --no-daemon "$@"; fi; exec codex "$@"'
         )
         # Interpret the probe with /bin/sh even when the login shell is fish.
-        os.execl(shell, shell, "-ic", "exec /bin/sh -c " + shlex.quote(command))
+        argv = [shell, "-ic", "exec /bin/sh -c " + shlex.quote(command)]
+        if persistent:
+            persistent_codex(argv, slot, wechat)
+        os.execv(shell, argv)
 
     images = Images(config["mode"])
     # Unwind any in-progress file write when SSH signals a disconnection.

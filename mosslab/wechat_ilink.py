@@ -1,0 +1,225 @@
+"""Self-binding, owner-only text transport for a dedicated WeChat ClawBot.
+
+https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md
+The caller owns all state, including the current login host, cursor and context.
+Never log a URL, account, request, response or exception from the HTTP client.
+"""
+import base64
+import http.client
+import json
+import re
+import secrets
+import socket
+import ssl
+from urllib.parse import urlencode
+
+
+_BASE = "https://ilinkai.weixin.qq.com"
+_VERSION = (3, 0, 0)  # iLink channel protocol, not the MossLab version
+_LIMIT = 2 * 1024 * 1024
+
+
+class IlinkError(RuntimeError):
+    """A sanitized error suitable for the local UI."""
+
+
+class IlinkExpired(IlinkError):
+    """Stop polling this login until the operator reconnects it."""
+
+
+def _opaque(value, limit=8192):
+    return (isinstance(value, str) and 0 < len(value) <= limit
+            and value.isascii() and value.isprintable() and " " not in value)
+
+
+def _origin(value):
+    # Only a bare HTTPS origin on a Tencent iLink node. Validate on every use,
+    # including when restoring a previously paired account.
+    if not isinstance(value, str) or not re.fullmatch(
+            r"https://ilinkai(?:[0-9]{1,3}|-[a-z0-9]{1,16})?\.weixin\.qq\.com/?", value):
+        raise IlinkError("微信服务地址不受信任")
+    return value.rstrip("/")
+
+
+def _account(value):
+    if (not isinstance(value, dict) or not _opaque(value.get("token"))
+            or not _opaque(value.get("bot_id"), 256)
+            or not _opaque(value.get("user_id"), 256)
+            or not value["user_id"].endswith("@im.wechat")
+            or not value["bot_id"].endswith("@im.bot")):
+        raise IlinkError("微信绑定信息不完整，请重新扫码")
+    return {"token": value["token"], "bot_id": value["bot_id"],
+            "user_id": value["user_id"], "base_url": _origin(value.get("base_url"))}
+
+
+def _unique_fields(pairs):
+    obj = dict(pairs)
+    if len(pairs) != len(obj):
+        raise ValueError
+    return obj
+
+
+def _request(base_url, endpoint, payload=None, token=None, long_poll=False):
+    host = _origin(base_url)[len("https://"):]
+    major, minor, patch = _VERSION
+    headers = {"iLink-App-Id": "bot",
+               "iLink-App-ClientVersion": str(major << 16 | minor << 8 | patch)}
+    body = None
+    if payload is not None:
+        uin = str(secrets.randbits(32)).encode("ascii")
+        headers.update({"Content-Type": "application/json",
+                        "AuthorizationType": "ilink_bot_token",
+                        "X-WECHAT-UIN": base64.b64encode(uin).decode("ascii")})
+        if token is not None:
+            headers["Authorization"] = "Bearer " + token
+            payload["base_info"] = {"channel_version": ".".join(map(str, _VERSION)),
+                                    "bot_agent": "MossLab/0.2.0"}
+        body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+
+    # A direct connection never follows a Location header or reads a proxy
+    # from the environment. No retry on send: a timeout can follow delivery.
+    try:
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        tls.minimum_version = ssl.TLSVersion.TLSv1_2
+        tls.load_default_certs()
+        conn = http.client.HTTPSConnection(host, timeout=35 if long_poll else 15, context=tls)
+        try:
+            conn.request("GET" if body is None else "POST", "/ilink/bot/" + endpoint,
+                         body=body, headers=headers)
+            try:
+                response = conn.getresponse()
+            except socket.timeout:
+                if long_poll:
+                    return None
+                raise
+            with response:
+                if response.status != 200:
+                    raise IlinkError("微信服务请求失败（HTTP %d）" % response.status)
+                raw = response.read(_LIMIT + 1)
+        finally:
+            conn.close()
+    except (socket.timeout, TimeoutError):
+        raise IlinkError("微信服务请求超时") from None
+    except (OSError, http.client.HTTPException, ValueError):
+        raise IlinkError("无法安全连接微信服务") from None
+
+    try:
+        if len(raw) > _LIMIT:
+            raise ValueError
+        result = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields)
+        if not isinstance(result, dict):
+            raise ValueError
+    except (ValueError, RecursionError):
+        raise IlinkError("微信服务返回了无效数据") from None
+    codes = (result.get("ret", 0), result.get("errcode", 0))
+    if -14 in codes:
+        raise IlinkExpired("微信登录已失效，请重新扫码")
+    if any(type(code) is not int or code != 0 for code in codes):
+        raise IlinkError("微信服务拒绝了请求，请检查绑定和会话状态")
+    return result
+
+
+def begin():
+    """Request a new owner binding without reading any other client's tokens."""
+    data = _request(_BASE, "get_bot_qrcode?bot_type=3", {"local_token_list": []})
+    code, url = data.get("qrcode"), data.get("qrcode_img_content")
+    if (not _opaque(code, 512) or not _opaque(url, 2048) or not re.fullmatch(
+            r"https://(?:liteapp\.)?weixin\.qq\.com/(?:q|x)/[a-zA-Z0-9_-]+(?:\?[a-zA-Z0-9_~.=&%+/-]+)?", url)):
+        raise IlinkError("微信返回了无效的绑定二维码")
+    return {"qrcode": code, "url": url}
+
+
+def poll(qrcode, verify_code="", base_url=_BASE):
+    """Poll once. Only scaned_but_redirect changes the next poll's base_url."""
+    if not _opaque(qrcode, 512):
+        raise IlinkError("微信绑定二维码无效")
+    params = {"qrcode": qrcode}
+    if verify_code != "":
+        if not isinstance(verify_code, str) or not re.fullmatch(r"[0-9]{1,12}", verify_code):
+            raise IlinkError("微信验证码应为数字")
+        params["verify_code"] = verify_code
+    data = _request(base_url, "get_qrcode_status?" + urlencode(params), long_poll=True)
+    if data is None:
+        return {"status": "wait"}
+    status = data.get("status")
+    if status == "confirmed":
+        account = _account({"bot_id": data.get("ilink_bot_id"), "user_id": data.get("ilink_user_id"),
+                            "token": data.get("bot_token"), "base_url": data.get("baseurl", base_url)})
+        return {"status": status, "account": account}
+    if status == "scaned_but_redirect":
+        host = data.get("redirect_host")
+        if not _opaque(host, 128):
+            raise IlinkError("微信未返回有效的登录节点")
+        return {"status": status, "base_url": _origin("https://" + host)}
+    if isinstance(status, str) and "need_verifycode" in status:
+        return {"status": "need_verifycode"}
+    if status in ("wait", "scaned", "expired", "verify_code_blocked", "binded_redirect"):
+        return {"status": status}
+    raise IlinkError("微信返回了未知的登录状态")
+
+
+def _message(account, msg):
+    # Approval input must be an unambiguous, completed, direct text message.
+    # Never extract commands from captions, transcripts, replies or quotes.
+    if (not isinstance(msg, dict) or msg.get("from_user_id") != account["user_id"]
+            or msg.get("to_user_id") != account["bot_id"] or msg.get("group_id", "") != ""
+            or type(msg.get("message_type")) is not int or msg["message_type"] != 1
+            or type(msg.get("message_state")) is not int or msg["message_state"] != 2
+            or msg.get("delete_time_ms", 0) != 0 or "ref_msg" in msg
+            or not _opaque(msg.get("context_token"))):
+        return None
+    mid = msg.get("message_id")
+    if type(mid) is int and 0 < mid < 2**64:
+        mid = str(mid)
+    if not (isinstance(mid, str) and re.fullmatch(r"[1-9][0-9]{0,19}", mid) and int(mid) < 2**64):
+        return None
+    items = msg.get("item_list")
+    if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
+        return None
+    item = items[0]
+    if (type(item.get("type")) is not int or item["type"] != 1
+            or item.get("is_completed", True) is not True
+            or item.keys() - {"type", "text_item", "is_completed", "msg_id", "create_time_ms", "update_time_ms"}):
+        return None
+    body = item.get("text_item")
+    if not isinstance(body, dict) or body.keys() != {"text"}:
+        return None
+    text = body["text"]
+    if not isinstance(text, str) or not 0 < len(text) <= 4096 or not text.isprintable() or not text.strip():
+        return None
+    return {"sender": account["user_id"], "text": text, "id": mid, "context": msg["context_token"]}
+
+
+def receive(account, cursor):
+    """Long-poll once. Preserve the previous cursor on idle timeouts."""
+    account = _account(account)
+    if cursor != "" and not _opaque(cursor, 65536):
+        raise IlinkError("微信消息游标无效")
+    data = _request(account["base_url"], "getupdates", {"get_updates_buf": cursor},
+                    account["token"], long_poll=True)
+    if data is None:
+        return cursor, []
+    messages = data.get("msgs", [])
+    next_cursor = data.get("get_updates_buf", "")
+    if not isinstance(messages, list) or (next_cursor != "" and not _opaque(next_cursor, 65536)):
+        raise IlinkError("微信消息响应无效")
+    valid = []
+    for msg in messages:
+        parsed = _message(account, msg)
+        if parsed:
+            valid.append(parsed)
+    return next_cursor or cursor, valid
+
+
+def send(account, context, text):
+    """Reply only to the confirmed owner, using their current conversation."""
+    account = _account(account)
+    if not _opaque(context):
+        raise IlinkError("请先在微信中给机器人发送一条文字消息")
+    if not isinstance(text, str) or not 0 < len(text) <= 4096 or not text.strip():
+        raise IlinkError("微信消息内容无效或过长")
+    msg = {"from_user_id": "", "to_user_id": account["user_id"],
+           "client_id": "mosslab-" + secrets.token_hex(16),
+           "message_type": 2, "message_state": 2, "context_token": context,
+           "item_list": [{"type": 1, "text_item": {"text": text}}]}
+    _request(account["base_url"], "sendmessage", {"msg": msg}, account["token"])

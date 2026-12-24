@@ -109,6 +109,9 @@ def check_browser(url, project_path, tmp):
             remote_files_browser.check_files(page, url, Path(project_path))
             remote_files_browser.check_access(url, Path(project_path))
             check_nas(page, tmp)
+            from mobile_browser import check_mobile, check_mobile_api
+            check_mobile_api(page, url)
+            check_mobile(page)
             check_scrollback(page, project_path)
             previous = page.viewport_size
             try:
@@ -212,6 +215,11 @@ def check(tmp):
 if __name__ == "__main__":
     from codex_launch import check_launch
     check_launch()
+    import unittest
+    for name in ("test_persistent_pty.py", "test_wechat_ilink.py", "test_mobile_approval.py"):
+        suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"), pattern=name)
+        if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
+            raise SystemExit(1)
     with tempfile.TemporaryDirectory() as directory:
         check(Path(directory))
     print("PASS native file tree over OpenSSH in Chrome")

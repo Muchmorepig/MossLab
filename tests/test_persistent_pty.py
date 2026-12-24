@@ -1,0 +1,194 @@
+"""Exercise real MLPTY2 framing with a fake Codex and optional real tmux on Linux."""
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import select
+import shlex
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+PTY = (Path(__file__).resolve().parents[1] / "mosslab/remote_pty.py").read_bytes()
+TMUX = shutil.which("tmux")
+SLOT = "0123456789abcdef"
+
+CODEX = r'''#!/usr/bin/python3 -I
+import json, os, sys
+if sys.argv[1:] == ["--help"]:
+    print("  --no-daemon")
+    sys.exit()
+with open("started.jsonl", "a") as f:
+    print(json.dumps([sys.argv[1:], os.getcwd(), os.environ["MOSSLAB_PROJECT_ROOT"],
+                      os.environ.get("MOSSLAB_SLOT"), os.getpid()]), file=f)
+print("codex-ready", flush=True)
+for line in sys.stdin:
+    if line.strip() == "quit":
+        break
+    print("reply-" + line.strip(), flush=True)
+'''
+
+# Capture the exact argv. Run the pane's command as separate arguments, like tmux.
+FAKE_TMUX = r'''#!/usr/bin/python3 -I
+import json, os, sys
+assert "TMUX" not in os.environ and "TMUX_PANE" not in os.environ
+with open("tmux.jsonl", "a") as f:
+    print(json.dumps(sys.argv[1:]), file=f)
+argv = sys.argv[sys.argv.index("--") + 1:sys.argv.index(";")]
+os.execv(argv[0], argv)
+'''
+
+
+class Terminal:
+    def __init__(self, process):
+        self.process = process
+        self.output = b""
+
+    def read(self, size):
+        data = b""
+        while len(data) < size:
+            stream = self.process.stdout
+            assert select.select([stream], [], [], 8)[0], self.output
+            chunk = stream.read(size - len(data))
+            assert chunk, self.output
+            data += chunk
+        return data
+
+    def until(self, marker=None):
+        deadline = time.monotonic() + 10
+        while marker is None or marker not in self.output:
+            assert time.monotonic() < deadline, self.output[-1000:]
+            length, = struct.unpack(">I", self.read(4))
+            if not length:
+                assert marker is None, self.output
+                self.process.stdin.close()
+                return self.process.wait(timeout=5)
+            self.output += self.read(length)
+
+    def send(self, text):
+        self.process.stdin.write(struct.pack(">I", len(text)) + text)
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "Linux SSH PTY")
+class PersistentPTY(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.home = self.base / "home ' $(touch injected)"
+        self.project = self.base / "项目 ' $(touch injected) #{session_name}"
+        self.project.mkdir()
+        self.home.mkdir()
+        self.bin = self.base / "bin"
+        self.bin.mkdir()
+        self.env = dict(HOME=str(self.home), PATH=str(self.bin), LANG="C.UTF-8",
+                        SHELL="/bin/bash", TMUX_TMPDIR=tmp.name, TMUX="old", TMUX_PANE="%99")
+        (self.home / ".bashrc").write_text('export PATH="$HOME:/usr/bin:/bin"\n'
+                                            'if [[ $MODE == shell ]]; then echo plain-shell; exit; fi\n')
+        (self.home / "codex").write_text(CODEX)
+        (self.home / "codex").chmod(0o700)
+
+    @contextmanager
+    def launch(self, mode="codex", slot=SLOT, persistent=True, wechat=False, root=None):
+        config = dict(root=str(root or self.project), rows=32, cols=120, mode=mode,
+                      persistent=persistent, slot=slot, wechat=wechat)
+        cmd = [sys.executable, "-I", "-u", "-c", f"import sys;exec(sys.stdin.buffer.read({len(PTY)}))"]
+        with subprocess.Popen(cmd, env=dict(self.env, MODE=mode), bufsize=0,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
+            try:
+                p.stdin.write(PTY + json.dumps(config).encode() + b"\n")
+                terminal = Terminal(p)
+                self.assertEqual(terminal.read(7), b"MLPTY2\n")
+                yield terminal
+                if not p.stdin.closed:
+                    p.stdin.close()  # simulate a dropped SSH channel
+                    self.assertEqual(p.wait(timeout=5), 0)
+            finally:
+                if p.poll() is None:
+                    p.kill()
+
+    def fake_tmux(self):
+        (self.bin / "tmux").write_text(FAKE_TMUX)
+        (self.bin / "tmux").chmod(0o700)
+
+    def records(self, file="started.jsonl", root=None):
+        return [json.loads(line) for line in ((root or self.project) / file).read_text().splitlines()]
+
+    def test_missing_tmux_and_invalid_slot_fail_closed_but_shell_is_unchanged(self):
+        with self.launch() as t:
+            self.assertNotEqual(t.until(), 0)
+            self.assertIn(b"tmux", t.output)
+        for slot in (None, 7, "a" * 15, "b" * 33, "A" * 16, "a" * 16 + "\n", "０" * 16):
+            with self.launch(slot=slot, wechat=True) as t:
+                self.assertNotEqual(t.until(), 0)
+                self.assertIn(b"slot", t.output)
+        with self.launch(mode="shell", wechat=True, slot="invalid") as t:
+            self.assertEqual(t.until(), 0)
+            self.assertIn(b"plain-shell", t.output)
+        self.assertFalse((self.project / "started.jsonl").exists())
+
+    def test_slot_root_binding_and_hook_quoting(self):
+        self.fake_tmux()
+        other = self.base / "other"
+        other.mkdir()
+        for params in ({}, dict(wechat=True, mode="resume"), dict(slot="a" * 32),
+                       dict(root=other), dict(persistent=False, wechat=True)):
+            with self.launch(**params) as t:
+                t.until(b"codex-ready")
+                t.send(b"quit\r")
+                self.assertEqual(t.until(), 0)
+        one, two, three = self.records("tmux.jsonl")
+        four, = self.records("tmux.jsonl", other)
+        for argv in (one, two, three, four):
+            self.assertRegex(argv[1], r"^mosslab-[a-f0-9]{24}$")
+            self.assertEqual(argv[:9], ["-L", argv[1], "-f", "/dev/null", "new-session",
+                                       "-A", "-s", argv[1], "--"])
+        self.assertEqual(one[1], two[1])
+        self.assertEqual(len({one[1], three[1], four[1]}), 3)
+        plain, resume, _, transient = self.records()
+        self.assertFalse(any(item.startswith("hooks.") for item in plain[0]))
+        self.assertIn('tui.notification_method="bel"', plain[0])
+        self.assertIn('tui.notification_method="osc9"', transient[0])
+        self.assertEqual(resume[0][-1], "resume")
+        for args, cwd, root, slot, _ in (resume, transient):
+            self.assertEqual([cwd, root, slot], [str(self.project), str(self.project), SLOT])
+            self.assertEqual(args[args.index("-C") + 1], str(self.project))
+            self.assertEqual(args[:2], ["--no-daemon", "--no-alt-screen"])
+            override, = [item for item in args if item.startswith("hooks.")]
+            prefix = 'hooks.PermissionRequest=[{matcher="^Bash$",hooks=[{type="command",command='
+            suffix = ',timeout=330}]}]'
+            self.assertTrue(override.startswith(prefix) and override.endswith(suffix))
+            command = json.loads(override[len(prefix):-len(suffix)])
+            script = self.home / ".local/share/mosslab-mobile/approval.py"
+            self.assertEqual(shlex.split(command), ["python3", "-I", str(script), "hook"])
+        self.assertFalse(any(self.base.rglob("injected")))
+
+    @unittest.skipUnless(TMUX, "tmux not installed")
+    def test_real_disconnect_and_reattach(self):
+        (self.bin / "tmux").symlink_to(TMUX)
+        # Even on assertion failure, only clean up sockets under this fixture.
+        def cleanup():
+            for sock in self.base.glob("tmux-*/mosslab-*"):
+                subprocess.run([TMUX, "-S", str(sock), "kill-server"], capture_output=True, timeout=5)
+        self.addCleanup(cleanup)
+        with self.launch() as first:
+            first.until(b"codex-ready")
+        with self.launch(slot="b" * 16) as sibling:
+            sibling.until(b"codex-ready")
+            sibling.send(b"quit\r")
+            self.assertEqual(sibling.until(), 0)
+        with self.launch(mode="resume", wechat=True) as second:
+            second.until(b"/exit")
+            second.send(b"again\r")
+            second.until(b"reply-again")
+            second.send(b"quit\r")
+            self.assertEqual(second.until(), 0)
+        self.assertEqual([entry[3] for entry in self.records()], [SLOT, "b" * 16])
+
+
+if __name__ == "__main__":
+    unittest.main()

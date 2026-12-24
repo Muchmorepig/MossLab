@@ -32,7 +32,7 @@ window.projectTerminal = (() => {
   const shellTabs = $('termShellTabs'), codexTab = $('termTabCodex');
   const visible = s => s === session && !live.hidden;
 
-  let assets, review, reviewAssets;
+  let assets, review, reviewAssets, mobileAssets;
   const encoder = new TextEncoder();
   const screen = $('termScreen');
   const searchBar = $('termSearch');
@@ -63,7 +63,7 @@ window.projectTerminal = (() => {
   let returnFocus = null, returnToBar = false;
   // A deliberate close keeps only the launch choice in this project. Never
   // keep a WebSocket, terminal buffer or queued input for the next connection.
-  let closedMode = null;
+  let closedMode = null, closedPersistent = false;
   const launchButtons = {shell:$('termShell'), codex:$('termCodex'), resume:$('termResume')};
   const launchLabels = {shell:'打开 Shell',codex:'启动 Codex',resume:'继续会话'};
   const reconnectLabels = {shell:'重新连接 Shell', codex:'重新连接 Codex', resume:'重新选择会话'};
@@ -276,7 +276,7 @@ window.projectTerminal = (() => {
     $('termCount').textContent = sessions.length+'/'+maxSessions;
     indicator.dataset.state = report?.state==='error' ? 'error' : target?.state || '';
     const activity = target?.backgroundOutput && target.ready ? ' · 有新输出' : '';
-    const idle = !p?.root ? '未关联服务器' : closedMode ? '已关闭' : '未连接';
+    const idle = !p?.root ? '未关联服务器' : closedMode ? (closedPersistent ? '已断开' : '已关闭') : '未连接';
     indicator.textContent = pending ? attentionText : report?.label || (target ? target.message + activity : idle);
     indicator.title = indicator.textContent;
     peek.disabled = onPage() && live.hidden && !closedMode;
@@ -294,7 +294,7 @@ window.projectTerminal = (() => {
     for (const s of sessions) {
       const b = s.button;
       s.retry.hidden = !s.ended;
-      s.close.title = '关闭 '+tabName(s)+(s===session ? ' (Ctrl+Alt+W)' : '');
+      s.close.title = '关闭 '+tabName(s)+(s.persistent && s.ready ? '，保留 tmux 会话' : '')+(s===session ? ' (Ctrl+Alt+W)' : '');
       b.setAttribute('aria-pressed',String(s===session));
       b.dataset.state = needsAttention(s) ? 'attention' : s.ended ? s.state :
         s===session ? 'active' : s.backgroundOutput ? 'unread' : s.state;
@@ -367,6 +367,24 @@ window.projectTerminal = (() => {
     settings.showModal();
   }
   for (const id of ['termStartSettings','termLiveSettings','termSettings']) $(id).onclick = openSettings;
+  $('termMobile').onclick = async () => {
+    const project = currentProject();
+    const error = $('termSettingsError');
+    if (!key) { error.textContent = '请从桌面版或本次启动的 SSH 专用地址打开。'; return; }
+    if (!project?.root) { error.textContent = '请先在本课题关联服务器目录。'; return; }
+    error.textContent = '';
+    $('termMobile').disabled = true;
+    try {
+      mobileAssets ??= Promise.all(['/mobile.css','/mobile.js'].map(loadFile));
+      await mobileAssets;
+      if (settings.open && currentProject()===project) window.openMobileSettings(project, key, loadFile);
+    } catch {
+      mobileAssets = null;
+      error.textContent = '无法加载远程设置，请重试。';
+    } finally {
+      $('termMobile').disabled = false;
+    }
+  };
   $('termSettingsClose').onclick = () => settings.close();
   settings.onclose = () => {
     if (!live.hidden) focusTerminal();
@@ -557,6 +575,7 @@ window.projectTerminal = (() => {
     }
     $('termIntro').textContent = !bound
       ? '关联服务器上的课题目录，之后就能在这里运行 Codex 或使用 Shell。'
+      : closedMode && closedPersistent ? '已断开终端。重新连接 Codex 可接回仍在运行的 tmux 会话。'
       : closedMode ? '会话已关闭。重新连接将在当前课题目录中开启新会话。'
       : session?.collapsed ? '可回看上次输出，或在当前课题目录中开启新会话。'
       : '最多打开 '+maxSessions+' 个终端标签，Codex 占用其中一个。';
@@ -589,6 +608,11 @@ window.projectTerminal = (() => {
   };
 
   function connected() { return sessions.some(s => !s.ended); }
+  function disconnectNotice() {
+    if (!codex()?.persistent || !codex().ready) return '所有 SSH 会话都会断开，远端程序可能停止。';
+    return 'SSH 连接将断开，Codex 会保留在服务器的 tmux 中。' +
+      (shells().some(s=>!s.ended) ? '普通 Shell 中的程序可能停止。' : '');
+  }
 
   function state(s, kind, text) {
     s.state = kind;
@@ -715,6 +739,9 @@ window.projectTerminal = (() => {
   }
   function leave() {
     closedMode = returnFocus = null;
+    closedPersistent = false;
+    if ($('mobileDialog').open) $('mobileDialog').close();
+    if (settings.open) settings.close();
     setHeight(35);
     for (const s of [...sessions]) dispose(s);
     if (renameDialog.open) renameDialog.close();
@@ -729,7 +756,10 @@ window.projectTerminal = (() => {
   }
   function closeSession(s) {
     if (!present(s)) return;
-    if (s.ready && !confirm('关闭 '+tabName(s)+' 将清空本次输出，远程前台程序可能停止。确定关闭？')) {
+    const prompt = s.persistent
+      ? '关闭标签会清空本地输出，Codex 将保留在服务器的 tmux 中。要结束会话，请返回 Codex 输入 /exit。确定断开？'
+      : '关闭 '+tabName(s)+' 将清空本次输出，远程前台程序可能停止。确定关闭？';
+    if (s.ready && !confirm(prompt)) {
       focusTerminal();
       return;
     }
@@ -746,6 +776,7 @@ window.projectTerminal = (() => {
       return;
     }
     closedMode = s.mode;
+    closedPersistent = !!s.persistent && s.ready;
     resetDock();
     show();
     if (onPage()) launchButtons[closedMode].focus({preventScroll:true});
@@ -1120,9 +1151,10 @@ window.projectTerminal = (() => {
         if (result.image) imageReply(s,result.image);
         else if (result.ready) {
           s.ready = true;
+          s.persistent = !shell && result.persistent === true;
           s.term.options.disableStdin = false;
           send(s, JSON.stringify({cols:s.term.cols, rows:s.term.rows}));
-          state(s,'ready', '已连接');
+          state(s,'ready', s.persistent ? '已连接 · tmux' : '已连接');
           if (visible(s) && searchBar.hidden && (panel.contains(document.activeElement) ||
               document.activeElement === document.body)) focusTerminal();
         } else if (result.error) end(s, 'error', result.error);
@@ -1156,5 +1188,5 @@ window.projectTerminal = (() => {
     session?.term?.focus();
   };
   window.addEventListener('pagehide', leave);
-  return {show, leave, connected, layout};
+  return {show, leave, connected, layout, disconnectNotice};
 })();

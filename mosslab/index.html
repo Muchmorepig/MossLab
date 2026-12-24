@@ -644,6 +644,11 @@
     <span>显示底部状态栏<small>适用于本机所有课题，隐藏后仍可使用快捷键。</small></span>
     <input type="checkbox" id="termShowStatus" role="switch" checked>
   </label>
+  <button id="termMobile" type="button" aria-haspopup="dialog" aria-controls="mobileDialog">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18.5h4M9 10l2 2 4-4"/></svg>
+    持久会话与微信审批
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+  </button>
   <div id="termSettingsError" role="alert" class="error"></div>
   <h3>终端快捷键</h3>
   <dl>
@@ -666,6 +671,70 @@
   </dl>
   <small>粘贴的图片会保存在远端课题的 .mosslab/images/ 目录，关闭会话后仍保留。请在 Codex 输入框确认附件后再发送。</small>
   <small>双击 Shell 标签可改名。× 只关闭对应标签，收起终端会保留所有连接。</small>
+</dialog>
+<dialog id="mobileDialog" aria-labelledby="mobileTitle">
+  <div class="term-settings-head">
+    <h2 id="mobileTitle">持久会话与微信审批</h2>
+    <button id="mobileClose" type="button" aria-label="关闭远程设置">×</button>
+  </div>
+  <div id="mobileProject"><strong></strong><small></small></div>
+  <div class="mobile-row">
+    <span id="mobileStatus" role="status"></span>
+    <button id="mobileRefresh" type="button">刷新状态</button>
+  </div>
+  <div class="mobile-options">
+    <label for="mobilePersistent">
+      <span>用 tmux 保持 Codex 会话<small>断线后在服务器继续运行。重新启动 Codex 可接回会话，输入 <code>/exit</code> 才会结束。普通 Shell 不受影响。</small></span>
+      <input id="mobilePersistent" type="checkbox" role="switch" disabled>
+    </label>
+    <label for="mobileWechat">
+      <span>微信 ClawBot 审批<small>需开启 tmux 并绑定微信。私聊会收到服务器名、课题目录名、会话短编号和白名单内的只读命令。5 分钟未处理则转回终端。</small></span>
+      <input id="mobileWechat" type="checkbox" role="switch" disabled>
+    </label>
+    <div class="mobile-row">
+      <small id="mobileAccount"></small>
+      <button id="mobileBind" type="button" hidden>扫码绑定</button>
+      <button id="mobileUnbind" type="button" hidden>解除绑定</button>
+    </div>
+  </div>
+  <div id="mobilePair" hidden>
+    <canvas id="mobileQR" aria-label="ClawBot 登录二维码" role="img"></canvas>
+    <div>
+      <strong id="mobileScan" role="status"></strong>
+      <small>请勿分享二维码。登录凭据保存在该服务器账号的主目录下。确认后在私聊发送「待审批」。</small>
+      <form id="mobileVerify" autocomplete="off" hidden>
+        <label for="mobileCode">微信验证码</label>
+        <div class="mobile-row">
+          <input id="mobileCode" inputmode="numeric" required pattern="[0-9]{1,12}" maxlength="12" autocomplete="off">
+          <button type="submit">验证</button>
+        </div>
+      </form>
+      <button id="mobileStop" type="button">停止扫码</button>
+    </div>
+  </div>
+  <div id="mobileSetup" hidden>
+    <strong>首次启用</strong>
+    <ol>
+      <li>在微信给 ClawBot 发「待审批」，建立私聊。</li>
+      <li>新启动 Codex，输入 <code>/hooks</code>，核对并信任 MossLab 的 <code>PermissionRequest</code> 钩子。已有会话需先 <code>/exit</code> 再启动。</li>
+      <li>微信回复「同意 编号」或「拒绝 编号」，仅处理这一次申请。</li>
+    </ol>
+  </div>
+  <div id="mobileActivity" hidden>
+    <section id="mobilePending" hidden>
+      <h3>待审批</h3><ul></ul>
+    </section>
+    <details id="mobileHistory">
+      <summary>最近审批记录</summary><ul></ul>
+    </details>
+  </div>
+  <div id="mobileFoot">
+    <div>
+      <span id="mobileError" role="alert" class="error"></span>
+      <span id="mobileNote" role="status"></span>
+    </div>
+    <button id="mobileSave" class="primary" type="button" disabled>保存设置</button>
+  </div>
 </dialog>
 <dialog id="onlineDialog"><h2>导入在线文献</h2>
 <form id="paperSearch"><label for="onlineQuery">DOI、PMID、论文标题或链接</label><input id="onlineQuery" required placeholder="在 Europe PMC 中查找"><button class="primary">查找文献</button></form>

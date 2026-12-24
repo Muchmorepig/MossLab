@@ -10,6 +10,7 @@ from urllib.request import urlopen
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "target" / "mosslab-web"
 PACKAGES = {
+    ("qrcode-generator", "1.4.4"): {"qrcode.js": "qrcode.js"},
     ("markdown-it", "14.1.1"): {"dist/markdown-it.min.js": "markdown-it.js", "LICENSE": "markdown-it-LICENSE.txt"},
     ("papaparse", "5.5.3"): {"papaparse.min.js": "papaparse.js", "LICENSE": "papaparse-LICENSE.txt"},
     # The desktop runtime can lag behind Chrome. Bundle PDF.js's own compatibility

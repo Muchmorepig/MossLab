@@ -31,6 +31,9 @@ pub(super) fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     let js = "text/javascript; charset=utf-8";
     let css = "text/css; charset=utf-8";
     Some(match path {
+        "/mobile.js" => (js, include_bytes!("../mosslab/mobile.js")),
+        "/mobile.css" => (css, include_bytes!("../mosslab/mobile.css")),
+        "/qrcode.js" => (js, include_bytes!("../target/mosslab-web/qrcode.js")),
         "/terminal.js" => (js, include_bytes!("../mosslab/terminal.js")),
         "/terminal.css" => (css, include_bytes!("../mosslab/terminal.css")),
         "/figure-links.js" => (js, include_bytes!("../mosslab/figure-links.js")),
@@ -160,7 +163,15 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
         Some("resume") => "resume",
         _ => return Err(INVALID),
     };
-    let (host, root) = tokio::task::spawn_blocking(move || target(&app.db, &v))
+    let (host, root, prefs) = tokio::task::spawn_blocking(move || {
+        let (host, root) = target(&app.db, &v)?;
+        let prefs = if mode == "shell" {
+            super::mobile::Settings::default()
+        } else {
+            super::mobile::settings(&app.db, &v, false).map_err(|_| "无法读取持久会话设置。")?
+        };
+        Ok::<_, &'static str>((host, root, prefs))
+    })
         .await
         .map_err(|_| INVALID)??;
     // The remote command contains only a compile-time byte count. Paths and
@@ -178,7 +189,8 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
         .map_err(|_| "无法启动本机 OpenSSH 客户端。")?;
     let mut tx = child.stdin.take().ok_or(CONNECTION)?;
     let mut rx = child.stdout.take().ok_or(CONNECTION)?;
-    let config = json!({"mode":mode,"root":root,"rows":rows,"cols":cols});
+    let config = json!({"mode":mode,"root":root,"rows":rows,"cols":cols,
+        "slot":prefs.slot,"persistent":prefs.persistent,"wechat":prefs.wechat});
     let init = async {
         tx.write_all(PTY).await?;
         tx.write_all(format!("{config}\n").as_bytes()).await?;
@@ -195,8 +207,13 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
         b"NO_DIR\n" => return Err("远程目录不存在或无法进入，请检查课题目录。"),
         _ => return Err("服务器启动信息干扰了终端，请检查非交互式 Shell 的输出。"),
     }
+    let mut ready = json!({"ready":true});
+    if prefs.persistent {
+        ready["persistent"] = json!(true);
+        ready["wechat"] = json!(prefs.wechat);
+    }
     socket
-        .send(Message::Text(r#"{"ready":true}"#.into()))
+        .send(Message::Text(ready.to_string().into()))
         .await
         .map_err(|_| LOST)?;
     pump(socket, &mut tx, &mut rx, mode != "shell").await?;

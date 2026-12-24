@@ -405,7 +405,7 @@ async function loadProjects(){
 loadProjects();
 $('backHome').onclick=()=>{
   if((dirty||memoryDirty)&&!confirm('课题还有未保存的修改。返回首页并放弃这些修改？'))return;
-  if(window.projectTerminal?.connected()&&!confirm('返回首页将断开本课题的全部 SSH 会话，远端程序可能停止。继续？'))return;
+  if(window.projectTerminal?.connected()&&!confirm(window.projectTerminal.disconnectNotice()+'确定返回首页？'))return;
   $('reader').close();
   window.remoteFiles?.closePreview();
   window.projectTerminal?.leave();
@@ -418,7 +418,7 @@ function confirmDesktopClose(){
   const downloading=window.remoteFiles?.busy();
   if(!dirty&&!memoryDirty&&!live&&!downloading)return true;
   stat('closeHeading',downloading?'取消下载并退出？':live?'断开 SSH 并退出？':'课题有未保存的修改');
-  stat('closeDetails',(downloading?'退出将中断当前文件下载。':'')+(live?'所有 SSH 会话都会断开，远端程序可能停止。':'')+
+  stat('closeDetails',(downloading?'退出将中断当前文件下载。':'')+(live?window.projectTerminal.disconnectNotice():'')+
        (dirty||memoryDirty?'退出后会丢失本次修改。可以返回课题保存后再退出。':''));
   stat('discardAndClose',dirty||memoryDirty?'放弃修改并退出':downloading?'取消下载并退出':'断开并退出');
   if(!$('desktopClose').open)$('desktopClose').showModal();

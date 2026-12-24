@@ -15,6 +15,7 @@ mod remote_files;
 mod workbook;
 mod storage;
 mod terminal;
+mod mobile;
 
 use axum::{
     body::{to_bytes, Body}, extract::{Request, State},
@@ -38,6 +39,11 @@ const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS project(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
 CREATE TABLE IF NOT EXISTS project_directory(
  project INTEGER PRIMARY KEY REFERENCES project(id), host TEXT NOT NULL, root TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mobile_terminal(
+ project INTEGER NOT NULL REFERENCES project(id), host TEXT NOT NULL, root TEXT NOT NULL,
+ slot TEXT NOT NULL UNIQUE, persistent INTEGER NOT NULL DEFAULT 0, wechat INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(project,host,root)
 );
 CREATE TABLE IF NOT EXISTS app_preferences(
  id INTEGER PRIMARY KEY CHECK(id=1), theme TEXT NOT NULL DEFAULT 'auto', history INTEGER NOT NULL DEFAULT 6,
@@ -261,12 +267,13 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     }
     let launched = request.headers().contains_key(header::ORIGIN)
         && request.headers().get("X-MossLab-SSH").map(|v| v.as_bytes()) == Some(app.terminal_key.as_bytes());
-    if method == Method::POST && matches!(path.as_str(), "/api/remote/preview" | "/api/remote/prepare" | "/api/remote/nas" | "/api/remote/sheet") {
+    if method == Method::POST && matches!(path.as_str(), "/api/remote/mobile" | "/api/remote/preview" | "/api/remote/prepare" | "/api/remote/nas" | "/api/remote/sheet") {
         if !launched {
             return Err(Problem(StatusCode::FORBIDDEN,"请从桌面版或本次启动的 SSH 专用地址打开。"));
         }
         let body = tokio::time::timeout(Duration::from_secs(15), to_bytes(request.into_body(), 128 * 1024))
             .await.map_err(|_| bad("请求超时"))?.map_err(|_| bad("文件请求过大"))?;
+        if path == "/api/remote/mobile" { return mobile::handle(app, &body).await; }
         if path == "/api/remote/nas" { return nas::handle(app, &body).await; }
         if path == "/api/remote/sheet" { return remote_files::sheet(app, &body).await; }
         return remote_files::handle(app, &body, path == "/api/remote/prepare").await;

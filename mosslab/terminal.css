@@ -209,20 +209,20 @@ body:has(#termLive.expanded) { overflow:hidden; }
 #termSettingsDialog label { padding:14px; border-radius:9px; background:#eff4ec; margin:16px 0 0; cursor:pointer; }
 #termSettingsDialog small { display:block; font-weight:400; color:#567060; line-height:1.6; }
 #termSettingsDialog label small { margin-top:4px; }
-#termShowStatus {
+:is(#termShowStatus,#mobilePersistent,#mobileWechat) {
   appearance:none; flex:none; cursor:pointer; border-radius:16px; margin:0; width:37px; height:22px;
   background:#839088; border:0; padding:3px;
 }
-#termShowStatus::before { content:""; display:block; width:16px; height:16px; border-radius:50%; background:white; }
-#termShowStatus:checked { background:#296444; }
-#termShowStatus:checked::before { transform:translateX(15px); }
-#termShowStatus:disabled { opacity:.6; }
+:is(#termShowStatus,#mobilePersistent,#mobileWechat)::before { content:""; display:block; width:16px; height:16px; border-radius:50%; background:white; }
+:is(#termShowStatus,#mobilePersistent,#mobileWechat):checked { background:#296444; }
+:is(#termShowStatus,#mobilePersistent,#mobileWechat):checked::before { transform:translateX(15px); }
+:is(#termShowStatus,#mobilePersistent,#mobileWechat):disabled { opacity:.6; }
 #termSettingsDialog h3 { font-size:15px; margin:20px 0 6px; }
 #termSettingsDialog dl { margin:0 0 14px; }
 #termSettingsDialog dl div { flex-wrap:wrap; gap:6px; padding-block:9px; border-bottom:1px solid #e5eae2; font-size:14px; }
 #termSettingsDialog dd { margin:0; font-size:12px; color:#586c5d; white-space:nowrap; }
 #termSettingsDialog kbd { padding:2px 6px; font:12px Consolas,monospace; border:1px solid #ced8cd; border-radius:5px; background:#f6f8f3; color:#294535; }
-@media(forced-colors:active) { #termShowStatus { appearance:auto; } }
+@media(forced-colors:active) { :is(#termShowStatus,#mobilePersistent,#mobileWechat) { appearance:auto; } }
 
 /* One pinned Codex slot, a horizontally scrolling strip of independent shells,
    and a stationary reminder. The PTY surfaces themselves never leave the DOM. */
@@ -351,3 +351,10 @@ body:has(#termLive.expanded) { overflow:hidden; }
 #termSessionList span { overflow-wrap:anywhere; }
 #termSessionList kbd { font:12px Consolas,monospace; color:var(--ml-muted); }
 #termSessionList svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.6; }
+
+#termMobile {
+  display:flex; align-items:center; gap:10px; width:100%; margin-top:10px; padding:13px 14px;
+  font-size:14px; font-weight:600; border-radius:9px; border-color:var(--ml-line,#c7d6c6);
+}
+#termMobile svg { width:19px; height:19px; stroke:currentColor; stroke-width:1.8; fill:none; stroke-linecap:round; stroke-linejoin:round; }
+#termMobile svg:last-child { margin-left:auto; width:16px; }
