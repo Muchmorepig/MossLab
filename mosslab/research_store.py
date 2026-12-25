@@ -1,13 +1,10 @@
 """Persistence shared with the native research workbench schema."""
 if __package__:
-    from . import chat, storage
+    from . import chat, project_store, storage
 else:
     import chat
+    import project_store
     import storage
-
-
-class RevisionConflict(ValueError):
-    pass
 
 
 def chat_settings(obj, field):
@@ -44,19 +41,12 @@ def run(db, path, obj, field):
         raise ValueError("请选择有效课题")
     if path in ("/api/research/storage", "/api/research/location", "/api/research/sync", "/api/research/default-location"):
         return storage.settings(db, pid, path.rsplit("/", 1)[1], obj, field)
-    if path == "/api/research/memory":
-        rev = obj.get("revision")
-        if type(rev) is not int or not 0 <= rev < 2**63-1:
-            raise ValueError("请检查记忆版本")
-        if "memory" not in obj:
-            raise ValueError("缺少记忆字段")
-        memory = field(obj, "memory", 24000, True)
-        cur = (db.execute("INSERT OR IGNORE INTO project_memory VALUES(?,?,1)", (pid, memory)) if rev == 0 else
-               db.execute("UPDATE project_memory SET memory=?,revision=revision+1 WHERE project=? AND revision=?",
-                          (memory, pid, rev)))
-        if not cur.rowcount:
-            raise RevisionConflict("记忆已在其他窗口更新，请保留当前草稿并重新打开课题")
-        return storage.changed(db, pid, "memory", {"revision": rev + 1})
+    if path == "/api/research/project-state":
+        return project_store.run(db, pid, obj)
+    if path in ("/api/research/brief", "/api/research/memory"):
+        kind = path.rsplit("/", 1)[1]
+        result = project_store.save(db, pid, kind, obj, field)
+        return storage.changed(db, pid, kind, result)
     if path == "/api/research/chat-history":
         return chat_history(db, pid, obj)
     if path == "/api/research/chat-settings":
@@ -83,16 +73,6 @@ def run(db, path, obj, field):
             (?2='' OR instr(lower(title),lower(?2)) OR instr(lower(source),lower(?2)) OR instr(lower(body),lower(?2))) ORDER BY id DESC""", (pid, q))
         ideas = db.execute("SELECT content FROM project_hypothesis WHERE project=? ORDER BY id DESC", (pid,))
         return {"brief": dict(brief) if brief else None, "documents": list(map(dict, docs)), "hypotheses": [r[0] for r in ideas]}
-    if path.endswith("/brief"):
-        rev = obj.get("revision")
-        if type(rev) is not int:
-            raise ValueError("缺少课题版本")
-        fields = [field(obj, key, limit, True) for key, limit in (("direction",12000), ("plan",30000), ("datasets",30000))]
-        cur = (db.execute("INSERT OR IGNORE INTO project_brief VALUES(?,?,?,?,1)", [pid,*fields]) if rev == 0 else
-               db.execute("UPDATE project_brief SET direction=?,plan=?,datasets=?,revision=revision+1 WHERE project=? AND revision=?", [*fields,pid,rev]))
-        if not cur.rowcount:
-            raise ValueError("课题已在其他窗口更新，请保留当前草稿并重新打开课题")
-        return storage.changed(db, pid, "brief", {"revision":rev + 1})
     if path == "/api/research/import":
         return storage.archive(db, pid, obj, field)
     if path.endswith("/document"):

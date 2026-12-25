@@ -9,6 +9,7 @@ mod credentials;
 mod models;
 mod preferences;
 mod personal;
+mod project_state;
 mod directory;
 mod nas;
 mod research;
@@ -255,6 +256,11 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     }
     if method == Method::GET {
         let asset: Option<(&str, &'static [u8])> = match path.as_str() {
+            "/research-workspace.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/research-workspace.js"))),
+            "/research-workspace.css" => Some(("text/css; charset=utf-8",include_bytes!("../mosslab/research-workspace.css"))),
+            "/project-home.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/project-home.js"))),
+            "/project-home.css" => Some(("text/css; charset=utf-8",include_bytes!("../mosslab/project-home.css"))),
+            "/project-suggestions.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/project-suggestions.js"))),
             "/research.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/research.js"))),
             "/keybindings.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/keybindings.js"))),
             "/shortcuts.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/shortcuts.js"))),

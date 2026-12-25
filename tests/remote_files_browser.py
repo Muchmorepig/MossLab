@@ -118,7 +118,9 @@ def check_preview_tree(page, view):
         assert view.bounding_box()["width"] > width + 160
         expect(view).to_have_js_property("scrollTop",360)
         page.keyboard.press("Alt+4")
+        expect(page.locator("#memoryText")).to_be_visible()
         page.keyboard.press("Alt+6")
+        expect(view).to_be_visible()
         expect(sidebar).to_be_hidden()
         for w in (947,540,320):
             page.set_viewport_size(dict(width=w, height=650))

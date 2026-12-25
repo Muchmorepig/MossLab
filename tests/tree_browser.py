@@ -105,7 +105,7 @@ def check_browser(url, project_path, tmp):
             expect(page.locator("#fileSearchDialog")).to_be_hidden()
         first = project_folder(page)
         assert first.parent.samefile(local)
-        page.get_by_role("button", name="服务器文件").click()
+        page.locator("#tabs").get_by_role("button", name="文件", exact=True).click()
         sqanti = page.locator("summary", has_text="SQANTI3")
         sqanti.click()
         page.locator("summary", has_text="filter").click()
@@ -178,12 +178,15 @@ def check_browser(url, project_path, tmp):
         page.locator("#chatContext").click()
         expect(page.locator("#includeMemory")).to_be_disabled()
         page.locator("#contextDialog .closeDialog").click()
-        page.locator('#tabs [data-panel="memory"]').click()
+        page.locator("#tabs [data-panel=overview]").click()
+        page.locator("#projectMemoryTab").click()
+        expect(page.locator("#memoryText")).to_be_visible()
         expect(page.locator("#memoryText")).to_have_value("")
         assert not (first / "memory/MEMORY.md").read_bytes()
-        page.get_by_role("button", name="知识库", exact=True).click()
-        expect(page.get_by_text("还没有导入文献。")).to_be_visible()
-        page.get_by_role("button", name="服务器文件").click()
+        page.locator("#tabs").get_by_role("button", name="研究", exact=True).click()
+        expect(page.locator("#library")).to_be_visible()
+        expect(page.locator("#docList")).to_contain_text("还没有导入文献。")
+        page.locator("#tabs").get_by_role("button", name="文件", exact=True).click()
         expect(sqanti).to_be_visible()
         if "#terminal=" in url:
             check_settings(page, url)
@@ -238,8 +241,10 @@ def check(tmp):
 if __name__ == "__main__":
     from personal_browser import run as personal_browser
     from personal_store import run as personal_store
+    from project_home_browser import run as project_home
+    from project_state import run as project_state
     for backend in (False, True):
-        for case in (personal_store, personal_browser):
+        for case in (personal_store, personal_browser, project_state, project_home):
             with tempfile.TemporaryDirectory() as folder:
                 case(Path(folder), backend)
     from codex_launch import check_launch

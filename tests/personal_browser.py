@@ -8,6 +8,7 @@ import tempfile
 from playwright.sync_api import expect, sync_playwright
 
 from chat_browser import model_server
+from nas_browser import check_navigation
 from research_browser import check_project_overview
 from storage_smoke import serve
 
@@ -261,6 +262,14 @@ def run(folder, python):
         check_entries(page, first, second)
         page.reload()
         project(page, "地钱")
+        if python:
+            check_navigation(page, has_settings=False, has_terminal=False)
+            page.keyboard.press("Alt+7")
+            expect(page.locator("#chat")).to_be_visible()
+            page.keyboard.press("Alt+8")
+            expect(page.locator("#templates")).to_be_visible()
+            page.keyboard.press("Alt+1")
+            expect(page.locator("#chatInput")).to_be_visible()
         configure(page, url)
         check_learning(page, calls, first)
         send(page, calls, "本地引用", selected=(GLOBAL, FIRST), preview=select(page, FIRST, history=False))

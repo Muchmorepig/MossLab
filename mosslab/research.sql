@@ -82,3 +82,27 @@ CREATE TABLE IF NOT EXISTS document_archive(
  document INTEGER PRIMARY KEY REFERENCES research_document(id) ON DELETE CASCADE,
  kind TEXT NOT NULL, extension TEXT, original BLOB
 );
+
+-- Local review drafts are kept separate from approved text and project archives.
+CREATE TABLE IF NOT EXISTS project_state(
+ project INTEGER PRIMARY KEY REFERENCES project(id) ON DELETE CASCADE,
+ revision INTEGER NOT NULL CHECK(revision > 0), snapshot TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS project_history(
+ id INTEGER PRIMARY KEY, project INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+ kind TEXT NOT NULL CHECK(kind IN ('brief','memory')), revision INTEGER NOT NULL,
+ source TEXT NOT NULL, created TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ direction TEXT, plan TEXT, datasets TEXT, memory TEXT,
+ UNIQUE(project,kind,revision)
+);
+CREATE INDEX IF NOT EXISTS project_history_page ON project_history(project,id);
+
+-- Keep the last saved content when upgrading, without inventing prior versions.
+INSERT INTO project_history(project,kind,revision,source,direction,plan,datasets)
+ SELECT project,'brief',revision,'升级前的课题概况',direction,plan,datasets FROM project_brief b
+ WHERE NOT EXISTS (SELECT 1 FROM project_history h
+                   WHERE h.project=b.project AND h.kind='brief' AND h.revision=b.revision);
+INSERT INTO project_history(project,kind,revision,source,memory)
+ SELECT project,'memory',revision,'升级前的课题记忆',memory FROM project_memory m
+ WHERE NOT EXISTS (SELECT 1 FROM project_history h
+                   WHERE h.project=m.project AND h.kind='memory' AND h.revision=m.revision);

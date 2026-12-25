@@ -67,9 +67,9 @@
 #deskFileSearch { width:var(--action); height:var(--action); }
 @media(max-width:440px) {
   .desk-top:has(#deskFileSearch:not([hidden])) {
-    /* Reserve the back arrow and all four actions before sizing the eight tabs. */
+    /* Reserve the back arrow and all four actions before sizing the six tabs. */
     --action:clamp(24px,7.4vw,27px);
-    --icon-width:clamp(20px,calc((100vw - 26px - 5 * var(--action)) / 8),32px);
+    --icon-width:clamp(20px,calc((100vw - 26px - 5 * var(--action)) / 6),32px);
   }
 }
 .file-path-row { display:flex; gap:5px; align-items:center; min-width:0; }

@@ -4,7 +4,13 @@ from playwright.sync_api import expect
 from remote_files_browser import check_file_toolbar, workbook, tiny_pdf
 
 
-def check_navigation(page, has_settings):
+WORKSPACE_TABS = (
+    ("chat", "对话", 1), ("overview", "课题", 2), ("research", "研究", 3),
+    ("server", "文件", 6), ("terminal", "终端", 7), ("templates", "图表", 8),
+)
+
+
+def check_navigation(page, has_settings, *, has_terminal=True):
     # The plain HTTP compatibility page intentionally has no settings capability.
     shortcuts = page.locator("#deskShortcuts")
     expect(shortcuts).to_be_visible()
@@ -17,13 +23,17 @@ def check_navigation(page, has_settings):
     else:
         expect(settings).to_be_hidden()
     original = page.viewport_size
-    labels = ("对话", "概况", "知识库", "记忆", "探索", "服务器文件", "终端", "图表模板")
     tabs = page.locator("#tabs button[data-panel]")
-    expect(tabs).to_have_count(len(labels))
-    for index, label in enumerate(labels):
+    expect(tabs).to_have_count(len(WORKSPACE_TABS))
+    for index, (panel, label, digit) in enumerate(WORKSPACE_TABS):
         tab = tabs.nth(index)
+        expect(tab).to_have_attribute("data-panel", panel)
+        if panel == "terminal" and not has_terminal:
+            expect(tab).to_be_hidden()
+            continue
         expect(tab).to_have_accessible_name(label)
-        expect(tab).to_have_attribute("aria-keyshortcuts", f"Alt+{index+1}")
+        expect(tab).to_have_attribute("aria-keyshortcuts", f"Alt+{digit}")
+        expect(tab.locator(".nav-symbol")).to_have_attribute("data-key", str(digit))
         expect(tab.locator(".nav-label")).to_be_visible()
     title = page.locator('#deskName')
     previous = title.inner_text()
@@ -32,9 +42,9 @@ def check_navigation(page, has_settings):
         for width in (1390, 1150, 990, 961, 947, 881, 880, 760, 736, 720, 680, 679, 565, 540, 539, 480, 375, 320):
             page.set_viewport_size(dict(width=width, height=720))
             report = page.locator('.desk-top').evaluate("""(top,hasSettings) => {
-                const tabs = [...top.querySelectorAll('#tabs button[data-panel]')];
-                const fixed = ['#backHome','#storageButton','#deskShortcuts','#terminalTab',
-                               ...(hasSettings?['#deskSettings']:[])]
+                const tabs = [...top.querySelectorAll('#tabs button[data-panel]:not([hidden])')];
+                const fixed = ['#backHome','#storageButton','#deskShortcuts',
+                               ...(hasSettings?['#deskFileSearch','#deskSettings']:[])]
                     .map(selector => top.querySelector(selector));
                 const center = top.querySelector('#backHome').getBoundingClientRect();
                 const y = center.top+center.height/2;
@@ -51,7 +61,7 @@ def check_navigation(page, has_settings):
                     singleRow: [...fixed,...tabs].every(onRow),
                     withinWindow: top.scrollWidth<=innerWidth+1,
                     buttonsFit: tabs.every(b=>b.scrollWidth<=b.clientWidth+1),
-                    accessible: fixed.every(reachable) && (innerWidth<=480 || tabs.every(reachable)),
+                    accessible: fixed.every(reachable) && tabs.every(reachable),
                     longName: innerWidth<947 || (onRow(heading) && heading.scrollWidth>heading.clientWidth),
                     oneCurrent: top.querySelectorAll('#tabs [aria-current=page]').length===1
                 };
@@ -60,7 +70,7 @@ def check_navigation(page, has_settings):
     finally:
         title.evaluate("(n,name)=>n.textContent=name",previous)
         page.set_viewport_size(original)
-    print("PASS single-row header, long project names and eight accessible tabs at 320–1390 px")
+    print("PASS single-row header, long project names and accessible workspace tabs at 320–1390 px")
 
 
 def check_compact_preview(page):

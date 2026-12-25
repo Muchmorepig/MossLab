@@ -168,7 +168,7 @@ const projectChat = (() => {
   };
   $('clearChat').onclick=async()=>{
     const s=session;
-    if(!confirm('清空本课题的所有问答记录？此操作无法撤销，模型设置和课题资料将保留。'))return;
+    if(!confirm('清空本课题的所有问答记录？此操作无法撤销，已整理的课题建议、研究历程、模型设置和其他课题资料将保留。'))return;
     s.loading=true;update(s);
     try{
       await store(s,'clear');
@@ -397,8 +397,16 @@ const projectChat = (() => {
         if(!same(s))return;
         s.turns.push({...record,id});
         // Keep the user's words distinct from model output and any cited sources.
+        let captured=[];
         try{
-          await PersonalContext.learn(s.project,question,'课题 #'+s.project+' · 对话 #'+id+' · 用户提问');
+          captured=await projectHome.learn({id,question,personal:record.personal});
+        }catch(error){
+          if(same(s))status('问答已保存，但无法整理课题建议。'+error.message);
+        }
+        if(!same(s))return;
+        try{
+          await PersonalContext.learn(s.project,question,'课题 #'+s.project+' · 对话 #'+id+' · 用户提问',
+            text=>!captured.includes(ProjectSuggestions.key(text)));
         }catch(error){
           if(same(s))status('问答已保存，但无法整理候选记忆。'+error.message);
         }

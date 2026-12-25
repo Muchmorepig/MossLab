@@ -26,7 +26,9 @@ function submit(form, status, task){
     try{await task()}catch(err){stat(status,err.message)}finally{b.disabled=false}
   };
 }
-function choosePanel(section){
+function choosePanel(section,view){
+  if(section==='overview')projectHome.show(view);
+
   tab=section;
   if ($('reader').open) $('reader').hidden=$('reader').dataset.owner!==section;
   for(const b of panels){
@@ -42,15 +44,16 @@ function choosePanel(section){
   if(section==='chat')projectChat.scrollToLatest();
 }
 // Workspace navigation. Keep the key numbers stable even in clients without SSH.
-panels.forEach((button,index)=>{
-  const digit=String(index+1), key='Alt+'+digit;
+const navSlots=['chat','overview','research','memory','explore','server','terminal','templates'];
+panels.forEach(button=>{
+  const digit=String(navSlots.indexOf(button.dataset.panel)+1), key='Alt+'+digit;
   const name=button.querySelector('.nav-label').textContent;
   button.title=name+' · '+key;
   button.setAttribute('aria-label',name);
   button.setAttribute('aria-keyshortcuts',key);
   const symbol=button.querySelector('.nav-symbol');
   symbol.dataset.key=digit;
-  button.onclick=()=>choosePanel(button.dataset.panel);
+  button.onclick=()=>choosePanel(button.dataset.panel,button.dataset.panel==='overview'?'summary':undefined);
 });
 function hideNavKeys(){ $('tabs').classList.remove('show-keys') }
 document.addEventListener('keydown',e=>{
@@ -64,13 +67,16 @@ document.addEventListener('keydown',e=>{
   }
   // Leave the numeric keypad to Windows Alt codes, and Ctrl+Alt to terminal sessions.
   if(!/^Digit[1-8]$/.test(e.code))return;
-  const button=panels[Number(e.code.slice(-1))-1];
+  const slot=navSlots[Number(e.code.slice(-1))-1];
+  const primary=slot==='memory'?'overview':slot==='explore'?'research':slot;
+  const button=panels.find(b=>b.dataset.panel===primary);
   if(!button || button.hidden || button.disabled)return;
   e.preventDefault();
   e.stopPropagation();
   if(e.repeat)return;
   button.focus({preventScroll:true});
-  choosePanel(button.dataset.panel);
+  choosePanel(primary,slot==='memory'?'memory':slot==='overview'?'summary':undefined);
+  if(slot==='explore')selectExploreTab($('exploreIdeasTab'));
   if(button.dataset.panel==='chat')$('chatInput').focus({preventScroll:true});
 },true);
 document.addEventListener('keyup',e=>{if(!e.altKey)hideNavKeys()},true);
@@ -202,7 +208,7 @@ function rememberReply(reply){
   if(draft.length>input.maxLength){
     stat('chatStatus','加入整段回复会超过记忆的 24,000 字符上限，请复制需要的部分。');return;
   }
-  input.value=draft;memoryView(false);editMemory();choosePanel('memory');
+  input.value=draft;memoryView(false);editMemory();choosePanel('overview','memory');
   stat('memoryStatus','已加入草稿，请核对后保存。');
   input.focus();input.setSelectionRange(draft.length,draft.length);
 }
@@ -210,7 +216,7 @@ $('memoryText').oninput=editMemory;
 document.addEventListener('keydown',e=>{
   if(e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey ||
      !(e.ctrlKey || e.metaKey) || e.key.toLowerCase()!=='s' ||
-     tab!=='memory' || $('desk').hidden || $('terminal').contains(e.target) ||
+     tab!=='overview' || $('memory').hidden || $('desk').hidden || $('terminal').contains(e.target) ||
      document.querySelector('dialog:modal'))return;
   e.preventDefault();
   if(!e.repeat)$('saveMemory').click();
@@ -226,14 +232,16 @@ $('memoryForm').onsubmit=async e=>{
     if(gen!==epoch)return;
     projectMemory=draft.trim();memoryRevision=saved.revision;
     if($('memoryText').value===draft)$('memoryText').value=projectMemory;
-    editMemory();projectChat.sourceSaved('memory');
+    editMemory();projectChat.sourceSaved('memory');projectHome.saved(saved);
     stat('memoryStatus',memoryDirty?'仍有未保存的修改':saved.storage_warning?'已存入工作台，文件夹待同步':'已保存');
   }catch(err){if(gen===epoch)stat('memoryStatus',err.message)}
   finally{if(gen===epoch)button.disabled=false}
 };
 
-const exploreTabs=[...document.querySelectorAll('#explore [role=tab]')];
+const exploreTabs=[...document.querySelectorAll('#researchTabs [role=tab]')];
 function selectExploreTab(selected){
+  if($('reader').open&&$('reader').dataset.owner==='research')$('reader').close();
+  $('explore').hidden=selected===$('exploreLibraryTab');
   for(const tab of exploreTabs){
     const current=tab===selected;
     tab.setAttribute('aria-selected',String(current));
@@ -253,16 +261,38 @@ exploreTabs.forEach((tab,index)=>{
     exploreTabs[target].focus();
   };
 });
-$('goIdeas').onclick=()=>{selectExploreTab($('exploreIdeasTab'));$('exploreIdeasTab').focus()};
-$('exploreLibrary').onclick=()=>choosePanel('library');
-$('exploreBrief').onclick=()=>choosePanel('overview');
+function openResearchTab(id){
+  selectExploreTab($(id));
+  $(id).focus();
+}
+$('goIdeas').onclick=$('libraryIdeas').onclick=()=>openResearchTab('exploreIdeasTab');
+$('exploreLibrary').onclick=()=>openResearchTab('exploreLibraryTab');
+$('libraryDiscover').onclick=()=>openResearchTab('exploreSearchTab');
+$('exploreBrief').onclick=()=>choosePanel('overview','summary');
 $('expandQuery').onkeydown=e=>{
   if(e.key==='Enter'&&!e.isComposing&&!e.repeat){e.preventDefault();$('expandSearch').click()}
 };
 function updateEvidenceCount(){
   stat('evidenceCount','已选 '+picked.size+' / 8');
-  $('clearEvidence').disabled=!picked.size;
-  for(const check of $('evidenceList').querySelectorAll('input'))check.disabled=!check.checked&&picked.size>=8;
+  stat('libraryCount',$('evidenceCount').textContent);
+  $('librarySelection').hidden=!documents.length;
+  for(const id of ['libraryClear','libraryNote','libraryIdeas','clearEvidence','attachEvidence']){
+    $(id).disabled=!picked.size;
+  }
+  for(const check of document.querySelectorAll('#research input[data-evidence]')){
+    check.checked=picked.has(Number(check.dataset.evidence));
+    check.disabled=!check.checked&&picked.size>=8;
+  }
+}
+function evidenceCheckbox(id){
+  const check=document.createElement('input');
+  check.type='checkbox';
+  check.dataset.evidence=id;
+  check.onchange=()=>{
+    if(check.checked)picked.add(id);else picked.delete(id);
+    updateEvidenceCount();
+  };
+  return check;
 }
 function renderEvidence(){
   const area=$('evidenceList'),filter=$('evidenceFilter').value.trim().toLowerCase();
@@ -271,11 +301,7 @@ function renderEvidence(){
   area.replaceChildren();
   if(!rows.length)area.append(textNode('p',documents.length?'没有匹配的文献。':'从知识库导入文献，即可提取关键词和整理研究问题。'));
   for(const d of rows){
-    const check=document.createElement('input');check.type='checkbox';check.checked=picked.has(d.id);
-    check.onchange=()=>{
-      if(check.checked)picked.add(d.id);else picked.delete(d.id);
-      updateEvidenceCount();
-    };
+    const check=evidenceCheckbox(d.id);
     const label=textNode('label',''),title=textNode('span',d.title);
     label.className='pick';label.title=d.title+' · '+d.source;
     title.append(textNode('small',d.scope));label.append(check,title);area.append(label);
@@ -283,7 +309,7 @@ function renderEvidence(){
   updateEvidenceCount();
 }
 $('evidenceFilter').oninput=renderEvidence;
-$('clearEvidence').onclick=()=>{picked.clear();renderEvidence()};
+$('libraryClear').onclick=$('clearEvidence').onclick=()=>{picked.clear();updateEvidenceCount()};
 $('defaultEvidence').onclick=()=>{
   $('evidenceFilter').value='';
   picked=new Set(documents.slice(0,3).map(d=>d.id));
@@ -291,12 +317,16 @@ $('defaultEvidence').onclick=()=>{
 };
 function listDocs(rows){
   const box=$('docList');box.replaceChildren();
-  if(!rows.length){box.append(textNode('p',$('kbQuery').value?'没有匹配的文献。':'还没有导入文献。'));return}
+  if(!rows.length)box.append(textNode('p',$('kbQuery').value?'没有匹配的文献。':'还没有导入文献。可导入本地文件，或前往文献发现检索论文。'));
   for(const d of rows){
     const el=textNode('article','');el.className='record';
-    el.append(textNode('h3',d.title),textNode('small',d.scope+' · '+d.source),document.createElement('br'),
+    const label=textNode('label',''),info=textNode('span','');
+    info.append(textNode('strong',d.title),textNode('small',d.title===d.source?d.scope:d.scope+' · '+d.source));
+    label.append(evidenceCheckbox(d.id),info);
+    el.append(label,
       btn('阅读已存文本',()=>readDoc(d.id,$('kbQuery').value.trim()).catch(err=>stat('importStatus',err.message))));box.append(el);
   }
+  updateEvidenceCount();
 }
 function webSource(value){
   try{const u=new URL(value);return ['https:','http:'].includes(u.protocol)?u:null}catch{return null}
@@ -307,6 +337,7 @@ async function readDoc(id, phrase=''){
   $('readTitle').textContent=doc.title;$('readSource').replaceChildren(textNode('small',doc.scope+' · '));
   if(webSource(doc.source)){const a=textNode('a',doc.source);a.href=doc.source;a.target='_blank';a.rel='noreferrer noopener';$('readSource').append(a)}
   else $('readSource').append(document.createTextNode(doc.source));
+  window.researchWorkspace?.offerExcerpt(doc);
   const body=$('readBody');body.replaceChildren();
   const offset=phrase?doc.body.toLowerCase().indexOf(phrase.toLowerCase()):-1;
   let match;
@@ -334,14 +365,15 @@ document.addEventListener('keydown',e=>{
 });
 async function reloadLibrary(project=active){
   const gen=epoch, result=await api('index',{},project);if(gen!==epoch || project!==active)return;
-  const first=!documents.length;
   documents=result.documents;hypotheses=result.hypotheses;
-  if(first)documents.slice(0,3).forEach(d=>picked.add(d.id));
-  $('kbQuery').value='';querySerial++;listDocs(documents);renderEvidence();renderSaved();
+  if($('kbQuery').value)$('kbQuery').oninput();
+  else{querySerial++;listDocs(documents)}
+  renderEvidence();renderSaved();projectHome.refresh();
 }
 async function openProject(id){
   await refresh(id);const gen=++epoch;active=id;
-  const [result,storage]=await Promise.all([api('index',{},id),api('storage',{},id)]);
+  const [result,storage,state]=await Promise.all([api('index',{},id),api('storage',{},id),
+    api('project-state',{action:'read'},id).catch(error=>({error:error.message}))]);
   if(epoch!==gen)return;
   renderStorage(storage);
   projectMemory=storage.memory;memoryRevision=storage.revision;memoryDirty=false;
@@ -351,8 +383,8 @@ async function openProject(id){
   $('saveBrief').disabled=false;
   focusBrief();
   editBrief();
-  documents=result.documents;hypotheses=result.hypotheses;picked=new Set(documents.slice(0,3).map(d=>d.id));
-  selectExploreTab($('exploreSearchTab'));
+  documents=result.documents;hypotheses=result.hypotheses;picked=new Set();
+  selectExploreTab($('exploreLibraryTab'));
   $('evidenceFilter').value='';$('model').replaceChildren();stat('savedStatus');
   $('deskName').textContent=$('deskName').title=currentProject().name;
   for(const key of ['importStatus','expandStatus','ideaStatus','onlineStatus','expandQuery','kbQuery']) {
@@ -360,7 +392,8 @@ async function openProject(id){
   }
   for(const key of ['expandResults','ideaResults','onlineResults','tree'])$(key).replaceChildren();
   $('model').hidden=$('infer').hidden=true;$('excerptForm').reset();$('paperSearch').reset();$('editor').reset();$('file').onchange();draw();message('');
-  listDocs(documents);renderEvidence();renderSaved();choosePanel(projectStartPanel);
+  projectHome.open(state);
+  listDocs(documents);renderEvidence();renderSaved();choosePanel(projectStartPanel,'summary');
   document.querySelectorAll('dialog[open]').forEach(d=>d.close());$('landing').hidden=true;$('desk').hidden=false;
   projectChat.open(id);
 }
@@ -398,30 +431,31 @@ async function loadProjects(){
   }
 }
 loadProjects();
+function unsavedProject(){return dirty||memoryDirty||window.researchWorkspace?.dirty()||projectHome.editing()}
 $('backHome').onclick=()=>{
-  if((dirty||memoryDirty)&&!confirm('课题还有未保存的修改。返回首页并放弃这些修改？'))return;
+  if(unsavedProject()&&!confirm('课题还有未保存的修改。返回首页并放弃这些修改？'))return;
   if(window.projectTerminal?.connected()&&!confirm(window.projectTerminal.disconnectNotice()+'确定返回首页？'))return;
   $('reader').close();
   window.remoteFiles?.closePreview();
   window.projectTerminal?.leave();
-  projectChat.leave();
+  projectChat.leave();projectHome.leave();
   epoch++;active=0;dirty=memoryDirty=false;projectMemory='';$('memoryText').value='';memoryView(false);$('desk').hidden=true;$('landing').hidden=false;
   stat('startStatus');renderProjects(workspace.projects);$('createStart').focus();
 };
 function confirmDesktopClose(){
   const live=window.projectTerminal?.connected();
   const downloading=window.remoteFiles?.busy();
-  if(!dirty&&!memoryDirty&&!live&&!downloading)return true;
+  if(!unsavedProject()&&!live&&!downloading)return true;
   stat('closeHeading',downloading?'取消下载并退出？':live?'断开 SSH 并退出？':'课题有未保存的修改');
   stat('closeDetails',(downloading?'退出将中断当前文件下载。':'')+(live?window.projectTerminal.disconnectNotice():'')+
-       (dirty||memoryDirty?'退出后会丢失本次修改。可以返回课题保存后再退出。':''));
-  stat('discardAndClose',dirty||memoryDirty?'放弃修改并退出':downloading?'取消下载并退出':'断开并退出');
+       (unsavedProject()?'退出后会丢失本次修改。可以返回课题保存后再退出。':''));
+  stat('discardAndClose',unsavedProject()?'放弃修改并退出':downloading?'取消下载并退出':'断开并退出');
   if(!$('desktopClose').open)$('desktopClose').showModal();
   return false;
 }
 $('keepEditing').onclick=()=>$('desktopClose').close();
 $('discardAndClose').onclick=()=>window.ipc.postMessage('discard-and-close');
-window.addEventListener('beforeunload',e=>{if(dirty||memoryDirty||window.projectTerminal?.connected()){e.preventDefault();e.returnValue=''}});
+window.addEventListener('beforeunload',e=>{if(unsavedProject()||window.projectTerminal?.connected()){e.preventDefault();e.returnValue=''}});
 $('createStart').onclick=()=>{
   $('projectForm').reset();$('newLocation').value=workspace.default_location||'';$('registerServer').open=false;stat('projectError');$('dialog').showModal();
 };
@@ -464,7 +498,7 @@ for(const button of briefToggles){
   };
 }
 document.addEventListener('keydown',e=>{
-  if(tab!=='overview'||$('desk').hidden||e.defaultPrevented||e.isComposing||
+  if(tab!=='overview'||$('briefForm').hidden||$('desk').hidden||e.defaultPrevented||e.isComposing||
      $('terminal').contains(e.target)||document.querySelector('dialog:modal'))return;
   if(e.key==='Escape'&&$('briefForm').classList.contains('focused')){
     e.preventDefault();focusBrief();
@@ -488,8 +522,9 @@ $('briefForm').onsubmit=async e=>{
   try{
     const result=await api('brief',{...fields,revision:brief.revision});
     if(gen!==epoch)return;
-    brief={...fields,revision:result.revision};
-    editBrief();projectChat.sourceSaved('brief');
+    brief={...Object.fromEntries(briefFields.map(k=>[k,fields[k].trim()])),revision:result.revision};
+    for(const k of briefFields)if($(k).value===fields[k])$(k).value=brief[k];
+    editBrief();projectChat.sourceSaved('brief');projectHome.saved(result);
     if(dirty)stat('briefStatus','仍有未保存的修改');
     else if(result.storage_warning)stat('briefStatus','已存入工作台，文件夹待同步');
   }catch(err){if(gen===epoch)stat('briefStatus',err.message)}
@@ -700,11 +735,23 @@ function showIdea(parent,idea,allowSave){
   }
   el.append(textNode('small',idea.method));
   if(allowSave){
-    const b=btn('保存到此课题',async()=>{
+    const b=btn('保存至研究笔记',async()=>{
       const gen=epoch;b.disabled=true;
-      try{await api('save-hypothesis',{content:JSON.stringify(idea)});if(gen!==epoch)return;await reloadLibrary();b.textContent='已保存'}
+      try{
+        await api('save-hypothesis',{content:JSON.stringify(idea)});
+        if(gen!==epoch)return;
+        await reloadLibrary();
+        b.textContent='已保存';
+        el.append(btn('查看研究笔记',()=>openResearchTab('exploreSavedTab')));
+      }
       catch(err){if(gen===epoch)stat('ideaStatus',err.message);b.disabled=false}
     });el.append(document.createElement('br'),b);
+  }else{
+    window.researchWorkspace?.addProposal(el,{
+      kind:'hypothesis',source:'已存研究问题 · '+idea.question,
+      text:'待验证问题：'+idea.question+'\n验证方式：'+idea.test,
+      refs:[...new Set(idea.sources.map(s=>s.id))]
+    });
   }
   parent.append(el);
 }
