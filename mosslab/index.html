@@ -614,10 +614,10 @@
       <strong id="termHost"></strong><code id="termPath"></code>
     </div>
     <div class="term-launch">
-      <button class="primary" id="termCodex" title="启动 Codex (Ctrl+Alt+C)" aria-keyshortcuts="Control+Alt+C">启动 Codex</button>
+      <button class="primary" id="termShell" title="新建 Shell (Ctrl+Alt+T)" aria-keyshortcuts="Control+Alt+T">打开 Shell</button>
+      <button id="termCodex" title="启动 Codex (Ctrl+Alt+C)" aria-keyshortcuts="Control+Alt+C">启动 Codex</button>
       <button id="termResume" title="从远端 Codex 的会话列表中选择">继续会话</button>
       <button id="termCenterStart" type="button" hidden title="Codex 会话中心 (Ctrl+Alt+M)" aria-keyshortcuts="Control+Alt+M" aria-haspopup="dialog" aria-controls="codexCenter">会话中心</button>
-      <button id="termShell" title="新建 Shell (Ctrl+Alt+T)" aria-keyshortcuts="Control+Alt+T">打开 Shell</button>
       <button id="termBind" class="primary" hidden>关联服务器目录</button>
     </div>
     <div id="termProbe" hidden>
@@ -640,13 +640,13 @@
   <div id="termLive" hidden>
     <div class="term-bar">
       <div id="termTabs" role="group" aria-label="SSH 会话">
+        <div id="termShellTabs"></div>
         <div id="termCodexGroup" class="session-tab">
           <button id="termTabCodex" type="button" aria-pressed="false">Codex</button>
         </div>
         <button id="termTabResume" type="button" title="继续远端 Codex 会话" aria-label="继续远端 Codex 会话">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></svg>
         </button>
-        <div id="termShellTabs"></div>
         <button id="termNewShell" type="button" title="新建 Shell (Ctrl+Alt+T)" aria-label="新建 Shell" aria-keyshortcuts="Control+Alt+T">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         </button>
@@ -663,7 +663,7 @@
       <button id="termCenter" type="button" hidden title="Codex 会话中心 (Ctrl+Alt+M)" aria-label="Codex 会话中心" aria-keyshortcuts="Control+Alt+M" aria-haspopup="dialog" aria-controls="codexCenter">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="15" height="14" rx="2"/><path d="m7 10 3 3-3 3m5 0h2M7 3h12a2 2 0 0 1 2 2v11"/></svg>
       </button>
-      <button id="termFigure" type="button" title="文件预览 · 单击 Codex 文件路径，Shell 中用 Ctrl + 单击" aria-label="文件预览" aria-expanded="false" aria-controls="figurePanel">
+      <button id="termFigure" type="button" title="文件预览 · Ctrl + 单击路径，或单击 Codex 中无法预览的文件名" aria-label="文件预览" aria-expanded="false" aria-controls="figurePanel">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v16m3-4 3-4 2 2 2-4"/></svg>
       </button>
       <button id="termPasteImage" type="button" title="粘贴图片到远端 Codex (Ctrl+V)" aria-label="粘贴图片到远端 Codex" aria-keyshortcuts="Control+V" hidden>
@@ -733,7 +733,7 @@
         <button id="figureInsert" title="附上截图、路径、页码和选区范围，等待你按 Enter 发送" hidden>插入 Codex</button>
       </div>
       <div id="figureView" tabindex="0" aria-label="图表内容">
-        <div id="figureEmpty"><strong>文件预览</strong><span>单击 Codex 输出中的文件路径，或在上方粘贴路径。Shell 中使用 Ctrl + 单击。</span><small>支持课题内的文稿、表格、图片和 PDF。可用 Results.md#L241 定位到指定行。</small></div>
+        <div id="figureEmpty"><strong>文件预览</strong><span>按住 Ctrl 单击终端中的文件路径，或在上方粘贴路径。</span><small>支持课题内的文稿、表格、图片和 PDF。可用 Results.md#L241 定位到指定行。</small></div>
         <div id="figureStage" hidden></div>
       </div>
       <div class="figure-foot">

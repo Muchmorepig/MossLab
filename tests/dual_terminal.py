@@ -1,12 +1,14 @@
 """Multiple real SSH PTYs with a deterministic, offline Codex stand-in on Linux."""
 from contextlib import contextmanager
+import json
 from pathlib import Path
 import re
 import shlex
+import subprocess
 
 from playwright.sync_api import expect
 from native_smoke import PNG
-from figure_browser import check_figure
+from figure_browser import check_figure, two_pages
 from terminal_browser import close_session
 
 
@@ -56,10 +58,8 @@ read -r unused
         codex.unlink()
 
 
-def check_image_paste(page, visible, project):
-    rows = visible.locator(".xterm-rows")
+def paste_png(page, visible, marker):
     field = visible.locator("textarea")
-    expect(rows).to_contain_text("image-ready")
     expect(field).to_be_focused()
     page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=page.evaluate("location.origin"))
     try:
@@ -79,10 +79,16 @@ def check_image_paste(page, visible, project):
             }, {capture:true, once:true});
         }""")
         page.keyboard.press("Control+v")
-        expect(rows).to_contain_text(".png", timeout=15000)
-        pasted = bytes(field.evaluate("field => field.pasted"))
+        expect(visible.locator(".xterm-rows")).to_contain_text(marker, timeout=15000)
+        return bytes(field.evaluate("field => field.pasted"))
     finally:
         page.context.clear_permissions()
+
+
+def check_image_paste(page, visible, project):
+    rows = visible.locator(".xterm-rows")
+    expect(rows).to_contain_text("image-ready")
+    pasted = paste_png(page, visible, ".png")
     # The suffix must reach the mock on the same line, with no automatic Enter.
     page.keyboard.type(" check")
     page.keyboard.press("Enter")
@@ -94,6 +100,115 @@ def check_image_paste(page, visible, project):
     assert len(pasted) > 24576 and path.read_bytes() == pasted
     assert (path.stat().st_mode | path.parent.stat().st_mode) & 0o077 == 0
     return path, pasted
+
+
+def check_manual_codex(page, visible, project, socket, enter):
+    # This fixture must be an actual foreground executable, not a shell script
+    # named codex (which would run as /bin/sh). It is local to this test project.
+    tools = project / ".manual-cli"
+    tools.mkdir()
+    subprocess.run(["gcc", "-x", "c", "-", "-o", tools / "codex"], check=True, text=True, input=r"""
+#include <stdio.h>
+#include <string.h>
+#include <termios.h>
+#include <unistd.h>
+
+int main(void) {
+    struct termios saved, raw;
+    char root[4096];
+    if (!getcwd(root, sizeof root) || tcgetpgrp(0) != getpid() || tcgetattr(0, &saved)) return 1;
+    raw = saved;
+    cfmakeraw(&raw);
+    if (tcsetattr(0, TCSANOW, &raw)) return 1;
+    setbuf(stdout, NULL);
+    printf("\033[?2004h\033[?1000h\033[?1006hmanual-ready\r\n"
+           "plot/test.pdf\r\n"
+           "files │ No preview available for this file\r\n"
+           "      │ \r\n"
+           "      │ test.pdf\r\n"
+           "      │ in %s/plot/\r\n", root);
+    char draft[8192];
+    size_t n = 0;
+    int c;
+    while ((c = getchar()) != EOF && c != '\r' && c != '\n' && n < sizeof draft) {
+        draft[n++] = c;
+        if (n >= 6 && !memcmp(draft + n - 6, "\033[201~", 6)) printf("attachment-ready\r\n");
+    }
+    printf("\033[?1006l\033[?1000l\033[?2004l");
+    if (tcsetattr(0, TCSANOW, &saved) || (c != '\r' && c != '\n')) return 1;
+    FILE *out = fopen(".manual-cli/input", "wb");
+    return !out || fwrite(draft, 1, n, out) != n || fclose(out);
+}
+""")
+    rows = visible.locator(".xterm-rows")
+    output = tools / "input"
+    images = project / ".mosslab" / "images"
+    before = set(images.iterdir())
+    (project / "plot").mkdir()
+    (project / "plot" / "test.pdf").write_bytes(two_pages(b"0 1 0"))
+    enter('PATH="$PWD/.manual-cli:$PATH" codex && echo back-$ml')
+    expect(rows).to_contain_text("/plot/")
+    # Exercise the placeholder in the right pane with TUI mouse tracking active.
+    # The draft comparison below also detects stray mouse reports sent to Codex.
+    panel = page.locator("#figurePanel")
+    for action in ("placeholder", "toolbar", "path"):
+        if action == "toolbar":
+            page.locator("#termFigure").click()
+        else:
+            direct = action == "path"
+            text = "plot/test.pdf" if direct else "No preview available for this file"
+            target = visible.locator(".xterm-rows > div").filter(has_text=text)
+            expect(target).to_be_visible()
+            box = target.bounding_box()
+            if direct:
+                page.keyboard.down("Control")
+            try:
+                page.mouse.click(box["x"] + (30 if direct else 150), box["y"] + box["height"] / 2)
+            finally:
+                if direct:
+                    page.keyboard.up("Control")
+        expect(panel).to_be_visible()
+        expect(page.locator("#figurePath")).to_have_value("plot/test.pdf")
+        expect(page.locator("#figureStage canvas")).to_be_visible(timeout=15000)
+        page.locator("#figureClose").click()
+        expect(panel).to_be_hidden()
+        expect(visible.locator("textarea")).to_be_focused()
+    pasted = paste_png(page, visible, "attachment-ready")
+    assert not output.exists()
+    enter(" check")
+    expect(rows).to_contain_text("back-two")
+    path, = set(images.iterdir()) - before
+    assert path.suffix == ".png" and path.read_bytes() == pasted
+    word, = re.fullmatch(rb"\x1b\[200~([^\x1b\r\n]+)\x1b\[201~ check", output.read_bytes()).groups()
+    assert shlex.split(word.decode()) == [str(path)]
+
+    # Same PTY, same clipboard, but the foreground process is now a plain Shell.
+    # Only a capability probe may leave the browser, never screenshot bytes.
+    frames = []
+
+    def record(frame):
+        frames.append(frame)
+
+    socket.on("framesent", record)
+    try:
+        page.keyboard.press("Control+v")
+        notice = page.locator("#termImageStatus")
+        expect(notice).to_contain_text("请在当前 Shell 里启动 Codex")
+        assert not any(isinstance(frame, bytes) for frame in frames)
+        probe, = [json.loads(f)["image"] for f in frames if '"image"' in f]
+        assert set(probe) == {"id", "probe"} and probe["probe"] is True
+        assert set(images.iterdir()) == before | {path}
+    finally:
+        socket.remove_listener("framesent", record)
+    page.context.grant_permissions(["clipboard-write"], origin=page.evaluate("location.origin"))
+    try:
+        page.evaluate("navigator.clipboard.writeText('echo pasted-$ml')")
+        page.keyboard.press("Control+v")
+        enter("")
+        expect(rows).to_contain_text("pasted-two")
+    finally:
+        page.context.clear_permissions()
+    print("PASS manual Codex placeholder click, toolbar PDF, image paste, explicit Enter and plain Shell fallback")
 
 
 def check_dual(page, project_path, tmp):
@@ -150,6 +265,7 @@ def check_dual(page, project_path, tmp):
         page.locator("#termProbeRetry").click()
         expect(page.locator("#termCodex")).to_be_enabled(timeout=20000)
         expect(page.locator("#termResume")).to_be_enabled()
+        expect(page.locator("#termStart .term-launch .primary:visible")).to_have_id("termShell")
         print("PASS missing Codex, SSH errors, disabled shortcuts and live account recheck")
         page.keyboard.press("Control+Alt+c")
         expect(rows).to_contain_text("codex-ready", timeout=25000)
@@ -225,6 +341,7 @@ def check_dual(page, project_path, tmp):
         expect(codex).to_have_attribute("aria-pressed", "true")
         image, pasted = check_image_paste(page, visible, project)
         check_figure(page, visible, project)
+        assert page.evaluate("typeof window.createReviewLayout === 'function'")
         page.once("dialog", lambda d: d.accept())
         page.locator("#termCloseCodex").click()
         expect(second).to_have_attribute("aria-pressed", "true")
@@ -271,6 +388,7 @@ def check_dual(page, project_path, tmp):
         expect(rows).to_contain_text("surviving-two")
         enter("echo remaining-$ml")
         expect(rows).to_contain_text("remaining-two")
+        check_manual_codex(page, visible, project, sockets[2], enter)
         assert len(sockets) == 4
         close_session(page)
         expect(page.locator("#termStart")).to_be_visible()

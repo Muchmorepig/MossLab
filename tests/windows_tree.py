@@ -79,15 +79,6 @@ async def serve(tmp):
             def output(data):
                 process.stdout.write(len(data).to_bytes(4, "big") + data)
 
-            process.stdout.write(b"MLPTY2\n")
-            if config["mode"] == "shell":
-                output(b"shell-ready\r\n")
-                while not (tmp / "finish-shells").exists():
-                    await asyncio.sleep(0.05)
-                output(b"")
-                await asyncio.wait_for(process.stdin.read(), timeout=10)
-                process.exit(0)
-                return
             async def read_input(control=False):
                 while True:
                     header = int.from_bytes(await process.stdin.readexactly(4), "big")
@@ -97,14 +88,38 @@ async def serve(tmp):
                     assert bool(header & 0x80000000) == control
                     return await process.stdin.readexactly(header & 0x7fffffff)
 
+            def image_reply(**image):
+                reply = json.dumps({"image": image}).encode()
+                process.stdout.write((0x80000000 | len(reply)).to_bytes(4, "big") + reply)
+
+            process.stdout.write(b"MLPTY2\n")
+            if config["mode"] == "shell":
+                output(b"shell-ready\r\n")
+                probe = json.loads(await read_input(control=True))["image"]
+                number = probe["id"]
+                assert probe == {"id": number, "probe": True}
+                image_reply(id=number, ready=True)
+                part = json.loads(await read_input(control=True))["image"]
+                assert part == dict(id=number, offset=0, data=WINDOWS_PASTE_PNG,
+                                    format="png", size=len(base64.b64decode(WINDOWS_PASTE_PNG)))
+                image_reply(id=number, path=".mosslab/images/20261225-120000-0123456789abcdef.png")
+                insert = json.loads(await read_input(control=True))["image"]
+                assert insert == {"id": number, "insert": True, "context": ""}
+                image_reply(id=number, inserted=True)
+                output(b"shell-paste-ok\r\n")
+                while not (tmp / "finish-shells").exists():
+                    await asyncio.sleep(0.05)
+                output(b"")
+                await asyncio.wait_for(process.stdin.read(), timeout=10)
+                process.exit(0)
+                return
             output(b"\x1b[?2004hcodex-ready\r\n")
             image = json.loads(await read_input(control=True))["image"]
             assert type(image["id"]) is int and image["id"] > 0
             assert image["format"] == "png" and image["offset"] == 0
             assert image["data"] == WINDOWS_PASTE_PNG and image["size"] == len(base64.b64decode(WINDOWS_PASTE_PNG))
             path = ".mosslab/images/20261223-120000-0123456789abcdef.png"
-            reply = json.dumps({"image": {"id": image["id"], "path": path}}).encode()
-            process.stdout.write((0x80000000 | len(reply)).to_bytes(4, "big") + reply)
+            image_reply(id=image["id"], path=path)
             paste = b"\x1b[200~" + path.encode() + b"\x1b[201~"
             received = bytearray()
             while len(received) < len(paste):

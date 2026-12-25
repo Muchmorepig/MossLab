@@ -289,7 +289,7 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
         .send(Message::Text(ready.to_string().into()))
         .await
         .map_err(|_| LOST)?;
-    pump(socket, &mut tx, &mut rx, mode != "shell", prefs.persistent).await?;
+    pump(socket, &mut tx, &mut rx, prefs.persistent).await?;
     drop(tx);
     let code = timeout(WAIT, child.wait())
         .await
@@ -373,7 +373,6 @@ async fn pump(
     socket: &mut WebSocket,
     tx: &mut ChildStdin,
     rx: &mut ChildStdout,
-    images: bool,
     persistent: bool,
 ) -> Result<()> {
     // xterm acknowledges bytes on parse completion, not when the browser
@@ -426,7 +425,7 @@ async fn pump(
                     remaining = (frame & !CONTROL) as usize;
                     if frame & CONTROL != 0 {
                         let max = if persistent { HISTORY_FRAME } else { 512 };
-                        if !images || !(1..=max).contains(&remaining) { return Err(LOST); }
+                        if !(1..=max).contains(&remaining) { return Err(LOST); }
                         control = Some(Vec::with_capacity(remaining));
                     } else if remaining > buf.len() {
                         return Err(LOST);
@@ -466,7 +465,7 @@ async fn pump(
                             let Some(id) = history["id"].as_u64().filter(|n| (1..(1u64 << 53)).contains(n))
                                 else { continue };
                             let now = Instant::now();
-                            if !images || !persistent || waiting.is_some() || now < next_capture {
+                            if !persistent || waiting.is_some() || now < next_capture {
                                 timeout(WAIT, socket.send(history_error(id))).await.map_err(|_| LOST)?.map_err(|_| LOST)?;
                                 continue;
                             }
@@ -475,7 +474,8 @@ async fn pump(
                             capture_timeout.as_mut().reset(now + Duration::from_secs(7));
                             control_frame(json!({"scrollback":{"id":id}}))
                         } else if v["image"].is_object() {
-                            if !images { continue; }
+                            // Only the PTY owner can verify a manually started
+                            // Codex. Keep image controls separate from input.
                             control_frame(json!({"image":v["image"]}))
                         } else {
                             let (rows, cols) = dimensions(&v)?;

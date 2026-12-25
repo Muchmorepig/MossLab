@@ -215,6 +215,9 @@ def check_scrollback(page, directory):
     expect(page.locator("#termStatusBar")).to_be_visible()
     expect(page.locator("#termDetails #termLabel")).to_be_visible()
     expect(page.locator("#termDetails #termRoot")).to_have_text(directory)
+    # Test the first Shell, before the tmux history test explicitly opens a file.
+    assert not page.evaluate("typeof window.createReviewLayout === 'function'")
+    expect(page.locator("#termPasteImage")).to_be_visible()
     expect(page.locator(".term-bar .term-identity")).to_have_count(0)
     expect(page.locator("#termCollapse")).to_be_hidden()
     rows = page.locator("#termScreen .xterm-rows")
@@ -422,18 +425,22 @@ def check_windows_terminal(page, tmp, close_native):
     rows = page.locator("#termScreen .xterm-rows")
     expect(rows).to_contain_text("codex-ready")
     expect(page.locator("#termCloseCodex")).to_have_accessible_name("关闭 Codex")
-    # Use WebView2's paste event without accessing the Windows clipboard.
-    assert page.locator("#termScreen textarea").evaluate("""(el, png) => {
-        el.focus();
-        const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
-        const clipboardData = new DataTransfer();
-        clipboardData.items.add(new File([bytes], 'fixture.png', {type: 'image/png'}));
-        return !el.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles:true, cancelable:true}));
-    }""", WINDOWS_PASTE_PNG)
+    def paste_fixture():
+        # Use WebView2's paste event without accessing the Windows clipboard.
+        assert page.locator("#termScreen .term-surface:not([hidden]) textarea").evaluate("""(el, png) => {
+            el.focus();
+            const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+            const clipboardData = new DataTransfer();
+            clipboardData.items.add(new File([bytes], 'fixture.png', {type: 'image/png'}));
+            return !el.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles:true, cancelable:true}));
+        }""", WINDOWS_PASTE_PNG)
+
+    paste_fixture()
     expect(rows).to_contain_text("image-pasted", timeout=15000)
     print("PASS WebView2 image paste and bracketed Codex path over Windows OpenSSH", flush=True)
     opener = page.locator("#termFigure")
     opener.click()
+    expect(page.locator("#figurePanel")).to_be_visible()
     layout = page.locator("#figureLayout")
     expect(layout).to_have_value("top")
     choose_layout(page, "#figureLayout", "window")
@@ -524,13 +531,18 @@ def check_windows_terminal(page, tmp, close_native):
         tabs = page.locator(".shell-tab [data-kind=shell]")
         page.locator("#termTabShell").click()
         expect(active).to_contain_text("shell-ready", timeout=25000)
+        paste_fixture()
+        expect(active).to_contain_text("shell-paste-ok", timeout=15000)
         page.keyboard.press("Control+Alt+t")
         expect(tabs).to_have_count(2)
         expect(active).to_contain_text("shell-ready", timeout=25000)
+        paste_fixture()
+        expect(active).to_contain_text("shell-paste-ok", timeout=15000)
         page.keyboard.press("Control+Alt+ArrowLeft")
         expect(tabs.first).to_have_attribute("aria-pressed", "true")
         page.keyboard.press("Control+Alt+2")
         expect(tabs.last).to_have_attribute("aria-pressed", "true")
+        print("PASS WebView2 Shell image probe, transfer and targeted insert on two tabs", flush=True)
         (tmp/"finish-shells").touch()
         expect(page.locator(".shell-tab [data-state=closed]")).to_have_count(2, timeout=25000)
         page.locator(".shell-close").first.click()
