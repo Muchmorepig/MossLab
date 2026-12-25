@@ -28,6 +28,16 @@ class IlinkExpired(IlinkError):
     """Stop polling this login until the operator reconnects it."""
 
 
+class IlinkUnconfirmed(IlinkError):
+    """Do not blindly resend. The owner can explicitly retrieve a live request."""
+    query_recoverable = True
+
+
+class IlinkRateLimit(IlinkUnconfirmed):
+    """An explicit refusal, unlike a timeout after possible delivery."""
+    rate_limited = True
+
+
 def _opaque(value, limit=8192):
     return (isinstance(value, str) and 0 < len(value) <= limit
             and value.isascii() and value.isprintable() and " " not in value)
@@ -78,7 +88,7 @@ def _request(base_url, endpoint, payload=None, token=None, long_poll=False):
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
 
     # A direct connection never follows a Location header or reads a proxy
-    # from the environment. No retry on send: a timeout can follow delivery.
+    # from the environment. Never retry here: a timeout can follow delivery.
     try:
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         tls.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -94,13 +104,15 @@ def _request(base_url, endpoint, payload=None, token=None, long_poll=False):
                     return None
                 raise
             with response:
+                if response.status == 429:
+                    raise IlinkRateLimit("微信服务限制发送频率（HTTP 429）")
                 if response.status != 200:
                     raise IlinkError("微信服务请求失败（HTTP %d）" % response.status)
                 raw = response.read(_LIMIT + 1)
         finally:
             conn.close()
     except (socket.timeout, TimeoutError):
-        raise IlinkError("微信服务请求超时") from None
+        raise IlinkUnconfirmed("微信服务请求超时") from None
     except (OSError, http.client.HTTPException, ValueError):
         raise IlinkError("无法安全连接微信服务") from None
 
@@ -116,9 +128,14 @@ def _request(base_url, endpoint, payload=None, token=None, long_poll=False):
     if -14 in codes:
         raise IlinkExpired("微信登录已失效，请重新扫码")
     if any(type(code) is not int or code != 0 for code in codes):
+        # Do not classify generic business failures by a guessed numeric code.
+        if endpoint == "sendmessage" and result.get("errmsg") in ("rate limited", "rate limit exceeded"):
+            raise IlinkRateLimit("微信服务限制发送频率")
         code = next((c for c in codes if type(c) is int and c and abs(c) < 100000), None)
         suffix = f"（{code}）" if code is not None else ""
-        raise IlinkError("微信服务拒绝了请求" + suffix)
+        # -2 can have several causes. It is not evidence of rate limiting.
+        error = IlinkUnconfirmed if endpoint == "sendmessage" and code == -2 else IlinkError
+        raise error("微信服务拒绝了请求" + suffix)
     return result
 
 

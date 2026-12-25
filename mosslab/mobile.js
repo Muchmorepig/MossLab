@@ -12,7 +12,8 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
   let prefs, server, active, nonce, timer;
   // Forwarding and task routing belong to the remote project binding.
   let savedNative = false, savedTasks = false;
-  const needsUpdate = () => !server?.nativeAvailable || server.quickReplies !== true;
+  const needsUpdate = () => !server?.nativeAvailable || server.quickReplies !== true ||
+    server.pacedDelivery !== true || server.queuedDelivery !== true;
 
   function render() {
     const busy = !!active || !!nonce, locked = busy || !prefs;
@@ -41,7 +42,9 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
       : !server.online ? '已绑定，微信服务离线。审批将交回 Codex。'
       : '私聊已建立。此服务器账号的所有课题共用绑定。';
     if (!busy) {
-      note.textContent = !changed ? '开关按课题保存。绑定和解绑立即生效。'
+      note.textContent = !changed && bound && needsUpdate()
+        ? '处理完待审批请求后，点「修复微信连接」。无需改开关或重新保存。'
+        : !changed ? '开关按课题保存。绑定和解绑立即生效。'
         : prefs.wechat && !wechat.checked ? '保存后将撤销本课题的微信待审批请求。'
         : !persistent.checked ? '已有 tmux 会话会继续运行，需手动退出。'
         : wechat.checked && needsUpdate() ? '保存时会自动更新微信服务，保留已有绑定。'
@@ -106,7 +109,7 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     for (const row of rows) {
       const item = document.createElement('li');
       const label = document.createElement('small');
-      label.textContent = [row.code || row.id, row.decision, row.time].filter(Boolean).join(' · ');
+      label.textContent = [row.code || row.id, row.decision, row.delivery, row.time].filter(Boolean).join(' · ');
       const command = document.createElement('code');
       command.textContent = row.command;
       item.append(label, command);
@@ -119,7 +122,8 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     const list = diagnostics.querySelector('dl');
     list.replaceChildren();
     for (const [field,label] of [['listener','后台服务'],['poll','微信连接'],['inbound','收到私聊'],
-                                 ['outbound','发送回复'],['hook','Codex 审批'],['tasks','微信任务']]) {
+                                 ['outbound','发送回复'],['session','Codex 会话'],['hook','Codex 审批'],
+                                 ['delivery','近期审批'],['tasks','微信任务']]) {
       const value = info?.[field];
       if (typeof value!=='string' || !value.trim()) continue;
       const title = document.createElement('dt'), detail = document.createElement('dd');
@@ -131,9 +135,14 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
       ? '「已提交」仅表示微信接口接受了请求，手机是否收到请在微信中确认。'
       : '当前服务未提供诊断信息。';
     $('mobileQuick').hidden = server.quickReplies !== true;
-    const upgrade = !server.nativeAvailable ? '当前为旧版服务。开启转发并保存时会自动更新，也可点「修复微信连接」。'
-      : server.quickReplies !== true ? '快捷审批尚未启用。请点「修复微信连接」升级服务，保留当前绑定。' : '';
-    $('mobileDiagnosticsHint').textContent = upgrade + hint;
+    const upgrade = needsUpdate()
+      ? (server.queuedDelivery === undefined || !server.nativeAvailable ? '当前为旧版服务。' : '') +
+        '连续审批尚未就绪。处理完待办后，点「修复微信连接」更新服务，保留绑定和课题设置。'
+      : '';
+    const sessionHint = server.enabled
+      ? '仅关闭再打开窗口会接回原会话，不会加载新钩子。如会话启动时未启用微信，请在工作结束后输入 /exit，再从「继续会话」进入并用 /hooks 核对。'
+      : '';
+    $('mobileDiagnosticsHint').textContent = upgrade + sessionHint + hint;
   }
 
   async function refresh(api, reload = false) {
@@ -172,7 +181,9 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     }
     status.textContent = (server.tmux ? 'tmux 可用' : '未找到 tmux') + ' · ' +
       (server.expired ? '微信已过期' : !server.bound ? '微信未绑定' : server.online ? '微信在线' : server.starting ? '正在连接微信' : '微信离线');
-    status.classList.toggle('available', server.tmux && (!server.bound || server.online));
+    const upgrade=server.bound && !server.expired && needsUpdate();
+    if (upgrade) status.textContent += ' · 请点「修复微信连接」';
+    status.classList.toggle('available', server.tmux && (!server.bound || (server.online && !upgrade)));
     if (server.bound && !server.expired) showDiagnostics(server.diagnostics);
     records($('mobilePending'), server.pending, '');
     records($('mobileHistory'), server.history, '暂无审批记录');
@@ -260,9 +271,9 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     const result = await api('repair');
     if (result.ok !== true) throw Error('未能确认服务更新，请刷新状态后重试。');
     await refresh(api);
-    if (server.bound && !server.expired) {
-      return '已更新微信服务。请重新私聊 ClawBot 发送「待审批」，再点「刷新状态」查看诊断。';
-    }
+    if (!server.bound || server.expired) throw Error('微信绑定已变更，请刷新状态。');
+    if (needsUpdate()) throw Error('尚未确认连续审批服务已生效。请稍后刷新状态，若仍未就绪，请再次点「修复微信连接」。');
+    return '已确认连续审批服务运行中。请重新私聊 ClawBot 发送「待审批」，再点「刷新状态」查看诊断。';
   });
   $('mobileSave').onclick = () => run(wechat.checked && needsUpdate()
     ? '正在更新微信服务并保存，可能需要几十秒…' : '正在保存…', async api => {
@@ -274,6 +285,7 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     native.checked = savedNative = requested;
     tasks.checked = savedTasks = receiveTasks;
     await refresh(api);
+    if (prefs.wechat && needsUpdate()) throw Error('设置已保存，连续审批服务尚未就绪。请点「修复微信连接」。');
     if (requested !== savedNative) throw Error('服务器未确认转发范围，请刷新状态或修复微信连接。');
     if (receiveTasks !== savedTasks) throw Error('服务器未确认微信任务设置，请刷新状态或修复微信连接。');
     if (enablingTasks) return '已保存。请等当前工作结束后输入 /exit，从「继续会话」选回原会话，用 /hooks 核对钩子。';

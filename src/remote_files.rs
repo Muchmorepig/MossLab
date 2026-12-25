@@ -58,6 +58,8 @@ pub(super) fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     let js = "text/javascript; charset=utf-8";
     Some(match path {
         "/nas.js" => (js, include_bytes!("../mosslab/nas.js")),
+        "/markdown-links.js" => (js, include_bytes!("../mosslab/markdown-links.js")),
+        "/file-content.js" => (js, include_bytes!("../mosslab/file-content.js")),
         "/remote-files.js" => (js, include_bytes!("../mosslab/remote-files.js")),
         "/remote-files.css" => ("text/css", include_bytes!("../mosslab/remote-files.css")),
         "/markdown-it.js" => (js, include_bytes!("../target/mosslab-web/markdown-it.js")),

@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import select
 import shlex
 import shutil
@@ -13,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 PTY = (Path(__file__).resolve().parents[1] / "mosslab/remote_pty.py").read_bytes()
 TMUX = shutil.which("tmux")
@@ -49,6 +51,10 @@ if "capture-pane" in sys.argv:
     if os.environ.get("SLOW_CAPTURE"):
         import time
         time.sleep(30)
+    if "CAPTURE_FIXTURE" in os.environ:
+        with open(os.environ["CAPTURE_FIXTURE"], "rb") as f:
+            sys.stdout.buffer.write(f.read())
+        sys.exit()
     print(('完整行' + '"' * 90 + '\n') * 13000 + 'last-row\x07')
     sys.exit()
 if "attach-session" in sys.argv:
@@ -249,15 +255,21 @@ class PersistentPTY(unittest.TestCase):
                 self.assertEqual(t.until(), 0)
         with self.launch(lane=1, intent="attach") as t:
             self.assertEqual(t.until(), 10)
+        with self.launch(lane=1, intent="attach", wechat=True) as t:
+            self.assertEqual(t.until(), 10)
         self.assertEqual((self.project / "relay-lanes").read_text().splitlines(), ["0"])
         key = os.fsencode(self.project.resolve()) + b"\0" + SLOT.encode("ascii")
         primary = "mosslab-" + hashlib.sha256(key).hexdigest()[:24]
         extra = "mosslab-" + hashlib.sha256(key + b"\0" + b"1").hexdigest()[:24]
-        legacy, zero, resume, fork, attach = self.records(".mosslab/tmux/tmux.jsonl")
+        legacy, zero, resume, fork, attach, checked = self.records(".mosslab/tmux/tmux.jsonl")
         self.assertEqual([legacy[1], zero[1], resume[1], fork[1]], [primary, primary, extra, extra])
         for args in (resume, fork):
             self.assertEqual(args[:8], ["-L", extra, "-f", "/dev/null", "new-session", "-s", extra, "-c"])
         self.assertEqual(attach, ["-L", extra, "-f", "/dev/null", "attach-session", "-t", "=" + extra])
+        self.assertEqual(checked[:-5], attach)
+        self.assertEqual(checked[-5:], zero[-5:])
+        self.assertEqual(checked[-5:-1], [";", "if-shell", "-F", "#{!=:#{MOSSLAB_WECHAT},1}"])
+        self.assertIn("/exit", checked[-1])
         _, _, first, second = self.records()
         for row, mode in [(first, "resume"), (second, "fork")]:
             self.assertEqual(row[3], SLOT)
@@ -304,10 +316,48 @@ class PersistentPTY(unittest.TestCase):
             t.send(b"quit\r")
             self.assertEqual(t.until(), 0)
         start, read = self.records(".mosslab/tmux/tmux.jsonl")
-        self.assertEqual(read, ["-L", start[1], "-f", "/dev/null", "capture-pane", "-p",
+        self.assertEqual(read, ["-L", start[1], "-f", "/dev/null", "capture-pane", "-p", "-e",
                                 "-S", "-2000", "-t", "=" + start[1] + ":"])
         self.assertFalse(list(self.project.glob("tmux-*.log")))
         self.assertTrue(all(not f.stat().st_mode & 0o077 for f in self.logs.glob("tmux-*.log")))
+
+    def capture(self, data):
+        self.fake_tmux()
+        path = self.base / "capture.bin"
+        path.write_bytes(data)
+        self.env["CAPTURE_FIXTURE"] = str(path)
+        with self.launch() as t:
+            t.until(b"codex-ready")
+            t.request_history(42)
+            return t.read_history(42)
+
+    def test_snapshot_styles_are_utf16_ranges_without_terminal_controls(self):
+        snapshot = self.capture((
+            "a😀\x1b[1;3;4;2;9;38;5;246m标题😀"
+            "\x1b[22;23;29;38;2;1;32;255;48;2;1;3;9m"
+            "\x1b]8;;https://example.org/\x1b\\链接\x1b]8;;\x07"
+            "\x1b[24;91mB\x1b[39m。\n\x1b[?25l\x00"
+            "\x1b[1;38:2::255:0:0mX\x1b[m\t"
+            "\x9d8;;hidden\x9c\x1bPsecret\x1b\\\x1b]unfinished"
+        ).encode())
+        self.assertEqual(snapshot, {
+            "id": 42, "text": "a😀标题😀链接B。\nX\t",
+            "styles": [[3, 7, 31, 246], [7, 9, 4, 256 + 0x0120FF],
+                       [9, 10, 0, 9], [12, 13, 1, 256 + 0xFF0000]]
+        })
+
+    def test_snapshot_style_offsets_follow_utf8_replacement_and_truncation(self):
+        data = b"\x1b[32m" + b"\xff" * 400000 + b"\n" + "😀末尾\x1b[0m\n".encode()
+        self.assertEqual(self.capture(data), {
+            "id": 42, "text": "😀末尾\n", "styles": [[0, 4, 0, 2]]})
+
+    def test_snapshot_style_overflow_keeps_plain_text_and_frame_budget(self):
+        styled = b'\x1b[1m"\x1b[m"'
+        too_many = self.capture(styled * 4097)
+        self.assertEqual(too_many, {"id": 42, "text": '"' * 8194})
+        prefix = b'"' * (1024**2 - len(styled) * 4096)
+        too_large = self.capture(prefix + styled * 4096)
+        self.assertEqual(too_large, {"id": 42, "text": '"' * (len(prefix) + 8192)})
 
     def test_slow_snapshot_does_not_block_input_and_rejects_overlap(self):
         self.fake_tmux()
@@ -337,6 +387,23 @@ class PersistentPTY(unittest.TestCase):
         self.assertFalse(self.logs.exists())
 
     @unittest.skipUnless(TMUX, "tmux not installed")
+    def test_diagnostics_check_each_original_server_without_reattaching(self):
+        self.real_tmux()
+        script = Path(__file__).resolve().parents[1] / "mosslab/mobile_setup.py"
+        inspect = runpy.run_path(str(script))["session_diagnostic"]
+        with patch.dict(os.environ, {"TMUX_TMPDIR": str(self.base)}):
+            with self.launch() as first, self.launch(lane=1, wechat=True) as second:
+                first.until(b"codex-ready")
+                second.until(b"codex-ready lane=1")
+                message = inspect(str(self.project), SLOT)
+                self.assertIn("主会话未带微信启动参数", message)
+                self.assertIn("Codex 2已带微信启动参数", message)
+                self.assertIn("未检测到", inspect(str(self.project), "f" * 32))
+                for terminal in (first, second):
+                    terminal.send(b"quit\r")
+                    self.assertEqual(terminal.until(), 0)
+
+    @unittest.skipUnless(TMUX, "tmux not installed")
     def test_real_scrollback_after_reattach_is_private_and_read_only(self):
         self.real_tmux(verbose=True)
         with self.launch() as first:
@@ -353,12 +420,15 @@ class PersistentPTY(unittest.TestCase):
                 t.send(b"unsent-draft")
                 t.until(b"unsent-draft")
                 t.request_history(11)
-                text = t.read_history(11)["text"]
+                snapshot = t.read_history(11)
+                text = snapshot["text"]
                 self.assertGreater(len(text), 32768)
                 self.assertIn("history-0000", text)
                 self.assertIn("unsent-draft", text)
                 self.assertNotIn("sibling-only", text)
                 self.assertNotIn("\x1b", text)
+                self.assertTrue(any("history-0000" in text[a:b] and fg == 2
+                                    for a, b, _, fg in snapshot["styles"]))
                 t.send(b"-kept\r")
                 t.until(b"reply-unsent-draft-kept")
                 t.send(b"quit\r")
@@ -384,7 +454,8 @@ class PersistentPTY(unittest.TestCase):
             first.send(b"main\r")
             first.until(b"reply-main")
             self.assertNotIn(b"reply-second", first.output)
-            with self.launch(lane=1, intent="attach") as again:
+            with self.launch(lane=1, intent="attach", wechat=True) as again:
+                again.until(b"/exit")
                 again.until(b"reply-second")
                 again.send(b"back\r")
                 again.until(b"reply-back")

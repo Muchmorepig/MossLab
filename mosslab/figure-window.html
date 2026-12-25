@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>MossLab · 图表预览</title>
+<title>MossLab · 文件预览</title>
+<link rel="stylesheet" href="/remote-files.css">
 <link rel="stylesheet" href="/terminal.css">
 <link rel="stylesheet" href="/figure-review.css">
 <style>
@@ -22,11 +23,13 @@ button { cursor:pointer }
 <body>
 <main id="termLive">
   <div id="termPanes">
-    <p id="startup" role="status">正在打开图表预览…</p>
+    <p id="startup" role="status">正在打开文件预览…</p>
     <button id="termFigure" hidden></button>
     <div id="figureDivider" hidden></div>
   </div>
 </main>
+<script src="/markdown-links.js"></script>
+<script src="/file-content.js"></script>
 <script src="/figure-links.js"></script>
 <script src="/figure-crop.js"></script>
 <script src="/figure-review.js"></script>

@@ -52,7 +52,9 @@ class ListenerUpgradeTest(unittest.TestCase):
             "cursor": "1",
         }
         with closing(sqlite3.connect(self.store)) as db, db:
-            state = dict(self.saved, epoch="old-login", heartbeat=time.time())
+            # The last release could already pace pushes, but had no queue.
+            state = dict(self.saved, epoch="old-login", heartbeat=time.time(),
+                         native_worker="old-login", quick_worker="old-login", paced_worker="old-login")
             db.executemany("INSERT OR REPLACE INTO state VALUES(?,?)",
                            [(k, json.dumps(v)) for k, v in state.items()])
             db.execute("INSERT INTO projects VALUES(?,?)", (fixture.SLOT, str(self.client.project)))
@@ -68,6 +70,7 @@ class ListenerUpgradeTest(unittest.TestCase):
                    "wechat_ilink.py": fixture.TRANSPORT}
         result = self.client.call("repair", scripts=scripts)
         self.assertTrue(result.get("ok"), result)
+        self.assertTrue(self.client.call("status")["queuedDelivery"])
         self.assertEqual((self.folder / "wechat_ilink.py").read_text(), fixture.TRANSPORT)
         self.assertEqual((self.folder / "approval.py").read_text(), scripts["approval.py"])
         with closing(sqlite3.connect(self.store)) as db:
@@ -83,6 +86,7 @@ class ListenerUpgradeTest(unittest.TestCase):
             fixture.wait_for((self.folder / "ready").exists)
             status = self.client.call("status")
             self.assertTrue(status["bound"] and status["enabled"] and status["online"])
+            self.assertFalse(status["queuedDelivery"])
             self.assertEqual((self.folder / "approval.py").read_text(), self.old_script)
             self.assertEqual((self.folder / "wechat_ilink.py").read_text(), self.old_transport)
             self.repair()
@@ -112,6 +116,13 @@ class ListenerUpgradeTest(unittest.TestCase):
         fixture.wait_for((self.folder / "outbox").exists)
         self.assertTrue(self.client.call("status")["online"])
 
+    def test_repair_does_not_report_success_with_stale_status_script(self):
+        scripts = {"approval.py": self.old_script, "wechat_ilink.py": fixture.TRANSPORT}
+        result = self.client.call("repair", scripts=scripts)
+        self.assertIn("未确认连续审批", result["error"])
+        self.assertFalse(self.client.call("status")["queuedDelivery"])
+        self.repair()
+
     def test_enable_native_upgrades_shared_listener_once(self):
         proc = subprocess.Popen([sys.executable, "-I", "-c", LEGACY], cwd=self.folder,
                                 env=self.client.env)
@@ -125,16 +136,21 @@ class ListenerUpgradeTest(unittest.TestCase):
             proc.wait(timeout=2)
         fixture.wait_for(lambda: self.client.call("status")["online"])
         status = self.client.call("status")
-        self.assertTrue(all(status[k] for k in ("bound", "contact", "enabled", "native")))
+        self.assertTrue(all(status[k] for k in ("bound", "contact", "enabled", "native", "queuedDelivery")))
         with closing(sqlite3.connect(self.store)) as db:
             fields = {k: json.loads(v) for k, v in db.execute("SELECT key,value FROM state")}
+            self.assertNotEqual(fields["epoch"], "old-login")
+            self.assertEqual(fields["queue_worker"], fields["epoch"])
             for key, value in self.saved.items():
                 self.assertEqual(fields[key], value)
         p = self.client.hook("ls -la demo; wc -l demo/sample.tsv")
         ident = self.client.pending()
         # Enabling a second project must not restart the updated worker and
         # disturb the first project's already pending request.
-        self.assertTrue(self.client.call("enable", slot=fixture.OTHER, native=True)["ok"])
+        self.assertTrue(self.client.call("enable", slot=fixture.OTHER, native=True, tasks=True)["ok"])
+        with closing(sqlite3.connect(self.store)) as db:
+            self.assertEqual(json.loads(db.execute("SELECT value FROM state WHERE key='epoch'").fetchone()[0]),
+                             fields["epoch"])
         self.client.message("拒绝 " + ident)
         self.client.outcome(p, "deny")
         self.assertNotIn("sample.tsv", json.dumps(self.client.call("status")["history"]))

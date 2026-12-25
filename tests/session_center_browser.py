@@ -37,6 +37,20 @@ while IFS= read -r text; do
     case "$text" in
         history-test)
             echo '<em>tmux-early-output</em>'
+            echo '  > Group A > 0'
+            echo '  > report.md'
+            echo '  >'
+            echo '  > Group B'
+            echo 'n >= 1'
+            echo '  > out.txt'
+            echo '  >> log.txt'
+            echo 'review (notes.md#L3)'
+            printf '\\033[1;4;31mstyled-text\\033[0m\\n'
+            echo '## Markdown heading'
+            echo '**Strong** and `inline` [Review](notes.md#L3)'
+            echo '```sh'
+            echo 'echo **literal**'
+            echo '```'
             seq -f 'tmux-line-%03g' 1 180
             echo tmux-tail ;;
         /exit) exit 0 ;;
@@ -164,7 +178,9 @@ def check_center(page, url, project, tmp):
         expect(center).to_be_hidden()
         print("PASS SSH session diagnostics, scoped history, writer lock and release")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
         check_parallel(page, center, row, thread)
+        page.context.clear_permissions()
         check_tmux_scrollback(page, base, headers, body, home)
     print("PASS independent Codex PTYs, locked thread fork, rename, focus, Shell and close")
 
@@ -179,6 +195,22 @@ def check_parallel(page, center, row, thread):
         expect(field).to_be_focused()
         page.keyboard.type(text)
         page.keyboard.press("Enter")
+
+    def drag_output(marker):
+        target = rows.locator(":scope > div").filter(has_text=marker).last
+        expect(target).to_be_visible()
+        box = target.bounding_box()
+        x, y = box["x"] + 1, box["y"] + box["height"]/2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + 160, y, steps=8)
+        page.mouse.up()
+        expect(page.locator("#termCopyStatus")).to_be_visible()
+        expect(page.locator("#termCopyStatus")).to_have_text("已复制")
+        assert page.evaluate("navigator.clipboard.readText()").strip() == marker
+        page.evaluate("navigator.clipboard.writeText('unchanged')")
+        page.mouse.click(x, y)
+        assert page.evaluate("navigator.clipboard.readText()") == "unchanged"
 
     def close(remaining):
         expect(field).to_be_focused()
@@ -199,6 +231,7 @@ def check_parallel(page, center, row, thread):
         enter(name)
         expect(rows).to_contain_text("received-" + name)
     expect(rows).not_to_contain_text("received-alpha")
+    drag_output("received-beta")
 
     # The mock receives a real CLI subcommand, never keystrokes in a running pane.
     page.keyboard.press("Control+Alt+m")
@@ -215,6 +248,7 @@ def check_parallel(page, center, row, thread):
     expect(page.locator("#termState")).to_have_text("已连接", timeout=25000)
     enter("marker=gamma; echo shell-$marker")
     expect(rows).to_contain_text("shell-gamma")
+    drag_output("shell-gamma")
     page.keyboard.press("Control+Alt+m")
     secondary = center.locator("#centerLive [data-lane='1']")
     secondary.locator("[data-action=rename]").click()
@@ -242,6 +276,70 @@ def check_parallel(page, center, row, thread):
     close(1)
     close(0)
     expect(page.locator("#termStart")).to_be_visible()
+
+
+def check_history_copy(page, history, base):
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
+    mode = page.locator("#termHistoryMode")
+    expect(history).to_have_attribute("data-mode", "reading")
+    expect(history.locator(".history-heading")).to_have_text("Markdown heading")
+    expect(history.locator("strong")).to_have_text("Strong")
+    expect(history.locator("code")).to_have_text("inline")
+    expect(history.locator(".history-code")).to_have_text("echo **literal**")
+    expect(history.get_by_role("link", name="Review", exact=True)).to_be_attached()
+    styled = history.locator("span").filter(has_text="styled-text").last
+    expect(styled).to_have_css("font-weight", "700")
+    expect(styled).to_have_css("text-decoration-line", "underline")
+    expect(history.locator(".history-quote").first).to_have_text("Group A > 0")
+    # Finish on a linked filename without opening it. Copy the preceding
+    # quote as well, stripping both marks and keeping the inline comparison.
+    height = history.evaluate("el=>{el.scrollTop=0; return parseFloat(getComputedStyle(el).lineHeight)}")
+    link = history.get_by_role("link", name="report.md", exact=True)
+    box = link.bounding_box()
+    y = box["y"] + box["height"]/2
+    page.mouse.move(history.bounding_box()["x"] + 1, y - height)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] - 1, y, steps=8)
+    page.mouse.up()
+    expect(page.locator("#termCopyStatus")).to_be_visible()
+    expect(page.locator("#termCopyStatus")).to_have_text("已复制")
+    assert page.evaluate("navigator.clipboard.readText()") == "Group A > 0\nreport.md"
+    expect(history).to_be_visible()
+    before = history.evaluate("el=>el.scrollTop")
+    mode.click()
+    expect(history).to_have_attribute("data-mode", "source")
+    expect(history).to_have_js_property("scrollTop", before)
+    original = history.text_content()
+    assert "**Strong** and `inline` [Review](notes.md#L3)" in original
+    assert "\x1b" not in original
+    for chord, start, stop, expected in [
+        ("Control+c", "  > Group A", "Group B", "Group A > 0\nreport.md\n\nGroup B"),
+        ("Control+Shift+c", "> 0", "Group B", "> 0\nreport.md\n\nGroup B"),
+        ("Control+c", "  > report", "report", "report"),
+        ("Control+c", "n >=", "log.txt", "n >= 1\n  > out.txt\n  >> log.txt"),
+    ]:
+        history.evaluate("""(view,[start,stop])=>{
+            view.focus({preventScroll:true});
+            const walker=document.createTreeWalker(view,NodeFilter.SHOW_TEXT);
+            const range=document.createRange();
+            const left=view.textContent.indexOf(start), right=view.textContent.indexOf(stop,left)+stop.length;
+            if (left<0 || right<=left) throw Error('missing copy fixture');
+            let offset=0, node;
+            while ((node=walker.nextNode())) {
+                const end=offset+node.length;
+                if (offset<=left && left<end) range.setStart(node,left-offset);
+                if (right<=end) { range.setEnd(node,right-offset); break; }
+                offset=end;
+            }
+            window.getSelection().removeAllRanges();
+            window.getSelection().addRange(range);
+        }""", [start, stop])
+        page.keyboard.press(chord)
+        page.wait_for_function("async expected=>await navigator.clipboard.readText()===expected", arg=expected)
+    assert history.text_content() == original
+    mode.click()
+    expect(history).to_have_attribute("data-mode", "reading")
+    expect(history).to_be_focused()
 
 
 def check_tmux_scrollback(page, base, headers, body, home):
@@ -287,6 +385,18 @@ def check_tmux_scrollback(page, base, headers, body, home):
         expect(rows).to_contain_text("tmux-tail")
         expect(rows).not_to_contain_text("tmux-early-output")
         scroll_up()
+        check_history_copy(page, history, base)
+        history.evaluate("el=>window.getSelection().removeAllRanges()")
+        source = history.get_by_role("link", name="notes.md#L3", exact=True)
+        source.scroll_into_view_if_needed()
+        before = history.evaluate("el=>el.scrollTop")
+        source.click()
+        expect(page.locator("#fileQuickPreview")).to_be_hidden()
+        expect(page.locator("#reviewDocument pre mark")).to_have_text("**预览**", timeout=15000)
+        page.keyboard.press("Escape")
+        expect(history).to_be_focused()
+        expect(history).to_have_js_property("scrollTop", before)
+        page.context.clear_permissions()
         latest.click()
         expect(history).to_be_hidden()
         expect(latest).to_be_hidden()
@@ -315,4 +425,4 @@ def check_tmux_scrollback(page, base, headers, body, home):
         finally:
             restored = mobile("save", **original)
             assert restored == original
-    print("PASS real tmux history, plain text, latest button, wheel return and live input")
+    print("PASS real tmux styles, Markdown, source toggle, selection, latest button, wheel return and live input")

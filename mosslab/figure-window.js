@@ -1,7 +1,7 @@
 'use strict';
 
 // Only the workbench holds the SSH launch key. A dedicated, single-use channel
-// brokers figure reads and crops. No terminal bytes, IPC bridge or key in the viewer.
+// brokers file reads and crops. No terminal bytes, IPC bridge or key in the viewer.
 (() => {
   const channelName = token => 'mosslab-figure-' + token;
   const validLayout = value => ['top','side','window'].includes(value);
@@ -24,6 +24,8 @@
       clearTimeout(p.timer);
       clearInterval(p.check);
       for (const job of p.jobs.values()) job.abort();
+      for (const [id,file] of p.books) file.releaseWorkbook(id);
+      p.books.clear();
       p.channel.close();
       if (closeWindow) {
         if (native) host(p,'close-figure');
@@ -74,7 +76,7 @@
       if (m.type==='layout' && validLayout(m.value)) return options.change(m.value);
       if (m.type==='cancel') return p.jobs.get(m.id)?.abort();
       if (m.type==='state') {
-        if (m.state?.path && window.figureLinks.resolve(m.state.path,p.project.root)===m.state.path)
+        if (m.state?.path && window.figureLinks.parse(m.state.path,p.project.root)?.path===m.state.path)
           p.state=m.state;
         return;
       }
@@ -82,13 +84,32 @@
       const job=new AbortController();
       p.jobs.set(m.id,job);
       try {
-        if (typeof m.path!=='string' || window.figureLinks.resolve(m.path,p.project.root)!==m.path)
-          throw Error('请选择课题内的图表。');
+        if (typeof m.path!=='string' || window.figureLinks.parse(m.path,p.project.root)?.path!==m.path)
+          throw Error('请选择课题内的文件。');
+        if ((m.type==='watch' || m.type==='attach') && !window.figureLinks.resolve(m.path,p.project.root))
+          throw Error('仅支持图片和 PDF。');
         const file=window.remoteFiles.figureFile(p.project,m.path);
         let value;
         if (m.type==='read') {
           const response=await file.read(job.signal);
-          value={data:await response.arrayBuffer(),revision:response.headers.get('X-File-Revision')};
+          const kind=response.headers.get('X-Preview-Kind');
+          const data=await response.arrayBuffer();
+          if (kind==='xlsx') {
+            const {snapshot}=JSON.parse(new TextDecoder().decode(data));
+            if (!isCurrent(p) || job.signal.aborted) return file.releaseWorkbook(snapshot);
+            p.books.set(snapshot,file);
+          }
+          value={data,kind,size:response.headers.get('X-File-Size'),revision:response.headers.get('X-File-Revision')};
+        } else if (m.type==='sheet' || m.type==='release') {
+          const book=p.books.get(m.snapshot);
+          if (book?.relative!==m.path) throw Error('请重新打开这个工作簿。');
+          if (m.type==='release') {
+            p.books.delete(m.snapshot);
+            book.releaseWorkbook(m.snapshot);
+          } else {
+            if (!Number.isSafeInteger(m.index) || m.index<0) throw Error('工作表索引无效。');
+            value=await book.sheet(m.snapshot,m.index,job.signal);
+          }
         } else if (m.type==='watch') {
           value=await file.watch(m.revision,job.signal);
         } else if (m.type==='download') {
@@ -125,7 +146,7 @@
       }
       const token=Array.from(crypto.getRandomValues(new Uint8Array(16)),
         n=>n.toString(16).padStart(2,'0')).join('');
-      const p=popup={token,project:{...currentProject()},state,jobs:new Map(),
+      const p=popup={token,project:{...currentProject()},state,jobs:new Map(),books:new Map(),
         channel:new BroadcastChannel(channelName(token))};
       p.channel.onmessage=e=>receive(p,e.data);
       p.timer=setTimeout(()=>fallback(p),10000);
@@ -155,9 +176,9 @@
         }
       }
     }
-    function show(path) {
-      if (layout==='window') open({path:path || '',page:1,zoom:1,follow:popup?.state.follow ?? true});
-      else embedded.show(path);
+    function show(path,line,endLine) {
+      if (layout==='window') open({path:path || '',line,endLine,follow:popup?.state.follow ?? true});
+      else embedded.show(path,{line,endLine});
     }
     function search(source) {
       if (document.querySelector('dialog:modal')) return;
@@ -240,12 +261,16 @@
     window.currentProject=()=>({root});
     window.remoteFiles={figureFile(project,relative) {
       const name=relative.split('/').at(-1);
-      document.title=name+' · MossLab 图表预览';
+      document.title=name+' · MossLab 文件预览';
       return {relative,name,ext:name.split('.').at(-1).toLowerCase(),
         read:async signal=>{
-          const {data,revision}=await ask('read',relative,{},signal);
-          return new Response(data,{headers:revision?{'X-File-Revision':revision}:{}});
+          const {data,revision,kind,size}=await ask('read',relative,{},signal);
+          const headers={'X-Preview-Kind':kind,'X-File-Size':size};
+          if (revision) headers['X-File-Revision']=revision;
+          return new Response(data,{headers});
         },
+        sheet:(snapshot,index,signal)=>ask('sheet',relative,{snapshot,index},signal),
+        releaseWorkbook:snapshot=>ask('release',relative,{snapshot}).catch(()=>{}),
         watch:(revision,signal)=>ask('watch',relative,{revision},signal),
         download:()=>ask('download',relative).catch(e=>{$('figureHint').textContent=e.message;})};
     }};
@@ -283,6 +308,6 @@
   }
 
   if (location.pathname==='/figure-window.html') viewer().catch(()=>{
-    document.getElementById('startup').textContent='无法连接到主窗口，请重新打开图表预览。';
+    document.getElementById('startup').textContent='无法连接到主窗口，请重新打开文件预览。';
   });
 })();

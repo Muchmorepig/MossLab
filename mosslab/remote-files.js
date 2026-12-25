@@ -9,7 +9,7 @@ window.remoteFiles = (() => {
   quickDialog.id = 'fileQuickPreview';
   quickDialog.setAttribute('aria-labelledby','fileTitle');
   document.body.append(quickDialog);
-  const libraries = new Map();
+  const {renderMarkdown} = window.fileContent;
   const native = !!window.ipc?.postMessage;
   let transferJob, noticeTimer;
 
@@ -93,27 +93,19 @@ window.remoteFiles = (() => {
     while (size >= 1024 && unit < 4) { unit++; size /= 1024; }
     return (unit ? size.toFixed(1) : size) + ' ' + ['B','KiB','MiB','GiB','TiB'][unit];
   }
-  function library(name) {
-    if (!libraries.has(name)) libraries.set(name, new Promise((ok, fail) => {
-      const script = node('script');
-      script.src = '/'+name+'.js';
-      script.onload = ok;
-      script.onerror = () => { libraries.delete(name); fail(Error('无法加载预览组件。')); };
-      document.head.append(script);
-    }));
-    return libraries.get(name);
+  function fileAt(location,{names,parts},{line,endLine,fragment}={}) {
+    const name=names.at(-1), ext=name.includes('.')?name.split('.').pop().toLowerCase():'';
+    const source=location.local?{host:'本地课题文件夹',local:true,root:location.local}:location;
+    // NAS paths are for display only. Requests must use the original binding.
+    const body=location.nas ? {project:location.project,nas:location.nas,parts} : {...location,parts};
+    return {name,ext,line,endLine,fragment,location,root:source.root,body,paths:entryPaths(source,names,parts)};
   }
   function row(project, entry, parts, names) {
-    const ext = entry.name.includes('.') ? entry.name.split('.').pop().toLowerCase() : '';
-    const keys = [...parts,entry.key];
-    const file = {
-      name:entry.name, ext, paths:entryPaths(project,[...names,entry.name],keys),
-      body:project.nas
-        ? {project:project.id,nas:project.nas,parts:keys}
-        : {project:project.id,root:project.root,host:project.host,parts:keys}
-    };
+    const file=fileAt({project:project.id,host:project.host,root:project.root,nas:project.nas},
+      {names:[...names,entry.name],parts:[...parts,entry.key]});
+    const {ext}=file;
     const line = node('div','','remote-row');
-    const open = button(entry.name,() => treePreview.preview(file,open));
+    const open = button(entry.name,() => treePreview.preview({...file},open));
     open.title = '预览 '+entry.name;
     open.className = 'remote-open';
     const tag = node('span',ext && /^[a-z0-9]{1,5}$/.test(ext) ? ext.toUpperCase() : 'FILE','file-type');
@@ -134,20 +126,34 @@ window.remoteFiles = (() => {
     if (!res.ok) throw Error((await res.json()).error || '无法读取文件。');
     return res;
   }
-  // Keep the launch key private. Resolve figure paths relative to the SSH
-  // binding, even if the file browser is currently showing a NAS directory.
-  function figureFile(project, relative) {
+  function relativeMatch(relative) {
     const names = relative.split('/');
     const parts = names.map(n => btoa(String.fromCharCode(...new TextEncoder().encode(n))));
+    return {names,parts};
+  }
+  // Resolve terminal paths against SSH even when the tree is showing a NAS.
+  function openTerminal({id,host,root},relative,line,endLine,focus) {
+    const project=currentProject();
+    if (!key || !root || id!==project?.id || host!==project.host || root!==project.root) return;
+    return openMatch({project:id,host,root},relativeMatch(relative),focus,line,endLine);
+  }
+  function figureFile(project, relative) {
+    const {names,parts}=relativeMatch(relative);
     const {id, host, root} = project;
     const body = {project:id, host, root, parts, figure:true};
     const name = names.at(-1);
     return {
       name, relative, ext:name.split('.').pop().toLowerCase(),
       read:signal => fetchFile({body},'preview',signal),
+      sheet:(snapshot,index,signal)=>readSheet(body,snapshot,index,signal),
+      releaseWorkbook,
       watch:async (revision,signal) => (await fetchFile({body:{...body,watch:true,revision}},'preview',signal)).json(),
       download:() => download({name,body})
     };
+  }
+  async function readSheet(body,snapshot,index,signal) {
+    const res=await fetchFile({body:{...body,snapshot,index}},'sheet',signal);
+    return res.json();
   }
   function releaseWorkbook(snapshot) {
     // Cleanup must survive aborting the preview's own request.
@@ -270,15 +276,6 @@ window.remoteFiles = (() => {
     if (drawer) hideDrawer(true);
     else treePreview.close(true);
   });
-  async function renderMarkdown(text) {
-    await library('markdown-it');
-    const md = window.markdownit({html:false,linkify:false,typographer:false});
-    // Keep the document inert. No remote images, scripts, or active links.
-    md.renderer.rules.link_open = md.renderer.rules.link_close = ()=>'';
-    md.renderer.rules.image = (tokens,i)=>md.utils.escapeHtml(tokens[i].content);
-    return md.render(text);
-  }
-
   // The two viewers own separate render jobs, canvases and workbook snapshots.
   // Only one copy of the preview controls is connected to the DOM at a time,
   // preserving IDs, the tree reader's scroll position and the active workspace.
@@ -368,13 +365,33 @@ window.remoteFiles = (() => {
     function error(s, reason) {
       if (s!==current) return;
       view.className='file-empty';
-      view.replaceChildren(node('strong','无法预览'),node('p',reason),button('重新读取',()=>preview(s.file,s.origin)));
+      view.replaceChildren(node('strong','无法预览'),node('p',reason),button('重新读取',s.reload));
       hint.textContent = s.file.body.local?'可点击右上角的「另存为」。':'可点击右上角的「下载原文件」。';
-      tools.hidden = true;
+      tools.replaceChildren();
+      if (s.back) tools.append(s.back);
+      tools.hidden = !s.back;
     }
-    async function preview(file,origin) {
+    async function preview(file,origin,history=[],restore) {
       cleanup();
-      const s = current = {file, origin, controller:new AbortController()};
+      const s = current = {file, origin, controller:new AbortController(),sourceMode:restore?.sourceMode,
+        readingTop:restore?.top};
+      s.reload=()=>preview(file,origin,history,restore);
+      function openFile(target) {
+        if (current!==s) return;
+        const next=fileAt(file.location,relativeMatch(target.path),target);
+        history.push({file,sourceMode:s.sourceMode,left:view.scrollLeft,top:view.scrollTop});
+        return preview(next,origin,history);
+      }
+      if (history.length) {
+        s.back=button('返回',()=>{
+          if (current!==s) return;
+          const prev=history.pop();
+          return preview(prev.file,origin,history,prev);
+        });
+        s.back.title='返回 '+history.at(-1).file.paths.relative;
+        tools.append(s.back);
+        tools.hidden=false;
+      }
       if (!quick) origin.setAttribute('aria-current','true');
       field('fileTitle').textContent = field('fileTitle').title = file.name;
       field('filePathText').textContent = (quick?(file.body.local?'本地 · ':'服务器 · '):'')+file.paths.relative;
@@ -406,192 +423,17 @@ window.remoteFiles = (() => {
         view.className = '';
         if (kind==='pdf') await pdfPreview(s,data);
         else if (kind==='image') await imagePreview(s,data);
-        else if (kind==='xlsx') tablePreview(s,data);
-        else {
-          const cut = data.byteLength < size;
-          const text = decode(data,cut);
-          if (kind==='table') {
-            await library('papaparse');
-            if (current!==s) return;
-            tablePreview(s,parseTable(text,file.ext,cut));
-          } else if (kind==='md') {
-            const html=await renderMarkdown(text);
-            if (current===s) markdownPreview(text,cut,html);
-          } else textPreview(text,cut);
-        }
+        else await window.fileContent.render(s,kind,data,size,{
+          view,tools,hint,isCurrent:()=>current===s,reload:s.reload,
+          openFile:file.paths.lossy ? undefined : openFile,
+          sheet:(snapshot,index,signal)=>readSheet(file.body,snapshot,index,signal),releaseWorkbook
+        });
+        if (current===s && restore) view.scrollTo(restore.left,restore.top);
       } catch (err) {
         error(s,err.name==='TypeError'?'读取中断，请检查连接或刷新目录。':err.message);
       } finally {
         if (s===current && !s.sheetRequest) view.removeAttribute('aria-busy');
       }
-    }
-    function decode(data,cut) {
-      const bytes=new Uint8Array(data);
-      let encoding='utf-8';
-      if (bytes[0]===255 && bytes[1]===254) encoding='utf-16le';
-      else if (bytes[0]===254 && bytes[1]===255) encoding='utf-16be';
-      else if (bytes.includes(0)) throw Error('文件包含二进制内容，无法作为文本显示。');
-      try { return new TextDecoder(encoding,{fatal:true}).decode(bytes,{stream:cut}); }
-      catch { return new TextDecoder('gb18030').decode(bytes,{stream:cut}); }
-    }
-    function textPreview(text,cut) {
-      const lines=text.split('\n',10001);
-      if (lines.length>10000) {
-        text=lines.slice(0,10000).join('\n');
-        cut=true;
-      }
-      const pre = node('pre',text,'remote-text');
-      const wrap = button('自动换行',()=>{
-        wrap.setAttribute('aria-pressed',String(pre.classList.toggle('wrap')));
-      });
-      wrap.setAttribute('aria-pressed','false');
-      tools.append(wrap);
-      tools.hidden = false;
-      view.append(pre);
-      hint.textContent = cut ? '仅预览开头部分（最多 1 MiB 或 10,000 行），下载可获得完整文件。' : text ? '只读文本' : '空文件';
-    }
-    function markdownPreview(text,cut,html) {
-      const article=node('article','','remote-md');
-      article.innerHTML=html;
-      const source=node('pre',text,'remote-text wrap');
-      const rendered=button('阅读',()=>show(false)), raw=button('源码',()=>show(true));
-      function show(code) {
-        rendered.setAttribute('aria-pressed',String(!code));
-        raw.setAttribute('aria-pressed',String(code));
-        view.replaceChildren(code ? source : article);
-        view.scrollTo(0,0);
-      }
-      tools.append(rendered,raw);tools.hidden=false;
-      hint.textContent = cut ? '仅预览开头 512 KiB，下载可获得完整文件。' : '只读预览 · 未加载外部资源';
-      show(false);
-    }
-    function parseTable(text,ext,cut) {
-      let delimiter=ext==='csv'?'':'\t';
-      const parsed=window.Papa.parse(text,{delimiter,delimitersToGuess:[',','\t',';','|'],preview:1002,
-        dynamicTyping:false,skipEmptyLines:false});
-      let rows=parsed.data;
-      if (cut || (rows.at(-1)?.length===1 && rows.at(-1)[0]==='')) rows.pop();
-      let truncated=cut || rows.length>1000;
-      rows=rows.slice(0,1000).map(r=>{
-        if (r.length>100) truncated=true;
-        return r.slice(0,100).map(t=>{
-          if (t.length<=4096) return t;
-          truncated=true;
-          return t.slice(0,4096)+'…';
-        });
-      });
-      return {rows,truncated,warning:parsed.errors.some(e=>e.type==='Quotes')};
-    }
-    function tablePreview(s,data) {
-      const {names,snapshot}=data;
-      const table=node('table','','remote-table'), scroller=view;
-      const tabs=node('select'), search=node('input'), count=node('span','','file-count');
-      const first=node('input'), label=node('label','首行表头');
-      first.type='checkbox';first.checked=true;label.prepend(first);
-      tabs.setAttribute('aria-label','切换工作表');
-      search.type='search';search.placeholder='在预览行中查找';search.setAttribute('aria-label',search.placeholder);
-      const prev=button('上一页',()=>{page--;draw();});
-      const next=button('下一页',()=>{page++;draw();});
-      const pageSize=50;
-      let sheet,columns,page,matches;
-      if (names) {
-        names.forEach((name,i)=>{const opt=node('option',name);opt.value=String(i);tabs.append(opt);});
-        tools.append(tabs);
-      }
-      tools.append(search,label,count,prev,next);
-      tools.hidden=false;
-      function show(loaded) {
-        sheet=loaded;
-        scroller.className='file-grid';
-        scroller.replaceChildren(table);
-        search.disabled=first.disabled=false;
-        columns=Math.max(0,...sheet.rows.map(r=>r.length));
-        const detail = [sheet.rows.length+' 行 × '+columns+' 列'];
-        if (names) detail.unshift('第 '+(tabs.selectedIndex+1)+' / '+names.length+' 张工作表');
-        if (sheet.truncated) detail.push('预览已截取，下载可获得完整内容');
-        if (sheet.warning) detail.push('部分引号无法匹配');
-        if (sheet.name) detail.push('公式仅显示已保存的结果');
-        hint.textContent=detail.join(' · ');
-        filter();
-      }
-      async function select() {
-        s.sheetRequest?.abort();
-        const request=s.sheetRequest=new AbortController();
-        const index=tabs.selectedIndex;
-        // Keep the selector usable while loading, but release the old grid and rows.
-        sheet=null;
-        matches=[];
-        table.replaceChildren();
-        search.value=count.textContent='';
-        search.disabled=first.disabled=prev.disabled=next.disabled=true;
-        scroller.setAttribute('aria-busy','true');
-        scroller.className='file-empty';
-        hint.textContent='正在读取工作表「'+names[index]+'」…';
-        scroller.replaceChildren(node('span',hint.textContent));
-        try {
-          const body={...s.file.body,snapshot,index};
-          const res=await fetchFile({body},'sheet',request.signal);
-          const loaded=await res.json();
-          if (current===s && request===s.sheetRequest) show(loaded);
-        } catch (err) {
-          if (current!==s || request!==s.sheetRequest) return;
-          hint.textContent='可切换其他工作表或重新读取文件。';
-          scroller.replaceChildren(node('strong','无法预览此工作表'),
-            node('p',err.name==='TypeError'?'读取中断，请重试。':err.message),
-            button('重试',select),button('重新读取文件',()=>preview(s.file,s.origin)));
-        } finally {
-          if (current===s && request===s.sheetRequest) {
-            s.sheetRequest=null;
-            scroller.removeAttribute('aria-busy');
-          }
-        }
-      }
-      function filter() {
-        const q=search.value.toLowerCase();
-        page=0;matches=[];
-        sheet.rows.forEach((r,i)=>{
-          if ((!i && first.checked) || (q && !r.some(t=>t.toLowerCase().includes(q)))) return;
-          matches.push(i);
-        });
-        draw();
-      }
-      function draw() {
-        const start=page*pageSize, shown=matches.slice(start,start+pageSize);
-        const head=node('thead'),body=node('tbody'),hr=node('tr');
-        hr.append(node('th','#'));
-        for(let i=0;i<columns;i++) {
-          const col=String.fromCharCode(65+i%26);
-          const key=i<26 ? col : String.fromCharCode(64+Math.floor(i/26))+col;
-          const th=node('th',(first.checked && sheet.rows[0]?.[i]) || key);
-          th.scope='col';hr.append(th);
-        }
-        head.append(hr);
-        for (const i of shown) {
-          const tr=node('tr'),row=sheet.rows[i];
-          tr.append(node('th',String(i+1)));
-          for(let j=0;j<columns;j++) tr.append(node('td',row[j]??''));
-          body.append(tr);
-        }
-        table.replaceChildren(head,body);
-        if (!shown.length) {
-          const td=node('td',search.value?'没有匹配行':'没有数据行');
-          td.colSpan=columns+1;
-          body.insertRow().append(td);
-        }
-        prev.disabled=!page;
-        next.disabled=start+pageSize>=matches.length;
-        count.textContent=matches.length?(start+1)+'–'+(start+shown.length)+' / '+matches.length:'0 行';
-        scroller.scrollTo(0,0);
-      }
-      first.onchange=search.oninput=filter;
-      if (names) {
-        s.dispose=()=>{
-          s.sheetRequest?.abort();
-          releaseWorkbook(snapshot);
-        };
-        tabs.onchange=select;
-        select();
-      } else show(data);
     }
     async function pdfPreview(s,data) {
       const pdf=await import('/pdf.mjs');
@@ -697,12 +539,8 @@ window.remoteFiles = (() => {
   async function search(body,signal){
     return (await fetchFile({body},'search',signal)).json();
   }
-  function openMatch(location,match,focus){
-    const {names,parts}=match, name=names.at(-1);
-    const source=location.local?{host:'本地课题文件夹',local:true,root:location.local}:location;
-    const file={name,ext:name.includes('.')?name.split('.').pop().toLowerCase():'',
-      paths:entryPaths(source,names,parts),body:{...location,parts}};
-    quickPreview.preview(file,focus);
+  function openMatch(location,match,focus,line=null,endLine=null){
+    return quickPreview.preview(fileAt(location,match,{line,endLine}),focus);
   }
-  return {row,figureFile,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing:()=>!!treePreview.active(),busy:()=>!!transferJob,nasRequest,search,openMatch,authorized:!!key};
+  return {row,figureFile,openTerminal,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing:()=>!!treePreview.active(),busy:()=>!!transferJob,nasRequest,search,openMatch,authorized:!!key};
 })();

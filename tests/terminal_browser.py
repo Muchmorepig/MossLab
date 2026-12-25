@@ -464,7 +464,7 @@ def check_windows_terminal(page, tmp, close_native):
     else:
         # Verify the actual top-level HWND belongs to the test process and that
         # closing its title bar notifies the workbench before reopening inline.
-        close_native("MossLab · Codex 图表预览")
+        close_native("MossLab · Codex 文件预览")
         expect(opener).to_have_attribute("aria-expanded", "false", timeout=15000)
         page.locator("#deskSettings").click()
         page.locator("[data-pref=ssh]").click()

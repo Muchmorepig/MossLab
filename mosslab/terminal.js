@@ -42,7 +42,7 @@ window.projectTerminal = (() => {
   let assets, review, reviewAssets, mobileAssets;
   const encoder = new TextEncoder();
   const screen = $('termScreen');
-  const latest = $('termLatest');
+  const latest = $('termLatest'), historyMode=$('termHistoryMode');
   const autoCollapse = $('termAutoCollapse');
   const pasteImage = $('termPasteImage'), imageStatus = $('termImageStatus');
 
@@ -64,7 +64,7 @@ window.projectTerminal = (() => {
   const settings = $('appSettings'), settingsAuto = $('settingsAutoCollapse');
   const divider = $('termDivider'), pin = $('termPin'), alert = $('termAlert');
   const onPage = () => $('terminalTab').hasAttribute('aria-current');
-  let previous = 'chat', split = false, pinned = false, ratio = 35;
+  let previous = 'overview', split = false, pinned = false, ratio = 35;
   let returnFocus = null, returnToBar = false;
   // A deliberate close keeps only the launch choice in this project. Never
   // keep a WebSocket, terminal buffer or queued input for the next connection.
@@ -86,7 +86,7 @@ window.projectTerminal = (() => {
     if (!key || !p?.root || sameTarget(binding,p)) return;
     const target=binding={id:p.id,host:p.host,root:p.root};
     laneNames=[];
-    // The first choosePanel('chat') runs before #desk is made visible.
+    // The initial choosePanel call runs before #desk is made visible.
     queueMicrotask(()=>{
       if (target===binding && sameTarget(target) && !$('desk').hidden)
         window.dispatchEvent(new CustomEvent('mosslab:codex-project',{detail:{...target}}));
@@ -497,7 +497,9 @@ window.projectTerminal = (() => {
     pin.title = pinned ? '取消固定' : '固定终端，切换工作区时保持展开';
     updateStatus();
     const next = live.hidden ? null : session;
+    updateHistoryMode(next?.historyView);
     if (displayed && next!==displayed) {
+      resetCopy();
       cancelHistory(displayed);
       cancelImage(displayed);
       imageStatus.hidden = true;
@@ -550,7 +552,7 @@ window.projectTerminal = (() => {
       const result=await request('/api/research/terminal-settings',{project:project.id,figure_layout:value});
       window.mossSettings.syncFigureLayout(result.figure_layout);
     } catch {
-      const text='图表预览布局未保存，请重试。';
+      const text='文件预览布局未保存，请重试。';
       if (settings.open) $('termSettingsError').textContent=text;
       else imageNotice(text,true);
       setting.value=workspace.figure_layout || 'top';
@@ -1162,6 +1164,59 @@ window.projectTerminal = (() => {
     readClipboard(session,true);
   };
 
+  // Copy only a deliberate selection on the current surface. xterm maintains
+  // its own selection; tmux history uses the browser's text selection.
+  const copyStatus=document.createElement('div');
+  copyStatus.id='termCopyStatus';
+  copyStatus.setAttribute('role','status');
+  copyStatus.hidden=true;
+  imageStatus.after(copyStatus);
+  let gesture=null, copyTimer, copyRequest=0;
+  function resetCopy() {
+    gesture=null;
+    ++copyRequest;
+    clearTimeout(copyTimer);
+    copyStatus.hidden=true;
+  }
+  async function copySelection(s,automatic=false) {
+    const view=s.historyView;
+    const text=view ? historySelection(view) : s.term.getSelection();
+    if (!text || (automatic && !text.trim())) return;
+    resetCopy();
+    const request=copyRequest;
+    let failed=false;
+    try { await navigator.clipboard.writeText(text); }
+    catch { failed=true; }
+    if (request!==copyRequest || !visible(s) || s.historyView!==view) return;
+    copyStatus.textContent=!failed ? '已复制' : automatic
+      ? '自动复制失败，请按 '+(view ? 'Ctrl+C' : 'Ctrl+Shift+C')+' 手动复制。'
+      : '复制失败，请检查剪贴板权限。';
+    copyStatus.classList.toggle('failed',failed);
+    copyStatus.hidden=false;
+    copyTimer=setTimeout(()=>{ copyStatus.hidden=true; },failed ? 4500 : 1400);
+  }
+  screen.addEventListener('mousedown',e=>{
+    gesture=null;
+    const s=session;
+    if (e.button!==0 || !e.isTrusted || !s?.term || !visible(s) || !s.surface.contains(e.target)) return;
+    const view=s.historyView;
+    if (view) {
+      const box=view.getBoundingClientRect();
+      if (!view.contains(e.target) || e.clientX>=box.left+view.clientWidth || e.clientY>=box.top+view.clientHeight) return;
+    } else if (!e.target.closest('.xterm-screen') ||
+               (s.term.modes.mouseTrackingMode!=='none' && !e.shiftKey)) return;
+    gesture={s,view,x:e.clientX,y:e.clientY,word:e.detail>1};
+  },true);
+  window.addEventListener('blur',resetCopy);
+  window.addEventListener('mouseup',e=>{
+    if (!gesture || e.button!==0 || !e.isTrusted) return;
+    const {s,view,x,y,word}=gesture;
+    gesture=null;
+    if (!visible(s) || s.historyView!==view || document.querySelector('dialog:modal') ||
+        (!word && Math.hypot(e.clientX-x,e.clientY-y)<3)) return;
+    copySelection(s,true);
+  },true);
+
   function shortcut(s, e) {
     if (session !== s) return false;
     if (s.imageJob && (e.key==='Escape' || e.key==='Enter') && !e.isComposing) {
@@ -1178,8 +1233,7 @@ window.projectTerminal = (() => {
     e.preventDefault();
     if (e.type !== 'keydown') return false;
     if (e.code === 'KeyC') {
-      if (s.term.hasSelection()) navigator.clipboard.writeText(s.term.getSelection())
-        .catch(() => state(s, 'error', '无法复制，请检查剪贴板权限。'));
+      copySelection(s);
     } else if (s.ready && !e.repeat) readClipboard(s);
     return false;
   }
@@ -1227,6 +1281,60 @@ window.projectTerminal = (() => {
     if (delay>0) job.timer=setTimeout(fetchHistory,delay);
     else fetchHistory();
   }
+  function historySelection(view) {
+    const selection=window.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed ||
+        !view.contains(selection.anchorNode) || !view.contains(selection.focusNode)) return '';
+    // Check full lines, not just the selected substring: a selection may start
+    // at an inline ">" or mid-quote, and may span multiple file links.
+    const range=selection.getRangeAt(0);
+    const selected=range.toString();
+    if (view.dataset?.mode==='reading' || !selected.includes('>')) return selected;
+    const before=range.cloneRange();
+    before.selectNodeContents(view);
+    before.setEnd(range.startContainer,range.startOffset);
+    const start=before.toString().length;
+    const end=start+selected.length;
+    const lines=view.textContent.split('\n');
+    const marks=lines.map(line=>/^([ \t]*)>(?:[ \t]|$)/.exec(line));
+    let result='', pos=0;
+    for (let i=0; pos<end && i<lines.length; i++) {
+      const line=lines[i]+'\n', mark=marks[i];
+      // Require a neighbouring quote at the same indent. Leave isolated
+      // redirects, >>, >= and literal greater-than signs in the prose alone.
+      const quoted=mark && (marks[i-1]?.[1]===mark[1] || marks[i+1]?.[1]===mark[1]);
+      if (pos+line.length>start)
+        result+=line.slice(Math.max(start-pos,quoted ? mark[0].length : 0),end-pos);
+      pos+=line.length;
+    }
+    return result || selected;
+  }
+  function openOutputFile(s,path,line,endLine) {
+    if (!visible(s) || !sameTarget(s) || document.querySelector('dialog:modal')) return;
+    review?.show(path,line,endLine);
+  }
+  function historyContent(s,view,text,styles) {
+    const open=hit=>openOutputFile(s,hit.path,hit.line,hit.endLine);
+    view.paint=raw=>{
+      const top=view.scrollTop;
+      if (window.mossHistory) window.mossHistory.render(view,text,styles,s.root,open,raw);
+      else view.textContent=text;
+      view.scrollTop=top;
+    };
+    view.paint(false);
+  }
+  function updateHistoryMode(view) {
+    historyMode.hidden=!view || !window.mossHistory;
+    historyMode.textContent=view?.dataset.mode==='source'?'恢复排版':'查看原文';
+  }
+  historyMode.onclick=()=>{
+    const view=session?.historyView;
+    if (!view) return;
+    resetCopy();
+    view.paint(view.dataset.mode!=='source');
+    updateHistoryMode(view);
+    view.focus({preventScroll:true});
+  };
   function historyReply(s,reply) {
     const job=s.historyRequest;
     if (!job || job.id!==reply.id) return;
@@ -1241,7 +1349,7 @@ window.projectTerminal = (() => {
     view.tabIndex=0;
     view.setAttribute('role','region');
     view.setAttribute('aria-label','tmux 历史输出，只读。按 Esc 回到最新。');
-    view.textContent=reply.text.replace(/\n$/,'');
+    historyContent(s,view,reply.text.replace(/\n$/,''),reply.styles);
     s.surface.append(view);
     const bottom=view.scrollHeight-view.clientHeight;
     if (bottom<=1) {
@@ -1257,15 +1365,19 @@ window.projectTerminal = (() => {
       if (s.historyView===view && view.clientHeight && view.scrollTop+view.clientHeight>=view.scrollHeight-1)
         leaveHistory(s,view.contains(document.activeElement));
     };
+    view.oncopy=e=>{
+      const text=historySelection(view);
+      if (!text || !e.clipboardData) return;
+      e.clipboardData.setData('text/plain',text);
+      e.preventDefault();
+    };
     view.onkeydown=e=>{
       if (e.key==='Escape'||e.key==='End') {
         e.preventDefault();
         leaveHistory(s,true);
       } else if (e.ctrlKey && e.shiftKey && e.code==='KeyC') {
         e.preventDefault();
-        const selection=window.getSelection();
-        if (selection?.toString() && view.contains(selection.anchorNode))
-          navigator.clipboard.writeText(selection.toString()).catch(()=>imageNotice('无法复制，请检查剪贴板权限。',true));
+        copySelection(s);
       }
     };
     if (focused) view.focus({preventScroll:true});
@@ -1313,6 +1425,7 @@ window.projectTerminal = (() => {
       const following = !s.historyView && buffer.viewportY >= buffer.baseY;
       if (following) s.unread = false;
       if (latest.hidden !== following) latest.hidden = following;
+      updateHistoryMode(s.historyView);
       const label = s.unread ? '↓ 有新输出，回到最新' :
         s.historyView ? '只读回看 · ↓ 回到最新' : '↓ 回到最新';
       if (latest.textContent !== label) latest.textContent = label;
@@ -1344,7 +1457,7 @@ window.projectTerminal = (() => {
       updateStatus();
     }).catch(()=>{
       reviewAssets=null;
-      $('termFigure').onclick=()=>imageNotice('无法加载图表预览，请重新打开终端。',true);
+      $('termFigure').onclick=()=>imageNotice('无法加载文件预览，请重新打开终端。',true);
     });
     return reviewAssets;
   }
@@ -1364,17 +1477,20 @@ window.projectTerminal = (() => {
   }
   window.addEventListener('mossthemechange',()=>{
     const appearance=terminalAppearance();
-    for (const s of sessions) if (s.term) s.term.options=appearance;
+    for (const s of sessions) {
+      if (s.term) s.term.options=appearance;
+      if (s.historyView) window.mossHistory?.palette(s.historyView);
+    }
   });
   function createScreen(s) {
     const term = s.term = new Terminal({
       scrollback: 50000, smoothScrollDuration: 0, scrollOnUserInput: false,
       cursorBlink: true, cursorStyle: 'bar', fontSize: 15, lineHeight: 1.24,
       fontFamily: '"Cascadia Mono", Consolas, "DejaVu Sans Mono", "Microsoft YaHei", monospace',
-      disableStdin: true, linkHandler: {activate(event,uri) {
-        if (!review || !visible(s) || !(event.ctrlKey || event.metaKey)) return;
-        const relative=window.figureLinks.fromFileUri(uri,s.root);
-        if (relative) review.show(relative);
+      disableStdin: true, linkHandler: {allowNonHttpProtocols:true, activate(event,uri) {
+        if (s.mode==='shell' && !(event.ctrlKey || event.metaKey)) return;
+        const hit=window.figureLinks?.fromFileUri(uri,s.root);
+        if (hit && !term.hasSelection()) openOutputFile(s,hit.path,hit.line,hit.endLine);
       }},
       ...terminalAppearance()
     });
@@ -1384,9 +1500,9 @@ window.projectTerminal = (() => {
     if (s.mode!=='shell') enableHistory(s);
     loadReview().then(()=>{
       if (!present(s) || !review) return;
-      s.links=window.figureLinks.register(term,s.root,relative=>{
-        if (visible(s)) review.show(relative);
-      });
+      s.links=window.figureLinks.register(term,s.root,(path,line,endLine)=>{
+        if (!term.hasSelection()) openOutputFile(s,path,line,endLine);
+      },s.mode!=='shell');
     });
     if (s.mode!=='shell') s.surface.addEventListener('paste', e=>{
       const clip = e.clipboardData;
@@ -1455,7 +1571,7 @@ window.projectTerminal = (() => {
     if (!shell) surface.dataset.lane=lane;
     screen.append(surface);
     autoCollapse.checked = !!currentProject().terminal_auto_collapse;
-    const s = {mode, host, root, name, slot, lane, intent, thread:mode==='resume'?thread:null,
+    const s = {id, mode, host, root, name, slot, lane, intent, thread:mode==='resume'?thread:null,
       surface, state:'pending', message:'正在连接…',
       ready:false, ended:false, collapsed:false, scrollFrame:0, unread:false};
     makeTab(s);

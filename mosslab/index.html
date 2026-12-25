@@ -68,10 +68,10 @@
   <strong id="deskName"></strong>
 </div>
 <nav id="tabs" aria-label="课题工作区">
-  <button data-panel="chat" aria-current="page">
+  <button data-panel="chat">
     <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 3V6a2 2 0 0 1 2-2ZM7 9h10M7 13h6"/></svg></span><span class="nav-label">对话</span>
   </button>
-  <button data-panel="overview">
+  <button data-panel="overview" aria-current="page">
     <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 10h18M10 10v11"/></svg></span><span class="nav-label">概况</span>
   </button>
   <button data-panel="library" class="group-start">
@@ -117,7 +117,7 @@
   <div id="readSource"></div><pre id="readBody" tabindex="0"></pre>
 </dialog>
 <select id="project" hidden aria-label="当前课题"></select>
-<section id="chat" class="panel" aria-label="课题对话">
+<section id="chat" class="panel" aria-label="课题对话" hidden>
   <div class="chat-bar">
     <div id="modelSwitcher">
     <button id="chatSettings" aria-label="模型设置" title="模型设置">
@@ -194,7 +194,7 @@
     <small id="chatDestination"></small>
   </div>
 </section>
-<section id="overview" class="panel" hidden>
+<section id="overview" class="panel">
   <form id="briefForm">
     <div class="brief-title">
       <h1><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 10h18M10 10v11"/></svg>课题概况</h1>
@@ -535,7 +535,7 @@
       <button id="termCenter" type="button" hidden title="Codex 会话中心 (Ctrl+Alt+M)" aria-label="Codex 会话中心" aria-keyshortcuts="Control+Alt+M" aria-haspopup="dialog" aria-controls="codexCenter">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="15" height="14" rx="2"/><path d="m7 10 3 3-3 3m5 0h2M7 3h12a2 2 0 0 1 2 2v11"/></svg>
       </button>
-      <button id="termFigure" type="button" title="图表预览 · Ctrl + 单击终端中的 PDF 或图片路径" aria-label="图表预览" aria-expanded="false" aria-controls="figurePanel">
+      <button id="termFigure" type="button" title="文件预览 · 单击 Codex 文件路径，Shell 中用 Ctrl + 单击" aria-label="文件预览" aria-expanded="false" aria-controls="figurePanel">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v16m3-4 3-4 2 2 2-4"/></svg>
       </button>
       <button id="termPasteImage" type="button" title="粘贴图片到远端 Codex (Ctrl+V)" aria-label="粘贴图片到远端 Codex" aria-keyshortcuts="Control+V" hidden>
@@ -558,16 +558,17 @@
     <div class="term-stage">
       <div id="termScreen"></div>
       <div id="termImageStatus" role="status" hidden></div>
+      <button id="termHistoryMode" type="button" hidden>查看原文</button>
       <button id="termLatest" hidden>↓ 回到最新</button>
     </div>
-    <div id="figureDivider" role="separator" aria-label="调整图表预览大小" aria-controls="figurePanel" aria-orientation="vertical" tabindex="0" title="拖动或按方向键调整大小，双击复原" hidden></div>
-    <section id="figurePanel" aria-label="终端图表预览" hidden>
+    <div id="figureDivider" role="separator" aria-label="调整文件预览大小" aria-controls="figurePanel" aria-orientation="vertical" tabindex="0" title="拖动或按方向键调整大小，双击复原" hidden></div>
+    <section id="figurePanel" aria-label="终端文件预览" hidden>
       <div class="figure-head">
         <form id="figureForm">
-          <button id="figureSearch" type="button" hidden title="搜索课题文件，在此打开服务器图表" aria-label="搜索课题图表">
+          <button id="figureSearch" type="button" hidden title="搜索课题文件，在此预览服务器文件" aria-label="搜索课题文件">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
           </button>
-          <input id="figurePath" aria-label="图表文件路径" placeholder="粘贴课题内的 PDF 或图片路径" autocomplete="off" spellcheck="false" maxlength="4096">
+          <input id="figurePath" aria-label="课题文件路径" placeholder="粘贴课题文件路径或链接" autocomplete="off" spellcheck="false" maxlength="4096">
           <button type="submit">打开</button>
         </form>
         <select id="figureLayout" title="预览布局" aria-label="预览布局">
@@ -575,16 +576,19 @@
           <option value="window">独立窗口</option>
           <option value="side">右侧展开</option>
         </select>
-        <button id="figureRefresh" title="重新读取图表" aria-label="重新读取图表" disabled>
+        <button id="figureRefresh" title="重新读取文件" aria-label="重新读取文件" disabled>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8"/></svg>
         </button>
-        <button id="figureDownload" title="下载原文件" aria-label="下载图表原文件" disabled>
+        <button id="figureDownload" title="下载原文件" aria-label="下载原文件" disabled>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
         </button>
-        <button id="figureClose" title="关闭图表预览 (Esc)" aria-label="关闭图表预览">
+        <button id="figureClose" title="关闭文件预览 (Esc)" aria-label="关闭文件预览">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
         </button>
       </div>
+      <div id="reviewTabs" role="group" aria-label="已打开的文件" hidden></div>
+      <div id="reviewTools" hidden></div>
+      <div id="reviewDocument" tabindex="0" aria-label="文件正文" hidden></div>
       <div id="figureTools" hidden>
         <div id="figurePages">
           <button id="figurePrev" aria-label="上一页" title="上一页">‹</button>
@@ -601,12 +605,12 @@
         <button id="figureInsert" title="附上截图、路径、页码和选区范围，等待你按 Enter 发送" hidden>插入 Codex</button>
       </div>
       <div id="figureView" tabindex="0" aria-label="图表内容">
-        <div id="figureEmpty"><strong>图表预览</strong><span>按住 Ctrl 单击终端中的文件路径，或在上方粘贴路径。</span><small>相对路径从 SSH 课题根目录算起。支持 PDF、PNG、JPEG、WebP、SVG 和 TIFF。</small></div>
+        <div id="figureEmpty"><strong>文件预览</strong><span>单击 Codex 输出中的文件路径，或在上方粘贴路径。Shell 中使用 Ctrl + 单击。</span><small>支持课题内的文稿、表格、图片和 PDF。可用 Results.md#L241 定位到指定行。</small></div>
         <div id="figureStage" hidden></div>
       </div>
       <div class="figure-foot">
         <span id="figureHint" role="status"></span>
-        <label><input type="checkbox" id="figureFollow" checked>自动刷新</label>
+        <label id="figureFollowLabel"><input type="checkbox" id="figureFollow" checked>自动刷新</label>
       </div>
     </section>
     </div>

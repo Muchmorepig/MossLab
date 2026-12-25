@@ -23,7 +23,7 @@ test('only paths inside the project resolve, with literal UTF-8 component names'
 
 // A physical xterm row is made of cells, including zero-width continuation
 // cells and empty cells used for padding before a wrapped wide character.
-function terminal(rows, cols=100) {
+function terminal(rows, cols=100, codex=false) {
   const lines = rows.map((row, i) => {
     const cells = [];
     for (const ch of row) {
@@ -38,7 +38,7 @@ function terminal(rows, cols=100) {
   const opened = [];
   const disposable = {dispose() {provider=null;}};
   const term = {cols, buffer:{active:{getLine:i=>lines[i]}}, registerLinkProvider(p){provider=p;return disposable;}};
-  assert.equal(register(term, root, path=>opened.push(path)),disposable);
+  assert.equal(register(term, root, (path,line,endLine)=>opened.push(line?[path,line,endLine]:path),codex),disposable);
   return {opened, links(y=1){
     let links;
     provider.provideLinks(y, result=>{ links = Array.from(result); });
@@ -85,8 +85,142 @@ test('wrapped CJK paths use inclusive, 1-based xterm cells, not JS offsets', () 
 
 test('explicit file links stay bound to the current SSH root',()=>{
   const {fromFileUri}=window.figureLinks;
-  assert.equal(fromFileUri('file:///data/实验/a%20b.pdf',root),'a b.pdf');
+  assert.equal(fromFileUri('file:///data/实验/a%20b.pdf',root).path,'a b.pdf');
   for (const url of ['file://elsewhere/data/实验/test.pdf','https://example.org/test.pdf',
     'file:///tmp/test.pdf','file:///data/实验/%2e%2e/secret.pdf','file:///data/实验/x%0Ay.pdf',
     'file:///data/实验/%zz.pdf','file:///data/实验/.hidden/a.pdf']) assert.equal(fromFileUri(url,root),null);
+});
+
+test('Codex opens file and line references on a single click in prose',()=>{
+  const {links,opened}=terminal(['第 241–247 行 (Results_academic_humanizer.md#L241)，(Results.md#L199) 和 (figures/22_Fig5d_RNA_ATAC_TOGCN_by_day.pdf)。'],160,true);
+  const found=links();
+  assert.deepEqual(found.map(l=>l.text),['Results_academic_humanizer.md#L241','Results.md#L199','figures/22_Fig5d_RNA_ATAC_TOGCN_by_day.pdf']);
+  for (const link of found) link.activate({});
+  assert.deepEqual(opened,[['Results_academic_humanizer.md',241,null],['Results.md',199,null],'figures/22_Fig5d_RNA_ATAC_TOGCN_by_day.pdf']);
+  assert.equal(resolve('Results.md',root),null);
+});
+
+test('history, wrapped terminals and OSC 8 understand the same source anchors',()=>{
+  const {scan,fromFileUri}=window.figureLinks;
+  const row='  > [结果](草图 A.md#L241-L247) 或 scripts/run.R:39，counts.tsv、table.xlsx';
+  const files=[...scan(row,root)];
+  for (const hit of files) assert.equal(row.slice(hit.offset,hit.offset+hit.text.length),hit.text);
+  assert.deepEqual(files.map(hit=>[hit.path,hit.line,hit.endLine]),[
+    ['草图 A.md',241,247],['scripts/run.R',39,null],['counts.tsv',null,null],['table.xlsx',null,null]
+  ]);
+  const hit=fromFileUri('file:///data/实验/草图%20A.md#L241-L247',root);
+  assert.deepEqual([hit.path,hit.line,hit.endLine],['草图 A.md',241,247]);
+  const {links,opened}=terminal(['> notes.md','#L241-L247'],10,true);
+  assert.equal(links(2)[0].range.start.x,3);
+  links(2)[0].activate({});
+  assert.deepEqual(opened,[['notes.md',241,247]]);
+});
+
+test('untrusted terminal links stay within the SSH project and supported preview types',()=>{
+  const {scan,fromFileUri}=window.figureLinks;
+  for (const invalid of ['../demo.md#L22','[notes.md](https://x/notes.md#L2)','/tmp/report.md#L2',
+    'notes.md#L2-L1','notes.md#L0','notes.md#L7z','foo.pdf#L1','foo.xlsx#L2',
+    'file:///tmp/a.md','notes.md?file=x.md','.ssh/p.txt','/data/实验/../a.md','~/a.md','script.exe']) {
+    assert.deepEqual([...scan(invalid,root)],[],invalid);
+  }
+  for (const invalid of ['file:///data/实验/%2e%2e/a.md#L2','file://host/data/实验/a.md#L2',
+    'file:///data/实验/a.md#L1#L2','https://host/a.md','file:///data/实验/.ssh/k.md','file:///tmp/a.md#L1'])
+    assert.equal(fromFileUri(invalid,root),null,invalid);
+});
+
+test('the preview field parses a whole SSH path or Markdown destination, preserving spaces',()=>{
+  const {parse}=window.figureLinks;
+  for (const [input,path,line=null,endLine=null] of [
+    [' ./报告 1/结果 (修订版).md#L241-L247 ','报告 1/结果 (修订版).md',241,247],
+    ['/data/实验/图表 结果/组 1.pdf','图表 结果/组 1.pdf'],
+    ['"脚本 1.py":12:7','脚本 1.py',12],
+    ['`Results.md#L199`','Results.md',199],
+    ['[报告](<稿件/Results 2.md#L241-247> "修改记录")','稿件/Results 2.md',241,247],
+    ['![图](./figures/a%20b%28v2%29.pdf)','figures/a b(v2).pdf'],
+    [String.raw`[结果](./data/报告\(v2\).md#L5)`,'data/报告(v2).md',5],
+    ['file:///data/实验/脚本%20A.R#L2','脚本 A.R',2],
+    ['(sample.xlsx)','sample.xlsx']
+  ]) {
+    const result=parse(input,root);
+    assert.ok(result,input);
+    assert.deepEqual({...result},{path,line,endLine},input);
+  }
+});
+
+test('terminal paths keep exact offsets across prose, adjacent links and escaped punctuation',()=>{
+  const {scan}=window.figureLinks;
+  const rows=[
+    ['已保存到./图/分析.pdf，见（结果 A.md#L3）（结果 B.md:5:7）。',
+      [['图/分析.pdf'],['结果 A.md',3],['结果 B.md',5]]],
+    ['参考[甲](./docs/甲.md#L2-L4)[乙](乙.md)，和scripts/run.R:39:2。',
+      [['docs/甲.md',2,4],['乙.md'],['scripts/run.R',39]]],
+    ['文件：/data/实验/图表 结果/a (v2).pdf、【草稿.md】、(./x.xlsx)',
+      [['图表 结果/a (v2).pdf'],['草稿.md'],['x.xlsx']]],
+    [String.raw`已输出：figs/图\ 1\(new\).pdf，“脚本 A.py”:5:8；file:///data/实验/图%20B.png`,
+      [['figs/图 1(new).pdf'],['脚本 A.py',5],['图 B.png']]],
+    ['参见（[段落](<docs/草稿%20A.md#L15>)）和 (plots/figure(v1).png)。',
+      [['docs/草稿 A.md',15],['plots/figure(v1).png']]]
+  ];
+  for (const [row,expected] of rows) {
+    const hits=[...scan(row,root)];
+    assert.deepEqual(hits.map(h=>[h.path,h.line,h.endLine]),
+      expected.map(([p,l=null,e=null])=>[p,l,e]),row);
+    let end=0;
+    for (const h of hits) {
+      assert.ok(h.offset>=end);
+      end=h.offset+h.text.length;
+      assert.equal(row.slice(h.offset,end),h.text);
+    }
+  }
+});
+
+test('neither parsing nor scanning salvages a local filename from an unsafe destination',()=>{
+  const {parse,scan}=window.figureLinks;
+  for (const input of ['/tmp/outside folder/secret.md','../secret dir/data.xlsx','./.secret private/notes.md',
+    '[alias.md](https://example.org/a.md "title.md")','[notes.md](../my notes.md)',
+    '[notes.md](%2e%2e%2fnotes.md)','[test.md](%2Fetc%2Foutside.md)','[x](bad%0Aname.md)',
+    'https://example.org/path/(x.md)','//host/abc.txt','file://host/report.md',
+    'file:///tmp/other.md#L12','/data/实验/../secret.md','scripts/bad.py:2:0','q.md#L4-L3',
+    'a.png#L2','$(cat fake.md)','safe\u202efile.md','./%2e%2e/bad.md','[notes.md](incomplete.md',
+    '['.repeat(4000)+'.md','a'.repeat(8192)+'.md']) {
+    assert.equal(parse(input,root),null,input.slice(0,120));
+    assert.deepEqual([...scan(input,root)],[],input.slice(0,120));
+  }
+  assert.equal(parse(null,root),null);
+});
+
+test('scientific comparisons and nested code spans keep the following source references clickable',()=>{
+  const {scan}=window.figureLinks;
+  for (const row of [
+    '  • Results.md，第 199–205 行 (Results.md#L199)',
+    '  > q < 0.05，详见（`Results.md#L199`）',
+    'n<=10 或 p<.05（**Results.md#L199**）',
+    'P<0.05，FC > 2（ **`Results.md#L199`** ）'
+  ]) {
+    const hits=[...scan(row,root)], last=hits.at(-1);
+    assert.equal(last?.line,199,row);
+    assert.equal(last.path,'Results.md');
+    assert.equal(last.text,'Results.md#L199');
+    assert.equal(last.offset,row.indexOf(last.text));
+    assert.ok(hits.every(h=>!h.markdown));
+  }
+  const row='见 (Results.md#L199, Results2.md#L3) 和（图A.pdf、图B.pdf），另见 <./图 C.pdf>。';
+  assert.deepEqual([...scan(row,root)].map(h=>h.path),['Results.md','Results2.md','图A.pdf','图B.pdf','图 C.pdf']);
+});
+
+test('history can render a Markdown label while the terminal retains the precise destination range',()=>{
+  const {scan}=window.figureLinks;
+  const report=String.raw`[结果\]说明](<./稿件/结果%20A\(v2\).md#L3-L5> "说明")`;
+  const plot='![图一](figures/a.pdf)';
+  const row='🌿 参见'+report+'，以及'+plot+' 和 [外部.md](https://example.org/a.md)。';
+  const hits=[...scan(row,root)];
+  assert.equal(hits.length,2);
+  for (const [hit,token,label] of [[hits[0],report,'结果\\]说明'],[hits[1],plot,'图一']]) {
+    const {from,to}=hit.markdown;
+    assert.equal(hit.markdown.label,label);
+    assert.equal(row.slice(from,to),token);
+    assert.equal(row.slice(hit.offset,hit.offset+hit.text.length),hit.text);
+    assert.ok(from<hit.offset && hit.offset+hit.text.length<to);
+  }
+  assert.deepEqual(hits.map(h=>[h.path,h.line,h.endLine]),[['稿件/结果 A(v2).md',3,5],['figures/a.pdf',null,null]]);
 });

@@ -5,6 +5,7 @@ import json
 import threading
 
 from playwright.sync_api import expect
+from research_browser import check_project_overview
 
 
 @contextmanager
@@ -284,6 +285,8 @@ def check_chat(page, folder):
 
     page.reload()
     page.locator("#savedProjects").get_by_role("button", name="另一个课题", exact=True).click()
+    check_project_overview(page)
+    page.locator("#tabs [data-panel=chat]").click()
     expect(page.locator("#chat")).to_be_visible()
     expect(answers.filter(has_text="外部回答")).to_have_count(3)
     expect(answers).to_have_count(6)

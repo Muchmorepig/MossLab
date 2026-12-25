@@ -20,9 +20,10 @@ function harness(broken=false) {
     }
     scrollTo(x,y){ this.scrollLeft=x; this.scrollTop=y; }
     setAttribute(k,v){this[k]=v;}
+    removeAttribute(k){delete this[k];}
     addEventListener(k,fn){this['on'+k]=fn;}
-    append(node){this.layer=node;node.parentNode=this;}
-    replaceChildren(source){this.firstElementChild=source;}
+    append(...items){for(const node of items){this.layer=node;node.parentNode=this;(this.children??=[]).push(node);}}
+    replaceChildren(...items){this.children=items;this.firstElementChild=items[0];}
     remove(){this.parentNode=null;}
     focus(){document.activeElement=this;}
     setPointerCapture(){}
@@ -54,6 +55,7 @@ function harness(broken=false) {
       },
       watch:(version,signal)=>new Promise(done=>watches.push({version,signal,done}))};
   }};
+  window.fileContent={render:async (s,kind,data,size,{view})=>{view.textContent=s.file.relative;}};
   const ctx={window,document,$,Image,TextEncoder,setTimeout,clearTimeout,AbortController,Blob,URL,
     matchMedia:()=>new Element(),currentProject:()=>({root:'/lab'}),ResizeObserver:class {observe(){}}};
   for (const name of ['figure-links','figure-crop','figure-review']) runInNewContext(asset(name+'.js'),ctx);
@@ -175,4 +177,41 @@ test('an initially incomplete figure recovers on the next stable revision',async
   $('figureForm').onsubmit({preventDefault(){}});
   assert.equal($('figurePath').value,'plots/in-progress.png');
   assert.equal(reads.length,2);
+});
+
+test('documents share the review panel and restore figure scale and source anchors',async t=>{
+  const {api,$,watches,reads}=harness();
+  t.after(()=>api.close(false));
+  api.show('figures/test.png');
+  await wait(20);
+  await $('figurePlus').onclick();
+  api.show('[报告](docs/结果.md#L241-L247)');
+  await wait(10);
+  assert.equal(reads.at(-1).relative,'docs/结果.md');
+  assert.equal($('reviewDocument').textContent,'docs/结果.md');
+  assert.equal($('figureView').hidden,true);
+  assert.equal($('figureFollowLabel').hidden,true);
+  assert.ok(watches.at(-1).signal.aborted);
+  assert.equal(api.snapshot().line,241);
+  assert.equal(api.snapshot().endLine,247);
+  const tabs=$('reviewTabs');
+  assert.equal(tabs.children.length,2);
+  tabs.children[0].children[0].onclick();
+  await wait(20);
+  assert.equal($('figureFit').textContent,'125%');
+  assert.equal($('reviewDocument').hidden,true);
+  assert.equal($('figureTools').hidden,false);
+  const state=api.snapshot();
+  api.close(false);
+  assert.equal(api.snapshot().tabs.length,0);
+  api.show(state.path,state);
+  tabs.children[0].children[1].onclick();
+  assert.equal($('figurePath').value,'docs/结果.md#L241-L247');
+  assert.equal(tabs.hidden,true);
+  assert.equal(api.snapshot().tabs.length,1);
+  api.show('notes.md',{line:3});
+  assert.equal($('figurePath').value,'notes.md#L3');
+  api.show('notes.md',{line:4});
+  assert.equal(api.snapshot().tabs.length,2);
+  assert.equal(api.snapshot().line,4);
 });

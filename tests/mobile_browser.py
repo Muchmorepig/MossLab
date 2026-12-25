@@ -31,11 +31,15 @@ def check_mobile(page):
             result = {"ok": True}
         elif action == "repair":
             assert host["bound"] and set(body) == {"project", "host", "root", "action"}
-            if sum(c["action"] == "repair" for c in calls) == 1:
+            repairs = sum(c["action"] == "repair" for c in calls)
+            if repairs == 1:
                 route.fulfill(status=400, json={"error": "微信服务正在更新，请稍后重试。"})
                 return
+            # An old installer can report success with an old listener still running.
+            host.update(nativeAvailable=True, quickReplies=True, pacedDelivery=True, queuedDelivery=repairs > 2)
             host["diagnostics"] = dict(listener="已启动", poll="轮询中", inbound="<b>等待私聊</b>",
-                                       outbound="尚未发送", hook="等待审批请求", unexpected="不显示")
+                                       outbound="尚未发送", hook="等待审批请求", unexpected="不显示",
+                                       delivery="已提交 2 条，交回 Codex 1 条", session="Codex 2 启动时未启用微信")
             result = {"ok": True}
         elif action == "unbind":
             host.update(bound=False, online=False, contact=False, enabled=False, native=False, tasks=False)
@@ -54,7 +58,7 @@ def check_mobile(page):
                     return
                 state.update(persistent=body["persistent"], wechat=body["wechat"])
                 host.update(enabled=body["wechat"], native=body["native"], nativeAvailable=True,
-                            quickReplies=True, tasks=body["tasks"])
+                            quickReplies=True, pacedDelivery=True, queuedDelivery=True, tasks=body["tasks"])
             result = state
         route.fulfill(json=result)
 
@@ -100,9 +104,16 @@ def check_mobile(page):
             b.click();
             return disabled;
         }""")
-        expect(loc("#mobileNote")).to_contain_text("重新私聊")
+        expect(loc("#mobileError")).to_contain_text("尚未确认连续审批服务已生效")
         assert [c["action"] for c in calls[-3:]] == ["repair", "repair", "status"]
-        expect(diagnostics.locator("dd")).to_have_count(5)
+        expect(loc("#mobileStatus")).to_contain_text("修复微信连接")
+        repair.click()
+        expect(loc("#mobileNote")).to_contain_text("重新私聊")
+        expect(loc("#mobileStatus")).not_to_contain_text("修复微信连接")
+        expect(diagnostics.locator("dd")).to_have_count(7)
+        expect(diagnostics).to_contain_text("已提交 2 条，交回 Codex 1 条")
+        expect(diagnostics).to_contain_text("Codex 会话")
+        expect(diagnostics).to_contain_text("Codex 2 启动时未启用微信")
         expect(diagnostics).to_contain_text("<b>等待私聊</b>")
         expect(diagnostics.locator("b")).to_have_count(0)
         expect(diagnostics).not_to_contain_text("不显示")
@@ -133,6 +144,31 @@ def check_mobile(page):
         expect(quick).to_contain_text("引用")
         expect(quick).to_contain_text("同意4824")
         expect(loc("#mobilePending")).to_contain_text("DEMO")
+        expect(loc("#mobileDiagnosticsHint")).to_contain_text("不会加载新钩子")
+        # A prior paced-delivery version can still appear online. A refresh
+        # must only report the gap. Upgrading does not require changing a switch.
+        del host["queuedDelivery"]
+        previous = len(calls)
+        loc("#mobileRefresh").click()
+        expect(loc("#mobileNote")).to_contain_text("无需改开关或重新保存")
+        expect(loc("#mobileStatus")).to_contain_text("修复微信连接")
+        expect(save).to_be_disabled()
+        expect(wechat).to_be_checked()
+        expect(native).not_to_be_checked()
+        expect(tasks).not_to_be_checked()
+        assert [c["action"] for c in calls[previous:]] == ["status"]
+        pending, host["pending"] = host["pending"], []
+        repair.click()
+        expect(loc("#mobileNote")).to_contain_text("已确认连续审批服务运行中")
+        assert [c["action"] for c in calls[previous:]] == ["status", "repair", "status"]
+        expect(save).to_be_disabled()
+        expect(wechat).to_be_checked()
+        host["pending"] = pending
+        host["pending"][0]["delivery"] = "已提交，已取得消息编号"
+        del host["pacedDelivery"]
+        loc("#mobileRefresh").click()
+        expect(loc("#mobileDiagnosticsHint")).to_contain_text("连续审批")
+        expect(loc("#mobilePending")).to_contain_text("已提交，已取得消息编号")
         # An existing project can opt in even on a server with legacy status.
         del host["native"], host["nativeAvailable"], host["quickReplies"], host["tasks"]
         loc("#mobileRefresh").click()

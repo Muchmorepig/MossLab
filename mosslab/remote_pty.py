@@ -25,6 +25,10 @@ MIB = 1024 * 1024
 
 def control(output, value):
     body = json.dumps(value, ensure_ascii=False).encode()
+    if len(body) > 2 * MIB + 128 and "scrollback" in value:
+        # Quoted text alone may need nearly the entire MLPTY2 frame.
+        value["scrollback"].pop("styles", None)
+        body = json.dumps(value, ensure_ascii=False).encode()
     output.extend(struct.pack(">I", CONTROL | len(body)))
     output.extend(body)
 
@@ -151,6 +155,96 @@ def resize(fd, rows, cols):
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
 
+# Consume string controls (including OSC 8 URLs) through BEL/ST or EOF.
+# Only SGR is interpreted. Never forward CSI, escape bytes or other controls.
+ESCAPE = re.compile(
+    r"(?:\x1b[]PX^_]|[\x90\x98\x9d-\x9f]).*?(?:\x1b\\|[\x07\x9c]|\Z)"
+    r"|(?:\x1b\[|\x9b)([0-?]*[ -/]*)([@-~]?)"
+    r"|\x1b[ -/]*[0-~]?|[\x00-\x08\x0b-\x1f\x7f-\x9f]", re.DOTALL)
+SGR_FLAGS = {1: 1, 2: 8, 3: 2, 4: 4, 9: 16, 21: 4}
+SGR_CLEAR = {22: 1 | 8, 23: 2, 24: 4, 29: 16}
+
+
+def sgr(params, flags, fg):
+    if len(params) > 128 or not re.fullmatch("[0-9;:]*", params):
+        return flags, fg
+    codes = iter(params.split(";"))
+    for token in codes:
+        code, *sub = token.split(":")
+        n = int(code or 0)
+        if n == 0:
+            flags, fg = 0, -1
+        elif n == 4 and sub == ["0"]:
+            flags &= ~4
+        elif n in SGR_FLAGS:
+            flags |= SGR_FLAGS[n]
+        elif n in SGR_CLEAR:
+            flags &= ~SGR_CLEAR[n]
+        elif n == 39:
+            fg = -1
+        elif 30 <= n <= 37 or 90 <= n <= 97:
+            fg = n - (30 if n < 90 else 82)
+        elif n in (38, 48, 58):
+            # Consume background/underline colours too, so their channels
+            # cannot be mistaken for independent style codes.
+            values = iter(sub) if sub else codes
+            mode = next(values, "")
+            if mode not in ("2", "5"):
+                break
+            if mode == "2" and len(sub) == 5:
+                next(values)  # optional colour space in 38:2::r:g:b
+            parts = [next(values, "") for _ in range(3 if mode == "2" else 1)]
+            if n == 38 and all(p and int(p) <= 255 for p in parts):
+                color = int.from_bytes(bytes(map(int, parts)), "big")
+                fg = color + (256 if mode == "2" else 0)
+    return flags, fg
+
+
+def scrollback_reply(number, tail):
+    if len(tail) > MIB:
+        tail = tail.partition(b"\n")[2]
+    text = tail.decode("utf-8", "replace")
+    chunks, styles = [], []
+    flags = offset = start = 0
+    fg = -1
+
+    def append(chunk):
+        nonlocal offset, styles
+        if not chunk:
+            return
+        chunks.append(chunk)
+        if styles is None:
+            return
+        end = offset + len(chunk.encode("utf-16-le")) // 2
+        if flags or fg != -1:
+            if styles and styles[-1][1:] == [offset, flags, fg]:
+                styles[-1][1] = end
+            elif len(styles) < 4096:
+                styles.append([offset, end, flags, fg])
+            else:
+                styles = None
+        offset = end
+
+    for match in ESCAPE.finditer(text):
+        append(text[start:match.start()])
+        if styles is not None and match[2] == "m":
+            flags, fg = sgr(match[1], flags, fg)
+        start = match.end()
+    append(text[start:])
+    text = "".join(chunks)
+    # Replacement decoding can expand invalid UTF-8 beyond the byte limit.
+    raw = text.encode()
+    if len(raw) > MIB:
+        text = raw[-MIB - 1:].partition(b"\n")[2].decode()
+        if styles:
+            skip = offset - len(text.encode("utf-16-le")) // 2
+            styles = [[max(0, a - skip), b - skip, f, c] for a, b, f, c in styles if b > skip]
+    reply = {"id": number, "text": text}
+    if styles:
+        reply["styles"] = styles
+    return reply
+
+
 class Scrollback:
     """One read-only tmux client, polled alongside the PTY and never attached."""
     def __init__(self, config):
@@ -178,7 +272,7 @@ class Scrollback:
             try:
                 self.job = subprocess.Popen(
                     [self.client, "-L", self.name, "-f", "/dev/null",
-                     "capture-pane", "-p", "-S", "-2000", "-t", "=" + self.name + ":"],
+                     "capture-pane", "-p", "-e", "-S", "-2000", "-t", "=" + self.name + ":"],
                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                     preexec_fn=prepare_tmux, bufsize=0)
                 self.number = number
@@ -212,15 +306,7 @@ class Scrollback:
                     del self.tail[:-MIB - 1]
                     return
                 if self.job.wait(timeout=0.05) == 0:
-                    if len(self.tail) > MIB:
-                        self.tail = self.tail.partition(b"\n")[2]
-                    text = self.tail.decode("utf-8", "replace")
-                    # capture-pane without -e has no colours. Also drop nonprinting
-                    # controls and bound the UTF-8 size after replacement decoding.
-                    raw = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", text).encode()
-                    if len(raw) > MIB:
-                        raw = raw[-MIB - 1:].partition(b"\n")[2]
-                    reply = {"id": self.number, "text": raw.decode()}
+                    reply = scrollback_reply(self.number, self.tail)
             except (OSError, subprocess.TimeoutExpired):
                 pass
         self.close()
@@ -371,18 +457,19 @@ def persistent_codex(argv, slot, wechat, lane, intent):
     # literal # sequences, spaces and shell metacharacters in paths stay data.
     # An explicit new launch must fail if another window won the race. A
     # reconnect must never start a new task if the original pane disappeared.
+    args = [tmux, "-L", name, "-f", "/dev/null"]
     if intent == "attach":
-        os.execv(tmux, [tmux, "-L", name, "-f", "/dev/null", "attach-session", "-t", "=" + name])
-    args = [tmux, "-L", name, "-f", "/dev/null", "new-session",
-            *(["-A"] if intent == "auto" else []), "-s", name,
-            "-c", "#{MOSSLAB_PROJECT_ROOT}",
-            "--", *argv, ";", "set-option", "-g", "status", "off",
-            ";", "set-option", "-g", "prefix", "None",
-            ";", "set-option", "-s", "escape-time", "30"]
+        args += ["attach-session", "-t", "=" + name]
+    else:
+        args += ["new-session", *(["-A"] if intent == "auto" else []), "-s", name,
+                 "-c", "#{MOSSLAB_PROJECT_ROOT}",
+                 "--", *argv, ";", "set-option", "-g", "status", "off",
+                 ";", "set-option", "-g", "prefix", "None",
+                 ";", "set-option", "-s", "escape-time", "30"]
     if wechat:
         # Ordinary attach does not update this server environment variable.
         args += [";", "if-shell", "-F", "#{!=:#{MOSSLAB_WECHAT},1}",
-                 'display-message -d 8000 "此会话启动时未启用微信审批，请 /exit 后重新启动 Codex。"']
+                 'display-message -d 8000 "未检测到微信启动参数。请在当前操作完成后 /exit，再继续该会话。"']
     os.execv(tmux, args)
 
 

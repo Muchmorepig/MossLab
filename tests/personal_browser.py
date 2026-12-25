@@ -8,6 +8,7 @@ import tempfile
 from playwright.sync_api import expect, sync_playwright
 
 from chat_browser import model_server
+from research_browser import check_project_overview
 from storage_smoke import serve
 
 
@@ -70,6 +71,8 @@ def check_entries(page, first, second):
 
 def project(page, name):
     page.locator("#savedProjects").get_by_role("button", name=name, exact=True).click()
+    check_project_overview(page)
+    page.locator("#tabs [data-panel=chat]").click()
     expect(page.locator("#chatInput")).to_be_editable()
 
 
