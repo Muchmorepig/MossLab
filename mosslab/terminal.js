@@ -23,23 +23,23 @@ window.projectTerminal = (() => {
   }
   let session = null, visit = 0;
   const present = s => sessions.includes(s);
-  // The pinned primary and the four extra Codex lanes stay independent of
+  // The primary and the four extra Codex lanes stay independent of
   // shell shortcut digits. Closing or sorting tabs must never change a lane.
   const codex = (lane=0) => sessions.find(s => s.lane===lane);
   const codices = () => sessions.filter(s => s.mode!=='shell').sort((a,b)=>a.lane-b.lane);
   const shells = () => sessions.filter(s => s.mode === 'shell').sort((a,b) => a.slot-b.slot);
-  const orderedTabs = () => [...codices(), ...shells()];
+  const orderedTabs = () => sessions.slice();
   const scrollTabs = () => orderedTabs().filter(s=>s.lane!==0);
   const laneName = lane => lane===0 ? 'Codex' : 'Codex '+(lane+1);
   const defaultName = s => s.mode==='shell' ? 'Shell '+s.slot : laneName(s.lane);
   const tabName = s => s.name===defaultName(s) ? s.name : defaultName(s)+' · '+s.name;
   const keys = window.mossKeys;
   const hotkey = s => s.mode==='shell' ? 'Ctrl+Alt+'+s.slot : s.lane===0 ? 'Ctrl+Alt+0' : keys.label('terminalCycle');
-  const launchHint = blocked => (blocked ? '' : keys.label('terminalCodex')+' 启动 Codex · ')+keys.label('terminalShell')+' 新建 Shell';
+  const launchHint = blocked => keys.label('terminalShell')+' 新建 Shell'+(blocked ? '' : ' · '+keys.label('terminalCodex')+' 启动 Codex');
   const shellTabs = $('termShellTabs'), codexTab = $('termTabCodex');
   const visible = s => s === session && !live.hidden;
 
-  let assets, review, reviewAssets, mobileAssets;
+  let assets, linkAssets, review, reviewAssets, mobileAssets, previewRequest=0;
   const encoder = new TextEncoder();
   const screen = $('termScreen');
   const latest = $('termLatest'), historyMode=$('termHistoryMode');
@@ -164,8 +164,6 @@ window.projectTerminal = (() => {
       launchButtons[mode].disabled=blocked;
       launchButtons[mode].title=blocked?note:mode==='resume'?'从远端 Codex 的会话列表中选择':'启动 Codex ('+keys.label('terminalCodex')+')';
     }
-    const primary=blocked?'shell':closedMode || 'codex';
-    for (const [mode,button] of Object.entries(launchButtons)) button.classList.toggle('primary',mode===primary);
     if (enabled && !session?.collapsed) $('termTip').textContent=launchHint(blocked);
     const cli=codex(), full=sessions.length>=maxSessions;
     for (const s of codices()) s.retry.disabled=blocked;
@@ -255,8 +253,8 @@ window.projectTerminal = (() => {
     const button = s.button = primary ? codexTab : btn('', () => activate(s));
     if (!primary) {
       tab.className = 'session-tab '+(shell ? 'shell-tab' : 'codex-tab');
-      labelVisibility.observe(button);
     }
+    labelVisibility.observe(button);
     button.dataset.kind = shell ? 'shell' : 'codex';
     if (!shell) button.dataset.lane=s.lane;
     button.ondblclick = () => renameTab(s);
@@ -293,14 +291,17 @@ window.projectTerminal = (() => {
     s.close.title = '关闭 '+label;
   }
   function rebuildTabs() {
-    const list = scrollTabs(), cli = codex(), firstShell=shells()[0];
+    const list = orderedTabs(), cli = codex(), firstShell=shells()[0];
     const full = sessions.length>=maxSessions;
     if (!full) $('termLimitNotice').hidden = true;
     $('termCapacity').textContent = sessions.length+'/'+maxSessions;
     $('termSessions').title = '全部会话与重命名 · 最多 '+maxSessions+' 个标签，含 Codex';
     codexTab.disabled = false;
     if (!cli) {
-      $('termCodexGroup').replaceChildren(codexTab);
+      const group=$('termCodexGroup');
+      group.replaceChildren(codexTab);
+      group.classList.remove('clipped');
+      $('termTabResume').before(group);
       codexTab.textContent = '＋ Codex';
       delete codexTab.dataset.lane;
       delete codexTab.dataset.kind;
@@ -310,14 +311,15 @@ window.projectTerminal = (() => {
     codexTab.setAttribute('aria-keyshortcuts',(cli ? 'Control+Alt+0 ' : '')+keys.aria('terminalCodex'));
     $('termTabResume').hidden = !!cli;
     reflectProbe();
-    $('termSessions').hidden = $('termNewShell').hidden = !list.length;
+    const onlyPrimary = !!cli && list.length===1;
+    $('termSessions').hidden = $('termNewShell').hidden = onlyPrimary;
     $('termNewShell').disabled = full;
     $('termNewShell').title = full ? limitMessage : '新建 Shell ('+keys.label('terminalShell')+')';
     const buttons = list.map(s => {
-      s.button.id = s===firstShell ? 'termTabShell' : '';
+      if (s.mode==='shell') s.button.id = s===firstShell ? 'termTabShell' : '';
       return s.tab;
     });
-    if (!list.length) {
+    if (onlyPrimary) {
       const add = btn('＋ Shell', () => start('shell'));
       add.id = 'termTabShell';
       add.title = '新建 Shell，保持 Codex 运行 ('+keys.label('terminalShell')+')';
@@ -327,7 +329,7 @@ window.projectTerminal = (() => {
     shellTabs.replaceChildren(...buttons);
   }
   function revealTab() {
-    if (!session || session.lane===0 || live.hidden) return;
+    if (!session || live.hidden) return;
     const box = shellTabs.getBoundingClientRect(), tab = session.tab.getBoundingClientRect();
     if (tab.left<box.left) shellTabs.scrollLeft += tab.left-box.left;
     else if (tab.right>box.right) shellTabs.scrollLeft += tab.right-box.right;
@@ -409,7 +411,7 @@ window.projectTerminal = (() => {
   function updateStatus() {
     const pending = pendingSession(), target = pending || session;
     const report = program(target), activeReport = program();
-    pasteImage.hidden = !session?.ready || session.mode==='shell';
+    pasteImage.hidden = !session?.ready;
     if (!pasteImage.hidden) pasteImage.title = '粘贴图片到 Codex，并保存在 '+session.host+' 的课题目录 .mosslab/images/ (Ctrl+V)';
     review?.sync(!live.hidden,!!session && canAttach(session),displayed!==session);
     $('terminalTab').classList.toggle('live', connected());
@@ -767,11 +769,11 @@ window.projectTerminal = (() => {
       button.textContent = mode === closedMode ? reconnectLabel() : launchLabels[mode];
     }
     $('termIntro').textContent = !bound
-      ? '关联服务器上的课题目录，之后就能在这里运行 Codex 或使用 Shell。'
+      ? '关联服务器上的课题目录，即可打开 Shell。'
       : closedMode && closedPersistent ? '已断开终端。重新连接 Codex 可接回仍在运行的 tmux 会话。'
       : closedMode ? '会话已关闭。重新连接将在当前课题目录中开启新会话。'
       : session?.collapsed ? '可回看上次输出，或在当前课题目录中开启新会话。'
-      : 'Codex 与 Shell 共用 '+maxSessions+' 个终端标签，可同时运行多个 Codex。';
+      : '在 Shell 中输入 codex 即可粘贴截图、预览文件。需要持久会话或微信审批时，请用「启动 Codex」。';
     $('termTip').textContent = !bound
       ? '沿用本机 OpenSSH 的主机别名、密钥或 agent。'
       : !key ? '请使用 MossLab 启动时打印的 SSH 专用地址打开终端。'
@@ -904,7 +906,7 @@ window.projectTerminal = (() => {
     cancelImage(s);
     sessions.splice(sessions.indexOf(s),1);
     if (session===s) session = null;
-    if (s.lane!==0) labelVisibility.unobserve(s.button);
+    labelVisibility.unobserve(s.button);
     s.socket?.close();
     if (s.scrollFrame) cancelAnimationFrame(s.scrollFrame);
     s.links?.dispose();
@@ -1042,7 +1044,7 @@ window.projectTerminal = (() => {
     if (autoCollapse.checked && !s.failed && !reading) collapse();
   }
 
-  // Only explicit paste actions on the active Codex tab may send clipboard
+  // Only explicit paste actions on the active terminal may send clipboard
   // images. Each transfer lives on that tab's existing, authenticated socket.
   const imageFormats = new Map([['image/png','png'],['image/jpeg','jpg'],['image/webp','webp']]);
   let nextImage = 0, imageTimer;
@@ -1064,23 +1066,37 @@ window.projectTerminal = (() => {
   }
 
   function canAttach(s) {
-    return visible(s) && s.ready && s.mode!=='shell' && !program(s)?.blocked &&
+    return visible(s) && s.ready && sameTarget(s) && !program(s)?.blocked &&
       s.socket.readyState===WebSocket.OPEN && !document.querySelector('dialog:modal');
   }
 
-  async function uploadImage(s,file,context='') {
+  function uploadImage(s,file,context='') {
     if (!canAttach(s)) return imageNotice('请在 Codex 对话输入框中粘贴图片。',true);
     if (s.imageJob) return imageNotice('上一张图片仍在上传，按 Esc 可取消。',false,true);
     const format = imageFormats.get(file.type), size = file.size;
     if (!format || !size) return imageNotice('请粘贴 PNG、JPEG 或 WebP 图片。',true);
     if (size > 10*1024*1024) return imageNotice('图片超过 10 MiB，请缩小后再粘贴。',true);
     const id = ++nextImage;
-    const job = s.imageJob = {id,format,context};
+    const job = s.imageJob = {id,format,context,file,visit:s.visited,phase:'probe'};
     job.timer = setTimeout(()=>{
       if (s.imageJob!==job) return;
       cancelImage(s);
       imageNotice('图片上传超时，请重新粘贴。',true);
     },90000);
+    // Never infer the program from typed commands, the title or terminal output.
+    // The PTY checks the foreground instance before we read or send any bytes.
+    if (s.mode==='shell') {
+      imageNotice('正在确认前台 Codex · Esc 取消',false,true);
+      send(s,JSON.stringify({image:{id,probe:true}}));
+    } else sendImage(s,job);
+  }
+
+  function stillTarget(s,job) {
+    return canAttach(s) && job.visit===s.visited && s.surface.contains(document.activeElement);
+  }
+  async function sendImage(s,job) {
+    job.phase='upload';
+    const {file,id,format}=job, size=file.size;
     imageNotice('正在上传图片到 '+s.host+' · Esc 取消',false,true);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
@@ -1092,7 +1108,7 @@ window.projectTerminal = (() => {
           await new Promise(resolve=>setTimeout(resolve,15));
         }
         if (s.imageJob!==job) return;
-        if (!canAttach(s)) return cancelImage(s);
+        if (!stillTarget(s,job)) return cancelImage(s);
         const data = btoa(String.fromCharCode(...bytes.subarray(offset,offset+chunk)));
         send(s,JSON.stringify({image:{id,format,size,offset,data}}));
       }
@@ -1106,24 +1122,44 @@ window.projectTerminal = (() => {
   function imageReply(s,reply) {
     const job = s.imageJob;
     if (!job || job.id!==reply.id) return;
+    if (!visible(s) || s.visited!==job.visit) return cancelImage(s);
+    if (reply.error) {
+      const saved=job.path ? '图片已保存到 '+job.path+'，未插入。' : '';
+      clearTimeout(job.timer);
+      s.imageJob=null;
+      return imageNotice(saved+(reply.reason==='notCodex'
+        ? '请在当前 Shell 里启动 Codex，回到对话输入框后再粘贴。'
+        : '无法粘贴图片，请检查图片格式、会话限额和课题目录写入权限。'),true);
+    }
+    if (job.phase==='probe' && reply.ready===true) {
+      if (!stillTarget(s,job)) return cancelImage(s);
+      return sendImage(s,job);
+    }
+    if (job.phase==='upload') {
+      const path=reply.path;
+      // Never send arbitrary server text or a newline as terminal input.
+      if (typeof path!=='string' || !/^\.mosslab\/images\/\d{8}-\d{6}-[a-f0-9]{16}\.(png|jpg|webp)$/.test(path) ||
+          !path.endsWith('.'+job.format)) {
+        cancelImage(s);
+        return imageNotice('图片保存失败，未插入附件。',true);
+      }
+      job.path=path;
+      if (!stillTarget(s,job)) {
+        cancelImage(s);
+        return imageNotice('图片已保存到 '+path+'。焦点已离开 Codex，未插入附件。',true);
+      }
+      if (s.mode==='shell') {
+        // The remote PTY rechecks the same process and inserts its own path
+        // in a single bracketed paste. No shell command or Enter is sent.
+        job.phase='insert';
+        return send(s,JSON.stringify({image:{id:job.id,insert:true,context:job.context}}));
+      }
+      s.term.paste(path);
+      if (job.context) s.term.paste(job.context);
+    } else if (job.phase!=='insert' || reply.inserted!==true) return;
     clearTimeout(job.timer);
-    s.imageJob = null;
-    if (!visible(s)) return;
-    // Never send arbitrary server text or a newline as terminal input.
-    const path = reply.path;
-    if (reply.error || typeof path!=='string' ||
-        !/^\.mosslab\/images\/\d{8}-\d{6}-[a-f0-9]{16}\.(png|jpg|webp)$/.test(path) ||
-        !path.endsWith('.'+job.format)) {
-      return imageNotice('图片保存失败，请检查图片格式、会话限额和远端课题目录的写入权限。',true);
-    }
-    if (!canAttach(s) || !s.surface.contains(document.activeElement)) {
-      return imageNotice('图片已保存到 '+path+'。焦点已离开 Codex，未插入附件。',true);
-    }
-    // Keep the attachment in its own paste event so Codex can recognize
-    // the path. Never submit the draft, even when a file name contains spaces.
-    s.term.paste(path);
-    if (job.context) s.term.paste(job.context);
-    imageNotice('已保存到 '+path+'，请确认附件后再发送。');
+    s.imageJob=null;
+    imageNotice('已保存到 '+job.path+'，请确认附件后再发送。');
   }
 
   // Ctrl+Shift+V and the toolbar button use the asynchronous clipboard API.
@@ -1132,7 +1168,7 @@ window.projectTerminal = (() => {
     const visit = s.visited;
     const active = () => visible(s) && s.ready && s.visited===visit && s.surface.contains(document.activeElement);
     try {
-      if (s.mode!=='shell' && navigator.clipboard.read) {
+      if (navigator.clipboard.read) {
         const items = await navigator.clipboard.read();
         const text = items.find(item=>item.types.includes('text/plain'));
         if (!imageOnly && text) {
@@ -1158,7 +1194,7 @@ window.projectTerminal = (() => {
   }
 
   pasteImage.onclick = () => {
-    if (!session?.ready || session.mode==='shell') return;
+    if (!session?.ready) return;
     leaveHistory(session);
     session.term.focus();
     readClipboard(session,true);
@@ -1228,7 +1264,7 @@ window.projectTerminal = (() => {
       return false;
     }
     // Allow WebView2's native paste event to expose the clipboard File.
-    if (s.mode!=='shell' && e.ctrlKey && !e.shiftKey && !e.altKey && e.code==='KeyV') return false;
+    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.code==='KeyV') return false;
     if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey || !['KeyC','KeyV'].includes(e.code)) return true;
     e.preventDefault();
     if (e.type !== 'keydown') return false;
@@ -1311,7 +1347,70 @@ window.projectTerminal = (() => {
   }
   function openOutputFile(s,path,line,endLine) {
     if (!visible(s) || !sameTarget(s) || document.querySelector('dialog:modal')) return;
-    review?.show(path,line,endLine);
+    const visit=s.visited, request=++previewRequest;
+    const show=()=>{
+      if (request===previewRequest && visible(s) && visit===s.visited && sameTarget(s) &&
+          !document.querySelector('dialog:modal')) review.show(path,line,endLine);
+    };
+    if (review) return show();
+    loadReview().then(show).catch(()=>{
+      if (request===previewRequest && visible(s)) imageNotice('文件预览加载失败，请再点一次重试。',true);
+    });
+  }
+  function togglePreview() {
+    const s=session;
+    if (!s || !visible(s)) return;
+    if (review && !$('figurePanel').hidden) return review.close();
+    // Resolve the current screen only on demand. A split filename and
+    // directory in Codex's fallback panel take precedence over a bare name.
+    let hit;
+    if (s.term && !s.historyView && window.figureLinks) {
+      hit=window.figureLinks.placeholder(s.term,s.root);
+      if (!hit && s.term.hasSelection()) hit=window.figureLinks.parse(s.term.getSelection(),s.root);
+    }
+    openOutputFile(s,hit?.path,hit?.line,hit?.endLine);
+  }
+  $('termFigure').onclick=togglePreview;
+
+  // Native TUIs can own the mouse. Intercept only a precise preview gesture
+  // before xterm forwards it. Leave text links, drags and other clicks alone.
+  function previewGestures(s) {
+    const term=s.term, surface=s.surface;
+    let press=null;
+    function target(e) {
+      if (!visible(s) || s.historyView || e.button!==0 || e.shiftKey || e.altKey ||
+          term.hasSelection() || !window.figureLinks) return null;
+      const box=e.target.closest('.xterm-screen')?.getBoundingClientRect();
+      if (!box?.width || !box.height) return null;
+      const x=1+Math.floor((e.clientX-box.left)*term.cols/box.width);
+      const row=1+Math.floor((e.clientY-box.top)*term.rows/box.height);
+      if (x<1 || x>term.cols || row<1 || row>term.rows) return null;
+      const y=term.buffer.active.viewportY+row;
+      const find=(e.ctrlKey || e.metaKey) && term.modes.mouseTrackingMode!=='none'
+        ? window.figureLinks.atCell : window.figureLinks.placeholderAtCell;
+      return find(term,s.root,x,y);
+    }
+    function consume(e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    surface.addEventListener('mousedown',e=>{
+      press=null;
+      const hit=target(e);
+      if (!hit) return;
+      press={hit,x:e.clientX,y:e.clientY,visit:s.visited};
+      consume(e);
+    },true);
+    surface.addEventListener('mouseup',e=>{
+      if (!press || e.button!==0) return;
+      consume(e);
+      const {hit,x,y,visit}=press;
+      press=null;
+      if (visit!==s.visited || Math.hypot(e.clientX-x,e.clientY-y)>4) return;
+      const end=target(e);
+      if (hit.path===end?.path && hit.line===end.line && hit.endLine===end.endLine)
+        openOutputFile(s,hit.path,hit.line,hit.endLine);
+    },true);
   }
   function historyContent(s,view,text,styles) {
     const open=hit=>openOutputFile(s,hit.path,hit.line,hit.endLine);
@@ -1432,11 +1531,19 @@ window.projectTerminal = (() => {
     });
   }
 
-  // Defer the review UI until the first PTY. Failure must not block SSH.
+  // Only the lightweight path parser is needed by an idle terminal.
+  function loadLinks() {
+    if (window.figureLinks) return Promise.resolve();
+    return linkAssets ??= loadFile('/figure-links.js').catch(error=>{
+      linkAssets=null;
+      throw error;
+    });
+  }
   function loadReview() {
     if (!reviewAssets) reviewAssets = Promise.all([
-      '/figure-review.css','/figure-links.js','/figure-crop.js','/figure-review.js','/figure-window.js'
-    ].map(loadFile)).then(()=>{
+      loadLinks(), loadFile('/figure-review.css'), loadFile('/figure-crop.js'),
+      loadFile('/figure-review.js'), loadFile('/figure-window.js')
+    ]).then(()=>{
       review = window.createReviewLayout({
         layout:workspace.figure_layout || 'top',
         change:changeFigureLayout,
@@ -1455,10 +1562,10 @@ window.projectTerminal = (() => {
         }
       });
       updateStatus();
-    }).catch(()=>{
+    }).catch(error=>{
       reviewAssets=null;
-      $('termFigure').onclick=()=>imageNotice('无法加载文件预览，请重新打开终端。',true);
-    });
+      throw error;
+    }).finally(()=>{ $('termFigure').onclick=togglePreview; });
     return reviewAssets;
   }
   function terminalAppearance(){
@@ -1498,13 +1605,16 @@ window.projectTerminal = (() => {
     term.loadAddon(s.fit);
     term.open(s.surface);
     if (s.mode!=='shell') enableHistory(s);
-    loadReview().then(()=>{
-      if (!present(s) || !review) return;
+    previewGestures(s);
+    loadLinks().then(()=>{
+      if (!present(s)) return;
       s.links=window.figureLinks.register(term,s.root,(path,line,endLine)=>{
         if (!term.hasSelection()) openOutputFile(s,path,line,endLine);
       },s.mode!=='shell');
+    }).catch(()=>{
+      if (visible(s)) imageNotice('无法识别终端链接，请用文件预览按钮打开。',true);
     });
-    if (s.mode!=='shell') s.surface.addEventListener('paste', e=>{
+    s.surface.addEventListener('paste', e=>{
       const clip = e.clipboardData;
       if (!visible(s) || !clip || clip.getData('text/plain')) return;
       const file = Array.from(clip.files).find(f=>f.type.startsWith('image/'));

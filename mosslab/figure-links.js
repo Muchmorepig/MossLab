@@ -209,16 +209,121 @@ window.figureLinks = (() => {
       if (hit) yield hit;
     }
   }
+  // Codex prints the filename and directory on different physical rows.
+  // Keep pane boundaries in xterm cells, even with wide text in the other pane.
+  const noPreview='No preview available for this file';
+  function panels(term,y) {
+    const row=term.buffer.active.getLine(y-1);
+    if (!row) return [];
+    const parts=[];
+    let left=1, start=0, end=0, text='';
+    for (let x=1; x<=term.cols+1; x++) {
+      const cell=x<=term.cols && row.getCell(x-1);
+      if (cell && !cell.getWidth()) continue;
+      const ch=cell && (cell.getChars() || ' ');
+      if (x>term.cols || /^[│┃║]$/.test(ch)) {
+        parts.push({left,right:x-1,start,end,text:text.replace(/ +$/,''),y,wrapped:row.isWrapped});
+        left=x+(cell ? cell.getWidth() : 1);
+        start=end=0;
+        text='';
+      } else {
+        if (ch!==' ') {
+          if (!start) start=x;
+          end=x+cell.getWidth()-1;
+        }
+        if (start) text+=ch;
+      }
+    }
+    return parts;
+  }
+
+  function preview(term,root,y=0) {
+    const blocked=[], buffer=term.buffer.active, first=(buffer.viewportY ?? 0)+1;
+    const last=first+term.rows-1;
+    if (!Number.isInteger(last) || last<first || (y && (y<first || y>last))) return {blocked};
+    const visible=n=>n>=first && n<=last ? buffer.getLine(n-1) : null;
+    const contains=(n,s)=>{
+      const row=visible(n);
+      if (!row) return false;
+      return row.translateToString ? row.translateToString(true).includes(s)
+        : panels(term,n).some(p=>p.text.includes(s));
+    };
+    if (y) {
+      // The heading can have scrolled out of view. Do not guess that the
+      // basename refers to a different file in the project root.
+      if (contains(y+1,'in /')) {
+        for (const p of panels(term,y+1)) if (p.text.startsWith('in /')) blocked.push(p);
+      }
+      // Ordinary hover queries need only the nearby rows.
+      if (![y,y-1,y-2,y-3].some(n=>contains(n,noPreview))) return {blocked};
+    }
+    let count=0, match=null;
+    for (let n=first; n<=last; n++) {
+      if (!contains(n,noPreview)) continue;
+      for (const head of panels(term,n)) {
+        if (!head.text.includes(noPreview)) continue;
+        count++;
+        if (y>=n && y<=n+3) blocked.push(head);
+        if (count!==1 || n+3>last || head.text!==noPreview || head.wrapped) continue;
+        const samePane=row=>panels(term,row).find(p=>p.left===head.left && p.right===head.right && !p.wrapped);
+        const blank=samePane(n+1), file=samePane(n+2), dir=samePane(n+3);
+        if (blank?.text!=='' || file?.start!==head.start || dir?.start!==head.start ||
+            file.end===term.cols || dir.end===term.cols || visible(n+4)?.isWrapped) continue;
+        // Accept only complete literal components. No shell syntax, shortening,
+        // URI decoding, relative directories or rescue of a rejected basename.
+        // The exact configured root is trusted and may contain spaces or
+        // apostrophes. Constrain the portion supplied by the terminal.
+        if (typeof root!=='string' || !root.startsWith('/')) continue;
+        const prefix='in '+root.replace(/\/+$/,'')+'/';
+        if (!dir.text.startsWith(prefix) || !/^[\p{L}\p{M}\p{N}_.+-]+$/u.test(file.text) ||
+            !/^(?:[\p{L}\p{M}\p{N}_.+-]+\/)*$/u.test(dir.text.slice(prefix.length))) continue;
+        const full=dir.text.slice(3)+file.text;
+        if (full.includes('...') || full.includes('/.')) continue;
+        const target=reference(full,root);
+        if (target) match={target,head,file};
+      }
+    }
+    return {blocked,match:count===1 ? match : null};
+  }
+
+  function placeholder(term,root) {
+    return preview(term,root).match?.target ?? null;
+  }
+  function placeholderAtCell(term,root,x,y) {
+    const hit=preview(term,root,y).match;
+    return hit && [hit.head,hit.file].some(p=>p.y===y && x>=p.start && x<=p.end) ? hit.target : null;
+  }
+  function* rowLinks(term,root,y) {
+    const {match,blocked}=preview(term,root,y);
+    if (match) {
+      const p=[match.head,match.file].find(p=>p.y===y);
+      if (p) yield {...match.target,text:p.text,start:{x:p.start,y},end:{x:p.end,y},preview:true};
+    }
+    const line=logicalLine(term,y);
+    if (!line) return;
+    for (const hit of scan(line.text,root)) {
+      const start=line.positions[hit.offset], end=line.positions[hit.offset+hit.text.length-1];
+      if (y<start.y || y>end.y || blocked.some(p=>(start.y<y || start.x<=p.right) &&
+          (end.y>y || end.x>=p.left))) continue;
+      yield {...hit,start,end};
+    }
+  }
+  function atCell(term,root,x,y) {
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x<1 || x>term.cols || y<1) return null;
+    const top=term.buffer.active.viewportY ?? 0;
+    if (y<=top || y>top+term.rows) return null;
+    for (const {start,end,path,line,endLine} of rowLinks(term,root,y)) {
+      if ((y>start.y || x>=start.x) && (y<end.y || x<=end.x)) return {path,line,endLine};
+    }
+    return null;
+  }
   function register(term, root, onOpen, singleClick=false) {
     return term.registerLinkProvider({
       provideLinks(y, callback) {
-        const line = logicalLine(term, y);
-        if (!line) return callback([]);
         const links = [];
-        for (const {text,offset,path,line:row,endLine} of scan(line.text,root)) {
-          const start = line.positions[offset], end = line.positions[offset + text.length - 1];
-          if (y < start.y || y > end.y) continue;
+        for (const {text,start,end,path,line:row,endLine,preview} of rowLinks(term,root,y)) {
           links.push({text, range:{start,end}, activate(event) {
+            if (preview && placeholderAtCell(term,root,start.x,y)?.path!==path) return;
             if (singleClick || event.ctrlKey || event.metaKey) onOpen(path,row,endLine);
           }});
         }
@@ -238,5 +343,5 @@ window.figureLinks = (() => {
       return reference(path+(anchor ? '#'+anchor : ''),root);
     } catch { return null; }
   }
-  return {register, resolve, fromFileUri, parse, scan};
+  return {register, resolve, fromFileUri, parse, scan, placeholder, placeholderAtCell, atCell};
 })();

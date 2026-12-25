@@ -184,6 +184,144 @@ def check_images(project):
     print("PASS PTY project image persistence, private files, symlink rejection, limits and cancellation")
 
 
+def check_shell_paste(home):
+    """Real Bash job control, with disposable native and npm stand-ins."""
+    import shutil
+
+    project = home / "shell 课题"
+    sub = project / "子 目录"
+    sub.mkdir(parents=True)
+    hidden = project / ".mosslab"
+    (home / ".bashrc").write_text('export PATH="$HOME:$PATH"\nPS1="shell-ready>"\n')
+    # Copies have distinct /proc/.../exe names. No Codex, node or network
+    # installation is needed and the native fixture runs on the real PTY.
+    for name in ("codex", "node", "other"):
+        shutil.copy("/usr/bin/python3", home / name)
+    (sub / "codex.js").write_text('import subprocess\nsubprocess.run(["codex", "ui.py"], check=True)\n')
+    script = r'''
+import os, termios, tty
+original = termios.tcgetattr(0)
+try:
+    tty.setraw(0)
+    with open("received", "wb") as out:
+        print("ui-ready>", flush=True)
+        while True:
+            part = os.read(0, 4096)
+            out.write(part.split(b"\x04")[0])
+            if b"\x04" in part:
+                break
+finally:
+    termios.tcsetattr(0, termios.TCSANOW, original)
+'''
+    for name in ("ui.py", "exec"):
+        (sub / name).write_text(script)
+
+    def exercise(process, read):
+        control = 1 << 31
+        png = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 98
+
+        def send(data):
+            process.stdin.write(struct.pack(">I", len(data)) + data)
+
+        def until(marker):
+            output = bytearray()
+            while marker not in output:
+                size, = struct.unpack(">I", read(4))
+                assert 0 < size <= 32768, output
+                output.extend(read(size))
+
+        def image(i, **fields):
+            payload = json.dumps({"image": dict(id=i, **fields)}).encode()
+            process.stdin.write(struct.pack(">I", control | len(payload)) + payload)
+
+        def reply(i):
+            size, = struct.unpack(">I", read(4))
+            assert control < size < control + 512, size
+            result = json.loads(read(size - control))["image"]
+            assert result.pop("id") == i
+            return result
+
+        def probe(i, ok=True):
+            image(i, probe=True)
+            assert reply(i) == ({"ready": True} if ok else {"error": True, "reason": "notCodex"})
+
+        def chunk(i, off=0, size=len(png)):
+            image(i, format="png", size=size, offset=off,
+                  data=base64.b64encode(png[off:off+24576]).decode())
+
+        def upload(i):
+            probe(i)
+            chunk(i)
+            chunk(i, 24576)
+            path = project / reply(i)["path"]
+            assert path.parent == hidden / "images" and path.read_bytes() == png
+            return path
+
+        def enter(command=b"codex ui.py"):
+            send(command + b"\r")
+            until(b"ui-ready>")
+
+        def leave(expected=b""):
+            send(b"\x04")
+            until(b"shell-ready>")
+            assert (sub / "received").read_bytes() == expected
+
+        until(b"shell-ready>")
+        probe(1, False)
+        for cmd in ('cd "子 目录" && other ui.py'.encode(), b"codex exec"):
+            enter(cmd)
+            probe(2, False)
+            leave()
+        enter()
+        probe(3)
+        probe(4, False)
+        chunk(3)
+        image(3, cancel=True)
+        chunk(3, 24576)
+        assert reply(3)["error"]
+        probe(5)
+        chunk(5, size=10 * 1024**2 + 1)
+        assert reply(5)["error"]
+        probe(6)
+        chunk(6)
+        leave()
+        chunk(6, 24576)
+        assert reply(6)["error"] and not hidden.exists()
+
+        enter()
+        upload(7)
+        leave()
+        enter()
+        image(7, insert=True)
+        assert reply(7) == {"error": True, "reason": "notCodex"}
+        upload(8)
+        image(8, insert=True, context="bad\r\n")
+        assert reply(8)["error"]
+        replaced = upload(9)
+        replaced.unlink()
+        replaced.symlink_to(sub / "ui.py")
+        image(9, insert=True)
+        assert reply(9)["error"]
+        for i, context in ((10, "查看图像"), (11, "")):
+            if i == 11:
+                enter(b"node codex.js")
+            path = upload(i)
+            image(i, insert=True, context=context)
+            assert reply(i) == {"inserted": True}
+            image(i, insert=True)
+            assert reply(i)["error"]
+            expected = b"\x1b[200~" + bytes(path) + b"\x1b[201~"
+            if context:
+                expected += b"\x1b[200~" + context.encode() + b"\x1b[201~"
+            leave(expected)
+        assert not (sub / ".mosslab").exists()
+        probe(12, False)
+        send(b"exit 0\r")
+
+    launch(project, "shell", "manual", exercise)
+    print("PASS manual Codex foreground checks, npm, job changes, private uploads and bracketed paste")
+
+
 def check_launch():
     with tempfile.TemporaryDirectory() as directory:
         home = Path(directory)
@@ -212,6 +350,7 @@ def check_launch():
             assert not (project / "injected").exists()
             log.unlink()
         check_images(project)
+        check_shell_paste(home)
     print("PASS PTY Codex and resume, embedded mode detection, approval flags, fallback and plain shell")
 
 

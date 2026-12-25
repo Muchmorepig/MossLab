@@ -23,7 +23,7 @@ test('only paths inside the project resolve, with literal UTF-8 component names'
 
 // A physical xterm row is made of cells, including zero-width continuation
 // cells and empty cells used for padding before a wrapped wide character.
-function terminal(rows, cols=100, codex=false) {
+function terminal(rows, cols=100, codex=false, wrapped=true) {
   const lines = rows.map((row, i) => {
     const cells = [];
     for (const ch of row) {
@@ -32,19 +32,108 @@ function terminal(rows, cols=100, codex=false) {
       if (width===2) cells.push({getWidth:()=>0, getChars:()=>''});
     }
     assert.ok(cells.length<=cols);
-    return {isWrapped:i>0, getCell:x=>cells[x] || {getWidth:()=>1, getChars:()=>''}};
+    return {isWrapped:wrapped && i>0, translateToString:()=>row, getCell:x=>cells[x] || {getWidth:()=>1, getChars:()=>''}};
   });
   let provider;
   const opened = [];
   const disposable = {dispose() {provider=null;}};
-  const term = {cols, buffer:{active:{getLine:i=>lines[i]}}, registerLinkProvider(p){provider=p;return disposable;}};
+  const term = {cols,rows:rows.length,buffer:{active:{viewportY:0,getLine:i=>lines[i]}}, registerLinkProvider(p){provider=p;return disposable;}};
   assert.equal(register(term, root, (path,line,endLine)=>opened.push(line?[path,line,endLine]:path),codex),disposable);
-  return {opened, links(y=1){
+  return {term,opened, links(y=1){
     let links;
     provider.provideLinks(y, result=>{ links = Array.from(result); });
     return links;
   }};
 }
+
+const {placeholder,placeholderAtCell,atCell}=window.figureLinks;
+const heading='No preview available for this file';
+const pdf='29_Fig7b_Developmental_bias_examples.pdf';
+const project='/data/wmc_data/wkdir/Mpoly/new_kuangjia';
+const where='in '+project+'/figures/';
+
+test('the Codex split pane binds both heading and filename to the displayed directory',()=>{
+  const rows=['左侧笔记   │ '+heading,'           │','left.md    │ '+pdf,'           │ '+where];
+  const {term}=terminal(rows,120,true,false);
+  const expected={path:'figures/'+pdf,line:null,endLine:null};
+  assert.deepEqual({...placeholder(term,project)},expected);
+  for (const [x,y] of [[15,1],[15,3],[14+pdf.length,3]]) {
+    assert.deepEqual({...placeholderAtCell(term,project,x,y)},expected);
+    assert.deepEqual({...atCell(term,project,x,y)},expected);
+  }
+  assert.equal(placeholderAtCell(term,project,3,3),null);
+  assert.equal(atCell(term,project,3,3).path,'left.md');
+  for (const [x,y] of [[14,3],[15+pdf.length,3],[15,2],[15,4],[1,1]]) {
+    assert.equal(atCell(term,project,x,y),null);
+  }
+});
+
+test('the native provider and mouse tracking agree and discard stale placeholders',()=>{
+  const block=[heading,'','图1.PDF','in '+root+'/结果/'];
+  const {term,links,opened}=terminal(['old',...block,'next'],100,true,false);
+  const buffer=term.buffer.active;
+  buffer.viewportY=1;
+  term.rows=4;
+  const original=buffer.getLine;
+  buffer.getLine=i=>{assert.ok(i>=1 && i<=4);return original(i);};
+  assert.equal(placeholder(term,root).path,'结果/图1.PDF');
+  buffer.getLine=original;
+  const [title]=links(2), [file]=links(4);
+  title.activate({});
+  file.activate({});
+  assert.deepEqual(opened,['结果/图1.PDF','结果/图1.PDF']);
+  assert.equal(atCell(term,root,2,4).path,'结果/图1.PDF');
+  buffer.viewportY=2;
+  file.activate({});
+  assert.equal(opened.length,2);
+  assert.equal(placeholder(term,root),null);
+  assert.equal(atCell(term,root,1,4),null);
+  assert.deepEqual(links(4),[]);
+  buffer.viewportY=0;
+  assert.equal(placeholder(term,root),null);
+  assert.equal(atCell(term,root,1,4),null);
+});
+
+test('the exact configured project root can contain spaces and apostrophes',()=>{
+  const base="/tmp/tmpXYZ/地钱 课题'目录";
+  const {term}=terminal([heading,'',pdf,'in '+base+'/plot/'],100,true,false);
+  assert.equal(placeholder(term,base).path,'plot/'+pdf);
+  assert.equal(atCell(term,base+'/',7,3).path,'plot/'+pdf);
+  assert.equal(atCell(term,base+'2',7,3),null);
+});
+
+test('incomplete or ambiguous panels cannot fall back to a same-named root file',()=>{
+  const valid=[heading,'',pdf,where];
+  for (const rows of [
+    [...valid,...valid], [...valid,heading], [heading,'not blank',pdf,where],
+    [heading,'',pdf,' '+where], [heading,'',' '+pdf,where], [heading,'',pdf],
+    ...['in /tmp/','in '+project+'2/','in '+project+'/.ssh/','in '+project+'/../',
+      'in '+project+'/./',where.slice(0,-1),where+'.../',where+'…/',where+'$HOME/',
+      'in https://example.org/','in ./','in '+project+'/foo//',where+'; pwd'].map(d=>[heading,'',pdf,d]),
+    ...['.hidden.pdf','...example.pdf','图…1.pdf','sub/a.pdf','../a.pdf','/tmp/file.pdf',
+      'cat a.pdf','$(pwd).pdf','a.pdf ; b.pdf','file:///tmp/a.pdf','a.pdf#L2','a.exe'].map(f=>[heading,'',f,where])
+  ]) {
+    const {term}=terminal(rows,140,true,false);
+    assert.equal(placeholder(term,project),null,rows.join('|'));
+    assert.equal(atCell(term,project,3,3),null,rows.join('|'));
+  }
+  const mixed=terminal(['   │ '+heading,'   │ ','   │ '+pdf,where+'   │ '],120,true,false);
+  assert.equal(placeholder(mixed.term,project),null);
+  assert.equal(atCell(mixed.term,project,8,3),null);
+  assert.deepEqual(mixed.links(3),[]);
+  assert.equal(placeholder(terminal(valid,120,true,true).term,project),null);
+});
+
+test('cell lookups preserve anchored logical links and reject invalid click locations',()=>{
+  const {term}=terminal(['> notes.md','#L241-L247'],10,true);
+  for (const [x,y] of [[3,1],[10,1],[1,2],[10,2]]) {
+    assert.deepEqual({...atCell(term,root,x,y)},{path:'notes.md',line:241,endLine:247});
+  }
+  for (const [x,y] of [[2,1],[0,1],[11,2],[0,0],[1.5,1],[3,3]]) assert.equal(atCell(term,root,x,y),null);
+  for (const unsafe of ['https://example.org/file.pdf','/tmp/file.pdf','../file.pdf']) {
+    assert.equal(atCell(terminal([unsafe]).term,root,unsafe.length,1),null);
+  }
+});
 
 test('Markdown, quoted filenames, CJK punctuation and explicit Ctrl+click', () => {
   const {links,opened} = terminal(['已生成：`图 1.pdf`、[图](./plots/A.png) 和 “图 B.jpg”。']);

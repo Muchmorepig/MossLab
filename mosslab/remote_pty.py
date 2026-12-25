@@ -86,20 +86,125 @@ def save_image(data, fmt):
     return ".mosslab/images/" + name
 
 
+class NotCodex(ValueError):
+    pass
+
+
+def process_info(pid, group):
+    """Match the actual executable and lifetime, never an editable title or argv[0]."""
+    base = "/proc/%d/" % pid
+    with open(base + "stat", "rb") as stream:
+        fields = stream.read(4096).rsplit(b") ", 1)[1].split()
+    # Linux proc_pid_stat fields 3 onward. Require a live process in the
+    # terminal's foreground group, with both stdin and stdout on its tty.
+    if (fields[0] in (b"T", b"t", b"X", b"Z") or int(fields[2]) != group
+            or int(fields[5]) != group or os.stat(base).st_uid != os.geteuid()
+            or not int(fields[4]) or any(os.stat(base + "fd/" + n).st_rdev != int(fields[4])
+                                         for n in ("0", "1"))):
+        raise NotCodex
+    exe = os.path.basename(os.readlink(base + "exe"))
+    with open(base + "cmdline", "rb") as stream:
+        args = stream.read(8192).split(b"\0", 2)
+    return (pid, fields[19], exe), int(fields[1]), args[1]
+
+
+def launcher_children(group):
+    # Node normally launches the native binary directly from its main thread.
+    try:
+        with open("/proc/%d/task/%d/children" % (group, group), "rb") as stream:
+            return [int(n) for n in stream.read(4096).split()]
+    except FileNotFoundError:
+        # Kernels without CONFIG_CHECKPOINT_RESTORE lack the children file.
+        # Only a manual npm paste can take this bounded fallback.
+        children = []
+        until = time.monotonic() + .1
+        with os.scandir("/proc") as entries:
+            for entry in entries:
+                if time.monotonic() >= until:
+                    raise NotCodex
+                if entry.name.isdigit() and int(entry.name) != group:
+                    try:
+                        if os.getpgid(int(entry.name)) == group:
+                            children.append(int(entry.name))
+                    except ProcessLookupError:
+                        pass
+        return children
+
+
+def foreground_codex(master):
+    # Invoked on explicit image actions only. An ordinary prompt, pipe,
+    # background job or inaccessible process must never enable a paste.
+    try:
+        group = os.tcgetpgrp(master)
+        if group <= 0 or termios.tcgetattr(master)[3] & (termios.ICANON | termios.ECHO):
+            raise NotCodex
+        leader, _, arg = process_info(group, group)
+        native = leader
+        if leader[2] in ("node", "nodejs") and os.path.basename(arg) in (b"codex", b"codex.js"):
+            children = launcher_children(group)
+            if len(children) != 1:
+                raise NotCodex
+            native, parent, arg = process_info(children[0], group)
+            if parent != group:
+                raise NotCodex
+        if (not re.fullmatch(r"codex(?:-(?:x86_64|aarch64)-unknown-linux-(?:gnu|musl))?", native[2])
+                or arg in (b"exec", b"e", b"review", b"app-server", b"mcp-server", b"login", b"logout",
+                           b"mcp", b"completion", b"sandbox", b"apply", b"cloud", b"debug")
+                or os.tcgetpgrp(master) != group):
+            raise NotCodex
+        return leader, native
+    except (OSError, ValueError, IndexError, termios.error):
+        raise NotCodex from None
+
+
+def saved_identity(path):
+    if os.path.realpath(path) != path:
+        raise NotCodex
+    info = os.stat(path, follow_symlinks=False)
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
 class Images:
-    """One bounded upload at a time. Never pass a control payload to the PTY."""
-    def __init__(self, mode):
-        self.enabled = mode in ("codex", "resume", "fork")
+    """One bounded upload at a time. A shell needs a fresh foreground probe."""
+    def __init__(self, mode, master):
+        self.shell = mode not in ("codex", "resume", "fork")
+        self.master = master
+        self.number = self.target = self.saved = None
+        self.expires = 0
         self.total = self.count = 0
         self.pending = None
         self.data = bytearray()
 
     def cancel(self, number):
+        if number == self.number:
+            self.number = self.target = self.saved = None
         if self.pending and self.pending[0] == number:
             self.pending = None
             self.data.clear()
 
-    def receive(self, image, output):
+    def check(self):
+        if time.monotonic() >= self.expires or foreground_codex(self.master) != self.target:
+            raise NotCodex
+
+    def insert(self, image):
+        # The client selects an upload ID, never a path. Validate the exact
+        # saved file again, even if the shell has cd'd into a subdirectory.
+        path, identity = self.saved
+        context = image.get("context", "")
+        if (not isinstance(context, str) or (context and not context.isprintable())
+                or not path.isprintable() or saved_identity(path) != identity):
+            raise NotCodex
+        payload = b"".join(b"\x1b[200~" + text.encode() + b"\x1b[201~"
+                           for text in (path, context) if text)
+        if len(payload) > 4095:
+            raise NotCodex
+        # Recheck immediately before a single nonblocking write. Do not put
+        # any remainder in the keyboard queue for a subsequent foreground job.
+        self.check()
+        if os.write(self.master, payload) != len(payload):
+            raise NotCodex
+
+    def receive(self, image, output, keys):
         try:
             number = image["id"]
         except (TypeError, KeyError):
@@ -109,21 +214,55 @@ class Images:
         if image.get("cancel") is True:
             self.cancel(number)
             return
+        if self.number and time.monotonic() >= self.expires:
+            self.cancel(self.number)
         try:
+            if self.shell:
+                if image.get("probe") is True:
+                    if self.number or keys or set(image) != {"id", "probe"}:
+                        raise NotCodex
+                    self.target = foreground_codex(self.master)
+                    self.number = number
+                    self.expires = time.monotonic() + 90
+                    control(output, {"image": {"id": number, "ready": True}})
+                    return
+                if image.get("insert") is True:
+                    if (number != self.number or not self.saved or keys
+                            or image.keys() - {"id", "insert", "context"}):
+                        raise NotCodex
+                    self.insert(image)
+                    self.cancel(number)
+                    control(output, {"image": {"id": number, "inserted": True}})
+                    return
+                if (number != self.number or self.saved
+                        or image.keys() - {"id", "format", "size", "offset", "data"}):
+                    raise ValueError
+                if os.tcgetpgrp(self.master) != self.target[0][0]:
+                    raise NotCodex
             path = self.append(number, image)
             if path is None:
                 return
             reply = {"id": number, "path": path}
-        except (ValueError, TypeError, KeyError, OSError):
+            if self.shell:
+                absolute = os.path.abspath(path)
+                self.saved = absolute, saved_identity(absolute)
+                self.expires = time.monotonic() + 10
+                self.pending = None
+                self.data.clear()
+                control(output, {"image": reply})
+                return
+        except (ValueError, TypeError, KeyError, OSError) as exc:
             reply = {"id": number, "error": True}
+            if isinstance(exc, NotCodex) or (self.shell and image.get("insert") is True):
+                reply["reason"] = "notCodex"
         self.cancel(number)
         control(output, {"image": reply})
 
     def append(self, number, image):
         fmt, size, offset = image["format"], image["size"], image["offset"]
-        if offset == 0:
+        if offset == 0 and not self.shell:
             self.cancel(number)
-        if (not self.enabled or fmt not in ("png", "jpg", "webp")
+        if (fmt not in ("png", "jpg", "webp")
                 or type(size) is not int or not 0 < size <= 10 * MIB
                 or type(offset) is not int or offset != len(self.data)
                 or self.total + size > 100 * MIB or self.count >= 256):
@@ -143,6 +282,8 @@ class Images:
                 or (fmt == "jpg" and self.data.startswith(b"\xff\xd8\xff"))
                 or (fmt == "webp" and self.data.startswith(b"RIFF") and self.data[8:12] == b"WEBP")):
             raise ValueError
+        if self.shell:
+            self.check()
         path = save_image(self.data, fmt)
         self.total += size
         self.count += 1
@@ -337,7 +478,14 @@ def relay(master, images, history):
         if history.job:
             reads.append(history.job.stdout)
             timeout = max(0, history.deadline - time.monotonic())
+        if images.number:
+            # Release abandoned uploads even when the terminal is idle. This
+            # is a single deadline, not a periodic scan of foreground jobs.
+            left = max(0, images.expires - time.monotonic())
+            timeout = left if timeout is None else min(timeout, left)
         readable, writable, _ = select.select(reads, writes, [], timeout)
+        if images.number and time.monotonic() >= images.expires:
+            images.cancel(images.number)
         history.poll(readable, output)
         if 0 in readable:
             chunk = os.read(0, 32768)
@@ -361,7 +509,7 @@ def relay(master, images, history):
                         if "scrollback" in message:
                             history.request(message["scrollback"], output)
                         elif "image" in message:
-                            images.receive(message["image"], output)
+                            images.receive(message["image"], output, keys)
                 elif size:
                     keys.extend(inbound[4:end])
                 else:
@@ -556,7 +704,7 @@ def main():
             persistent_codex(argv, slot, wechat, lane, intent)
         os.execv(shell, argv)
 
-    images = Images(config["mode"])
+    images = Images(config["mode"], master)
     history = Scrollback(config)
     # Unwind any in-progress file write when SSH signals a disconnection.
     for sig in (signal.SIGHUP, signal.SIGTERM):
