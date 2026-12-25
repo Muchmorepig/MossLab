@@ -49,6 +49,10 @@ if "capture-pane" in sys.argv:
     if os.environ.get("SLOW_CAPTURE"):
         import time
         time.sleep(30)
+    if "CAPTURE_FIXTURE" in os.environ:
+        with open(os.environ["CAPTURE_FIXTURE"], "rb") as f:
+            sys.stdout.buffer.write(f.read())
+        sys.exit()
     print(('完整行' + '"' * 90 + '\n') * 13000 + 'last-row\x07')
     sys.exit()
 if "attach-session" in sys.argv:
@@ -304,10 +308,48 @@ class PersistentPTY(unittest.TestCase):
             t.send(b"quit\r")
             self.assertEqual(t.until(), 0)
         start, read = self.records(".mosslab/tmux/tmux.jsonl")
-        self.assertEqual(read, ["-L", start[1], "-f", "/dev/null", "capture-pane", "-p",
+        self.assertEqual(read, ["-L", start[1], "-f", "/dev/null", "capture-pane", "-p", "-e",
                                 "-S", "-2000", "-t", "=" + start[1] + ":"])
         self.assertFalse(list(self.project.glob("tmux-*.log")))
         self.assertTrue(all(not f.stat().st_mode & 0o077 for f in self.logs.glob("tmux-*.log")))
+
+    def capture(self, data):
+        self.fake_tmux()
+        path = self.base / "capture.bin"
+        path.write_bytes(data)
+        self.env["CAPTURE_FIXTURE"] = str(path)
+        with self.launch() as t:
+            t.until(b"codex-ready")
+            t.request_history(42)
+            return t.read_history(42)
+
+    def test_snapshot_styles_are_utf16_ranges_without_terminal_controls(self):
+        snapshot = self.capture((
+            "a😀\x1b[1;3;4;2;9;38;5;246m标题😀"
+            "\x1b[22;23;29;38;2;1;32;255;48;2;1;3;9m"
+            "\x1b]8;;https://example.org/\x1b\\链接\x1b]8;;\x07"
+            "\x1b[24;91mB\x1b[39m。\n\x1b[?25l\x00"
+            "\x1b[1;38:2::255:0:0mX\x1b[m\t"
+            "\x9d8;;hidden\x9c\x1bPsecret\x1b\\\x1b]unfinished"
+        ).encode())
+        self.assertEqual(snapshot, {
+            "id": 42, "text": "a😀标题😀链接B。\nX\t",
+            "styles": [[3, 7, 31, 246], [7, 9, 4, 256 + 0x0120FF],
+                       [9, 10, 0, 9], [12, 13, 1, 256 + 0xFF0000]]
+        })
+
+    def test_snapshot_style_offsets_follow_utf8_replacement_and_truncation(self):
+        data = b"\x1b[32m" + b"\xff" * 400000 + b"\n" + "😀末尾\x1b[0m\n".encode()
+        self.assertEqual(self.capture(data), {
+            "id": 42, "text": "😀末尾\n", "styles": [[0, 4, 0, 2]]})
+
+    def test_snapshot_style_overflow_keeps_plain_text_and_frame_budget(self):
+        styled = b'\x1b[1m"\x1b[m"'
+        too_many = self.capture(styled * 4097)
+        self.assertEqual(too_many, {"id": 42, "text": '"' * 8194})
+        prefix = b'"' * (1024**2 - len(styled) * 4096)
+        too_large = self.capture(prefix + styled * 4096)
+        self.assertEqual(too_large, {"id": 42, "text": '"' * (len(prefix) + 8192)})
 
     def test_slow_snapshot_does_not_block_input_and_rejects_overlap(self):
         self.fake_tmux()
@@ -353,12 +395,15 @@ class PersistentPTY(unittest.TestCase):
                 t.send(b"unsent-draft")
                 t.until(b"unsent-draft")
                 t.request_history(11)
-                text = t.read_history(11)["text"]
+                snapshot = t.read_history(11)
+                text = snapshot["text"]
                 self.assertGreater(len(text), 32768)
                 self.assertIn("history-0000", text)
                 self.assertIn("unsent-draft", text)
                 self.assertNotIn("sibling-only", text)
                 self.assertNotIn("\x1b", text)
+                self.assertTrue(any("history-0000" in text[a:b] and fg == 2
+                                    for a, b, _, fg in snapshot["styles"]))
                 t.send(b"-kept\r")
                 t.until(b"reply-unsent-draft-kept")
                 t.send(b"quit\r")

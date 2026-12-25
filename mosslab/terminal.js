@@ -42,7 +42,7 @@ window.projectTerminal = (() => {
   let assets, review, reviewAssets, mobileAssets;
   const encoder = new TextEncoder();
   const screen = $('termScreen');
-  const latest = $('termLatest');
+  const latest = $('termLatest'), historyMode=$('termHistoryMode');
   const autoCollapse = $('termAutoCollapse');
   const pasteImage = $('termPasteImage'), imageStatus = $('termImageStatus');
 
@@ -497,6 +497,7 @@ window.projectTerminal = (() => {
     pin.title = pinned ? '取消固定' : '固定终端，切换工作区时保持展开';
     updateStatus();
     const next = live.hidden ? null : session;
+    updateHistoryMode(next?.historyView);
     if (displayed && next!==displayed) {
       resetCopy();
       cancelHistory(displayed);
@@ -1288,7 +1289,7 @@ window.projectTerminal = (() => {
     // at an inline ">" or mid-quote, and may span multiple file links.
     const range=selection.getRangeAt(0);
     const selected=range.toString();
-    if (!selected.includes('>')) return selected;
+    if (view.dataset?.mode==='reading' || !selected.includes('>')) return selected;
     const before=range.cloneRange();
     before.selectNodeContents(view);
     before.setEnd(range.startContainer,range.startOffset);
@@ -1312,35 +1313,28 @@ window.projectTerminal = (() => {
     if (!visible(s) || !sameTarget(s) || document.querySelector('dialog:modal')) return;
     review?.show(path,line,endLine);
   }
-  function historyContent(s,view,text) {
-    // Inline spans preserve the exact snapshot for selection offsets. Never
-    // inject terminal HTML, issue a fetch on hover, or navigate to a URL.
-    let start=0, cursor=0, count=0;
-    if (window.figureLinks) {
-      for (const row of text.split('\n')) {
-        for (const hit of window.figureLinks.scan(row,s.root)) {
-          const left=start+hit.offset;
-          const link=document.createElement('span');
-          link.className='term-path';
-          link.setAttribute('role','link');
-          link.tabIndex=0;
-          link.textContent=hit.text;
-          link.title='预览 '+hit.path+(hit.line ? ' · 第 '+hit.line+' 行' : '');
-          const open=()=>openOutputFile(s,hit.path,hit.line,hit.endLine);
-          link.onclick=()=>{ if (window.getSelection()?.isCollapsed) open(); };
-          link.onkeydown=e=>{
-            if (e.key==='Enter') { e.preventDefault(); open(); }
-          };
-          view.append(text.slice(cursor,left),link);
-          cursor=left+hit.text.length;
-          if (++count>=2000) break;
-        }
-        if (count>=2000) break;
-        start+=row.length+1;
-      }
-    }
-    view.append(text.slice(cursor));
+  function historyContent(s,view,text,styles) {
+    const open=hit=>openOutputFile(s,hit.path,hit.line,hit.endLine);
+    view.paint=raw=>{
+      const top=view.scrollTop;
+      if (window.mossHistory) window.mossHistory.render(view,text,styles,s.root,open,raw);
+      else view.textContent=text;
+      view.scrollTop=top;
+    };
+    view.paint(false);
   }
+  function updateHistoryMode(view) {
+    historyMode.hidden=!view || !window.mossHistory;
+    historyMode.textContent=view?.dataset.mode==='source'?'恢复排版':'查看原文';
+  }
+  historyMode.onclick=()=>{
+    const view=session?.historyView;
+    if (!view) return;
+    resetCopy();
+    view.paint(view.dataset.mode!=='source');
+    updateHistoryMode(view);
+    view.focus({preventScroll:true});
+  };
   function historyReply(s,reply) {
     const job=s.historyRequest;
     if (!job || job.id!==reply.id) return;
@@ -1355,7 +1349,7 @@ window.projectTerminal = (() => {
     view.tabIndex=0;
     view.setAttribute('role','region');
     view.setAttribute('aria-label','tmux 历史输出，只读。按 Esc 回到最新。');
-    historyContent(s,view,reply.text.replace(/\n$/,''));
+    historyContent(s,view,reply.text.replace(/\n$/,''),reply.styles);
     s.surface.append(view);
     const bottom=view.scrollHeight-view.clientHeight;
     if (bottom<=1) {
@@ -1431,6 +1425,7 @@ window.projectTerminal = (() => {
       const following = !s.historyView && buffer.viewportY >= buffer.baseY;
       if (following) s.unread = false;
       if (latest.hidden !== following) latest.hidden = following;
+      updateHistoryMode(s.historyView);
       const label = s.unread ? '↓ 有新输出，回到最新' :
         s.historyView ? '只读回看 · ↓ 回到最新' : '↓ 回到最新';
       if (latest.textContent !== label) latest.textContent = label;
@@ -1482,7 +1477,10 @@ window.projectTerminal = (() => {
   }
   window.addEventListener('mossthemechange',()=>{
     const appearance=terminalAppearance();
-    for (const s of sessions) if (s.term) s.term.options=appearance;
+    for (const s of sessions) {
+      if (s.term) s.term.options=appearance;
+      if (s.historyView) window.mossHistory?.palette(s.historyView);
+    }
   });
   function createScreen(s) {
     const term = s.term = new Terminal({

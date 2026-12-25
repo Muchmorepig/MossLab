@@ -70,11 +70,16 @@ window.figureLinks = (() => {
       const title=/ ["'][^"']*["']$/.exec(value.slice(start,end));
       if (title) end=start+title.index;
     }
-    while (start<end && /\s/.test(value[start])) start++;
-    while (start<end && /\s/.test(value[end-1])) end--;
-    const emphasis=value.slice(start,start+2);
-    if ((emphasis==='**' || emphasis==='__') && value.slice(end-2,end)===emphasis) { start+=2; end-=2; }
-    if (pairs.get(value[start])===value[end-1]) { start++; end--; }
+    // Codex may put the code span or emphasis inside prose parentheses.
+    // Strip only bounded outer formatting, preserving the displayed offset.
+    for (let depth=0; depth<3 && start<end; depth++) {
+      while (start<end && /\s/.test(value[start])) start++;
+      while (start<end && /\s/.test(value[end-1])) end--;
+      const emphasis=value.slice(start,start+2);
+      if ((emphasis==='**' || emphasis==='__') && value.slice(end-2,end)===emphasis) { start+=2; end-=2; }
+      else if (pairs.get(value[start])===value[end-1]) { start++; end--; }
+      else break;
+    }
     if (start>=end) return null;
     const text=value.slice(start,end);
     const target=destination(text,root,markdown);
@@ -130,6 +135,7 @@ window.figureLinks = (() => {
   // Scan each row once, including adjacent CJK punctuation. Consume Markdown
   // labels and destinations together, even if the destination is rejected.
   const separator=/[\s,;，。；：、！？…|]/;
+  const listStart=/[(（][^()（）,;，；、]+[,;，；、]/y;
   const prose=/(?:[•●]|[\u3400-\u9fff]+(?=\.\/)|(?:请查看|详见|参见|已保存到|已保存至|和|或|与)(?=[a-zA-Z0-9_./]))/y;
   const external=/(?!file:\/\/\/)(?:[a-z][a-z\d+.-]*:\/\/|\/\/)[^\s，。；、！？]+/iy;
   const explicit=/(?:\.{0,2}\/|~\/|file:\/\/\/)/y;
@@ -139,6 +145,9 @@ window.figureLinks = (() => {
     while (i<value.length) {
       const ch=value[i];
       if (separator.test(ch) || (closers.has(ch) && !pairs.has(ch))) { i++; continue; }
+      // Comparisons such as q < 0.05 and n<=10 do not open an angle link.
+      if (ch==='<' && (/[\s=+\-\d]/.test(value[i+1] || '') ||
+          (value[i+1]==='.' && /\d/.test(value[i+2])))) { i++; continue; }
       prose.lastIndex=external.lastIndex=i;
       if (prose.test(value)) { i=prose.lastIndex; continue; }
       if (external.test(value)) { i=external.lastIndex; continue; }
@@ -147,7 +156,10 @@ window.figureLinks = (() => {
         const start=markdownOpen.lastIndex, end=closing(value,start-1);
         if (end<0) break;
         const hit=candidate(value,start,end,root,true);
-        if (hit) yield hit;
+        if (hit) {
+          hit.markdown={from:i,to:end+1,label:value.slice(i+(ch==='!'?2:1),start-2)};
+          yield hit;
+        }
         i=end+1;
         continue;
       }
@@ -155,6 +167,9 @@ window.figureLinks = (() => {
       if (pairs.has(ch)) {
         markdownOpen.lastIndex=i+1;
         if (markdownOpen.test(value)) { i++; continue; }
+        // A list inside one pair of parentheses is not a single filename.
+        listStart.lastIndex=i;
+        if (listStart.test(value) && candidate(value,i+1,listStart.lastIndex-1,root)) { i++; continue; }
         const end=closing(value,i);
         if (end<0) break;
         i=end+1;
@@ -173,6 +188,7 @@ window.figureLinks = (() => {
             break;
           }
           if (value[i]==='\\' && i+1<value.length) { i+=2; continue; }
+          if (i>start && value[i]==='!' && value[i+1]==='[') break;
           if (value[i]==="'" && /[a-z]/i.test(value[i-1]) && /[a-z]/i.test(value[i+1])) { i++; continue; }
           if (pairs.has(value[i]) || closers.has(value[i])) {
             // Keep literal parentheses in plot(v2).pdf, but split adjacent

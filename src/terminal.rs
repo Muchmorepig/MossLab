@@ -24,7 +24,7 @@ const WINDOW: usize = 256 * 1024;
 const CONTROL: u32 = 1 << 31;
 const HISTORY_LIMIT: usize = 1024 * 1024;
 // The relay uses UTF-8 JSON. Escaping quotes, backslashes, tabs and newlines
-// can double the text byte count, plus the small envelope.
+// can double the text byte count. Optional styles must fit in the same frame.
 const HISTORY_FRAME: usize = 2 * HISTORY_LIMIT + 128;
 const WAIT: Duration = Duration::from_secs(20);
 const CONNECTION: &str = "SSH 连接失败。请核对主机指纹、密钥或 agent，并检查远端 Python 3。";
@@ -39,6 +39,7 @@ pub(super) fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/mobile.js" => (js, include_bytes!("../mosslab/mobile.js")),
         "/mobile.css" => (css, include_bytes!("../mosslab/mobile.css")),
         "/qrcode.js" => (js, include_bytes!("../target/mosslab-web/qrcode.js")),
+        "/history-render.js" => (js, include_bytes!("../mosslab/history-render.js")),
         "/terminal.js" => (js, include_bytes!("../mosslab/terminal.js")),
         "/codex-center.js" => (js, include_bytes!("../mosslab/codex-center.js")),
         "/codex-center.css" => (css, include_bytes!("../mosslab/codex-center.css")),
@@ -316,6 +317,29 @@ fn history_error(id: u64) -> Message {
     Message::Text(json!({"scrollback":{"id":id,"error":true}}).to_string().into())
 }
 
+// The browser slices UTF-16 strings. Walk the text once to check both ends
+// of every ordered span, including boundaries beside supplementary characters.
+fn history_styles<'a>(text: &str, styles: &'a Value) -> Option<&'a Value> {
+    let spans = styles.as_array().filter(|v| (1..=4096).contains(&v.len()))?;
+    let mut chars = text.chars();
+    let mut offset = 0;
+    for span in spans {
+        let [start, end, flags, fg] = span.as_array()?.as_slice() else { return None };
+        let (start, end) = (start.as_u64()?, end.as_u64()?);
+        if start < offset || start >= end || flags.as_u64()? > 31
+            || !(-1..=16_777_471).contains(&fg.as_i64()?) {
+            return None;
+        }
+        for boundary in [start, end] {
+            while offset < boundary {
+                offset += chars.next()?.len_utf16() as u64;
+            }
+            if offset != boundary { return None; }
+        }
+    }
+    Some(styles)
+}
+
 fn control_reply(bytes: &[u8], waiting: &mut Option<u64>) -> Result<Option<Message>> {
     let v: Value = serde_json::from_slice(bytes).map_err(|_| LOST)?;
     // Rebuild the envelope. A remote reply must never impersonate a ready,
@@ -332,7 +356,11 @@ fn control_reply(bytes: &[u8], waiting: &mut Option<u64>) -> Result<Option<Messa
         if history.get("error").is_some() {
             return Ok(Some(history_error(id)));
         }
-        json!({"scrollback":{"id":id,"text":text}})
+        let mut reply = json!({"scrollback":{"id":id,"text":text}});
+        if let Some(styles) = history_styles(text, &history["styles"]) {
+            reply["scrollback"]["styles"] = styles.clone();
+        }
+        reply
     } else {
         if bytes.len() > 512 { return Err(LOST); }
         let image = v.get("image").filter(|v| v.is_object()).ok_or(LOST)?;
@@ -501,6 +529,36 @@ mod tests {
             assert_eq!(serde_json::from_str::<Value>(&data).unwrap(),
                        json!({"scrollback":{"id":5,"error":true}}));
         }
+    }
+
+    #[test]
+    fn history_styles_are_optional_and_use_utf16_boundaries() {
+        fn read(text: &str, styles: &Value) -> Value {
+            let data = json!({"scrollback":{"id":5,"text":text,"styles":styles}}).to_string();
+            let mut waiting = Some(5);
+            let Some(Message::Text(message)) = control_reply(data.as_bytes(), &mut waiting).unwrap()
+                else { panic!("expected a snapshot") };
+            assert_eq!(waiting, None);
+            serde_json::from_str(&message).unwrap()
+        }
+        let text = "A🌱文\n";
+        let styles = json!([[0,1,31,-1],[1,3,2,255],[3,4,0,256],[4,5,1,16_777_471]]);
+        assert_eq!(read(text, &styles), json!({"scrollback":{"id":5,"text":text,"styles":styles}}));
+        assert_eq!(read("\x1b[31m", &styles), json!({"scrollback":{"id":5,"error":true}}));
+        for bad in [
+            json!([]), json!("\x1b[31m"), json!([[0,1,1]]), json!([[0,1,1,0,"extra"]]),
+            json!([[1,2,1,0]]), json!([[2,3,1,0]]), json!([[0,6,1,0]]), json!([[3,3,1,0]]),
+            json!([[0,3,1,0],[1,4,1,0]]), json!([[3,4,1,0],[0,1,1,0]]),
+            json!([[0,1,-1,0]]), json!([[0,1,32,0]]), json!([[0,1,true,0]]),
+            json!([[0,1,0,-2]]), json!([[0,1,0,16_777_472]]), json!([[0,1,0,1.5]]),
+        ] {
+            assert_eq!(read(text, &bad), json!({"scrollback":{"id":5,"text":text}}));
+        }
+        let text = "x".repeat(4097);
+        let mut spans = json!((0..4097).map(|i| [i, i+1, 1, -1]).collect::<Vec<_>>());
+        assert_eq!(read(&text, &spans), json!({"scrollback":{"id":5,"text":text}}));
+        spans.as_array_mut().unwrap().pop();
+        assert_eq!(read(&text, &spans)["scrollback"]["styles"], spans);
     }
 
     #[test]

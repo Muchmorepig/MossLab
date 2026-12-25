@@ -188,3 +188,39 @@ test('neither parsing nor scanning salvages a local filename from an unsafe dest
   }
   assert.equal(parse(null,root),null);
 });
+
+test('scientific comparisons and nested code spans keep the following source references clickable',()=>{
+  const {scan}=window.figureLinks;
+  for (const row of [
+    '  • Results.md，第 199–205 行 (Results.md#L199)',
+    '  > q < 0.05，详见（`Results.md#L199`）',
+    'n<=10 或 p<.05（**Results.md#L199**）',
+    'P<0.05，FC > 2（ **`Results.md#L199`** ）'
+  ]) {
+    const hits=[...scan(row,root)], last=hits.at(-1);
+    assert.equal(last?.line,199,row);
+    assert.equal(last.path,'Results.md');
+    assert.equal(last.text,'Results.md#L199');
+    assert.equal(last.offset,row.indexOf(last.text));
+    assert.ok(hits.every(h=>!h.markdown));
+  }
+  const row='见 (Results.md#L199, Results2.md#L3) 和（图A.pdf、图B.pdf），另见 <./图 C.pdf>。';
+  assert.deepEqual([...scan(row,root)].map(h=>h.path),['Results.md','Results2.md','图A.pdf','图B.pdf','图 C.pdf']);
+});
+
+test('history can render a Markdown label while the terminal retains the precise destination range',()=>{
+  const {scan}=window.figureLinks;
+  const report=String.raw`[结果\]说明](<./稿件/结果%20A\(v2\).md#L3-L5> "说明")`;
+  const plot='![图一](figures/a.pdf)';
+  const row='🌿 参见'+report+'，以及'+plot+' 和 [外部.md](https://example.org/a.md)。';
+  const hits=[...scan(row,root)];
+  assert.equal(hits.length,2);
+  for (const [hit,token,label] of [[hits[0],report,'结果\\]说明'],[hits[1],plot,'图一']]) {
+    const {from,to}=hit.markdown;
+    assert.equal(hit.markdown.label,label);
+    assert.equal(row.slice(from,to),token);
+    assert.equal(row.slice(hit.offset,hit.offset+hit.text.length),hit.text);
+    assert.ok(from<hit.offset && hit.offset+hit.text.length<to);
+  }
+  assert.deepEqual(hits.map(h=>[h.path,h.line,h.endLine]),[['稿件/结果 A(v2).md',3,5],['figures/a.pdf',null,null]]);
+});

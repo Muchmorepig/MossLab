@@ -405,3 +405,22 @@ body:has(#termLive.expanded) { overflow:hidden; }
 #termScreen .term-path:is(:hover,:focus-visible) { text-decoration-thickness:2px; }
 #termScreen .term-history::selection,#termScreen .term-path::selection { background:var(--term-selection,#527663); }
 #termLive #termLatest { z-index:3; }
+
+#termLive #termHistoryMode {
+  position:absolute; right:18px; bottom:12px; z-index:3; border-radius:18px;
+  padding:6px 12px; background:var(--term-bar,#20322e); color:var(--term-text,#dce9e1);
+  border:1px solid var(--term-border,#4d665c); box-shadow:0 2px 8px #07130f35;
+}
+#termLive #termHistoryMode:hover { background:var(--term-hover,#436458); }
+@media (max-width:480px) { #termLive #termHistoryMode { top:8px; bottom:auto; } }
+#termScreen .term-history * { font-family:inherit; font-size:inherit; line-height:inherit; }
+#termScreen .term-history *::selection { background:var(--term-selection,#527663); }
+#termScreen .history-heading { font-weight:700; color:var(--term-accent,#bce5bd); }
+#termScreen .history-quote {
+  margin-left:1ch; padding-left:1ch; border-left:3px solid var(--term-accent,#99c99d);
+  color:var(--term-fg,#e0eae4);
+}
+#termScreen .term-history code, #termScreen .history-code {
+  color:var(--term-info,#a1d5ee); background:var(--term-surface,#273d36);
+}
+#termScreen .history-fence { font-size:12px; color:var(--term-subtle,#b8cec3); }

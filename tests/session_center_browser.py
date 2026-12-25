@@ -45,6 +45,12 @@ while IFS= read -r text; do
             echo '  > out.txt'
             echo '  >> log.txt'
             echo 'review (notes.md#L3)'
+            printf '\\033[1;4;31mstyled-text\\033[0m\\n'
+            echo '## Markdown heading'
+            echo '**Strong** and `inline` [Review](notes.md#L3)'
+            echo '```sh'
+            echo 'echo **literal**'
+            echo '```'
             seq -f 'tmux-line-%03g' 1 180
             echo tmux-tail ;;
         /exit) exit 0 ;;
@@ -274,7 +280,17 @@ def check_parallel(page, center, row, thread):
 
 def check_history_copy(page, history, base):
     page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
-    original = history.text_content()
+    mode = page.locator("#termHistoryMode")
+    expect(history).to_have_attribute("data-mode", "reading")
+    expect(history.locator(".history-heading")).to_have_text("Markdown heading")
+    expect(history.locator("strong")).to_have_text("Strong")
+    expect(history.locator("code")).to_have_text("inline")
+    expect(history.locator(".history-code")).to_have_text("echo **literal**")
+    expect(history.get_by_role("link", name="Review", exact=True)).to_be_attached()
+    styled = history.locator("span").filter(has_text="styled-text").last
+    expect(styled).to_have_css("font-weight", "700")
+    expect(styled).to_have_css("text-decoration-line", "underline")
+    expect(history.locator(".history-quote").first).to_have_text("Group A > 0")
     # Finish on a linked filename without opening it. Copy the preceding
     # quote as well, stripping both marks and keeping the inline comparison.
     height = history.evaluate("el=>{el.scrollTop=0; return parseFloat(getComputedStyle(el).lineHeight)}")
@@ -289,6 +305,13 @@ def check_history_copy(page, history, base):
     expect(page.locator("#termCopyStatus")).to_have_text("已复制")
     assert page.evaluate("navigator.clipboard.readText()") == "Group A > 0\nreport.md"
     expect(history).to_be_visible()
+    before = history.evaluate("el=>el.scrollTop")
+    mode.click()
+    expect(history).to_have_attribute("data-mode", "source")
+    expect(history).to_have_js_property("scrollTop", before)
+    original = history.text_content()
+    assert "**Strong** and `inline` [Review](notes.md#L3)" in original
+    assert "\x1b" not in original
     for chord, start, stop, expected in [
         ("Control+c", "  > Group A", "Group B", "Group A > 0\nreport.md\n\nGroup B"),
         ("Control+Shift+c", "> 0", "Group B", "> 0\nreport.md\n\nGroup B"),
@@ -314,6 +337,9 @@ def check_history_copy(page, history, base):
         page.keyboard.press(chord)
         page.wait_for_function("async expected=>await navigator.clipboard.readText()===expected", arg=expected)
     assert history.text_content() == original
+    mode.click()
+    expect(history).to_have_attribute("data-mode", "reading")
+    expect(history).to_be_focused()
 
 
 def check_tmux_scrollback(page, base, headers, body, home):
@@ -399,4 +425,4 @@ def check_tmux_scrollback(page, base, headers, body, home):
         finally:
             restored = mobile("save", **original)
             assert restored == original
-    print("PASS real tmux history, plain text, latest button, wheel return and live input")
+    print("PASS real tmux styles, Markdown, source toggle, selection, latest button, wheel return and live input")
