@@ -76,12 +76,12 @@ window.mossShortcuts = (() => {
       binding('terminal','terminalClose'),
       binding('terminal','terminalJump'),
       binding('terminal','terminalFocus'),
-      ['terminal','复制选中内容','Ctrl+Shift+C'],
+      ['terminal','复制选中内容','鼠标拖选松开 / Ctrl+Shift+C'],
       ['terminal','粘贴到终端','Ctrl+Shift+V'],
       ['terminal','在 Codex 中粘贴截图','Ctrl+V','图片'],
       ['terminal','取消上传截图','Esc','图片'],
-      ['terminal','预览课题图表','Ctrl+单击文件路径','点击 PDF'],
-      ['terminal','取消框选或关闭图表预览','Esc','选区']
+      ['terminal','预览课题文件','Codex 单击 / Shell Ctrl+单击','点击 PDF 图片 Markdown'],
+      ['terminal','取消框选或关闭文件预览','Esc','选区']
     );
     return rows;
   }

@@ -243,3 +243,10 @@ body:has(#terminal:not([hidden])) #fileTransfer { bottom:auto; top:110px; }
   #server.previewing .file-heading { padding-inline:6px; gap:5px; }
   #server.previewing #fileDownload { padding-inline:7px; }
 }
+
+.remote-md a { color:var(--ml-accent,#246044); text-underline-offset:3px; text-decoration:underline; cursor:pointer; }
+.remote-md a:hover { text-decoration-thickness:2px; }
+.remote-md a:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+.remote-md a[target="_blank"]::after { content:" ↗"; font-size:.85em; }
+.remote-md .md-image-link::before { content:"图片 · "; font-size:.9em; }
+#fileTools select.md-outline, #reviewTools select.md-outline { width:auto; max-width:min(260px,36vw); text-overflow:ellipsis; }

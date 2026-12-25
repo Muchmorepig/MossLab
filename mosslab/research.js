@@ -1,5 +1,6 @@
 'use strict';
-let active = 0, epoch = 0, tab = 'chat', brief = {}, documents = [], hypotheses = [];
+const projectStartPanel = document.querySelector('#tabs [aria-current="page"]').dataset.panel;
+let active = 0, epoch = 0, tab = projectStartPanel, brief = {}, documents = [], hypotheses = [];
 let projectFolder='', projectMemory='', memoryRevision=0, memoryDirty=false;
 let picked = new Set(), dirty = false, querySerial = 0;
 const panels = [...document.querySelectorAll('#tabs button')];
@@ -359,7 +360,7 @@ async function openProject(id){
   }
   for(const key of ['expandResults','ideaResults','onlineResults','tree'])$(key).replaceChildren();
   $('model').hidden=$('infer').hidden=true;$('excerptForm').reset();$('paperSearch').reset();$('editor').reset();$('file').onchange();draw();message('');
-  listDocs(documents);renderEvidence();renderSaved();choosePanel('chat');
+  listDocs(documents);renderEvidence();renderSaved();choosePanel(projectStartPanel);
   document.querySelectorAll('dialog[open]').forEach(d=>d.close());$('landing').hidden=true;$('desk').hidden=false;
   projectChat.open(id);
 }

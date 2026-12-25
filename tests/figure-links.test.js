@@ -127,3 +127,64 @@ test('untrusted terminal links stay within the SSH project and supported preview
     'file:///data/实验/a.md#L1#L2','https://host/a.md','file:///data/实验/.ssh/k.md','file:///tmp/a.md#L1'])
     assert.equal(fromFileUri(invalid,root),null,invalid);
 });
+
+test('the preview field parses a whole SSH path or Markdown destination, preserving spaces',()=>{
+  const {parse}=window.figureLinks;
+  for (const [input,path,line=null,endLine=null] of [
+    [' ./报告 1/结果 (修订版).md#L241-L247 ','报告 1/结果 (修订版).md',241,247],
+    ['/data/实验/图表 结果/组 1.pdf','图表 结果/组 1.pdf'],
+    ['"脚本 1.py":12:7','脚本 1.py',12],
+    ['`Results.md#L199`','Results.md',199],
+    ['[报告](<稿件/Results 2.md#L241-247> "修改记录")','稿件/Results 2.md',241,247],
+    ['![图](./figures/a%20b%28v2%29.pdf)','figures/a b(v2).pdf'],
+    [String.raw`[结果](./data/报告\(v2\).md#L5)`,'data/报告(v2).md',5],
+    ['file:///data/实验/脚本%20A.R#L2','脚本 A.R',2],
+    ['(sample.xlsx)','sample.xlsx']
+  ]) {
+    const result=parse(input,root);
+    assert.ok(result,input);
+    assert.deepEqual({...result},{path,line,endLine},input);
+  }
+});
+
+test('terminal paths keep exact offsets across prose, adjacent links and escaped punctuation',()=>{
+  const {scan}=window.figureLinks;
+  const rows=[
+    ['已保存到./图/分析.pdf，见（结果 A.md#L3）（结果 B.md:5:7）。',
+      [['图/分析.pdf'],['结果 A.md',3],['结果 B.md',5]]],
+    ['参考[甲](./docs/甲.md#L2-L4)[乙](乙.md)，和scripts/run.R:39:2。',
+      [['docs/甲.md',2,4],['乙.md'],['scripts/run.R',39]]],
+    ['文件：/data/实验/图表 结果/a (v2).pdf、【草稿.md】、(./x.xlsx)',
+      [['图表 结果/a (v2).pdf'],['草稿.md'],['x.xlsx']]],
+    [String.raw`已输出：figs/图\ 1\(new\).pdf，“脚本 A.py”:5:8；file:///data/实验/图%20B.png`,
+      [['figs/图 1(new).pdf'],['脚本 A.py',5],['图 B.png']]],
+    ['参见（[段落](<docs/草稿%20A.md#L15>)）和 (plots/figure(v1).png)。',
+      [['docs/草稿 A.md',15],['plots/figure(v1).png']]]
+  ];
+  for (const [row,expected] of rows) {
+    const hits=[...scan(row,root)];
+    assert.deepEqual(hits.map(h=>[h.path,h.line,h.endLine]),
+      expected.map(([p,l=null,e=null])=>[p,l,e]),row);
+    let end=0;
+    for (const h of hits) {
+      assert.ok(h.offset>=end);
+      end=h.offset+h.text.length;
+      assert.equal(row.slice(h.offset,end),h.text);
+    }
+  }
+});
+
+test('neither parsing nor scanning salvages a local filename from an unsafe destination',()=>{
+  const {parse,scan}=window.figureLinks;
+  for (const input of ['/tmp/outside folder/secret.md','../secret dir/data.xlsx','./.secret private/notes.md',
+    '[alias.md](https://example.org/a.md "title.md")','[notes.md](../my notes.md)',
+    '[notes.md](%2e%2e%2fnotes.md)','[test.md](%2Fetc%2Foutside.md)','[x](bad%0Aname.md)',
+    'https://example.org/path/(x.md)','//host/abc.txt','file://host/report.md',
+    'file:///tmp/other.md#L12','/data/实验/../secret.md','scripts/bad.py:2:0','q.md#L4-L3',
+    'a.png#L2','$(cat fake.md)','safe\u202efile.md','./%2e%2e/bad.md','[notes.md](incomplete.md',
+    '['.repeat(4000)+'.md','a'.repeat(8192)+'.md']) {
+    assert.equal(parse(input,root),null,input.slice(0,120));
+    assert.deepEqual([...scan(input,root)],[],input.slice(0,120));
+  }
+  assert.equal(parse(null,root),null);
+});

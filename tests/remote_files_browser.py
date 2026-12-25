@@ -49,7 +49,11 @@ def workbook():
 
 def fixtures(folder):
     (folder/NESTED_DIR).mkdir()
-    (folder/NESTED_DIR/NESTED_FILE).write_text("# 样本记录\n\n" + "正文段落\n\n"*100, encoding="utf-8")
+    (folder/NESTED_DIR/NESTED_FILE).write_text("# 样本记录\n\n" + "正文段落\n\n"*100 +
+                                              "[原图](../preview.png)\n", encoding="utf-8")
+    (folder/"links.md").write_text("# 预览入口\n\n[预览图](preview.png) [缺失图](missing.png)\n\n"
+                                   "[样本](图表%20结果/样本%20记录.md#L145-L147)\n\n"
+                                   "[越界](../preview.png) [隐藏](.env.md)", encoding="utf-8")
     (folder/CSV).write_text('编号,组织,备注\r\n0001,叶状体,"a,b"\r\n0002,孢子,"跨行\n描述"\r\n' +
                             ''.join(f'{i:04d},Tak-2,测试行{i}\r\n' for i in range(3,1100)), encoding='utf-8-sig')
     (folder/"notes.md").write_text('# 课题记录\n\n**预览**\n\n<script>window.ran=true</script>\n\n'
@@ -159,6 +163,12 @@ def check_terminal_preview(page):
     expect(mark).to_be_in_viewport()
     quick.get_by_role("button",name="阅读",exact=True).click()
     expect(view.locator("h1")).to_have_text("样本记录")
+    link = view.get_by_role("link", name="原图")
+    link.click()
+    expect(view.locator("img")).to_have_attribute("alt", "preview.png")
+    expect(quick.locator("#filePathText")).to_have_text("服务器 · preview.png")
+    quick.get_by_role("button", name="返回", exact=True).click()
+    expect(link).to_be_in_viewport()
     quick.get_by_role("button",name="源码",exact=True).click()
     expect(mark).to_be_in_viewport()
     page.keyboard.press("Escape")
@@ -265,6 +275,31 @@ def check_files(page, url, folder):
     print("PASS root, directory, file and preview paths, exact clipboard text and preserved reading position")
     check_terminal_preview(page)
     print("PASS SSH terminal source line ranges, Markdown mode switching, focus and truncation")
+
+    show("links.md")
+    back = modal.get_by_role("button", name="返回", exact=True)
+    expect(view.get_by_role("link")).to_have_text(["预览图", "缺失图", "样本"])
+    view.get_by_role("link", name="预览图").click()
+    expect(view.locator("img")).to_have_attribute("alt", "preview.png")
+    expect(modal.locator("#filePath")).to_have_attribute("title", str(folder/"preview.png"))
+    back.click()
+    view.get_by_role("link", name="缺失图").click()
+    expect(view).to_contain_text("无法预览")
+    modal.get_by_role("button", name="重新读取").click()
+    expect(view).to_contain_text("无法预览")
+    back.click()
+    view.get_by_role("link", name="样本").press("Enter")
+    expect(view.locator("pre mark")).to_have_text("正文段落\n\n正文段落")
+    modal.get_by_role("button", name="阅读", exact=True).click()
+    view.get_by_role("link", name="原图").click()
+    expect(view.locator("img")).to_have_attribute("alt", "preview.png")
+    back.click()
+    expect(view.get_by_role("link", name="原图")).to_be_in_viewport()
+    back.click()
+    expect(view.locator("h1")).to_have_text("预览入口")
+    expect(back).to_have_count(0)
+    close()
+    print("PASS Markdown file links, nested navigation, failed reads, source ranges and safe paths")
 
     show(CSV)
     expect(view.get_by_text("0001",exact=True)).to_be_visible()

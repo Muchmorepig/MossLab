@@ -7,11 +7,13 @@ window.figureLinks = (() => {
   // Keep the dedicated figure reader's whitelist separate from file previews.
   const source = /\.(?:md|markdown|txt|log|out|err|jsonl?|ya?ml|toml|ini|xml|py|r|sh|bed|gtf|gff3?|vcf|fa|fasta|fna|fq|fastq|sam|rmd|qmd|csv|tsv|tab)$/i;
   const quotes = new Map([['"', '"'], ["'", "'"], ['`','`'], ['“','”'], ['‘','’']]);
+  const pairs = new Map([...quotes, ['(',')'], ['[',']'], ['<','>'], ['（','）'], ['【','】'], ['《','》'], ['「','」']]);
+  const closers = new Set(pairs.values());
+  const unsafe = /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/;
   const encoder = new TextEncoder();
 
   function resolvePath(text, root, allowed) {
-    if (typeof text !== 'string' || !root?.startsWith('/') ||
-        /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(text)) return null;
+    if (typeof text!=='string' || !root?.startsWith('/') || unsafe.test(text)) return null;
     let path = text.trim();
     if (quotes.has(path[0]) && quotes.get(path[0]) === path.at(-1)) path = path.slice(1,-1);
     if (!allowed.test(path) || /[\\:?#*]|^\/\/|^~(?:\/|$)/.test(path)) return null;
@@ -28,8 +30,9 @@ window.figureLinks = (() => {
   function resolve(text,root) {
     return resolvePath(text,root,extension);
   }
+  const anchor = /(?:#L([1-9]\d{0,8})(?:-L?([1-9]\d{0,8}))?|:([1-9]\d{0,8})(?::[1-9]\d{0,8})?)$/i;
   function reference(text,root) {
-    const suffix = /(?:#L([1-9]\d{0,8})(?:-L?([1-9]\d{0,8}))?|:([1-9]\d{0,8}))$/i.exec(text);
+    const suffix = anchor.exec(text);
     const line = suffix ? Number(suffix[1] || suffix[3]) : null;
     const endLine = suffix?.[2] ? Number(suffix[2]) : null;
     if (endLine && endLine<line) return null;
@@ -37,6 +40,59 @@ window.figureLinks = (() => {
     const path = resolvePath(name,root,source) ||
       (!line && (resolve(name,root) || resolvePath(name,root,/\.xlsx$/i)));
     return path ? {path,line,endLine} : null;
+  }
+
+  // Keep terminal offsets in the original string. Only decode the destination,
+  // and only after the boundaries of the link have been established.
+  const markdownOpen = /!?\[(?:\\.|[^\[\]\\])*\]\(/y;
+  function closing(value,start) {
+    const open=value[start], close=pairs.get(open);
+    let depth=1;
+    for (let i=start+1; i<value.length; i++) {
+      if (value[i]==='\\') i++;
+      else if (value[i]===close) { if (!--depth) return i; }
+      else if (value[i]===open) depth++;
+    }
+    return -1;
+  }
+  function destination(text,root,markdown) {
+    if (text.startsWith('file:')) return fromFileUri(text,root);
+    text=text.replace(/\\([ ()\[\]_`"'])/g,'$1');
+    if (markdown && text.includes('%')) {
+      try { text=decodeURIComponent(text); } catch { return null; }
+    }
+    if (/[<>|]|\$\(|\$\{|%(?:2e|2f|5c|0[0-9a-f])/i.test(text)) return null;
+    return reference(text,root);
+  }
+  function candidate(value,start,end,root,markdown=false) {
+    if (markdown) {
+      // A Markdown title belongs to the link, never to its file name.
+      const title=/ ["'][^"']*["']$/.exec(value.slice(start,end));
+      if (title) end=start+title.index;
+    }
+    while (start<end && /\s/.test(value[start])) start++;
+    while (start<end && /\s/.test(value[end-1])) end--;
+    const emphasis=value.slice(start,start+2);
+    if ((emphasis==='**' || emphasis==='__') && value.slice(end-2,end)===emphasis) { start+=2; end-=2; }
+    if (pairs.get(value[start])===value[end-1]) { start++; end--; }
+    if (start>=end) return null;
+    const text=value.slice(start,end);
+    const target=destination(text,root,markdown);
+    return target && {text,offset:start,...target};
+  }
+  // Path fields accept one complete reference, including unquoted spaces.
+  // Never salvage a basename from a rejected URL or an out-of-project path.
+  function parse(value,root) {
+    if (typeof value!=='string' || value.length>8192 || unsafe.test(value)) return null;
+    value=value.trim();
+    markdownOpen.lastIndex=0;
+    const markdown=markdownOpen.test(value);
+    const start=markdown ? markdownOpen.lastIndex : 0;
+    if (markdown && closing(value,start-1)!==value.length-1) return null;
+    if (!markdown && pairs.has(value[0]) && value.at(-1)===pairs.get(value[0])
+        && closing(value,0)!==value.length-1) return null;
+    const hit=candidate(value,start,markdown?value.length-1:value.length,root,markdown);
+    return hit ? {path:hit.path,line:hit.line,endLine:hit.endLine} : null;
   }
 
   // xterm link ranges are one-based, inclusive cell positions. JS regexes
@@ -71,27 +127,70 @@ window.figureLinks = (() => {
     return {text, positions};
   }
 
-  // Consume the label as well as the destination of Markdown links so a
-  // link such as [plot.pdf](https://...) never opens a different local file.
-  const tokens = /!?\[[^\[\]]*\]\(((?:[^()]|\([^()]*\))*)\)|"[^"]*"|'[^']*'|`[^`]*`|“[^”]*”|‘[^’]*’|[^\s,;，。；：、！？“”‘’"`']+/gu;
+  // Scan each row once, including adjacent CJK punctuation. Consume Markdown
+  // labels and destinations together, even if the destination is rejected.
+  const separator=/[\s,;，。；：、！？…|]/;
+  const prose=/(?:[•●]|[\u3400-\u9fff]+(?=\.\/)|(?:请查看|详见|参见|已保存到|已保存至|和|或|与)(?=[a-zA-Z0-9_./]))/y;
+  const external=/(?!file:\/\/\/)(?:[a-z][a-z\d+.-]*:\/\/|\/\/)[^\s，。；、！？]+/iy;
+  const explicit=/(?:\.{0,2}\/|~\/|file:\/\/\/)/y;
   function* scan(value,root) {
-    if (value.length>8192 || !value.includes('.')) return;
-    for (const match of value.matchAll(tokens)) {
-      let text = match[1] ?? match[0];
-      let offset = match.index + (match[1] === undefined ? 0 : match[0].indexOf('](')+2);
-      const leading = text.match(/^[<(（【\[]+/)?.[0].length || 0;
-      text = text.slice(leading).replace(/[>）)】\].!:]+$/u,'');
-      offset += leading;
-      if (text.startsWith('**') && text.endsWith('**')) {
-        text = text.slice(2,-2);
-        offset += 2;
+    if (typeof value!=='string' || value.length>8192 || !value.includes('.')) return;
+    let i=0;
+    while (i<value.length) {
+      const ch=value[i];
+      if (separator.test(ch) || (closers.has(ch) && !pairs.has(ch))) { i++; continue; }
+      prose.lastIndex=external.lastIndex=i;
+      if (prose.test(value)) { i=prose.lastIndex; continue; }
+      if (external.test(value)) { i=external.lastIndex; continue; }
+      markdownOpen.lastIndex=i;
+      if (markdownOpen.test(value)) {
+        const start=markdownOpen.lastIndex, end=closing(value,start-1);
+        if (end<0) break;
+        const hit=candidate(value,start,end,root,true);
+        if (hit) yield hit;
+        i=end+1;
+        continue;
       }
-      if (quotes.has(text[0]) && quotes.get(text[0]) === text.at(-1)) {
-        text = text.slice(1,-1);
-        offset++;
+      const start=i;
+      if (pairs.has(ch)) {
+        markdownOpen.lastIndex=i+1;
+        if (markdownOpen.test(value)) { i++; continue; }
+        const end=closing(value,i);
+        if (end<0) break;
+        i=end+1;
+        if (quotes.has(ch) && (value[i]==='#' || value[i]===':')) {
+          while (i<value.length && !separator.test(value[i]) && !closers.has(value[i])) i++;
+        }
+      } else {
+        explicit.lastIndex=i;
+        const rooted=explicit.test(value);
+        while (i<value.length) {
+          if (separator.test(value[i])) {
+            // An explicit path can contain a space. Don't turn the tail of
+            // "/outside/unrelated folder/name.md" into a project file.
+            if (rooted && value[i]===' ' && /[\p{L}\d_(]/u.test(value[i+1] || '') &&
+                !/[^/.]\.\w+[#:\dL-]*$/i.test(value.slice(Math.max(start,i-48),i))) { i++; continue; }
+            break;
+          }
+          if (value[i]==='\\' && i+1<value.length) { i+=2; continue; }
+          if (value[i]==="'" && /[a-z]/i.test(value[i-1]) && /[a-z]/i.test(value[i+1])) { i++; continue; }
+          if (pairs.has(value[i]) || closers.has(value[i])) {
+            // Keep literal parentheses in plot(v2).pdf, but split adjacent
+            // references like Results.md(Results.md#L241).
+            if (value[i]==='(' || value[i]==='[') {
+              const end=closing(value,i);
+              if (end<0) { i=value.length; break; }
+              if (/[/$=?:]/.test(value[i-1]) || /[./_-]/.test(value[end+1] || '')) { i=end+1; continue; }
+            }
+            break;
+          }
+          i++;
+        }
       }
-      const target = reference(text,root);
-      if (target) yield {text,offset,...target};
+      let end=i;
+      while (end>start && /[.!:]/.test(value[end-1])) end--;
+      const hit=candidate(value,start,end,root);
+      if (hit) yield hit;
     }
   }
   function register(term, root, onOpen, singleClick=false) {
@@ -123,5 +222,5 @@ window.figureLinks = (() => {
       return reference(path+(anchor ? '#'+anchor : ''),root);
     } catch { return null; }
   }
-  return {register, resolve, fromFileUri, scan};
+  return {register, resolve, fromFileUri, parse, scan};
 })();

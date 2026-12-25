@@ -70,3 +70,34 @@
   #termLive #figurePanel button { padding:3px 5px; min-width:24px; }
   #figurePanel #figurePage { width:36px; }
 }
+
+/* A single strip for SSH documents and figures, including the detached reader. */
+#reviewTabs, #reviewTools {
+  display:flex; align-items:center; gap:6px; flex:none; padding:3px 8px;
+  overflow-x:auto; scrollbar-width:thin; background:var(--term-surface,#283e37);
+}
+#reviewTabs { border-bottom:1px solid var(--term-border,#3d554e); }
+#reviewTabs > span { display:flex; flex:none; align-items:center; border-radius:6px; }
+#reviewTabs > span:has([aria-pressed=true]), #termLive #reviewTools [aria-pressed=true] {
+  background:var(--term-active,#395949); color:var(--term-accent,#cbefb9);
+}
+#termLive #reviewTabs button:first-child {
+  display:block; max-width:min(230px,65cqw); overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+  color:inherit; border:0; font-size:12px;
+}
+#termLive #reviewTabs button:last-child { min-width:23px; padding:2px 4px; border:0; }
+#reviewTools > * { flex:none; white-space:nowrap; }
+#reviewTools input[type=search] { width:148px; }
+#reviewTools select {
+  max-width:160px; height:28px; padding:3px; margin:0; background:var(--term-bg,#142520);
+  color:var(--term-text,#e2eee6); border:1px solid var(--term-border,#4a665e); border-radius:5px;
+}
+#reviewDocument {
+  flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; overflow-anchor:none;
+  color:var(--ml-ink,#243c30); background:var(--ml-paper,#fff); outline-offset:-3px;
+  font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif; user-select:text;
+}
+#reviewDocument :is(.remote-md,.remote-text) { color:inherit; padding:16px 20px 28px; }
+#reviewDocument .remote-table :is(th,td) { background:var(--ml-paper,#fff); border-color:var(--ml-line,#e3eae3); }
+#reviewDocument .remote-table :is(th:first-child,thead th) { background:var(--ml-soft,#e6efe4); color:var(--ml-ink,#204633); }
+#reviewDocument .remote-table tr:hover td { background:var(--ml-soft,#eef6ed); }

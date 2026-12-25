@@ -12,7 +12,7 @@ from settings_browser import check_settings
 from nas_browser import check_navigation, check_nas
 from terminal_browser import check_access, check_scrollback
 from dual_terminal import check_dual, check_limit
-from research_browser import check_research
+from research_browser import check_project_overview, check_research
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -98,7 +98,7 @@ def check_browser(url, project_path, tmp):
         with page.expect_response(lambda r: r.url.endswith("/api/projects"), timeout=45000) as bind:
             page.get_by_role("button", name="创建", exact=True).click()
         assert bind.value.ok, (bind.value.status, bind.value.text().encode("unicode_escape"))
-        expect(page.locator("#chat")).to_be_visible()
+        check_project_overview(page)
         check_navigation(page, has_settings="#terminal=" in url)
         if "#terminal=" not in url:
             page.keyboard.press("Control+Alt+p")
@@ -148,7 +148,7 @@ def check_browser(url, project_path, tmp):
         expect(page.locator("#newLocation")).to_have_value(str(local))
         page.locator("#name").fill("另一个课题")
         page.get_by_role("button", name="创建", exact=True).click()
-        expect(page.locator("#chat")).to_be_visible()
+        check_project_overview(page)
         second = project_folder(page)
         assert second.parent.samefile(local) and not first.samefile(second)
         if os.name != "nt":
@@ -170,8 +170,10 @@ def check_browser(url, project_path, tmp):
         page.locator("#backHome").click()
         expect(saved.get_by_role("button")).to_have_count(2)
         existing.click()
-        expect(page.locator("#chat")).to_be_visible()
+        check_project_overview(page)
+        expect(page.locator("#direction")).to_have_value("")
         assert first.samefile(project_folder(page))
+        page.locator("#tabs [data-panel=chat]").click()
         expect(page.locator("#chatMessages .answer")).to_have_count(0)
         page.locator("#chatContext").click()
         expect(page.locator("#includeMemory")).to_be_disabled()

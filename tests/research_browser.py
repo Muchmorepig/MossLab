@@ -94,13 +94,19 @@ def check_evidence(page):
     check_layout(page, "#explore")
 
 
+def check_project_overview(page):
+    expect(page.locator("#overview h1")).to_be_visible()
+    expect(page.locator("#tabs [aria-current=page]")).to_have_attribute("data-panel", "overview")
+    expect(page.locator("#chat")).to_be_hidden()
+    expect(page.locator("#direction")).to_be_editable()
+
+
 def check_research(page, folder):
     errors = []
     literature = folder / "文献"
     page.on("pageerror", lambda error: errors.append(str(error)))
     expect(page.locator("#deskName")).to_have_text("另一个课题")
-    expect(page.locator("#chat")).to_be_visible()
-    page.locator("#tabs").get_by_role("button", name="概况", exact=True).click()
+    check_project_overview(page)
     page.get_by_label("研究方向", exact=True).fill("地钱 Marchantia meristem development")
     expand = page.locator('#briefForm [data-expand="plan"]')
     expand.click()
@@ -205,8 +211,7 @@ def check_research(page, folder):
     assert "复核细胞群标记" in (folder / "memory/研究方向.md").read_text("utf-8")
     page.reload()
     page.locator("#savedProjects").get_by_role("button", name="另一个课题", exact=True).click()
-    expect(page.locator("#chat")).to_be_visible()
-    page.locator("#tabs").get_by_role("button", name="概况", exact=True).click()
+    check_project_overview(page)
     expect(page.locator("#direction")).to_have_value("地钱 Marchantia meristem development")
     page.locator("#tabs").get_by_role("button", name="探索", exact=True).click()
     expect(page.locator("#expandQuery")).to_be_visible()

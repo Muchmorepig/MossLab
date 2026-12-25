@@ -172,7 +172,9 @@ def check_center(page, url, project, tmp):
         expect(center).to_be_hidden()
         print("PASS SSH session diagnostics, scoped history, writer lock and release")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
         check_parallel(page, center, row, thread)
+        page.context.clear_permissions()
         check_tmux_scrollback(page, base, headers, body, home)
     print("PASS independent Codex PTYs, locked thread fork, rename, focus, Shell and close")
 
@@ -187,6 +189,22 @@ def check_parallel(page, center, row, thread):
         expect(field).to_be_focused()
         page.keyboard.type(text)
         page.keyboard.press("Enter")
+
+    def drag_output(marker):
+        target = rows.locator(":scope > div").filter(has_text=marker).last
+        expect(target).to_be_visible()
+        box = target.bounding_box()
+        x, y = box["x"] + 1, box["y"] + box["height"]/2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + 160, y, steps=8)
+        page.mouse.up()
+        expect(page.locator("#termCopyStatus")).to_be_visible()
+        expect(page.locator("#termCopyStatus")).to_have_text("已复制")
+        assert page.evaluate("navigator.clipboard.readText()").strip() == marker
+        page.evaluate("navigator.clipboard.writeText('unchanged')")
+        page.mouse.click(x, y)
+        assert page.evaluate("navigator.clipboard.readText()") == "unchanged"
 
     def close(remaining):
         expect(field).to_be_focused()
@@ -207,6 +225,7 @@ def check_parallel(page, center, row, thread):
         enter(name)
         expect(rows).to_contain_text("received-" + name)
     expect(rows).not_to_contain_text("received-alpha")
+    drag_output("received-beta")
 
     # The mock receives a real CLI subcommand, never keystrokes in a running pane.
     page.keyboard.press("Control+Alt+m")
@@ -223,6 +242,7 @@ def check_parallel(page, center, row, thread):
     expect(page.locator("#termState")).to_have_text("已连接", timeout=25000)
     enter("marker=gamma; echo shell-$marker")
     expect(rows).to_contain_text("shell-gamma")
+    drag_output("shell-gamma")
     page.keyboard.press("Control+Alt+m")
     secondary = center.locator("#centerLive [data-lane='1']")
     secondary.locator("[data-action=rename]").click()
@@ -255,6 +275,20 @@ def check_parallel(page, center, row, thread):
 def check_history_copy(page, history, base):
     page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
     original = history.text_content()
+    # Finish on a linked filename without opening it. Copy the preceding
+    # quote as well, stripping both marks and keeping the inline comparison.
+    height = history.evaluate("el=>{el.scrollTop=0; return parseFloat(getComputedStyle(el).lineHeight)}")
+    link = history.get_by_role("link", name="report.md", exact=True)
+    box = link.bounding_box()
+    y = box["y"] + box["height"]/2
+    page.mouse.move(history.bounding_box()["x"] + 1, y - height)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] - 1, y, steps=8)
+    page.mouse.up()
+    expect(page.locator("#termCopyStatus")).to_be_visible()
+    expect(page.locator("#termCopyStatus")).to_have_text("已复制")
+    assert page.evaluate("navigator.clipboard.readText()") == "Group A > 0\nreport.md"
+    expect(history).to_be_visible()
     for chord, start, stop, expected in [
         ("Control+c", "  > Group A", "Group B", "Group A > 0\nreport.md\n\nGroup B"),
         ("Control+Shift+c", "> 0", "Group B", "> 0\nreport.md\n\nGroup B"),
@@ -331,7 +365,8 @@ def check_tmux_scrollback(page, base, headers, body, home):
         source.scroll_into_view_if_needed()
         before = history.evaluate("el=>el.scrollTop")
         source.click()
-        expect(page.locator("#fileQuickPreview #fileView pre mark")).to_have_text("**预览**", timeout=15000)
+        expect(page.locator("#fileQuickPreview")).to_be_hidden()
+        expect(page.locator("#reviewDocument pre mark")).to_have_text("**预览**", timeout=15000)
         page.keyboard.press("Escape")
         expect(history).to_be_focused()
         expect(history).to_have_js_property("scrollTop", before)

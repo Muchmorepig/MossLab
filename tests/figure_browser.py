@@ -119,6 +119,47 @@ def check_figure(page, visible, project):
     detached = popup.locator("#figureStage canvas")
     expect(detached).to_be_visible(timeout=15000)
     assert detached.evaluate(pixel) == [0, 0, 255, 255]
+    # One detached reader handles project-relative links, tables and images.
+    # No second popup and no external request on document load.
+    guide = project / "图表 结果" / "guide.md"
+    guide.write_text("# 目录\n\n[跳转](#分析方法) · [网页](https://example.org/paper)\n\n"
+                     "[越界](../../notes.md)\n\n" + "前言\n\n"*45 +
+                     "## 分析方法\n\n[原文](../notes.md#L3) · [表格](../实验.xlsx) · [插图](../review.pdf)\n\n"
+                     "![预览图](../preview.png)\n\n", encoding="utf-8")
+    field = popup.locator("#figurePath")
+    field.fill("[指南](图表%20结果/guide.md)")
+    field.press("Enter")
+    doc = popup.locator("#reviewDocument")
+    expect(doc.locator("h1")).to_have_text("目录", timeout=15000)
+    expect(popup.locator("#figureSelect")).to_be_hidden()
+    expect(popup.locator("#figureFollowLabel")).to_be_hidden()
+    expect(doc.get_by_role("link", name="网页")).to_have_attribute("href", "https://example.org/paper")
+    expect(doc.get_by_role("link", name="越界")).to_have_count(0)
+    expect(doc.get_by_role("link", name="预览图")).to_be_visible()
+    expect(doc.locator("img,script")).to_have_count(0)
+    expect(popup.locator("#reviewTools .md-outline option")).to_have_count(3)
+    doc.get_by_role("link", name="跳转").click()
+    expect(doc.locator("h2")).to_be_in_viewport()
+    assert doc.evaluate("v=>v.scrollTop") > 0
+    doc.get_by_role("link", name="原文").click()
+    expect(field).to_have_value("notes.md#L3")
+    expect(doc.locator("mark")).to_have_text("**预览**", timeout=15000)
+    tabs = popup.locator("#reviewTabs")
+    tabs.get_by_role("button", name="guide.md", exact=True).click()
+    expect(doc.locator("h2")).to_be_in_viewport(timeout=15000)
+    doc.get_by_role("link", name="表格").click()
+    expect(doc).to_contain_text("Tak-1", timeout=15000)
+    popup.locator("#reviewTools select").select_option(label="汇总")
+    expect(doc).to_contain_text("合计")
+    tabs.get_by_role("button", name="guide.md", exact=True).click()
+    doc.get_by_role("link", name="插图").click(timeout=15000)
+    expect(detached).to_be_visible(timeout=15000)
+    expect(doc).to_be_hidden()
+    expect(popup.locator("#figurePage")).to_have_value("2")
+    expect(popup.locator("#figureFit")).to_have_text("125%")
+    expect(page.locator("#fileQuickPreview")).to_be_hidden()
+    assert detached.evaluate(pixel) == [0, 0, 255, 255]
+    print("PASS Markdown heading, external link isolation, source lines, XLSX and PDF tab restoration")
     # Apply themes to a live PTY and an existing detached reader. Recolour
     # only the chrome, keeping the same PDF canvas, scale and source pixels.
     detached.evaluate("canvas => window.themeCanvas = canvas")

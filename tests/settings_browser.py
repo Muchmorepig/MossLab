@@ -3,6 +3,7 @@ import os
 
 from playwright.sync_api import expect
 from chat_browser import model_server
+from research_browser import check_project_overview
 
 
 def check_shortcut_icons(page):
@@ -133,6 +134,8 @@ def check_settings(page, url):
     page.goto(url)
     expect(page.locator("html")).to_have_attribute("data-nav-icons", "true")
     page.locator("#savedProjects").get_by_role("button", name="我的目录", exact=True).click()
+    check_project_overview(page)
+    page.locator("#tabs [data-panel=chat]").click()
     expect(page.locator("#chatSettings")).to_be_enabled()
     labels = page.locator("#tabs .nav-label:visible")
     expect(labels).to_have_count(0)

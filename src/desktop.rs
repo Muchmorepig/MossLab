@@ -83,16 +83,17 @@ fn focus(window: &Window, view: &WebView) {
 fn open_figure(
     target: &EventLoopWindowTarget<Action>,
     context: &mut WebContext,
+    proxy: EventLoopProxy<Action>,
     origin: &str,
     token: &str,
 ) -> DesktopResult<Reader> {
-    let window = new_window(target, "MossLab · Codex 图表预览")?;
+    let window = new_window(target, "MossLab · Codex 文件预览")?;
     // Share the workbench's BroadcastChannel origin, but never its key or IPC handler.
     let url = format!("{origin}figure-window.html#{token}");
     let view = WebViewBuilder::new_with_web_context(context)
         .with_url(url.as_str())
         .with_navigation_handler(move |uri| uri == url)
-        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+        .with_new_window_req_handler(move |uri, _| request_reader(&proxy, &uri))
         .with_download_started_handler(|_, _| false)
         .with_devtools(false)
         .with_default_context_menus(false)
@@ -150,6 +151,15 @@ fn open_reader(
 
 fn is_web_link(url: &Url) -> bool {
     matches!(url.scheme(), "https" | "http") && url.host().is_some()
+}
+
+// Keep both local views on their own page. Only the event loop can open a
+// separate web reader, without the workbench's IPC bridge or SSH launch key.
+fn request_reader(proxy: &EventLoopProxy<Action>, uri: &str) -> NewWindowResponse {
+    if let Some(url) = Url::parse(uri).ok().filter(is_web_link) {
+        let _ = proxy.send_event(Action::Read(url));
+    }
+    NewWindowResponse::Deny
 }
 
 fn save_template(window: &Window, data_dir: &Path, id: i64) -> DesktopResult<()> {
@@ -235,14 +245,7 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
             }
             true
         })
-        .with_new_window_req_handler(move |uri, _| {
-            if let Ok(url) = Url::parse(&uri) {
-                if is_web_link(&url) {
-                    let _ = read.send_event(Action::Read(url));
-                }
-            }
-            NewWindowResponse::Deny
-        })
+        .with_new_window_req_handler(move |uri, _| request_reader(&read, &uri))
         .with_ipc_handler(move |request| {
             if request.uri().to_string() != ipc_origin { return; }
             if request.body() == "discard-and-close" {
@@ -309,7 +312,7 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
                 if let Some((old, _)) = figure.take() {
                     figure_closed(&workbench, &old);
                 }
-                match open_figure(target, &mut context, &origin, &token) {
+                match open_figure(target, &mut context, actions.clone(), &origin, &token) {
                     Ok(reader) => figure = Some((token, reader)),
                     Err(error) => {
                         figure_closed(&workbench, &token);

@@ -64,7 +64,7 @@ window.projectTerminal = (() => {
   const settings = $('appSettings'), settingsAuto = $('settingsAutoCollapse');
   const divider = $('termDivider'), pin = $('termPin'), alert = $('termAlert');
   const onPage = () => $('terminalTab').hasAttribute('aria-current');
-  let previous = 'chat', split = false, pinned = false, ratio = 35;
+  let previous = 'overview', split = false, pinned = false, ratio = 35;
   let returnFocus = null, returnToBar = false;
   // A deliberate close keeps only the launch choice in this project. Never
   // keep a WebSocket, terminal buffer or queued input for the next connection.
@@ -86,7 +86,7 @@ window.projectTerminal = (() => {
     if (!key || !p?.root || sameTarget(binding,p)) return;
     const target=binding={id:p.id,host:p.host,root:p.root};
     laneNames=[];
-    // The first choosePanel('chat') runs before #desk is made visible.
+    // The initial choosePanel call runs before #desk is made visible.
     queueMicrotask(()=>{
       if (target===binding && sameTarget(target) && !$('desk').hidden)
         window.dispatchEvent(new CustomEvent('mosslab:codex-project',{detail:{...target}}));
@@ -498,6 +498,7 @@ window.projectTerminal = (() => {
     updateStatus();
     const next = live.hidden ? null : session;
     if (displayed && next!==displayed) {
+      resetCopy();
       cancelHistory(displayed);
       cancelImage(displayed);
       imageStatus.hidden = true;
@@ -550,7 +551,7 @@ window.projectTerminal = (() => {
       const result=await request('/api/research/terminal-settings',{project:project.id,figure_layout:value});
       window.mossSettings.syncFigureLayout(result.figure_layout);
     } catch {
-      const text='图表预览布局未保存，请重试。';
+      const text='文件预览布局未保存，请重试。';
       if (settings.open) $('termSettingsError').textContent=text;
       else imageNotice(text,true);
       setting.value=workspace.figure_layout || 'top';
@@ -1162,6 +1163,59 @@ window.projectTerminal = (() => {
     readClipboard(session,true);
   };
 
+  // Copy only a deliberate selection on the current surface. xterm maintains
+  // its own selection; tmux history uses the browser's text selection.
+  const copyStatus=document.createElement('div');
+  copyStatus.id='termCopyStatus';
+  copyStatus.setAttribute('role','status');
+  copyStatus.hidden=true;
+  imageStatus.after(copyStatus);
+  let gesture=null, copyTimer, copyRequest=0;
+  function resetCopy() {
+    gesture=null;
+    ++copyRequest;
+    clearTimeout(copyTimer);
+    copyStatus.hidden=true;
+  }
+  async function copySelection(s,automatic=false) {
+    const view=s.historyView;
+    const text=view ? historySelection(view) : s.term.getSelection();
+    if (!text || (automatic && !text.trim())) return;
+    resetCopy();
+    const request=copyRequest;
+    let failed=false;
+    try { await navigator.clipboard.writeText(text); }
+    catch { failed=true; }
+    if (request!==copyRequest || !visible(s) || s.historyView!==view) return;
+    copyStatus.textContent=!failed ? '已复制' : automatic
+      ? '自动复制失败，请按 '+(view ? 'Ctrl+C' : 'Ctrl+Shift+C')+' 手动复制。'
+      : '复制失败，请检查剪贴板权限。';
+    copyStatus.classList.toggle('failed',failed);
+    copyStatus.hidden=false;
+    copyTimer=setTimeout(()=>{ copyStatus.hidden=true; },failed ? 4500 : 1400);
+  }
+  screen.addEventListener('mousedown',e=>{
+    gesture=null;
+    const s=session;
+    if (e.button!==0 || !e.isTrusted || !s?.term || !visible(s) || !s.surface.contains(e.target)) return;
+    const view=s.historyView;
+    if (view) {
+      const box=view.getBoundingClientRect();
+      if (!view.contains(e.target) || e.clientX>=box.left+view.clientWidth || e.clientY>=box.top+view.clientHeight) return;
+    } else if (!e.target.closest('.xterm-screen') ||
+               (s.term.modes.mouseTrackingMode!=='none' && !e.shiftKey)) return;
+    gesture={s,view,x:e.clientX,y:e.clientY,word:e.detail>1};
+  },true);
+  window.addEventListener('blur',resetCopy);
+  window.addEventListener('mouseup',e=>{
+    if (!gesture || e.button!==0 || !e.isTrusted) return;
+    const {s,view,x,y,word}=gesture;
+    gesture=null;
+    if (!visible(s) || s.historyView!==view || document.querySelector('dialog:modal') ||
+        (!word && Math.hypot(e.clientX-x,e.clientY-y)<3)) return;
+    copySelection(s,true);
+  },true);
+
   function shortcut(s, e) {
     if (session !== s) return false;
     if (s.imageJob && (e.key==='Escape' || e.key==='Enter') && !e.isComposing) {
@@ -1178,8 +1232,7 @@ window.projectTerminal = (() => {
     e.preventDefault();
     if (e.type !== 'keydown') return false;
     if (e.code === 'KeyC') {
-      if (s.term.hasSelection()) navigator.clipboard.writeText(s.term.getSelection())
-        .catch(() => state(s, 'error', '无法复制，请检查剪贴板权限。'));
+      copySelection(s);
     } else if (s.ready && !e.repeat) readClipboard(s);
     return false;
   }
@@ -1257,11 +1310,7 @@ window.projectTerminal = (() => {
   }
   function openOutputFile(s,path,line,endLine) {
     if (!visible(s) || !sameTarget(s) || document.querySelector('dialog:modal')) return;
-    if (window.figureLinks.resolve(path,s.root)) {
-      review?.show(path);
-    } else {
-      window.remoteFiles.openTerminal(s,path,line,endLine,s.historyView || s.term.textarea);
-    }
+    review?.show(path,line,endLine);
   }
   function historyContent(s,view,text) {
     // Inline spans preserve the exact snapshot for selection offsets. Never
@@ -1334,8 +1383,7 @@ window.projectTerminal = (() => {
         leaveHistory(s,true);
       } else if (e.ctrlKey && e.shiftKey && e.code==='KeyC') {
         e.preventDefault();
-        const text=historySelection(view);
-        if (text) navigator.clipboard.writeText(text).catch(()=>imageNotice('无法复制，请检查剪贴板权限。',true));
+        copySelection(s);
       }
     };
     if (focused) view.focus({preventScroll:true});
@@ -1414,7 +1462,7 @@ window.projectTerminal = (() => {
       updateStatus();
     }).catch(()=>{
       reviewAssets=null;
-      $('termFigure').onclick=()=>imageNotice('无法加载图表预览，请重新打开终端。',true);
+      $('termFigure').onclick=()=>imageNotice('无法加载文件预览，请重新打开终端。',true);
     });
     return reviewAssets;
   }

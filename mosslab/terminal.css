@@ -199,13 +199,15 @@ body:has(#termLive.expanded) { overflow:hidden; }
 #termScreen .xterm { height:100%; padding:0; }
 #termScreen .xterm-viewport { background:var(--term-bg,#111e1c); }
 #termScreen textarea { outline:0; }
-#termImageStatus {
+#termImageStatus, #termCopyStatus {
   position:absolute; top:8px; right:16px; z-index:7; pointer-events:none;
   max-width:calc(100% - 32px); padding:7px 12px; border:1px solid var(--term-border,#4c665a);
   border-radius:8px; background:var(--term-surface,#243933); color:var(--term-ready,#dcf3d0); box-shadow:0 3px 10px #07130f44;
   font-size:13px; line-height:1.55; overflow-wrap:anywhere;
 }
-#termImageStatus.failed { color:var(--term-pending,#ffda95); border-color:var(--term-pending,#8c7042); }
+#termImageStatus.failed, #termCopyStatus.failed { color:var(--term-pending,#ffda95); border-color:var(--term-pending,#8c7042); }
+#termCopyStatus { user-select:none; }
+#termImageStatus:not([hidden]) + #termCopyStatus { top:auto; bottom:12px; }
 #termLive #termLatest {
   position:absolute; bottom:12px; left:50%; transform:translateX(-50%); border-radius:22px;
   background:var(--term-action,#dcf3d0); color:var(--term-on-action,#183728); padding:7px 16px; box-shadow:0 2px 12px #07130f66;

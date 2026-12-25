@@ -6,6 +6,10 @@ window.createFigureReview = ({prepare,focus,attach,changed,detached=false}) => {
   const panel=$('figurePanel'), opener=$('termFigure'), path=$('figurePath');
   const divider=$('figureDivider'), panes=$('termPanes'), narrow=matchMedia('(max-width:700px)');
   const view=$('figureView'), stage=$('figureStage'), hint=$('figureHint');
+  const docView=$('reviewDocument'), docTools=$('reviewTools'), tabs=$('reviewTabs');
+  // Keep just the location of inactive files, never a second canvas, SSH
+  // watcher or workbook. A project change closes the whole collection.
+  const locations=new Map();
   const page=$('figurePage'), follow=$('figureFollow'), select=$('figureSelect'), insert=$('figureInsert');
   let current=null, shown=false, allowed=false, cropState='off', capturing=false;
   let width=50, height=52, resizeTimer, layout='top';
@@ -32,7 +36,7 @@ window.createFigureReview = ({prepare,focus,attach,changed,detached=false}) => {
     panes.style.setProperty(vertical?'--review-size':'--review-height',value+'%');
     divider.setAttribute('aria-orientation',vertical?'vertical':'horizontal');
     divider.setAttribute('aria-valuenow',String(value));
-    divider.setAttribute('aria-valuetext','图表占 '+value+'%');
+    divider.setAttribute('aria-valuetext','预览占 '+value+'%');
   }
   divider.setAttribute('aria-valuemin','28');
   divider.setAttribute('aria-valuemax','72');
@@ -60,9 +64,58 @@ window.createFigureReview = ({prepare,focus,attach,changed,detached=false}) => {
   narrow.addEventListener('change',()=>setLayout(layout));
   setLayout(detached?'window':'top');
 
+  function remember() {
+    if (!current) return;
+    const {file,page,zoom,sourceMode}=current;
+    const readingTop=sourceMode===false && !current.reading?docView.scrollTop:current.readingTop;
+    locations.set(file.relative,{path:file.relative,page,zoom,line:file.line,endLine:file.endLine,
+      fragment:file.fragment,sourceMode,readingTop});
+  }
   function snapshot() {
-    return {path:current?.file.relative || '',page:current?.page || 1,
-      zoom:current?.zoom || 1,follow:follow.checked};
+    remember();
+    const active=locations.get(current?.file.relative);
+    return {...(active || {path:'',page:1,zoom:1}),follow:follow.checked,tabs:[...locations.values()]};
+  }
+  function drawTabs() {
+    tabs.replaceChildren();
+    tabs.hidden=locations.size<2;
+    if (tabs.hidden) return;
+    let selected;
+    const counts=new Map();
+    for (const key of locations.keys()) {
+      const name=key.split('/').at(-1);
+      counts.set(name,(counts.get(name)||0)+1);
+    }
+    for (const key of locations.keys()) {
+      const item=document.createElement('span'), name=key.split('/').at(-1);
+      const open=document.createElement('button'), remove=document.createElement('button');
+      open.title=key;
+      open.textContent=counts.get(name)>1?key:name;
+      open.setAttribute('aria-pressed',String(key===current?.file.relative));
+      if (key===current?.file.relative) selected=item;
+      open.onclick=()=>{
+        if (key!==current?.file.relative) show(key,locations.get(key));
+      };
+      remove.textContent='×';
+      remove.title='关闭 '+key;
+      remove.setAttribute('aria-label',remove.title);
+      remove.onclick=()=>{
+        const active=key===current?.file.relative;
+        const keys=[...locations.keys()], index=keys.indexOf(key);
+        if (active) clear();
+        locations.delete(key);
+        if (active) {
+          const next=keys[index+1] || keys[index-1];
+          show(next,locations.get(next));
+        } else {
+          drawTabs();
+          changed?.(snapshot());
+        }
+      };
+      item.append(open,remove);
+      tabs.append(item);
+    }
+    selected?.scrollIntoView?.({block:'nearest',inline:'nearest'});
   }
 
   function message(text='',failed=false) {
@@ -82,6 +135,8 @@ window.createFigureReview = ({prepare,focus,attach,changed,detached=false}) => {
     const locked=busy || crop.active();
     $('figureRefresh').disabled=!s || locked;
     $('figureDownload').disabled=!s;
+    view.hidden=$('figureFollowLabel').hidden=!!s?.isDocument;
+    docView.hidden=!s?.isDocument;
     $('figureTools').hidden=!s?.doc;
     $('figureEmpty').hidden=!!s?.doc;
     stage.hidden=!s?.doc;
@@ -117,7 +172,7 @@ window.createFigureReview = ({prepare,focus,attach,changed,detached=false}) => {
   }
   function monitor(delay=0) {
     const s=current;
-    if (!s || !follow.checked || !visible() || s.reading || s.painting || s.watch || s.timer || crop.active()) return;
+    if (!s || s.isDocument || !follow.checked || !visible() || s.reading || s.painting || s.watch || s.timer || crop.active()) return;
     // The first click can arrive before the plotting program creates its output.
     // Retry a missing file briefly, never rescan the surrounding directory.
     if (!s.revision) {
@@ -309,6 +364,47 @@ window.createFigureReview = ({prepare,focus,attach,changed,detached=false}) => {
   }
   new ResizeObserver(resize).observe(view);
 
+  async function readDocument(s) {
+    s.reading=new AbortController();
+    controls();
+    docView.setAttribute('aria-busy','true');
+    message('正在通过 SSH 读取文件…');
+    try {
+      const res=await s.file.read(s.reading.signal);
+      const kind=res.headers.get('X-Preview-Kind'), size=Number(res.headers.get('X-File-Size'));
+      const data=kind==='xlsx'?await res.json():await res.arrayBuffer();
+      if (s!==current) {
+        if (kind==='xlsx') s.file.releaseWorkbook(data.snapshot);
+        return;
+      }
+      await window.fileContent.render(s,kind,data,size,{
+        view:docView,tools:docTools,hint,isCurrent:()=>current===s,reload:refresh,
+        sheet:s.file.sheet,releaseWorkbook:s.file.releaseWorkbook,
+        openFile:target=>show(target.path,target),
+        changed:()=>{
+          if (current!==s) return;
+          if (document.activeElement!==path) updatePath(s.file);
+          changed?.(snapshot());
+        }
+      });
+    } catch (err) {
+      if (current===s) message(err.message || '无法预览，请重试或下载原文件。',true);
+    } finally {
+      s.reading=null;
+      if (s===current) {
+        if (!s.sheetRequest) docView.removeAttribute('aria-busy');
+        controls();
+      }
+    }
+  }
+  function refresh() {
+    if (!current) return;
+    if (current.isDocument) show(current.file.relative,snapshot());
+    else {
+      path.value=current.file.relative;
+      read(current);
+    }
+  }
   function clear() {
     const old=current;
     stopWatch();
@@ -318,6 +414,12 @@ window.createFigureReview = ({prepare,focus,attach,changed,detached=false}) => {
     old?.reading?.abort();
     old?.render?.cancel();
     old?.doc?.dispose?.();
+    old?.dispose?.();
+    docTools.replaceChildren();
+    docTools.hidden=true;
+    docView.replaceChildren();
+    docView.className='';
+    docView.removeAttribute('aria-busy');
     stage.replaceChildren();
     path.value=path.title='';
     message();
@@ -325,35 +427,56 @@ window.createFigureReview = ({prepare,focus,attach,changed,detached=false}) => {
   }
   function close(restore=true) {
     clear();
+    locations.clear();
+    drawTabs();
     panel.hidden=divider.hidden=true;
     opener.setAttribute('aria-expanded','false');
     if (restore) focus();
   }
-  function show(text,restore) {
+  function updatePath({relative,line,endLine}) {
+    path.value=path.title=relative+(line?'#L'+line+(endLine?'-L'+endLine:''):'');
+  }
+  function show(text,restore={}) {
     prepare();
     panel.hidden=false;
     divider.hidden=detached;
-    if (restore) follow.checked=restore.follow!==false;
+    if (typeof restore.follow==='boolean') follow.checked=restore.follow;
     opener.setAttribute('aria-expanded','true');
-    if (!text) { if (current) path.value=current.file.relative; path.focus(); return; }
+    if (!text) { if (current) path.value=path.title; path.focus(); return; }
     const project=currentProject();
-    const relative=window.figureLinks.resolve(text,project.root);
-    if (!relative) {
-      if (current) path.value=current.file.relative;
-      message('请输入 SSH 课题目录内的 PDF 或图片路径，不能包含隐藏目录或上级路径。',true);
+    const hit=window.figureLinks.parse(text,project.root);
+    if (!hit) {
+      if (current) path.value=path.title;
+      message('请输入 SSH 课题内受支持的文件路径，不能包含隐藏目录或上级路径。',true);
       path.focus();
       return;
     }
     if (crop.active()) crop.cancel();
-    if (current?.file.relative!==relative) {
+    remember();
+    if (!locations.size && Array.isArray(restore.tabs)) {
+      for (const entry of restore.tabs) {
+        if (entry?.path && window.figureLinks.parse(entry.path,project.root)?.path===entry.path)
+          locations.set(entry.path,entry);
+      }
+    }
+    const relative=hit.path, saved=locations.get(relative);
+    const line=hit.line || restore.line, endLine=hit.endLine || restore.endLine;
+    const isDocument=!window.figureLinks.resolve(relative,project.root);
+    if (isDocument || current?.file.relative!==relative) {
       clear();
-      current={file:window.remoteFiles.figureFile(project,relative),
-        page:restore?.page || 1,zoom:restore?.zoom || 1};
+      const file=window.remoteFiles.figureFile(project,relative);
+      current={file:{...file,root:project.root,line,endLine,fragment:restore.fragment},
+        isDocument,sourceMode:restore.sourceMode,readingTop:restore.readingTop,
+        page:restore.page || saved?.page || 1,zoom:restore.zoom || saved?.zoom || 1};
     }
     current.misses=0;
-    path.value=path.title=relative;
-    view.focus({preventScroll:true});
-    read(current);
+    updatePath(current.file);
+    remember();
+    drawTabs();
+    controls();
+    (isDocument?docView:view).focus({preventScroll:true});
+    if (isDocument) readDocument(current);
+    else read(current);
   }
   function sync(active,canAttach,switched=false) {
     shown=active;
@@ -371,10 +494,10 @@ window.createFigureReview = ({prepare,focus,attach,changed,detached=false}) => {
   $('figureForm').onsubmit=e=>{e.preventDefault();show(path.value.trim());};
   $('figureDownload').onclick=()=>{
     if (!current) return;
-    path.value=current.file.relative;
+    path.value=path.title;
     current.file.download();
   };
-  $('figureRefresh').onclick=()=>{path.value=current.file.relative;read(current);};
+  $('figureRefresh').onclick=refresh;
   follow.onchange=()=>{changed?.(snapshot()); if (follow.checked) monitor(); else stopWatch();};
   $('figurePrev').onclick=()=>change(current.page-1,current.zoom);
   $('figureNext').onclick=()=>change(current.page+1,current.zoom);

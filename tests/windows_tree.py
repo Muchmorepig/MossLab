@@ -23,7 +23,7 @@ import asyncssh
 from playwright.sync_api import expect, sync_playwright
 from chat_browser import model_server
 from native_smoke import PNG
-from research_browser import tiny_pdf
+from research_browser import check_project_overview, tiny_pdf
 from figure_browser import two_pages
 from tree_browser import ROOT, available_port, check_browser
 from terminal_browser import WINDOWS_PASTE_PNG, check_windows_terminal
@@ -287,7 +287,7 @@ def check_desktop(env):
         expect(page.locator("#chooseNewLocation")).to_be_enabled()
         expect(page.locator("#newLocation")).to_have_value(str(expected))
         page.get_by_role("button", name="创建", exact=True).click()
-        expect(page.locator("#chat")).to_be_visible()
+        check_project_overview(page)
         page.locator("#deskShortcuts").click()
         help_sheet = page.locator("#shortcutDialog")
         expect(help_sheet).to_be_visible()
@@ -313,6 +313,7 @@ def check_desktop(env):
         print("Confirmed native folder picker cancellation and persisted project location", flush=True)
         finish = threading.Event()
         with model_server({"讨论桌面课题": ("本地", finish, "回答")}) as (url, calls):
+            page.locator("#tabs [data-panel=chat]").click()
             page.locator("#chatSettings").click()
             # Earlier compatibility tests have already created model connections.
             page.locator("#quickAddModel").click()
@@ -427,7 +428,9 @@ def check_desktop(env):
         expect(desktop_project).to_be_visible()
         page.reload()
         desktop_project.click()
-        expect(page.locator("#chat")).to_be_visible()
+        check_project_overview(page)
+        expect(page.locator("#direction")).to_have_value("地钱发育")
+        page.locator("#tabs [data-panel=chat]").click()
         expect(page.locator("#chatMessages .answer")).to_have_text(["本地回答", "本地回答"])
         expect(page.locator("#deskFileSearch")).to_have_attribute("aria-keyshortcuts", "Control+Shift+P")
         draft = page.locator("#chatInput")

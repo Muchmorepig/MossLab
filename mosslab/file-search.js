@@ -57,11 +57,11 @@
     if(!item)return;
     const target=sources[item.source], trigger=focus, display=openFigure;
     cancel();dialog.close();
-    // Only hand a losslessly decoded, valid SSH-relative figure path to
+    // Only hand a losslessly decoded, valid SSH-relative preview path to
     // the review tool. Other files stay in the general-purpose reader.
     if(display && item.source==='ssh'){
       const path=entryPaths(target,item.match.names,item.match.parts);
-      if(!path.lossy && window.figureLinks.resolve(path.relative,target.root)===path.relative
+      if(!path.lossy && window.figureLinks.parse(path.relative,target.root)?.path===path.relative
           && display(path.relative))return;
     }
     window.remoteFiles.openMatch(target,item.match,trigger);
@@ -151,7 +151,7 @@
     if(project.root && project.host && (!localOnly || sources.local))
       sources.ssh={project:owner,root:project.root,host:project.host};
     $('fileSearchProject').textContent=project.name;
-    $('fileSearchHeading').textContent=display?'选择图表或预览文件':'搜索课题文件';
+    $('fileSearchHeading').textContent=display?'选择预览文件':'搜索课题文件';
     input.value='';
     dialog.showModal();
     choose(localOnly && sources.local?'local':sources.local&&sources.ssh?'all':sources.local?'local':'ssh');
