@@ -811,21 +811,33 @@
     <span id="mobileStatus" role="status"></span>
     <button id="mobileRefresh" type="button">刷新状态</button>
   </div>
+  <div id="mobileActivity" hidden>
+    <section id="mobilePending" hidden>
+      <h3>待审批</h3><ul></ul>
+    </section>
+    <div id="mobileQuick" hidden>
+      核对主机、课题和操作，引用微信原通知回复 <strong>1 同意一次</strong> 或 <strong>2 拒绝</strong>。
+      <small>也可用四位短码，例如「同意4824」或「拒绝4824」。发「待审批」查短码。</small>
+    </div>
+  </div>
   <div class="mobile-options">
     <label for="mobilePersistent">
-      <span>用 tmux 保持 Codex 会话<small>断线后在服务器继续运行。重新启动 Codex 可接回会话，输入 <code>/exit</code> 才会结束。普通 Shell 不受影响。</small></span>
+      <span>用 tmux 保持 Codex 会话<small>断线后继续运行，重连可接回。输入 <code>/exit</code> 结束会话。</small></span>
       <input id="mobilePersistent" type="checkbox" role="switch" disabled>
     </label>
     <label for="mobileWechat">
-      <span>微信 ClawBot 审批<small>仅转发 Codex 发起的审批，附服务器名和课题目录名。默认限白名单内的只读命令。5 分钟未处理则交回 Codex。</small></span>
+      <span>微信 ClawBot 审批
+        <small><strong>电脑连着该会话时在终端审批，断开后才转微信。</strong>切换标签或最小化可能仍保持连接。接回会话后，未处理的审批交回终端。</small>
+        <small>默认仅转发白名单只读命令，附主机名和课题目录名。5 分钟未处理则交回 Codex。</small>
+      </span>
       <input id="mobileWechat" type="checkbox" role="switch" disabled>
     </label>
     <label id="mobileNativeRow" for="mobileNative" hidden>
-      <span>转发复合命令与文件补丁<small>将完整 Bash 命令（含写入和删除）及完整补丁发到绑定的微信私聊，可能含课题数据。仅限课题根目录。超过 1800 字节或检测到凭据等风险时交回 Codex。</small></span>
+      <span>转发复合命令与文件补丁<small>微信将收到完整 Bash 命令和补丁，可能含课题数据。仅转发从课题根目录发起的操作，仍可向目录外写入或删除。超过 1800 字节或疑含凭据则交回 Codex。</small></span>
       <input id="mobileNative" type="checkbox" role="switch" disabled>
     </label>
     <label id="mobileTasksRow" for="mobileTasks" hidden>
-      <span>接收微信任务<small>仅本人私聊「任务 具体要求」会作为新消息发给本课题当前 tmux 会话里的 Codex。忙时排队，按原权限执行。每个服务器账号只能有一个接收课题，切换前请先在原课题关闭。</small></span>
+      <span>接收微信任务<small>本人私聊「任务 具体要求」即可让主会话按现有权限执行，忙时排队。每个服务器账号仅限一个课题。</small></span>
       <input id="mobileTasks" type="checkbox" role="switch" disabled>
     </label>
     <small id="mobileTaskHint" hidden>首次开启后，等当前工作结束再输入 <code>/exit</code>，从「继续会话」选回原会话以保留上下文。微信可发「任务状态」或「取消排队」。</small>
@@ -836,16 +848,12 @@
     </div>
   </div>
   <section id="mobileDiagnostics" aria-labelledby="mobileDiagnosticsTitle" hidden>
-    <div class="mobile-row">
-      <strong id="mobileDiagnosticsTitle">微信连接诊断</strong>
-      <button id="mobileRepair" type="button" disabled>修复微信连接</button>
-    </div>
-    <dl></dl>
-    <div id="mobileQuick" hidden>
-      <strong>微信快捷审批</strong>
-      <small>核对操作后，长按原审批通知，选「引用」，回复 <strong>1</strong> 同意或 <strong>2</strong> 拒绝。也可单独发「同意4824」或「拒绝4824」，请将 4824 换成通知中的四位短码。</small>
-    </div>
-    <small id="mobileDiagnosticsHint"></small>
+    <button id="mobileRepair" type="button" disabled>修复微信连接</button>
+    <details>
+      <summary id="mobileDiagnosticsTitle">微信连接诊断</summary>
+      <dl></dl>
+      <small id="mobileDiagnosticsHint"></small>
+    </details>
   </section>
   <div id="mobilePair" hidden>
     <canvas id="mobileQR" aria-label="ClawBot 登录二维码" role="img"></canvas>
@@ -862,23 +870,17 @@
       <button id="mobileStop" type="button">停止扫码</button>
     </div>
   </div>
-  <div id="mobileSetup" hidden>
-    <strong>启用或升级后</strong>
+  <details id="mobileSetup" hidden>
+    <summary>首次启用与钩子检查</summary>
     <ol>
       <li>在微信给 ClawBot 发「待审批」，建立私聊。</li>
-      <li>新启动或继续 Codex 会话，输入 <code>/hooks</code>，核对并信任 MossLab 的 <code>PermissionRequest</code> 钩子。</li>
-      <li>建议在 <code>/permissions</code> 选择 <code>Ask for approval</code>，以便亲自处理交回 Codex 的请求。MossLab 不更改权限设置。</li>
-      <li>按微信通知里的提示回复，每次仅处理一条申请。</li>
+      <li>保存后启动 Codex，在 <code>/hooks</code> 核对并信任 MossLab 的 <code>PermissionRequest</code> 钩子。</li>
+      <li>如需亲自处理交回终端的请求，在 <code>/permissions</code> 选择 <code>Ask for approval</code>。MossLab 不更改权限设置。</li>
     </ol>
-  </div>
-  <div id="mobileActivity" hidden>
-    <section id="mobilePending" hidden>
-      <h3>待审批</h3><ul></ul>
-    </section>
-    <details id="mobileHistory">
-      <summary>最近审批记录</summary><ul></ul>
-    </details>
-  </div>
+  </details>
+  <details id="mobileHistory" hidden>
+    <summary>最近审批记录</summary><ul></ul>
+  </details>
   <div id="mobileFoot">
     <div>
       <span id="mobileError" role="alert" class="error"></span>

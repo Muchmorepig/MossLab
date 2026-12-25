@@ -26,6 +26,11 @@ import json, os, sys
 if sys.argv[1:] == ["--help"]:
     print("  --no-daemon")
     sys.exit()
+if os.environ.get("CAPTURE_APPROVAL_ENV"):
+    names = ("TMUX", "TMUX_PANE", "TMUX_TMPDIR", "MOSSLAB_PROJECT_ROOT",
+             "MOSSLAB_SLOT", "MOSSLAB_LANE", "MOSSLAB_WECHAT", "MOSSLAB_TMUX")
+    with open("approval-" + os.environ["MOSSLAB_LANE"] + ".json", "w") as f:
+        json.dump({name: os.environ[name] for name in names}, f)
 with open("started.jsonl", "a") as f:
     print(json.dumps([sys.argv[1:], os.getcwd(), os.environ["MOSSLAB_PROJECT_ROOT"],
                       os.environ.get("MOSSLAB_SLOT"), os.getpid()]), file=f)
@@ -385,6 +390,48 @@ class PersistentPTY(unittest.TestCase):
                 t.request_history(3)
                 self.assertEqual(t.read_history(3), {"id": 3, "error": True})
         self.assertFalse(self.logs.exists())
+
+    @unittest.skipUnless(TMUX, "tmux not installed")
+    def test_wechat_approval_route_follows_only_its_own_tmux_session(self):
+        self.real_tmux()
+        self.env["CAPTURE_APPROVAL_ENV"] = "1"
+        script = Path(__file__).resolve().parents[1] / "mosslab/approval.py"
+        with patch.object(sys, "path", [str(script.parent), *sys.path]):
+            route = runpy.run_path(str(script))["session_route"]
+
+        def check(env, expected):
+            # Use the environment inherited by the pane, not the SSH client.
+            with patch.dict(os.environ, env):
+                actual = route(SLOT, str(self.project))
+                # Closing the PTY can precede tmux noticing its client has left.
+                deadline = time.monotonic() + 3
+                while expected == "detached" and actual == "attached" and time.monotonic() < deadline:
+                    time.sleep(.03)
+                    actual = route(SLOT, str(self.project))
+                self.assertEqual(actual, expected)
+
+        with self.launch(wechat=True) as primary:
+            primary.until(b"codex-ready lane=0")
+            main = json.loads((self.project / "approval-0.json").read_text())
+            with self.launch(lane=1, wechat=True) as secondary:
+                secondary.until(b"codex-ready lane=1")
+                extra = json.loads((self.project / "approval-1.json").read_text())
+                check(main, "attached")
+                check(extra, "attached")
+            check(extra, "detached")
+            check(dict(extra, TMUX=""), "detached")
+            check(main, "attached")
+            # An invalid identity must never borrow the other lane's route.
+            check(dict(main, MOSSLAB_LANE="1"), "unknown")
+            check(dict(extra, TMUX=main["TMUX"]), "unknown")
+            with self.launch(lane=1, intent="attach", wechat=True) as again:
+                again.until(b"codex-ready lane=1")
+                check(extra, "attached")
+                again.send(b"quit\r")
+                self.assertEqual(again.until(), 0)
+            check(extra, "unknown")
+            primary.send(b"quit\r")
+            self.assertEqual(primary.until(), 0)
 
     @unittest.skipUnless(TMUX, "tmux not installed")
     def test_diagnostics_check_each_original_server_without_reattaching(self):

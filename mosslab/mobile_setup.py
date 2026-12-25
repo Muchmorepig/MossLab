@@ -35,13 +35,17 @@ def queue_worker(a, db):
     return bool(epoch and a.read(db, "queue_worker") == epoch and a.running())
 
 
+def fast_worker(a, db):
+    return queue_worker(a, db) and a.read(db, "fast_worker") == a.read(db, "epoch")
+
+
 def verify_worker(a, db, slot):
     # The new process acquires listener.lock before it can commit its marker.
     # Verify both the installed status API and the code actually holding the lock.
     until = time.monotonic() + 3
     while time.monotonic() < until:
-        if queue_worker(a, db):
-            if a.status(db, slot).get("queuedDelivery") is True:
+        if fast_worker(a, db):
+            if a.status(db, slot).get("fastDelivery") is True:
                 return {"ok": True}
             break
         time.sleep(.08)
@@ -149,6 +153,7 @@ def setup(req):
         if action == "status":
             result = a.status(db, slot)
             result["queuedDelivery"] = result.get("queuedDelivery") is True and queue_worker(a, db)
+            result["fastDelivery"] = result.get("fastDelivery") is True and fast_worker(a, db)
             if result.get("bound") and not result.get("expired") and result.get("enabled"):
                 result.setdefault("diagnostics", {})["session"] = session_diagnostic(req["root"], slot)
             result["tasks"] = a.read(db, "task_target") == slot
@@ -172,7 +177,7 @@ def setup(req):
                 return {"error": "请先扫码绑定微信。"}
             # Replacing a script on disk cannot update an imported module in a
             # live listener. Never restart a current one shared by other projects.
-            if a.running() and not queue_worker(a, db):
+            if a.running() and not fast_worker(a, db):
                 repaired = a.repair(db)
                 if not repaired.get("ok"):
                     return repaired

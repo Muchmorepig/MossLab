@@ -2,6 +2,7 @@
 
 Only the iLink HTTPS transport is replaced. All state lives in a temporary HOME.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -98,7 +99,20 @@ class ApprovalTest(unittest.TestCase):
         self.project.mkdir()
         self.env = dict(os.environ, HOME=str(self.home), PATH=str(self.home)+":/usr/bin:/bin",
                         MOSSLAB_PROJECT_ROOT=str(self.project), MOSSLAB_SLOT=SLOT)
-        (self.home / "tmux").symlink_to("/bin/true")
+        self.env["TMUX_TMPDIR"] = str(self.home)
+        self.sockets = self.home / ("tmux-%d" % os.getuid())
+        self.sockets.mkdir(mode=0o700)
+        # Model the private socket and tmux format response. Keep the actual
+        # hook subprocess, ownership checks and session lookup in this test.
+        tmux = self.home / "tmux"
+        tmux.write_text(r"""#!/bin/sh
+set -eu
+name=${2##*/}
+count=0
+if test -e "$2.attached"; then count=1; fi
+echo "$name 4567 \$0 $count"
+""")
+        tmux.chmod(0o700)
         self.counter = 0
         self.addCleanup(self.shutdown)
 
@@ -151,13 +165,31 @@ class ApprovalTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(self.folder.stat().st_mode), 0o700)
         self.assertEqual(stat.S_IMODE((self.folder/"mobile.sqlite3").stat().st_mode), 0o600)
 
-    def hook(self, command="ls -lah", slot=SLOT, **changes):
+    def server(self, slot=SLOT, lane=0):
+        key = os.fsencode(self.project) + b"\0" + slot.encode()
+        if lane:
+            key += b"\0" + str(lane).encode()
+        sock = self.sockets / ("mosslab-" + hashlib.sha256(key).hexdigest()[:24])
+        if not sock.exists():
+            os.mknod(sock, stat.S_IFSOCK | 0o600)  # inert fixture, no listening server
+        return sock
+
+    def desktop(self, attached, slot=SLOT, lane=0):
+        flag = self.server(slot, lane).with_suffix(".attached")
+        if attached:
+            flag.touch()
+        else:
+            flag.unlink(missing_ok=True)
+
+    def hook(self, command="ls -lah", slot=SLOT, lane=0, **changes):
         obj = dict(hook_event_name="PermissionRequest",tool_name="Bash",
                    cwd=str(self.project),session_id="session-q",turn_id="turn-1",
                    tool_input={"command":command,"description":"DO_NOT_SEND"})
         obj.update(changes)
+        env = dict(self.env, MOSSLAB_SLOT=slot, MOSSLAB_LANE=str(lane),
+                   TMUX=str(self.server(slot, lane)) + ",4567,0")
         p = subprocess.Popen([sys.executable,"-I",str(self.folder/"approval.py"),"hook"],
-                             cwd=self.project,env=dict(self.env,MOSSLAB_SLOT=slot),
+                             cwd=self.project,env=env,
                              stdin=subprocess.PIPE,stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         def close():
             if p.poll() is None:
@@ -190,6 +222,60 @@ class ApprovalTest(unittest.TestCase):
         log = self.folder / "outbox"
         return [json.loads(row) for row in log.read_text().split("\n")[:-1]] if log.exists() else []
 
+    def test_connected_pdf_approval_never_queues_and_does_not_wait_for_wechat(self):
+        import fcntl
+        self.pair()
+        self.assertTrue(self.call("enable", native=True, tasks=True)["ok"])
+        self.desktop(True)
+        with (self.folder/"outbound.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            proc = self.hook("mutool draw -o private-page.png private.pdf")
+            self.outcome(proc)
+        status = self.call("status")
+        self.assertTrue(status["tasks"] and status["enabled"] and status["fastDelivery"])
+        self.assertIn("电脑已连接", status["diagnostics"]["hook"])
+        self.assertFalse(status["pending"] or status["history"])
+        self.assertNotIn("private.pdf", json.dumps(status) + str(self.notices()))
+        # Switching tabs is not detaching. A different, detached lane is independent.
+        second = self.hook("pwd", lane=1)
+        code = self.pending()
+        wait_for(lambda: any("同意"+code in text for text in self.notices()))
+        self.message("拒绝"+code)
+        self.outcome(second, "deny")
+
+    def test_reconnect_returns_unanswered_approval_to_codex_and_invalidates_code(self):
+        self.pair()
+        proc = self.hook("pwd")
+        code = self.pending()
+        wait_for(lambda: any("同意"+code in text for text in self.notices()))
+        self.desktop(True)
+        self.outcome(proc)
+        status = self.call("status")
+        self.assertFalse(status["pending"])
+        self.assertEqual(status["history"][0]["decision"], "交回 Codex")
+        self.desktop(False)
+        next_proc = self.hook("ls")
+        next_code = self.pending()
+        self.message("同意"+code)
+        wait_for(lambda: any("已处理或已过期" in text for text in self.notices()))
+        self.assertIsNone(next_proc.poll())
+        self.message("拒绝"+next_code)
+        self.outcome(next_proc, "deny")
+
+    def test_unknown_session_and_reconnect_before_send_stay_local(self):
+        import fcntl
+        self.pair()
+        self.outcome(self.hook("pwd", lane=9))
+        self.assertIn("无法核实", self.call("status")["diagnostics"]["hook"])
+        with (self.folder/"outbound.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            proc = self.hook("pwd")
+            code = self.pending()
+            self.desktop(True)
+        self.outcome(proc)
+        self.assertFalse(any(code in text for text in self.notices()))
+        self.assertFalse(self.call("status")["pending"])
+
     def test_burst_same_turn_ack_and_other_hooks_share_sender(self):
         self.pair()
         wait_for(self.notices)
@@ -221,8 +307,10 @@ class ApprovalTest(unittest.TestCase):
                                                   id=str(100+i)))+"\n" for i, code in enumerate(codes)))
         for proc in procs:
             self.outcome(proc, "deny")
-        wait_for(lambda: sum("已收到「拒绝" in x for x in self.notices()) == 3)
-        self.assertFalse(any("另有" in x for x in self.notices() if "已收到「拒绝" in x))
+        receipt = wait_for(lambda: next((x for x in self.notices() if "已收到「拒绝" in x), None))
+        for code in codes:
+            self.assertIn("拒绝 " + code, receipt)
+        self.assertEqual(sum("已收到「拒绝" in x for x in self.notices()), 1)
 
     def test_revocation_during_backoff_cancels_retry(self):
         self.pair()
