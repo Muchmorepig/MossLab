@@ -270,8 +270,7 @@ body:has(#termLive.expanded) { overflow:hidden; }
 :is(#mobilePersistent,#mobileWechat,#mobileNative,#mobileTasks):disabled { opacity:.6; }
 @media(forced-colors:active) { :is(#mobilePersistent,#mobileWechat,#mobileNative,#mobileTasks) { appearance:auto; } }
 
-/* The primary Codex stays pinned. Other Codex tabs and shells scroll
-   together, without moving their PTY surfaces. */
+/* Scroll all session labels together without moving their PTY surfaces. */
 .term-surface { position:absolute; inset:0; }
 #termLive .term-bar { --tool-size:32px; flex:none; gap:4px; padding:6px 10px; }
 #termTabs,#termShellTabs { display:flex; gap:5px; align-items:center; min-width:0; }
@@ -367,7 +366,7 @@ body:has(#termLive.expanded) { overflow:hidden; }
   #terminal[data-mode=split] { height:clamp(215px,var(--split-size,35dvh),65dvh); }
 }
 @media(max-width:420px) {
-  #termLive #termTabs #termCodexGroup { max-width:36%; }
+  #termLive #termTabs > #termCodexGroup { max-width:36%; }
   #termLive #termTabs .session-tab small { display:none; }
   #termLive #termTabs .session-tab :is(.tab-close,.tab-retry) { margin-right:0; width:21px; }
   #termLive #termTabs .session-tab button[aria-pressed] { padding-inline:4px; }

@@ -122,6 +122,7 @@ int main(void) {
     if (tcsetattr(0, TCSANOW, &raw)) return 1;
     setbuf(stdout, NULL);
     printf("\033[?2004h\033[?1000h\033[?1006hmanual-ready\r\n"
+           "plot/test.pdf\r\n"
            "files │ No preview available for this file\r\n"
            "      │ \r\n"
            "      │ test.pdf\r\n"
@@ -150,14 +151,22 @@ int main(void) {
     # Exercise the placeholder in the right pane with TUI mouse tracking active.
     # The draft comparison below also detects stray mouse reports sent to Codex.
     panel = page.locator("#figurePanel")
-    for toolbar in (False, True):
-        if toolbar:
+    for action in ("placeholder", "toolbar", "path"):
+        if action == "toolbar":
             page.locator("#termFigure").click()
         else:
-            target = visible.locator(".xterm-rows > div").filter(has_text="No preview available for this file")
+            direct = action == "path"
+            text = "plot/test.pdf" if direct else "No preview available for this file"
+            target = visible.locator(".xterm-rows > div").filter(has_text=text)
             expect(target).to_be_visible()
             box = target.bounding_box()
-            page.mouse.click(box["x"] + 150, box["y"] + box["height"] / 2)
+            if direct:
+                page.keyboard.down("Control")
+            try:
+                page.mouse.click(box["x"] + (30 if direct else 150), box["y"] + box["height"] / 2)
+            finally:
+                if direct:
+                    page.keyboard.up("Control")
         expect(panel).to_be_visible()
         expect(page.locator("#figurePath")).to_have_value("plot/test.pdf")
         expect(page.locator("#figureStage canvas")).to_be_visible(timeout=15000)
@@ -330,8 +339,6 @@ def check_dual(page, project_path, tmp):
         page.locator("#terminalTab").click()
         expect(codex).to_have_attribute("aria-pressed", "true")
         image, pasted = check_image_paste(page, visible, project)
-        # Opening terminals and pasting are independent of loading the preview UI.
-        assert not page.evaluate("typeof window.createReviewLayout === 'function'")
         check_figure(page, visible, project)
         assert page.evaluate("typeof window.createReviewLayout === 'function'")
         page.once("dialog", lambda d: d.accept())

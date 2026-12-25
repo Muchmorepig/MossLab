@@ -215,6 +215,9 @@ def check_scrollback(page, directory):
     expect(page.locator("#termStatusBar")).to_be_visible()
     expect(page.locator("#termDetails #termLabel")).to_be_visible()
     expect(page.locator("#termDetails #termRoot")).to_have_text(directory)
+    # Test the first Shell, before the tmux history test explicitly opens a file.
+    assert not page.evaluate("typeof window.createReviewLayout === 'function'")
+    expect(page.locator("#termPasteImage")).to_be_visible()
     expect(page.locator(".term-bar .term-identity")).to_have_count(0)
     expect(page.locator("#termCollapse")).to_be_hidden()
     rows = page.locator("#termScreen .xterm-rows")

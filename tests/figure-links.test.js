@@ -49,7 +49,7 @@ function terminal(rows, cols=100, codex=false, wrapped=true) {
 const {placeholder,placeholderAtCell,atCell}=window.figureLinks;
 const heading='No preview available for this file';
 const pdf='29_Fig7b_Developmental_bias_examples.pdf';
-const project='/data/wmc_data/wkdir/Mpoly/new_kuangjia';
+const project='/data/team/project/results';
 const where='in '+project+'/figures/';
 
 test('the Codex split pane binds both heading and filename to the displayed directory',()=>{
