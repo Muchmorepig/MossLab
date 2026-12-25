@@ -1,5 +1,8 @@
 """Sent on SSH stdin. Install helpers only on explicit bind, enable or repair."""
+import hashlib
 import json
+import stat
+import subprocess
 import os
 from pathlib import Path
 import re
@@ -14,12 +17,102 @@ BASE = Path.home() / ".local/share/mosslab-mobile"
 
 def install(scripts):
     extra = ("codex_socket.py", "wechat_tasks.py") if "wechat_tasks.py" in scripts else ()
-    for name in (*extra, "wechat_ilink.py", "approval.py"):
+    names = (*extra, "wechat_ilink.py", "approval.py")
+    for name in names:
+        compile(scripts[name].encode("utf-8"), name, "exec")
+    for name in names:
         data = scripts[name].encode("utf-8")
-        compile(data, name, "exec")
+        target = BASE / name
         with tempfile.NamedTemporaryFile(dir=BASE, delete=False) as out:
             out.write(data)
-        os.replace(out.name, BASE / name)
+        os.replace(out.name, target)
+        if target.read_bytes() != data:
+            raise OSError("Unexpected helper version")
+
+
+def queue_worker(a, db):
+    epoch = a.read(db, "epoch")
+    return bool(epoch and a.read(db, "queue_worker") == epoch and a.running())
+
+
+def verify_worker(a, db, slot):
+    # The new process acquires listener.lock before it can commit its marker.
+    # Verify both the installed status API and the code actually holding the lock.
+    until = time.monotonic() + 3
+    while time.monotonic() < until:
+        if queue_worker(a, db):
+            if a.status(db, slot).get("queuedDelivery") is True:
+                return {"ok": True}
+            break
+        time.sleep(.08)
+    return {"error": "未确认连续审批服务已启动。请刷新状态，若仍未就绪，请点「修复微信连接」。"}
+
+
+def session_diagnostic(root, slot):
+    """Inspect only this project's five private tmux servers, never hook trust."""
+    unknown = "无法确认本课题会话的微信启动参数。"
+    absent = "未检测到本课题运行中的持久会话。"
+    try:
+        if not os.path.isabs(root) or not re.fullmatch("[0-9a-f]{16,32}", slot):
+            return unknown
+        canonical = Path(root).resolve(strict=True)
+        if not canonical.is_dir():
+            return unknown
+        key = os.fsencode(canonical) + b"\0" + slot.encode("ascii")
+        path = os.pathsep.join(p for p in os.get_exec_path() if os.path.isabs(p))
+        tmux = shutil.which("tmux", path=path)
+        uid = os.getuid()
+        folder = Path(os.environ.get("TMUX_TMPDIR") or "/tmp") / ("tmux-%d" % uid)
+        if not tmux or not folder.is_absolute():
+            return unknown
+        try:
+            meta = folder.lstat()
+        except FileNotFoundError:
+            return absent
+        if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != uid or meta.st_mode & 0o007:
+            return unknown
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return unknown
+
+    enabled, disabled, uncertain = [], [], []
+    deadline = time.monotonic() + 1.2
+    for lane in range(5):
+        label = "Codex " + str(lane + 1) if lane else "主会话"
+        suffix = b"\0" + str(lane).encode("ascii") if lane else b""
+        name = "mosslab-" + hashlib.sha256(key + suffix).hexdigest()[:24]
+        sock = folder / name
+        try:
+            try:
+                meta = sock.lstat()
+            except FileNotFoundError:
+                continue
+            left = deadline - time.monotonic()
+            if not stat.S_ISSOCK(meta.st_mode) or meta.st_uid != uid or left <= 0:
+                uncertain.append(label)
+                continue
+            # Read exactly one marker from the original server. Attaching a
+            # client with new settings cannot change an existing Codex process.
+            args = [tmux, "-S", str(sock), "display-message", "-p", "-t", "=" + name + ":",
+                    "#{session_name} #{MOSSLAB_WECHAT}"]
+            reply = subprocess.run(args, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                   stderr=subprocess.DEVNULL, timeout=min(left, 0.4), check=True)
+            if reply.stdout == (name + " 1\n").encode("ascii"):
+                enabled.append(label)
+            elif reply.stdout == (name + " 0\n").encode("ascii"):
+                disabled.append(label)
+            else:
+                uncertain.append(label)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            uncertain.append(label)
+
+    notes = []
+    if disabled:
+        notes.append("、".join(disabled) + "未带微信启动参数。请在当前操作完成后 /exit，再继续该会话。")
+    if enabled:
+        notes.append("、".join(enabled) + "已带微信启动参数。请在 /hooks 核对是否已信任微信审批钩子。")
+    if uncertain:
+        notes.append("、".join(uncertain) + "的微信启动参数无法确认。")
+    return "".join(notes) or absent
 
 
 def setup(req):
@@ -51,9 +144,13 @@ def setup(req):
     db = a.connect()
     try:
         if action == "repair":
-            return a.repair(db)
+            repaired = a.repair(db)
+            return verify_worker(a, db, slot) if repaired.get("ok") else repaired
         if action == "status":
             result = a.status(db, slot)
+            result["queuedDelivery"] = result.get("queuedDelivery") is True and queue_worker(a, db)
+            if result.get("bound") and not result.get("expired") and result.get("enabled"):
+                result.setdefault("diagnostics", {})["session"] = session_diagnostic(req["root"], slot)
             result["tasks"] = a.read(db, "task_target") == slot
             if result["tasks"] and (BASE / "wechat_tasks.py").is_file():
                 import wechat_tasks
@@ -71,12 +168,18 @@ def setup(req):
                 return {"error": "缺少微信任务服务，请升级 MossLab。"}
             if tasks and a.read(db, "task_target") not in (None, slot):
                 return {"error": "已有其他课题接收微信任务，请先在原课题关闭「接收微信任务」。"}
-            # An old running listener cannot safely format the expanded messages.
-            # It may be shared by other projects, so drain it only when necessary.
-            if a.running() and a.read(db, "paced_worker") != a.read(db, "epoch"):
+            if not a.read(db, "account") or a.read(db, "expired") or not a.read(db, "epoch"):
+                return {"error": "请先扫码绑定微信。"}
+            # Replacing a script on disk cannot update an imported module in a
+            # live listener. Never restart a current one shared by other projects.
+            if a.running() and not queue_worker(a, db):
                 repaired = a.repair(db)
                 if not repaired.get("ok"):
                     return repaired
+            a.start_worker(db)
+            verified = verify_worker(a, db, slot)
+            if not verified.get("ok"):
+                return verified
             with a.transaction(db):
                 if not a.read(db, "account") or a.read(db, "expired") or not a.read(db, "epoch"):
                     return {"error": "请先扫码绑定微信。"}
@@ -89,7 +192,6 @@ def setup(req):
                     a.revoke(db, slot, keep_tasks=True)
                 db.execute("INSERT OR REPLACE INTO projects VALUES(?,?)", (slot, str(root)))
                 a.put(db, "native:" + slot, native)
-            a.start_worker(db)
         elif action == "begin":
             if a.read(db, "account"):
                 return {"error": "该服务器账号已绑定，请先解除原绑定。"}

@@ -252,6 +252,7 @@ class IlinkTests(unittest.TestCase):
             with self.assertRaises(ilink.IlinkError) as caught:
                 ilink.send(ACCOUNT, CONTEXT, "申请")
             self.assertNotIsInstance(caught.exception, ilink.IlinkRateLimit)
+            self.assertEqual(isinstance(caught.exception, ilink.IlinkUnconfirmed), status==200)
         self.assertEqual(self.connect.call_count, 4)
 
     def test_idle_poll_is_safe_but_sending_does_not_retry(self):
@@ -261,6 +262,7 @@ class IlinkTests(unittest.TestCase):
         with self.assertRaisesRegex(ilink.IlinkError, "超时") as caught:
             ilink.send(ACCOUNT, CONTEXT, "result")
         self.assertNotIn(TOKEN, str(caught.exception))
+        self.assertIsInstance(caught.exception, ilink.IlinkUnconfirmed)
         self.assertEqual(self.connect.call_count, 3)
         self.assertEqual(self.conn.close.call_count, 3)
 

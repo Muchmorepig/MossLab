@@ -457,18 +457,19 @@ def persistent_codex(argv, slot, wechat, lane, intent):
     # literal # sequences, spaces and shell metacharacters in paths stay data.
     # An explicit new launch must fail if another window won the race. A
     # reconnect must never start a new task if the original pane disappeared.
+    args = [tmux, "-L", name, "-f", "/dev/null"]
     if intent == "attach":
-        os.execv(tmux, [tmux, "-L", name, "-f", "/dev/null", "attach-session", "-t", "=" + name])
-    args = [tmux, "-L", name, "-f", "/dev/null", "new-session",
-            *(["-A"] if intent == "auto" else []), "-s", name,
-            "-c", "#{MOSSLAB_PROJECT_ROOT}",
-            "--", *argv, ";", "set-option", "-g", "status", "off",
-            ";", "set-option", "-g", "prefix", "None",
-            ";", "set-option", "-s", "escape-time", "30"]
+        args += ["attach-session", "-t", "=" + name]
+    else:
+        args += ["new-session", *(["-A"] if intent == "auto" else []), "-s", name,
+                 "-c", "#{MOSSLAB_PROJECT_ROOT}",
+                 "--", *argv, ";", "set-option", "-g", "status", "off",
+                 ";", "set-option", "-g", "prefix", "None",
+                 ";", "set-option", "-s", "escape-time", "30"]
     if wechat:
         # Ordinary attach does not update this server environment variable.
         args += [";", "if-shell", "-F", "#{!=:#{MOSSLAB_WECHAT},1}",
-                 'display-message -d 8000 "此会话启动时未启用微信审批，请 /exit 后重新启动 Codex。"']
+                 'display-message -d 8000 "未检测到微信启动参数。请在当前操作完成后 /exit，再继续该会话。"']
     os.execv(tmux, args)
 
 

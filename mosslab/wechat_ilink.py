@@ -28,7 +28,12 @@ class IlinkExpired(IlinkError):
     """Stop polling this login until the operator reconnects it."""
 
 
-class IlinkRateLimit(IlinkError):
+class IlinkUnconfirmed(IlinkError):
+    """Do not blindly resend. The owner can explicitly retrieve a live request."""
+    query_recoverable = True
+
+
+class IlinkRateLimit(IlinkUnconfirmed):
     """An explicit refusal, unlike a timeout after possible delivery."""
     rate_limited = True
 
@@ -107,7 +112,7 @@ def _request(base_url, endpoint, payload=None, token=None, long_poll=False):
         finally:
             conn.close()
     except (socket.timeout, TimeoutError):
-        raise IlinkError("微信服务请求超时") from None
+        raise IlinkUnconfirmed("微信服务请求超时") from None
     except (OSError, http.client.HTTPException, ValueError):
         raise IlinkError("无法安全连接微信服务") from None
 
@@ -128,7 +133,9 @@ def _request(base_url, endpoint, payload=None, token=None, long_poll=False):
             raise IlinkRateLimit("微信服务限制发送频率")
         code = next((c for c in codes if type(c) is int and c and abs(c) < 100000), None)
         suffix = f"（{code}）" if code is not None else ""
-        raise IlinkError("微信服务拒绝了请求" + suffix)
+        # -2 can have several causes. It is not evidence of rate limiting.
+        error = IlinkUnconfirmed if endpoint == "sendmessage" and code == -2 else IlinkError
+        raise error("微信服务拒绝了请求" + suffix)
     return result
 
 

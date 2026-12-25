@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import select
 import shlex
 import shutil
@@ -13,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 PTY = (Path(__file__).resolve().parents[1] / "mosslab/remote_pty.py").read_bytes()
 TMUX = shutil.which("tmux")
@@ -253,15 +255,21 @@ class PersistentPTY(unittest.TestCase):
                 self.assertEqual(t.until(), 0)
         with self.launch(lane=1, intent="attach") as t:
             self.assertEqual(t.until(), 10)
+        with self.launch(lane=1, intent="attach", wechat=True) as t:
+            self.assertEqual(t.until(), 10)
         self.assertEqual((self.project / "relay-lanes").read_text().splitlines(), ["0"])
         key = os.fsencode(self.project.resolve()) + b"\0" + SLOT.encode("ascii")
         primary = "mosslab-" + hashlib.sha256(key).hexdigest()[:24]
         extra = "mosslab-" + hashlib.sha256(key + b"\0" + b"1").hexdigest()[:24]
-        legacy, zero, resume, fork, attach = self.records(".mosslab/tmux/tmux.jsonl")
+        legacy, zero, resume, fork, attach, checked = self.records(".mosslab/tmux/tmux.jsonl")
         self.assertEqual([legacy[1], zero[1], resume[1], fork[1]], [primary, primary, extra, extra])
         for args in (resume, fork):
             self.assertEqual(args[:8], ["-L", extra, "-f", "/dev/null", "new-session", "-s", extra, "-c"])
         self.assertEqual(attach, ["-L", extra, "-f", "/dev/null", "attach-session", "-t", "=" + extra])
+        self.assertEqual(checked[:-5], attach)
+        self.assertEqual(checked[-5:], zero[-5:])
+        self.assertEqual(checked[-5:-1], [";", "if-shell", "-F", "#{!=:#{MOSSLAB_WECHAT},1}"])
+        self.assertIn("/exit", checked[-1])
         _, _, first, second = self.records()
         for row, mode in [(first, "resume"), (second, "fork")]:
             self.assertEqual(row[3], SLOT)
@@ -379,6 +387,23 @@ class PersistentPTY(unittest.TestCase):
         self.assertFalse(self.logs.exists())
 
     @unittest.skipUnless(TMUX, "tmux not installed")
+    def test_diagnostics_check_each_original_server_without_reattaching(self):
+        self.real_tmux()
+        script = Path(__file__).resolve().parents[1] / "mosslab/mobile_setup.py"
+        inspect = runpy.run_path(str(script))["session_diagnostic"]
+        with patch.dict(os.environ, {"TMUX_TMPDIR": str(self.base)}):
+            with self.launch() as first, self.launch(lane=1, wechat=True) as second:
+                first.until(b"codex-ready")
+                second.until(b"codex-ready lane=1")
+                message = inspect(str(self.project), SLOT)
+                self.assertIn("主会话未带微信启动参数", message)
+                self.assertIn("Codex 2已带微信启动参数", message)
+                self.assertIn("未检测到", inspect(str(self.project), "f" * 32))
+                for terminal in (first, second):
+                    terminal.send(b"quit\r")
+                    self.assertEqual(terminal.until(), 0)
+
+    @unittest.skipUnless(TMUX, "tmux not installed")
     def test_real_scrollback_after_reattach_is_private_and_read_only(self):
         self.real_tmux(verbose=True)
         with self.launch() as first:
@@ -429,7 +454,8 @@ class PersistentPTY(unittest.TestCase):
             first.send(b"main\r")
             first.until(b"reply-main")
             self.assertNotIn(b"reply-second", first.output)
-            with self.launch(lane=1, intent="attach") as again:
+            with self.launch(lane=1, intent="attach", wechat=True) as again:
+                again.until(b"/exit")
                 again.until(b"reply-second")
                 again.send(b"back\r")
                 again.until(b"reply-back")

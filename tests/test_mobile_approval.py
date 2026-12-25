@@ -506,6 +506,22 @@ class ApprovalTest(unittest.TestCase):
         self.outcome(c, "deny")
         self.outcome(d, "deny")
 
+    def test_unforwarded_and_missing_hook_have_distinct_diagnostics(self):
+        self.pair()
+        info = self.call("status")["diagnostics"]
+        self.assertIn("/hooks", info["hook"])
+        self.assertIn("入队 0 条", info["delivery"])
+        self.outcome(self.hook("ls && echo PRIVATE_CONTENT"))
+        status = self.call("status")
+        self.assertEqual(status["pending"], [])
+        self.assertIn("白名单", status["diagnostics"]["delivery"])
+        self.message("待审批")
+        wait_for(lambda: any("白名单" in text for text in self.notices()))
+        self.assertNotIn("PRIVATE_CONTENT", json.dumps(self.notices())+json.dumps(status))
+        self.env.pop("MOSSLAB_PROJECT_ROOT")
+        self.outcome(self.hook("pwd"))
+        self.assertEqual(self.call("status")["pending"], [])
+
     def test_no_implicit_approval(self):
         self.pair()
         for command in ("rm -rf /", "ls; pwd", "ls\n", "pwd && date", "ls > a", "ls $(date)",
