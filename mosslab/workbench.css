@@ -191,16 +191,11 @@ body{background:#f6f6ef}
 }
 @media(max-width:440px) {
   .desk-header { grid-template-columns:auto minmax(0,1fr) auto; }
-  .desk-top { --action:27px; --icon-width:clamp(21px,calc((100vw - 142px) / 8),32px); }
+  .desk-top { --action:27px; --icon-width:clamp(21px,calc((100vw - 142px) / 6),32px); }
   #deskName { display:none; }
   #tabs #terminalTab::after { top:2px; right:0; }
 }
 /* Let the editor use the space left by a docked terminal. Both views scroll internally. */
-#desk:has(#memory:not([hidden])) { display:flex; flex-direction:column; height:100dvh; }
-#desk:has(#memory:not([hidden])) > main {
-  display:flex; flex:1; min-height:0; width:100%; margin:0 auto; overflow:auto;
-  padding:clamp(10px,2.4vh,22px) clamp(10px,2.5vw,24px) 12px;
-}
 #memory,#memoryForm,#memory .memory-paper { display:flex; flex:1; flex-direction:column; min-width:0; }
 #memory { min-height:0; color:var(--ml-ink,#1e392c); }
 #memoryForm { gap:14px; min-height:0; }
@@ -520,7 +515,6 @@ body{background:#f6f6ef}
   #explore > .explore-heading { margin:10px 0; }
 }
 @media(max-width:520px) {
-  #desk > main:has(#explore:not([hidden])) { padding-inline:10px; }
   #explore [role=tablist] { gap:0; justify-content:space-between; padding-inline:8px; }
   #explore [role=tab] { padding:11px 5px; font-size:13px; }
   #explore #expandSearch svg { display:none; }

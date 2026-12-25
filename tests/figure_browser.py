@@ -201,9 +201,16 @@ def check_figure(page, visible, project):
     popup.mouse.down()
     popup.mouse.move(box["x"]+160, box["y"]+110, steps=4)
     popup.mouse.up()
+    # A prior clipboard paste leaves a hidden success message in the DOM.
+    # Enter is deliberately ignored until the new crop upload completes.
+    notice = page.locator("#termImageStatus")
+    previous = notice.text_content()
     popup.locator("#figureInsert").click()
     page.bring_to_front()
-    expect(page.locator("#termImageStatus")).to_contain_text("已保存到", timeout=10000)
+    expect(notice).not_to_have_text(previous, timeout=10000)
+    expect(notice).to_be_visible()
+    expect(notice).to_contain_text("已保存到", timeout=10000)
+    expect(notice).not_to_have_class("failed")
     expect(visible.locator("textarea")).to_be_focused()
     assert not output.exists()
     page.keyboard.press("Enter")

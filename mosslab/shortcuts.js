@@ -51,12 +51,14 @@ window.mossShortcuts = (() => {
       ['workspace','在课题中显示导航编号','按住 Alt'],
       ...navigation.map(tab=>['workspace',tab.querySelector('.nav-label').textContent,
         tab.getAttribute('aria-keyshortcuts'),'切换工作区',tab]),
+      ['workspace','课题 · 课题记忆','Alt+4','记忆'],
+      ['workspace','研究 · 研究探索','Alt+5','研究问题'],
       ['editor','发送对话消息','Enter'],
       ['editor','在对话中换行','Shift+Enter'],
-      ['editor','保存课题概况或记忆','Ctrl+S'],
+      ['editor','保存课题概况、记忆或研究笔记','Ctrl+S'],
       ['editor','退出概况专注模式','Esc'],
       ['editor','关闭文献阅读窗口','Esc'],
-      ['editor','切换研究探索子标签','← / →'],
+      ['editor','切换课题或研究子标签','← / →'],
       ['editor','在探索中检索背景文献','Enter','搜索'],
     ];
     if(window.remoteFiles) rows.push(

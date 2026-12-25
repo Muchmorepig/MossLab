@@ -162,8 +162,13 @@ const PersonalContext = (() => {
     ['identity',/^(?:我是|我的专业|I am (?:a |an ))/i]
   ];
   const sensitive=/(?:密码|验证码|密钥|私钥|口令|password|passphrase|api[ _-]?key|\btoken\b|\bbearer\b|secret|sk-[a-z0-9_-]{6,}|gh[pousr]_|github_pat_|-----BEGIN|https?:\/\/|[\w.-]+@[\w.-]+\.[a-z]{2,}|(?:\d[ -]?){10,})/i;
+  const optOut=/(?:不要|请勿|不必|别|禁止|无需|不允许)[^。！？\n]{0,30}?(?:保存|记录|记住|记下|学习|整理|存入|写入|加入|记忆|留存)|(?:do not|don't|never) (?:\w+ ){0,3}(?:save|remember|record|store|learn|retain)/i;
+  function canLearn(text){
+    return typeof text==='string' && !!text.trim() && text.length<=12000 &&
+      !text.includes('\x60\x60\x60') && !sensitive.test(text) && !optOut.test(text);
+  }
   function extract(text,source){
-    if(!text || /(?:不要|别|不必)(?:保存|记录|记住|记下|学习)|do not (?:save|remember)/i.test(text) || text.length>12000 || text.includes('```') || sensitive.test(text))return [];
+    if(!canLearn(text))return [];
     const items=[];
     for(const raw of text.split(/(?<=[。！？!?；;\n])|\.\s+/u)){
       if(/[?？]/.test(raw))continue;
@@ -175,8 +180,8 @@ const PersonalContext = (() => {
     }
     return items;
   }
-  async function learn(projectId,text,source){
-    const items=extract(text,source);
+  async function learn(projectId,text,source,include=()=>true){
+    const items=extract(text,source).filter(item=>include(item.text));
     if(!items.length)return;
     for(let attempt=0;attempt<2;attempt++){
       const snap=await read();
@@ -202,7 +207,7 @@ const PersonalContext = (() => {
     return lines.join('\n');
   }
 
-  return Object.freeze({categories,read,change,learn,extract,markdown,initial,reduce});
+  return Object.freeze({categories,read,change,learn,canLearn,extract,markdown,initial,reduce});
 })();
 if(typeof window!=='undefined')window.PersonalContext=PersonalContext;
 if(typeof module!=='undefined')module.exports=PersonalContext;

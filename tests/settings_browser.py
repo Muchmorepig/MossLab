@@ -3,6 +3,7 @@ import os
 
 from playwright.sync_api import expect
 from chat_browser import model_server
+from nas_browser import WORKSPACE_TABS
 from research_browser import check_project_overview
 
 
@@ -11,8 +12,11 @@ def check_shortcut_icons(page):
     shortcuts = page.locator("#shortcutDialog")
     expect(shortcuts).to_be_visible()
     shortcuts.locator("[data-shortcut-group=workspace]").click()
+    for name, chord in (("课题记忆", "Alt+4"), ("研究探索", "Alt+5")):
+        entry = shortcuts.locator(".shortcut-row:visible").filter(has_text=name)
+        expect(entry.locator("dd")).to_have_text(chord)
     rows = shortcuts.locator("[data-shortcut-panel]:visible")
-    expect(rows).to_have_count(8)
+    expect(rows).to_have_count(len(WORKSPACE_TABS))
     assert rows.evaluate_all("""rows => {
         const tabs = document.querySelectorAll('#tabs button[data-panel]:not([hidden])');
         return rows.length === tabs.length && rows.every((row, i) => {
@@ -67,18 +71,32 @@ def check_shortcut_help(page):
 
 
 def check_workspace_shortcuts(page):
-    tabs = page.locator("#tabs button[data-panel]")
-    for index in (2, 3, 4, 5, 6, 7, 8, 1):
-        page.keyboard.press(f"Alt+{index}")
-        expect(tabs.nth(index-1)).to_have_attribute("aria-current", "page")
-        if index == 2:
-            # Ctrl+Alt+number belongs to SSH. It must not trigger Alt+number.
-            page.keyboard.press("Control+Alt+1")
-            expect(tabs.nth(1)).to_have_attribute("aria-current", "page")
-        if index == 7:
-            expect(page.locator("#termStart")).to_be_visible()
-            expect(page.locator("#termScreen .xterm")).to_have_count(0)
-    expect(page.locator("#chat")).to_be_visible()
+    current = page.locator("#tabs [aria-current=page]")
+
+    def switch(digit, panel, content):
+        page.keyboard.press(f"Alt+{digit}")
+        expect(current).to_have_attribute("data-panel", panel)
+        expect(page.locator(content)).to_be_visible()
+
+    switch(2, "overview", "#projectSummary")
+    # Ctrl+Alt+number belongs to SSH. It must not trigger Alt+number.
+    page.keyboard.press("Control+Alt+1")
+    expect(current).to_have_attribute("data-panel", "overview")
+    switch(3, "research", "#library")
+    switch(4, "overview", "#memoryText")
+    expect(page.locator("#projectMemoryTab")).to_have_attribute("aria-selected", "true")
+    switch(5, "research", "#exploreIdeas")
+    expect(page.locator("#exploreIdeasTab")).to_have_attribute("aria-selected", "true")
+    switch(2, "overview", "#projectSummary")
+    expect(page.locator("#projectSummaryTab")).to_have_attribute("aria-selected", "true")
+    expect(page.locator("#memoryText")).to_be_hidden()
+    switch(3, "research", "#exploreIdeas")
+    expect(page.locator("#library")).to_be_hidden()
+    switch(6, "server", "#server")
+    switch(7, "terminal", "#termStart")
+    expect(page.locator("#termScreen .xterm")).to_have_count(0)
+    switch(8, "templates", "#templates")
+    switch(1, "chat", "#chat")
 
 
 def check_settings(page, url):
@@ -139,7 +157,7 @@ def check_settings(page, url):
     expect(page.locator("#chatSettings")).to_be_enabled()
     labels = page.locator("#tabs .nav-label:visible")
     expect(labels).to_have_count(0)
-    expect(page.locator("#tabs [data-panel] svg:visible")).to_have_count(8)
+    expect(page.locator("#tabs [data-panel] svg:visible")).to_have_count(len(WORKSPACE_TABS))
     expect(page.locator("#terminalTab")).to_have_accessible_name("终端")
     if os.name != "nt":
         check_workspace_shortcuts(page)
@@ -157,7 +175,7 @@ def check_settings(page, url):
         expect(page.locator("#tabs [data-panel=chat]")).to_have_attribute("aria-current", "page")
     icons.uncheck()
     expect(icons).to_be_enabled()
-    expect(labels).to_have_count(8)
+    expect(labels).to_have_count(len(WORKSPACE_TABS))
     print("PASS icon-only navigation, saved preference and workspace shortcuts")
     page.locator("[data-pref=ssh]").click()
     expect(settings.locator("#termMobile")).to_be_enabled()

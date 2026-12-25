@@ -7,6 +7,7 @@ import io
 import json
 import os
 import personal_store
+import project_store
 import re
 import sqlite3
 import remote_tree
@@ -138,7 +139,9 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/":
             return self.send_bytes(200, (ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
-        local_assets = {"/research.js", "/workbench.css", "/chat.js", "/chat.css", "/chat-view.js",
+        local_assets = {"/research.js", "/research-workspace.js", "/research-workspace.css",
+                        "/project-home.js", "/project-home.css", "/project-suggestions.js",
+                        "/workbench.css", "/chat.js", "/chat.css", "/chat-view.js",
                         "/chat-markdown.js", "/keybindings.js", "/shortcuts.js", "/shortcuts.css",
                         "/personal-core.js", "/personal-space.js", "/personal-chat.js", "/personal.css"}
         if path in local_assets or path in {"/markdown-it.js", "/markdown-it-LICENSE.txt", "/pdf.mjs", "/pdf.worker.mjs", "/jszip.js",
@@ -244,7 +247,9 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(error.status, {"error": str(error)})
         except sqlite3.IntegrityError:
             self.reply(409, {"error":"已有同名项目"})
-        except research_store.RevisionConflict as error:
+        except project_store.StateTooLarge as error:
+            self.reply(413, {"error":str(error)})
+        except project_store.RevisionConflict as error:
             self.reply(409, {"error":str(error)})
         except (ValueError, binascii.Error) as error:
             self.reply(400, {"error":str(error)})

@@ -1,4 +1,4 @@
-use super::{bad, field, json_response, storage, Connection, Problem, Result, Response, StatusCode};
+use super::{bad, field, json_response, project_state, storage, Connection, Problem, Result, Response, StatusCode};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::{json, Value};
@@ -97,22 +97,9 @@ pub(super) fn handle(db: &Connection, path: &str, obj: &Value) -> Result<Respons
     let mut result = match path {
         "/api/research/storage" | "/api/research/location" | "/api/research/sync"
             | "/api/research/default-location" => storage::manage(db, project, path, obj)?,
-        "/api/research/memory" => {
-            let revision = obj["revision"].as_i64().filter(|&n| (0..i64::MAX).contains(&n))
-                .ok_or_else(|| bad("缺少记忆版本"))?;
-            if obj.get("memory").is_none() { return Err(bad("缺少课题记忆")); }
-            let memory = field(obj, "memory", 24000, true)?;
-            let changed = if revision == 0 {
-                db.execute("INSERT OR IGNORE INTO project_memory VALUES(?,?,1)",params![project,memory])?
-            } else {
-                db.execute("UPDATE project_memory SET memory=?, revision=revision+1 WHERE project=? AND revision=?",
-                    params![memory,project,revision])?
-            };
-            if changed == 0 {
-                return Err(Problem(StatusCode::CONFLICT,"记忆已在其他窗口更新，请复制草稿并重新打开课题"));
-            }
-            json!({"revision":revision+1})
-        }
+        "/api/research/project-state" => project_state::handle(db, project, obj)?,
+        "/api/research/memory" => project_state::save(db, project, "memory", obj)?,
+        "/api/research/brief" => project_state::save(db, project, "brief", obj)?,
         "/api/research/terminal-settings" => {
             // The status bar and figure layout are shared across projects.
             let auto = obj.get("auto_collapse").map(|v| v.as_bool().ok_or_else(|| bad("无效的终端收起设置"))).transpose()?;
@@ -159,20 +146,6 @@ pub(super) fn handle(db: &Connection, path: &str, obj: &Value) -> Result<Respons
         "/api/research/chat-clear" => {
             db.execute("DELETE FROM project_chat_turn WHERE project=?", [project])?;
             json!({"cleared":true})
-        }
-        "/api/research/brief" => {
-            let rev = obj["revision"].as_i64().ok_or_else(|| bad("缺少课题版本"))?;
-            let direction = field(obj,"direction",12000,true)?;
-            let plan = field(obj,"plan",30000,true)?;
-            let datasets = field(obj,"datasets",30000,true)?;
-            let changed = if rev == 0 {
-                db.execute("INSERT OR IGNORE INTO project_brief VALUES(?,?,?,?,1)", params![project,direction,plan,datasets])?
-            } else {
-                db.execute("UPDATE project_brief SET direction=?,plan=?,datasets=?,revision=revision+1 WHERE project=? AND revision=?",
-                           params![direction,plan,datasets,project,rev])?
-            };
-            if changed == 0 { return Err(Problem(StatusCode::CONFLICT,"课题已在其他窗口更新，请保留当前草稿并重新打开课题")); }
-            json!({"revision":rev+1})
         }
         "/api/research/import" => {
             let (id, added) = import_document(db, project, obj)?;

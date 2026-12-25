@@ -11,6 +11,8 @@
 <link rel="stylesheet" href="/chat.css">
 <link rel="stylesheet" href="/personal.css">
 <link rel="stylesheet" href="/shortcuts.css">
+<link rel="stylesheet" href="/project-home.css">
+<link rel="stylesheet" href="/research-workspace.css">
 <main id="landing" class="landing">
   <button id="homePersonal" type="button" class="personal-trigger" aria-haspopup="dialog" aria-label="个人空间">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20a7.5 6 0 0 1 15 0"/></svg><span>个人空间</span><span class="pc-count" hidden></span>
@@ -72,25 +74,19 @@
     <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 3V6a2 2 0 0 1 2-2ZM7 9h10M7 13h6"/></svg></span><span class="nav-label">对话</span>
   </button>
   <button data-panel="overview" aria-current="page">
-    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 10h18M10 10v11"/></svg></span><span class="nav-label">概况</span>
+    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 10h18M10 10v11"/></svg></span><span class="nav-label">课题</span>
   </button>
-  <button data-panel="library" class="group-start">
-    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4c3 0 6 0 9 2 3-2 6-2 9-2v15c-3 0-6 0-9 2-3-2-6-2-9-2ZM12 6v15"/></svg></span><span class="nav-label">知识库</span>
-  </button>
-  <button data-panel="memory">
-    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="15" height="18" rx="2"/><path d="M3 8h4M3 16h4M12 3v9l2.5-2 2.5 2V3"/></svg></span><span class="nav-label">记忆</span>
-  </button>
-  <button data-panel="explore">
-    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="m16.5 7.5-3 6-6 3 3-6Z"/></svg></span><span class="nav-label">探索</span>
+  <button data-panel="research">
+    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4c3 0 6 0 9 2 3-2 6-2 9-2v15c-3 0-6 0-9 2-3-2-6-2-9-2ZM12 6v15"/></svg></span><span class="nav-label">研究</span>
   </button>
   <button data-panel="server" class="group-start">
-    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h1M7 17.5h1"/></svg></span><span class="nav-label">服务器文件</span>
+    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h1M7 17.5h1"/></svg></span><span class="nav-label">文件</span>
   </button>
   <button id="terminalTab" data-panel="terminal" hidden>
     <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="m7 9 3.5 3L7 15m6 0h4"/></svg></span><span class="nav-label">终端</span>
   </button>
   <button data-panel="templates">
-    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16M8 16v-5m5 5V5m5 11V8"/></svg></span><span class="nav-label">图表模板</span>
+    <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16M8 16v-5m5 5V5m5 11V8"/></svg></span><span class="nav-label">图表</span>
   </button>
 </nav>
 <div class="desk-actions">
@@ -194,9 +190,75 @@
     <small id="chatDestination"></small>
   </div>
 </section>
-<section id="overview" class="panel">
-  <form id="briefForm">
+<section id="overview" class="panel" aria-label="课题">
+  <div id="projectTabs" role="tablist" aria-label="课题视图">
+    <button id="projectSummaryTab" role="tab" aria-controls="projectSummary" aria-selected="true">课题主页</button>
+    <button id="projectMemoryTab" role="tab" aria-controls="memory" tabindex="-1" aria-selected="false" aria-keyshortcuts="Alt+4">课题记忆</button>
+    <button id="projectReviewTab" role="tab" aria-controls="projectReview" tabindex="-1" aria-selected="false">待确认 <span id="pendingCount" hidden></span></button>
+    <button id="projectHistoryTab" role="tab" aria-controls="projectHistory" tabindex="-1" aria-selected="false">研究历程</button>
+  </div>
+  <div id="projectStatus" role="status"></div>
+  <div id="projectSummary" class="project-page" role="tabpanel" aria-labelledby="projectSummaryTab">
+    <div class="project-intro">
+      <div><h1 id="projectName"></h1><small id="projectUpdated"></small></div>
+      <button id="editProjectBrief" class="primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12a2.83 2.83 0 0 1 4 4L8 20l-5 1zM14 6l4 4"/></svg><span>编辑概况</span></button>
+    </div>
+    <div class="project-columns">
+      <div>
+        <section class="project-card" id="currentBrief" aria-label="已保存的课题概况">
+          <div><h2>研究方向</h2><p id="currentDirection"></p></div>
+          <div><h2>研究计划</h2><p id="currentPlan"></p></div>
+          <div><h2>已有数据</h2><p id="currentDatasets"></p></div>
+        </section>
+        <section class="project-card">
+          <div class="project-title"><h2>课题记忆</h2><button id="openMemory">查看与编辑</button></div>
+          <p id="currentMemory"></p>
+        </section>
+      </div>
+      <aside>
+        <section class="project-card" id="agentCard">
+          <div class="project-title"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21v-7M12 16C4 16 3 12 3 7c7 0 9 4 9 9Zm0-3c0-7 4-10 10-10 0 6-3 10-10 10Z"/></svg>更新建议</h2><button id="reviewUpdates">查看</button></div>
+          <div id="agentSummary"></div>
+          <button id="summarizeChat">整理近期对话</button>
+        </section>
+        <section class="project-card">
+          <div class="project-title"><h2>研究资料</h2></div>
+          <div class="project-links"><button id="openLibrary"></button><button id="openQuestions"></button><button id="openNotes"></button></div>
+          <div id="recentPapers"></div>
+        </section>
+        <section class="project-card">
+          <div class="project-title"><h2>最近变更</h2><button id="openHistory">查看历程</button></div>
+          <div id="recentChanges"></div>
+        </section>
+      </aside>
+    </div>
+  </div>
+  <div id="projectReview" class="project-page" role="tabpanel" aria-labelledby="projectReviewTab" hidden>
+    <div class="project-intro">
+      <h1>待确认的更新</h1><button id="reviewChat">整理近期对话</button>
+    </div>
+    <div class="project-setting">
+      <label><input type="checkbox" id="autoSuggest"> 从新对话自动整理建议</label>
+      <small>在本机识别你明确表达的计划、决定和观察。逐条确认后才更新主页。不会读取终端或个人记忆。</small>
+      <details id="autoDetails">
+        <summary>用本机模型补充识别</summary>
+        <p class="hint">仅本次打开课题期间生效。启用后，规则未识别的新提问会自动发给所选的本机 Ollama 模型。含个人记忆的轮次会跳过，回复、附件和历史对话不发送。</p>
+        <div class="toolbar"><button id="listAutoModels">查找本机模型</button>
+          <select id="autoModel" hidden aria-label="自动整理模型"></select>
+          <button id="useAutoModel" hidden>启用</button><button id="stopAutoModel" hidden>停止</button>
+        </div>
+        <small id="autoStatus" role="status"></small>
+      </details>
+    </div>
+    <div id="suggestionList"></div>
+  </div>
+  <div id="projectHistory" class="project-page" role="tabpanel" aria-labelledby="projectHistoryTab" hidden>
+    <div class="project-intro"><h1>研究历程</h1><small>恢复会生成新版本，原记录保留。</small></div>
+    <div id="historyList"></div><button id="moreProjectHistory" hidden>查看更早的记录</button>
+  </div>
+  <form id="briefForm" hidden>
     <div class="brief-title">
+      <button type="button" id="backToSummary" aria-label="返回课题主页" title="返回课题主页，保留草稿"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
       <h1><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 10h18M10 10v11"/></svg>课题概况</h1>
       <span id="briefStatus" role="status"></span>
       <button class="primary" id="saveBrief" type="submit" title="保存课题概况 (Ctrl+S)" aria-keyshortcuts="Control+S Meta+S">保存课题概况<kbd aria-hidden="true">Ctrl+S</kbd></button>
@@ -231,8 +293,7 @@
       </svg>
     </template>
   </form>
-</section>
-<section id="memory" class="panel" hidden>
+<section id="memory" role="tabpanel" aria-labelledby="projectMemoryTab" hidden>
   <form id="memoryForm">
     <div class="memory-title">
       <h1><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="15" height="18" rx="2"/><path d="M3 8h4M3 16h4M12 3v9l2.5-2 2.5 2V3"/></svg>课题记忆</h1>
@@ -249,11 +310,11 @@
           <span>插入标题</span>
           <button type="button" data-heading="术语约定">术语约定</button>
           <button type="button" data-heading="已确认结论">已确认结论</button>
-          <button type="button" data-heading="下一步">下一步</button>
+          <button type="button" data-heading="研究决策">研究决策</button><button type="button" data-heading="研究观察">研究观察</button>
         </div>
         <small id="memoryReadHint" hidden>Markdown 预览</small>
       </div>
-      <textarea id="memoryText" rows="12" maxlength="24000" aria-label="长期记忆" aria-describedby="memoryTip" placeholder="记下需要沿用的约定、已确认的结论或下一步计划。支持 Markdown。"></textarea>
+      <textarea id="memoryText" rows="12" maxlength="24000" aria-label="长期记忆" aria-describedby="memoryTip" placeholder="记录决策依据、研究观察和已确认的结论。计划可在主页编辑。支持 Markdown。"></textarea>
       <article id="memoryPreview" class="remote-md" aria-label="记忆预览" tabindex="0" hidden></article>
       <div class="memory-foot">
         <span id="memoryStatus" role="status"></span>
@@ -266,37 +327,80 @@
     </p>
   </form>
 </section>
-<section id="library" class="panel" hidden><h1>课题知识库</h1>
-  <div class="toolbar"><button id="localImport">导入本地文献</button><button id="onlineImport">导入在线文献</button>
-  <input id="localDocs" type="file" accept=".pdf,.docx,.md,.txt" multiple hidden></div>
-  <p class="hint">支持 PDF、DOCX、Markdown 和 TXT。课题文件夹保留本地原件，在线和扩展文献按实际收录的摘要、正文或摘录归档。</p>
-  <p id="importStatus" role="status"></p>
-  <label for="kbQuery">检索当前课题的文献</label><input type="search" maxlength="300" id="kbQuery" placeholder="题名、来源或正文关键词">
-  <div id="docList" class="records"></div>
 </section>
-<section id="explore" class="panel" hidden>
-  <div class="explore-heading">
-    <h1><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="m16.5 7.5-3 6-6 3 3-6Z"/></svg>研究探索</h1>
-    <button id="exploreBrief" class="subtle">查看课题概况 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+<dialog id="reviewDialog" class="project-dialog" aria-labelledby="reviewTitle">
+  <form id="reviewForm">
+    <h2 id="reviewTitle">核对更新</h2>
+    <div id="reviewProvenance"></div>
+    <label for="reviewTarget">写入位置</label>
+    <select id="reviewTarget"></select>
+    <label for="reviewMode">更新方式</label>
+    <select id="reviewMode"><option value="append">追加到末尾</option><option value="replace">替换这一栏</option></select>
+    <details id="previousDetails"><summary>查看当前内容</summary><div class="project-text" id="previousValue"></div></details>
+    <label for="reviewText">建议内容，可直接修改</label>
+    <textarea id="reviewText" rows="5" required maxlength="12000"></textarea>
+    <details open><summary>保存后这一栏的内容</summary><div id="reviewPreview" class="project-text"></div></details>
+    <div id="reviewError" class="error" role="status"></div>
+    <div class="actions"><button id="cancelReview" type="button">取消</button><button class="primary" id="approveUpdate">确认更新</button></div>
+  </form>
+</dialog>
+<dialog id="historyDialog" class="project-dialog" aria-labelledby="versionTitle">
+  <h2 id="versionTitle">历史版本</h2>
+  <div id="versionDetails"></div>
+  <div id="versionStatus" role="status"></div>
+  <div class="actions"><button class="closeDialog">关闭</button><button id="restoreVersion">恢复此版本</button></div>
+</dialog>
+<dialog id="projectDigest" class="project-dialog" aria-labelledby="digestHeading">
+  <h2 id="digestHeading">整理近期对话</h2>
+  <p class="hint">从最近的对话里选择你的原话。已排除引用个人记忆的轮次和识别出的敏感内容。整理结果只进入待确认列表。</p>
+  <div id="digestChoices"></div>
+  <div class="actions"><button id="digestConnect">连接本机 Ollama</button><select id="digestModel" aria-label="本机模型" hidden></select></div>
+  <p class="hint" id="digestNotice">默认在本机按规则整理，无需模型。</p>
+  <div id="digestStatus" role="status"></div>
+  <div class="actions"><button id="cancelDigest">关闭</button><button id="runDigest" class="primary">整理所选内容</button></div>
+</dialog>
+<section id="research" class="panel" hidden aria-label="研究">
+  <div class="research-heading">
+    <div role="tablist" id="researchTabs" aria-label="研究工作区">
+      <button id="exploreLibraryTab" role="tab" aria-selected="true" aria-controls="library">知识库</button>
+      <button id="exploreSearchTab" role="tab" aria-selected="false" aria-controls="exploreSearch" tabindex="-1">文献发现</button>
+      <button id="exploreIdeasTab" role="tab" aria-selected="false" aria-controls="exploreIdeas" aria-keyshortcuts="Alt+5" tabindex="-1">研究探索</button>
+      <button id="exploreSavedTab" role="tab" aria-selected="false" aria-controls="exploreSaved" tabindex="-1">研究笔记</button>
+    </div>
+    <button id="exploreBrief" class="subtle">查看课题主页 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
   </div>
-  <div class="explore-layout">
+  <section id="library" class="paper" role="tabpanel" aria-labelledby="exploreLibraryTab">
+    <div class="library-tools">
+      <input type="search" maxlength="300" id="kbQuery" aria-label="检索当前课题的文献" placeholder="搜索题名、来源或正文">
+      <button id="localImport" class="primary">导入本地文献</button>
+      <button id="onlineImport">导入在线文献</button>
+      <input id="localDocs" type="file" accept=".pdf,.docx,.md,.txt" multiple hidden>
+    </div>
+    <p class="hint">支持 PDF、DOCX、Markdown 和 TXT。课题文件夹保留本地原件，在线文献按摘要、正文或摘录归档。</p>
+    <p id="importStatus" role="status"></p>
+    <div id="librarySelection" class="toolbar" hidden>
+      <span id="libraryCount" role="status"></span>
+      <button id="libraryClear" class="subtle">清空选择</button>
+      <button id="libraryNote">关联到笔记</button>
+      <button id="libraryDiscover">查找相关文献</button>
+      <button id="libraryIdeas" class="primary">带入研究探索</button>
+    </div>
+    <div id="docList" class="records"></div>
+  </section>
+  <div id="explore" hidden>
+   <div class="explore-layout">
     <aside class="paper" aria-labelledby="evidenceTitle">
       <div class="explore-heading"><h2 id="evidenceTitle">参考文献</h2><span id="evidenceCount" role="status"></span></div>
       <input id="evidenceFilter" type="search" placeholder="筛选标题或来源" aria-label="筛选参考文献" maxlength="300">
       <div id="evidenceList"></div>
       <div class="explore-tools">
         <button id="exploreLibrary" class="subtle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>去知识库</button>
-        <button id="defaultEvidence" class="subtle" title="选中前 3 篇文献">恢复默认</button>
+        <button id="defaultEvidence" class="subtle" title="选中知识库中最近导入的 3 篇文献">选前 3 篇</button>
         <button id="clearEvidence" class="subtle" title="清空所选参考文献">清空选择</button>
       </div>
     </aside>
     <div class="paper">
-      <div role="tablist" aria-label="探索工具">
-        <button id="exploreSearchTab" role="tab" aria-selected="true" aria-controls="exploreSearch">文献检索</button>
-        <button id="exploreIdeasTab" role="tab" aria-selected="false" aria-controls="exploreIdeas" tabindex="-1">研究问题</button>
-        <button id="exploreSavedTab" role="tab" aria-selected="false" aria-controls="exploreSaved" tabindex="-1">已保存 <span id="savedCount">0</span></button>
-      </div>
-      <section id="exploreSearch" role="tabpanel" aria-labelledby="exploreSearchTab">
+      <section id="exploreSearch" role="tabpanel" aria-labelledby="exploreSearchTab" hidden>
         <div class="explore-heading">
           <label for="expandQuery">背景文献检索式</label>
           <button class="subtle" id="suggestQuery" title="从课题与文献提取词项" aria-label="从课题与文献提取词项">提取关键词</button>
@@ -305,7 +409,7 @@
           <input id="expandQuery" type="search" placeholder="关键词、标题、DOI 或检索式">
           <button id="expandSearch" class="primary" aria-label="检索背景文献"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>检索</button>
         </div>
-        <p class="hint">仅将检索式发送至 Europe PMC。留空时从课题概况和所选文献提取关键词。</p>
+        <p class="hint">仅将检索式发送至 Europe PMC。留空时从课题概况和所选文献提取关键词，搜索结果可按需导入知识库。</p>
         <p id="expandStatus" role="status"></p><div id="expandResults"></div>
       </section>
       <section id="exploreIdeas" role="tabpanel" aria-labelledby="exploreIdeasTab" hidden>
@@ -319,14 +423,38 @@
         <p id="ideaStatus" role="status"></p><div id="ideaResults"></div>
       </section>
       <section id="exploreSaved" role="tabpanel" aria-labelledby="exploreSavedTab" hidden>
+        <div class="explore-heading">
+          <h2>笔记 <span class="research-count" id="noteCount">0</span></h2>
+          <button id="newNote" class="primary" aria-controls="researchNoteForm" aria-expanded="false">新建笔记</button>
+        </div>
+        <p class="hint">笔记和假设仅供本课题使用。送至课题主页后，需由你核对并确认。</p>
+        <form id="researchNoteForm" hidden>
+          <label for="researchNoteTitle">标题</label>
+          <input id="researchNoteTitle" maxlength="160" placeholder="留空时取正文首行">
+          <label for="researchNoteBody">笔记正文</label>
+          <textarea id="researchNoteBody" rows="6" maxlength="12000" required placeholder="记下阅读摘录、观察或待验证的想法"></textarea>
+          <div class="explore-heading">
+            <span class="hint">关联文献 <span id="noteRefCount"></span></span>
+            <button id="attachEvidence" class="subtle" type="button">关联所选文献</button>
+          </div>
+          <div id="noteRefs"></div>
+          <div class="toolbar">
+            <button type="submit" id="saveResearchNote" class="primary" aria-keyshortcuts="Control+S Meta+S">保存笔记</button>
+            <button id="cancelResearchNote" type="button">取消</button>
+            <span class="hint" id="researchNoteState"></span>
+          </div>
+        </form>
+        <p id="noteStatus" role="status"></p>
+        <div id="researchNotes"></div>
+        <h2 class="saved-heading">已存问题与假设 <span class="research-count" id="savedCount">0</span></h2>
         <p id="savedStatus" role="status"></p><div id="savedIdeas"></div>
         <div id="savedEmpty">
-          <h2>还没有保存的研究问题</h2>
-          <p class="hint">核对文献依据后，可将问题和验证方法一起保存在本课题。</p>
-          <button id="goIdeas">前往研究问题</button>
+          <p class="hint">暂无已存问题。可在研究探索中核对文献依据，保存问题和验证方法。</p>
+          <button id="goIdeas">前往研究探索</button>
         </div>
       </section>
     </div>
+   </div>
   </div>
 </section>
 <section id="server" class="panel" hidden>
@@ -1087,4 +1215,7 @@ draw();
 </script><script src="/personal-core.js"></script>
 <script src="/personal-space.js"></script>
 <script src="/personal-chat.js"></script>
-<script src="/chat-view.js"></script><script src="/chat.js"></script><script src="/keybindings.js"></script><!--native-terminal--><script src="/research.js"></script><script src="/shortcuts.js"></script></html>
+<script src="/chat-view.js"></script><script src="/chat.js"></script><script src="/keybindings.js"></script><!--native-terminal--><script src="/project-suggestions.js"></script>
+<script src="/research.js"></script>
+<script src="/project-home.js"></script>
+<script src="/research-workspace.js"></script><script src="/shortcuts.js"></script></html>

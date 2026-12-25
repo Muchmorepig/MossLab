@@ -190,7 +190,8 @@ def check_reflected_key(page, url, streams, calls):
 
 def check_chat(page, folder):
     memory = "约定图中始终使用样品编号 ML-42"
-    page.locator('#tabs [data-panel="memory"]').click()
+    page.locator("#tabs [data-panel=overview]").click()
+    page.locator("#projectMemoryTab").click()
     page.locator("#memoryText").fill(memory)
     page.locator("#saveMemory").click()
     expect(page.locator("#memoryStatus")).to_have_text("已保存")
@@ -298,10 +299,13 @@ def check_chat(page, folder):
     expect(page.locator("#chatModel")).to_have_value("api-model")
     expect(page.locator("#chatKey")).to_have_value("")
     page.locator("#modelDialog .closeDialog").click()
-    page.locator('#tabs [data-panel="memory"]').click()
+    page.locator("#tabs [data-panel=overview]").click()
+    page.locator("#projectMemoryTab").click()
     expect(page.locator("#memoryText")).to_have_value(memory)
     page.locator('#tabs [data-panel="chat"]').click()
     page.get_by_role("button", name="加入记忆", exact=True).last.click()
+    expect(page.locator("#tabs [data-panel=overview]")).to_have_attribute("aria-current", "page")
+    expect(page.locator("#memoryText")).to_be_visible()
     expect(page.locator("#memoryText")).to_have_value(memory + "\n\n" + answers.last.inner_text())
     assert (folder / "memory/MEMORY.md").read_text("utf-8") == memory
     page.locator("#memoryText").fill(memory)
