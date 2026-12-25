@@ -36,7 +36,8 @@ def check_mobile(page):
                 route.fulfill(status=400, json={"error": "微信服务正在更新，请稍后重试。"})
                 return
             # An old installer can report success with an old listener still running.
-            host.update(nativeAvailable=True, quickReplies=True, pacedDelivery=True, queuedDelivery=repairs > 2)
+            host.update(nativeAvailable=True, quickReplies=True, pacedDelivery=True,
+                        queuedDelivery=repairs > 2, fastDelivery=repairs > 2)
             host["diagnostics"] = dict(listener="已启动", poll="轮询中", inbound="<b>等待私聊</b>",
                                        outbound="尚未发送", hook="等待审批请求", unexpected="不显示",
                                        delivery="已提交 2 条，交回 Codex 1 条", session="Codex 2 启动时未启用微信")
@@ -77,6 +78,10 @@ def check_mobile(page):
         persistent, wechat = loc("#mobilePersistent"), loc("#mobileWechat")
         native, save = loc("#mobileNative"), loc("#mobileSave")
         tasks, quick = loc("#mobileTasks"), loc("#mobileQuick")
+        routing = loc('label[for="mobileWechat"]')
+        expect(routing.locator("strong")).to_contain_text("电脑连着该会话时在终端审批，断开后才转微信")
+        expect(routing).to_contain_text("切换标签或最小化可能仍保持连接")
+        expect(routing).to_contain_text("接回会话后，未处理的审批交回终端")
         expect(persistent).not_to_be_checked()
         expect(wechat).to_be_disabled()
         expect(native).to_be_hidden()
@@ -95,6 +100,9 @@ def check_mobile(page):
         expect(code).to_have_value("")
         expect(loc("#mobileAccount")).to_contain_text("待审批")
         expect(diagnostics).to_contain_text("未提供诊断信息")
+        expect(diagnostics.locator("dl")).to_be_hidden()
+        expect(repair).to_be_visible()
+        expect(quick).to_be_hidden()
         repair.click()
         expect(loc("#mobileError")).to_contain_text("微信服务正在更新")
         expect(repair).to_be_enabled()
@@ -110,6 +118,8 @@ def check_mobile(page):
         repair.click()
         expect(loc("#mobileNote")).to_contain_text("重新私聊")
         expect(loc("#mobileStatus")).not_to_contain_text("修复微信连接")
+        diagnostics.locator("summary").click()
+        expect(diagnostics.locator("dl")).to_be_visible()
         expect(diagnostics.locator("dd")).to_have_count(7)
         expect(diagnostics).to_contain_text("已提交 2 条，交回 Codex 1 条")
         expect(diagnostics).to_contain_text("Codex 会话")
@@ -125,6 +135,9 @@ def check_mobile(page):
                     history=[{"id": "DEMO2", "command": "ls", "time": "10:20 UTC", "decision": "拒绝"}])
         loc("#mobileRefresh").click()
         expect(loc("#mobilePending")).to_contain_text("<b>pwd</b>")
+        expect(quick).to_be_visible()
+        assert loc("#mobilePending").evaluate(
+            "n => n.getBoundingClientRect().top < document.getElementById('mobilePersistent').getBoundingClientRect().top")
         expect(diagnostics).to_contain_text("已收到私聊")
         expect(loc("#mobilePending b")).to_have_count(0)
         loc("#mobileHistory summary").click()
@@ -135,6 +148,7 @@ def check_mobile(page):
         expect(tasks).to_be_visible()
         expect(tasks).not_to_be_checked()
         expect(loc("#mobileSetup")).to_contain_text("Ask for approval")
+        expect(loc("#mobileSetup ol")).to_be_visible()
         save.click()
         expect(loc("#mobileNote")).to_contain_text("/hooks")
         assert calls[-2]["action"] == "save" and not calls[-2]["native"] and not calls[-2]["tasks"]
@@ -160,9 +174,22 @@ def check_mobile(page):
         pending, host["pending"] = host["pending"], []
         repair.click()
         expect(loc("#mobileNote")).to_contain_text("已确认连续审批服务运行中")
+        expect(loc("#mobileNote")).not_to_contain_text("重新私聊")
+        expect(quick).to_be_hidden()
         assert [c["action"] for c in calls[previous:]] == ["status", "repair", "status"]
         expect(save).to_be_disabled()
         expect(wechat).to_be_checked()
+        host["fastDelivery"] = False
+        previous = len(calls)
+        loc("#mobileRefresh").click()
+        expect(loc("#mobileStatus")).to_contain_text("修复微信连接")
+        expect(loc("#mobileNote")).to_contain_text("自动切换审批尚未就绪")
+        expect(repair).to_be_enabled()
+        repair.click()
+        expect(loc("#mobileNote")).to_contain_text("已确认连续审批服务运行中")
+        expect(loc("#mobileStatus")).not_to_contain_text("修复微信连接")
+        expect(quick).to_be_hidden()
+        assert [c["action"] for c in calls[previous:]] == ["status", "repair", "status"]
         host["pending"] = pending
         host["pending"][0]["delivery"] = "已提交，已取得消息编号"
         del host["pacedDelivery"]
@@ -227,6 +254,9 @@ def check_mobile(page):
         expect(wechat).to_be_checked()
         expect(native).to_be_checked()
         expect(tasks).to_be_checked()
+        expect(diagnostics.locator("dl")).to_be_hidden()
+        expect(loc("#mobileSetup ol")).to_be_hidden()
+        expect(quick).to_be_visible()
         tasks.uncheck()
         loc("#mobileRefresh").click()
         expect(save).to_be_enabled()

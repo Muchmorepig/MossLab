@@ -452,7 +452,12 @@ def persistent_codex(argv, slot, wechat, lane, intent):
     name = tmux_name(slot, lane)
     os.environ["MOSSLAB_WECHAT"] = "1" if wechat else "0"
     mask = prepare_tmux()
-    argv = ["/bin/sh", "-c", 'umask "$1" && shift && exec "$@"', "sh", f"{mask:04o}", *argv]
+    # Preserve pane identity if a CLI strips the standard TMUX variable
+    # from the hook environment. Only trust it after checking the live server.
+    launch = 'umask "$1" && shift && exec "$@"'
+    if wechat:
+        launch = 'export MOSSLAB_TMUX="$TMUX"; ' + launch
+    argv = ["/bin/sh", "-c", launch, "sh", f"{mask:04o}", *argv]
     # The pane's -c is a tmux format. Look up the original directory once so
     # literal # sequences, spaces and shell metacharacters in paths stay data.
     # An explicit new launch must fail if another window won the race. A

@@ -5,22 +5,26 @@ errors and unsupported requests leave Codex's normal approval flow in charge.
 """
 from contextlib import contextmanager
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
+import queue
 import re
 import secrets
+import shutil
 import socket
 import sqlite3
+import stat
 import subprocess
 import sys
+import threading
 import time
 
 HOME = Path.home() / ".local/share/mosslab-mobile"
 if __name__ == "__main__":
     # Under python -I, don't search the project, PYTHONPATH or user site.
     sys.path.insert(0, str(HOME))
-import wechat_ilink as wx
 
 TTL = 300
 # The listener and every hook are separate processes sharing one conversation.
@@ -28,11 +32,11 @@ SEND_GAP = .55
 PENDING_QUERY = object()
 QUERY_ONLY = object()
 QUERY_WINDOW = 30
-ACK_DELAY = 1.2
+ACK_IDLE = .8  # Only the reply worker waits. Never delay receiving a decision.
 ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 ANSWER = re.compile(r"(同意|拒绝) ?([0-9]{4}|[" + ALPHABET + r"]{10})")
 QUOTE_ACTIONS = {"1": "同意", "2": "拒绝", "同意": "同意", "拒绝": "拒绝"}
-HELP = "MossLab · 未处理。请引用原审批消息回复 1 同意、2 拒绝，或发「待审批」查看四位短码。"
+HELP = "未处理。引用原通知回 1 同意、2 拒绝。发「待审批」查短码。"
 MAX_BODY = 1800  # UTF-8 bytes, always send the entire request or defer locally.
 # Defence in depth for the optional full-text mode, not a general secret scanner.
 SENSITIVE = re.compile(
@@ -80,9 +84,9 @@ LABELS = {"allow": "已同意一次", "deny": "已拒绝", "expired": "已超时
 ACTIVE = "('pending','yes','no')"
 
 
-def connect():
+def connect(timeout=4):
     os.umask(0o077)
-    db = sqlite3.connect(str(HOME / "mobile.sqlite3"), timeout=4, isolation_level=None)
+    db = sqlite3.connect(str(HOME / "mobile.sqlite3"), timeout=timeout, isolation_level=None)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA secure_delete=ON")
     db.executescript(SCHEMA)
@@ -133,6 +137,8 @@ def revoke(db, slot=None, keep_tasks=False):
     db.execute("DELETE FROM projects" + where, args)
     db.execute(f"UPDATE requests SET state='revoked' WHERE state IN {ACTIVE}"
                + (" AND slot=?" if slot else ""), args)
+    db.execute("""UPDATE approval_delivery SET label='未发送' WHERE label IN ('等待发送','微信限流，等待重试')
+                  AND id IN (SELECT id FROM requests WHERE state='revoked')""")
     if slot:
         db.execute("DELETE FROM state WHERE key=?", ("native:" + slot,))
         if not keep_tasks and read(db, "task_target") == slot:
@@ -286,16 +292,18 @@ def status(db, slot):
                                        and running()),
                     queuedDelivery=bool(read(db, "epoch") and read(db, "queue_worker") == read(db, "epoch")
                                         and running()),
+                    fastDelivery=bool(read(db, "epoch") and read(db, "fast_worker") == read(db, "epoch")
+                                      and running()),
                     history=history[:20])
 
 
 def describe(row, original):
     code = row["code"]
-    how = ("引用本条回复 1 同意、2 拒绝\n或直接发" if original and code else "直接发")
+    how = "引用回 1 同意、2 拒绝\n或发 " if original and code else "发 "
     # A legacy listener still needs its original space-separated request ID.
     suffix = code or " " + row["id"]
     return (f"{row['label']} · 剩余 {max(0, int(row['expires'] - time.time()))} 秒\n"
-            f"{row['command']}\n{how}「同意{suffix}」或「拒绝{suffix}」")
+            f"{row['command']}\n{how}同意{suffix} / 拒绝{suffix}")
 
 
 def notices(db, ident=None, included=None):
@@ -324,14 +332,59 @@ def notices(db, ident=None, included=None):
         if recent:
             stamp, reason = json.loads(recent[0])
             if 0 <= time.time() - stamp < 300:
-                return "MossLab · 暂无待审批请求。最近未转发的原因：" + reason + "。已弹到终端的申请请在电脑上处理。"
-        return ("MossLab · 暂无待审批请求。已弹到终端的申请请在电脑上处理。"
-                "若电脑还在等审批，请在该会话输入 /hooks，核对 MossLab 的 PermissionRequest 是否启用并已信任。")
-    return "MossLab · Codex 单次审批（可能超出沙箱）\n" + "\n\n".join(lines)
+                return "暂无待审批请求。最近未转发：" + reason
+        return "暂无待审批请求。终端已有提示时，请在电脑上确认。"
+    return "Codex 单次审批 · 可能超出沙箱\n" + "\n\n".join(lines)
 
 
-class ApprovalConfirmation(str):
-    """Give the next approval priority over this optional acknowledgement."""
+class ApprovalConfirmation:
+    def __init__(self, ident, verb, code):
+        self.ident = ident
+        self.label = f"{verb} {code}"
+
+
+def wake_address(ident):
+    # Linux abstract datagrams leave no files behind, even if Codex kills a
+    # hook. This is a wake-up hint only. Decisions are always re-read from SQL.
+    token = hashlib.sha256(ident.encode("ascii")).hexdigest()[:24]
+    return f"\0mosslab-{os.getuid()}-{token}"
+
+
+def wake_hook(ident):
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+            sock.setblocking(False)
+            sock.sendto(b".", wake_address(ident))
+    except OSError:
+        pass  # hook is still sending, has exited, or uses the polling fallback
+
+
+@contextmanager
+def wake_listener(ident):
+    sock = None
+    try:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        sock.bind(wake_address(ident))
+        sock.settimeout(.5)
+    except OSError:
+        if sock:
+            sock.close()
+        sock = None
+
+    def wait():
+        if sock is None:
+            time.sleep(.1)
+            return
+        try:
+            sock.recv(1)
+        except socket.timeout:
+            pass
+
+    try:
+        yield wait
+    finally:
+        if sock:
+            sock.close()
 
 
 def handle_message(db, epoch, msg):
@@ -377,24 +430,37 @@ def handle_message(db, epoch, msg):
     if not changed:
         return "MossLab · 申请不存在、已处理或已过期。请发「待审批」查看当前申请。"
     row = db.execute("SELECT code FROM approval_codes WHERE id=?", (ident,)).fetchone()
-    return ApprovalConfirmation(f"MossLab · 已收到「{verb} {row[0] if row else ident}」。执行结果以 Codex 终端为准。")
+    return ApprovalConfirmation(ident, verb, row[0] if row else ident)
 
 
-def deliver(db, epoch, account, context, text, ident=None, parent=None, deadline=None):
-    # Serialize pushes, query results and acknowledgements across SSH sessions.
-    # Never hold the SQLite writer lock over a sleep or an HTTPS request.
+@contextmanager
+def send_slot(db):
+    # Quotes must wait for a receipt currently in flight, never for the
+    # inter-message gap or a rate-limit backoff before the next send.
     with (HOME / "outbound.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        for attempt in range(2):
-            listed = []
-            target = ident
+        while True:
+            fcntl.flock(lock, fcntl.LOCK_EX)
             elapsed = time.monotonic() - read(db, "last_send", 0)
-            if 0 <= elapsed < SEND_GAP:
-                time.sleep(SEND_GAP - elapsed)
+            delay = read(db, "send_gap", SEND_GAP)
+            if not 0 <= elapsed < delay:
+                break
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            time.sleep(delay - elapsed)
+        yield
+
+
+def deliver(db, epoch, account, context, text, ident=None, parent=None, deadline=None, ack_for=None, source=None):
+    import wechat_ilink as wx
+    # Serialize pushes and replies across SSH sessions. No sleep or network
+    # call inside a SQLite transaction. Revalidate the request on every retry.
+    for attempt in range(2):
+        with send_slot(db):
+            if ident and session_route(*source) != "detached":
+                return False
+            listed = []
             with transaction(db):
                 if epoch != read(db, "epoch") or read(db, "expired"):
                     return False
-                inbound = read(db, "last_input")
                 if ident:
                     if os.getppid() != parent or time.monotonic() >= deadline or not online(db):
                         return False
@@ -404,30 +470,13 @@ def deliver(db, epoch, account, context, text, ident=None, parent=None, deadline
                         return False
                 elif text is PENDING_QUERY:
                     text = notices(db, included=listed)
-                elif isinstance(text, ApprovalConfirmation):
-                    # A hook that already used this fresh conversation takes
-                    # precedence. Never mix two decisions in a quoted card.
-                    if inbound and inbound == read(db, "last_push_input"):
+                elif ack_for is not None:
+                    # Do not consume a fresh reply context or repeat the next
+                    # operation. Only acknowledge the last quiet batch.
+                    if ack_for != read(db, "last_input") or db.execute(
+                            "SELECT 1 FROM requests WHERE epoch=? AND state='pending' AND expires>? LIMIT 1",
+                            (epoch, time.time())).fetchone():
                         return True
-                    next_row = db.execute("""SELECT r.id,d.label FROM requests r
-                        JOIN projects p ON p.slot=r.slot JOIN approval_delivery d ON d.id=r.id
-                        WHERE r.epoch=? AND r.state='pending' AND r.expires>?
-                        ORDER BY r.rowid LIMIT 1""", (epoch, time.time())).fetchone()
-                    if next_row:
-                        if next_row["label"] == "等待发送":
-                            return True
-                        if not next_row["label"].startswith("已"):
-                            # Unconfirmed delivery is owner-pull only. Never
-                            # replay a possibly delivered command on timeout.
-                            text += " 另有申请未确认送达，请发「待审批」查询。"
-                        else:
-                            target = next_row["id"]
-                    if target:
-                        card = notices(db, target)
-                        if not card:
-                            return False
-                        text = "上一条已处理。以下是另一条仍待确认的申请。\n" + card
-                        context = read(db, "context")
             try:
                 receipt = wx.send(account, context, text)
             except wx.IlinkError as exc:
@@ -439,27 +488,26 @@ def deliver(db, epoch, account, context, text, ident=None, parent=None, deadline
                 with transaction(db):
                     if epoch == read(db, "epoch"):
                         put(db, "last_send", time.monotonic())
+                        put(db, "send_gap", 2 if retry else SEND_GAP)
                         record(db, "outbound", result)
                         if ident:
                             db.execute("UPDATE approval_delivery SET label=? WHERE id=?", (result, ident))
                 if not retry:
                     return QUERY_ONLY if recover else False
-                time.sleep(2)
                 continue
-            break
-        result = "已提交，已取得消息编号" if receipt else "已提交，接口未返回消息编号"
-        with transaction(db):
-            if epoch == read(db, "epoch"):
-                put(db, "last_send", time.monotonic())
-                record(db, "outbound", result)
-                if target:
-                    put(db, "last_push_input", inbound)
-                    db.execute("UPDATE approval_delivery SET label=? WHERE id=?", (result, target))
-                for item in listed:
-                    db.execute("""UPDATE approval_delivery SET label='已通过待审批查询提交'
-                                  WHERE id=? AND label LIKE '%可发「待审批」查询'""", (item,))
-                save_receipt(db, receipt, target)
-    return True
+            result = "已提交，已取得消息编号" if receipt else "已提交，接口未返回消息编号"
+            with transaction(db):
+                if epoch == read(db, "epoch"):
+                    put(db, "last_send", time.monotonic())
+                    put(db, "send_gap", SEND_GAP)
+                    record(db, "outbound", result)
+                    if ident:
+                        db.execute("UPDATE approval_delivery SET label=? WHERE id=?", (result, ident))
+                    for item in listed:
+                        db.execute("""UPDATE approval_delivery SET label='已通过待审批查询提交'
+                                      WHERE id=? AND label LIKE '%可发「待审批」查询'""", (item,))
+                    save_receipt(db, receipt, ident)
+            return True
 
 
 def save_receipt(db, receipt, ident):
@@ -474,7 +522,34 @@ def save_receipt(db, receipt, ident):
                    (SELECT id FROM requests WHERE state='pending'))""")
 
 
+def send_replies(outbox):
+    """One local writer for optional receipts and explicit user queries.
+
+    No work is granted here. A stopped listener never replays buffered text.
+    """
+    db = connect()
+    pending = None
+    while True:
+        try:
+            item = outbox.get(timeout=ACK_IDLE if pending else None)
+        except queue.Empty:
+            item, pending = pending, None
+        else:
+            if item[-1] is not None:
+                pending = item
+                continue
+            pending = None
+        epoch, account, context, text, ack_for = item
+        try:
+            deliver(db, epoch, account, context, text, ack_for=ack_for)
+        except (OSError, sqlite3.Error):
+            # Never retry an uncertain send. The listener can still take
+            # decisions and the owner can query live requests again.
+            continue
+
+
 def listen(db):
+    import wechat_ilink as wx
     epoch = read(db, "epoch")
     if not epoch:
         return
@@ -490,6 +565,9 @@ def listen(db):
             put(db, "quick_worker", epoch)
             put(db, "paced_worker", epoch)
             put(db, "queue_worker", epoch)
+            put(db, "fast_worker", epoch)
+        outbox = queue.Queue(maxsize=32)
+        threading.Thread(target=send_replies, args=(outbox,), daemon=True).start()
         delay = 1
         while True:
             epoch = read(db, "epoch")
@@ -498,6 +576,7 @@ def listen(db):
             account = read(db, "account")
             try:
                 report = {}
+                started = time.monotonic()
                 cursor, messages = wx.receive(account, read(db, "cursor", ""), report)
                 # A fast quoted reply can beat the HTTPS response carrying
                 # its message_id. Finish registering the receipt first, with
@@ -517,25 +596,40 @@ def listen(db):
                     for msg in messages:
                         reply = handle_message(db, epoch, msg)
                         if reply:
-                            replies.append((msg["context"], reply))
+                            replies.append((msg["context"], reply, msg["id"]))
                     put(db, "cursor", cursor)
                     db.execute("DELETE FROM processed WHERE rowid <= (SELECT max(rowid)-2048 FROM processed)")
-                if (any(isinstance(text, ApprovalConfirmation) for _, text in replies)
-                        and not db.execute("SELECT 1 FROM requests WHERE state='pending' LIMIT 1").fetchone()):
-                    # Let Codex finish the previous hook and launch a new one.
-                    # Do not hold the send lock or the SQLite writer here.
-                    time.sleep(ACK_DELAY)
-                for context, text in replies:
+                # Wake only after the cursor and all decisions commit. A slow
+                # HTTPS acknowledgement must not stall the next receive.
+                decisions = [text for _, text, _ in replies if isinstance(text, ApprovalConfirmation)]
+                for decision in decisions:
+                    wake_hook(decision.ident)
+                for context, text, mid in replies:
                     if epoch != read(db, "epoch"):
                         break
-                    if text is not PENDING_QUERY and not isinstance(text, str):
+                    ack_for = None
+                    if isinstance(text, ApprovalConfirmation):
+                        if text is not decisions[-1]:
+                            continue
+                        ack_for = mid
+                        summary = "、".join(d.label for d in decisions[:10])
+                        if len(decisions) > 10:
+                            summary += f"等 {len(decisions)} 条"
+                        text = f"已收到「{summary}」"
+                    elif text is not PENDING_QUERY and not isinstance(text, str):
                         import wechat_tasks
                         text = wechat_tasks.dispatch(db, epoch, text)
-                        if epoch != read(db, "epoch"):
-                            break
-                    deliver(db, epoch, account, context, text)
+                    try:
+                        outbox.put_nowait((epoch, account, context, text, ack_for))
+                    except queue.Full:
+                        # Drop feedback, never the committed decisions.
+                        with transaction(db):
+                            if epoch == read(db, "epoch"):
+                                record(db, "outbound", "回复积压，请稍后发「待审批」查询")
                 delay = 1
-                time.sleep(0.3)
+                if not messages:
+                    # Limit empty immediate responses, not normal long polls.
+                    time.sleep(max(0, .3 - (time.monotonic() - started)))
             except wx.IlinkExpired:
                 with transaction(db):
                     if epoch == read(db, "epoch"):
@@ -601,7 +695,50 @@ def review_text(event, native):
     return title + "\n│ " + command.replace("\n", "\n│ "), None
 
 
-def request(db, event, slot, root, parent):
+def session_route(slot, root):
+    """Require positive evidence that this exact MossLab pane is detached."""
+    lane = os.environ.get("MOSSLAB_LANE", "")
+    if not re.fullmatch("[0-4]", lane) or not re.fullmatch("[0-9a-f]{16,32}", slot):
+        return "unknown"
+    try:
+        # Match remote_pty.tmux_name, including the legacy primary lane.
+        key = os.fsencode(root) + b"\0" + slot.encode("ascii")
+        if lane != "0":
+            key += b"\0" + lane.encode("ascii")
+        name = "mosslab-" + hashlib.sha256(key).hexdigest()[:24]
+        marker = os.environ.get("TMUX") or os.environ.get("MOSSLAB_TMUX", "")
+        address, pid, sid = marker.rsplit(",", 2)
+        uid = os.getuid()
+        folder = Path(os.environ.get("TMUX_TMPDIR") or "/tmp") / f"tmux-{uid}"
+        sock = folder / name
+        if (not folder.is_absolute() or Path(address) != sock or not pid.isdigit() or not sid.isdigit()):
+            return "unknown"
+        parent, meta = folder.lstat(), sock.lstat()
+        if (not stat.S_ISDIR(parent.st_mode) or parent.st_uid != uid or parent.st_mode & 0o007
+                or not stat.S_ISSOCK(meta.st_mode) or meta.st_uid != uid):
+            return "unknown"
+        path = os.pathsep.join(p for p in os.get_exec_path() if os.path.isabs(p))
+        tmux = shutil.which("tmux", path=path)
+        if not tmux:
+            return "unknown"
+        args = [tmux, "-S", str(sock), "display-message", "-p", "-t", "=" + name + ":",
+                "#{session_name} #{pid} #{session_id} #{session_attached}"]
+        result = subprocess.run(args, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=.4, check=True)
+        session, server, current, clients = result.stdout.decode("ascii").split()
+        if session == name and server == pid and current == "$" + sid and clients.isdigit():
+            return "detached" if clients == "0" else "attached"
+    except (ValueError, OSError, subprocess.SubprocessError):
+        pass
+    return "unknown"
+
+
+def local_reason(route):
+    return ("电脑已连接，交回 Codex 终端审批" if route == "attached"
+            else "无法核实会话已断开，交回 Codex 终端审批")
+
+
+def request(db, event, slot, root, parent, route):
     if not os.path.isabs(root) or not re.fullmatch("[0-9a-f]{16,32}", slot):
         return
     with transaction(db):
@@ -611,6 +748,9 @@ def request(db, event, slot, root, parent):
             return
         if bound[0] != root:
             skipped(db, slot, "会话与当前课题目录绑定不一致，交回 Codex")
+            return
+        if route != "detached":
+            skipped(db, slot, local_reason(route))
             return
         field = "hook:" + slot
         if event.get("cwd") != root:
@@ -645,47 +785,75 @@ def request(db, event, slot, root, parent):
             db.execute("INSERT INTO approval_codes VALUES(?,?)", (ident, code))
         db.execute("INSERT INTO approval_delivery VALUES(?, '等待发送')", (ident,))
         record(db, field, "请求已生成，等待微信回复")
-    sent = deliver(db, epoch, account, context, None, ident, parent, deadline)
-    if sent is QUERY_ONLY:
-        # A timeout can follow actual delivery. Do not push a second copy.
-        # While the original hook is live, allow a short retrieval window.
-        until = min(deadline, time.monotonic() + QUERY_WINDOW)
-        while os.getppid() == parent and online(db) and time.monotonic() < until:
-            row = db.execute("""SELECT state,expires,label FROM requests JOIN approval_delivery USING(id)
-                           WHERE id=? AND epoch=?""", (ident, epoch)).fetchone()
-            if not row or row["state"] != "pending" or row["expires"] <= time.time():
-                break
+    with wake_listener(ident) as wait:
+        # One bounded send for this live hook. The terminal must be able to
+        # reclaim it even while the HTTP response or the channel lock is slow.
+        result = queue.Queue(maxsize=1)
+
+        def push():
+            sent = False
+            try:
+                sender = connect()
+                try:
+                    sent = deliver(sender, epoch, account, context, None, ident, parent, deadline,
+                                   source=(slot, root))
+                finally:
+                    sender.close()
+            except (ImportError, OSError, sqlite3.Error):
+                pass
+            finally:
+                result.put_nowait(sent)
+                wake_hook(ident)
+
+        threading.Thread(target=push, daemon=True).start()
+        return await_decision(db, epoch, slot, root, ident, parent, deadline, result, wait)
+
+
+def await_decision(db, epoch, slot, root, ident, parent, deadline, result, wait):
+    field = "hook:" + slot
+    # Keep the original request authoritative until it finishes. Take back an
+    # unanswered mobile prompt on reconnect, including during query recovery.
+    sent = None
+    while True:
+        if sent is None:
+            try:
+                sent = result.get_nowait()
+                query_until = min(deadline, time.monotonic() + QUERY_WINDOW)
+            except queue.Empty:
+                pass
+        row = db.execute("""SELECT state,expires,label FROM requests JOIN approval_delivery USING(id)
+                         WHERE id=? AND epoch=?""", (ident, epoch)).fetchone()
+        if not row or row["state"] not in ("yes", "no", "pending"):
+            return
+        route = session_route(slot, root)
+        if sent is QUERY_ONLY:
             if row["label"].startswith("已"):
                 sent = True
-                break
-            time.sleep(.25)
-    if sent is not True:
-        with transaction(db):
-            if epoch == read(db, "epoch") and db.execute(
-                    "UPDATE requests SET state='local' WHERE id=? AND state='pending' AND expires>?",
-                    (ident, time.time())).rowcount:
-                skipped(db, slot, "发送失败，交回 Codex")
-            db.execute("""UPDATE approval_delivery SET label='未发送'
-                          WHERE id=? AND label IN ('等待发送','微信限流，等待重试')""", (ident,))
-    while True:
-        row = db.execute("SELECT state,expires FROM requests WHERE id=?", (ident,)).fetchone()
-        alive = os.getppid() == parent
-        if (row and row["state"] == "pending" and alive and row["expires"] > time.time()
-                and time.monotonic() < deadline and online(db)):
-            time.sleep(0.35)
+            elif time.monotonic() >= query_until:
+                sent = False
+        if (row["state"] == "pending" and route == "detached" and sent is not False and os.getppid() == parent
+                and row["expires"] > time.time() and time.monotonic() < deadline and online(db)):
+            wait()
             continue
         with transaction(db):
             row = db.execute("SELECT state,expires FROM requests WHERE id=?", (ident,)).fetchone()
             if not row or row["state"] not in ("yes", "no", "pending"):
                 return
-            if not alive or epoch != read(db, "epoch"):
+            if os.getppid() != parent or epoch != read(db, "epoch"):
                 decision = "cancelled"
             elif row["expires"] <= time.time() or time.monotonic() >= deadline:
                 decision = "expired"
+            elif route != "detached":
+                decision = "local"
             else:
                 decision = {"yes": "allow", "no": "deny"}.get(row["state"], "local")
             db.execute("UPDATE requests SET state=? WHERE id=?", (decision, ident))
-            record(db, field, LABELS[decision])
+            if decision == "local":
+                skipped(db, slot, local_reason(route) if route != "detached" else "微信未送达或离线，交回 Codex")
+                db.execute("""UPDATE approval_delivery SET label='未发送'
+                              WHERE id=? AND label IN ('等待发送','微信限流，等待重试')""", (ident,))
+            else:
+                record(db, field, LABELS[decision])
             if decision in ("allow", "deny"):
                 return {"hookSpecificOutput": {"hookEventName": "PermissionRequest",
                                                "decision": {"behavior": decision}}}
@@ -699,7 +867,9 @@ def hook():
     db = None
     try:
         raw = sys.stdin.buffer.read(65537)
-        db = connect()
+        # An attached desktop never waits for iLink or a busy diagnostic DB.
+        route = session_route(slot, root)
+        db = connect(timeout=.05 if route != "detached" else 4)
         if not re.fullmatch("[0-9a-f]{16,32}", slot) or not os.path.isabs(root):
             with transaction(db):
                 record(db, "unbound_hook", "缺少课题标识")
@@ -712,7 +882,7 @@ def hook():
             except (ValueError, UnicodeError):
                 event = None
             if isinstance(event, dict) and event.get("hook_event_name") == "PermissionRequest":
-                result = request(db, event, slot, root, os.getppid())
+                result = request(db, event, slot, root, os.getppid(), route)
                 if result:
                     print(json.dumps(result))
                 return

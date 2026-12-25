@@ -52,9 +52,10 @@ class ListenerUpgradeTest(unittest.TestCase):
             "cursor": "1",
         }
         with closing(sqlite3.connect(self.store)) as db, db:
-            # The last release could already pace pushes, but had no queue.
+            # The previous listener could queue and pace pushes but blocked during replies.
             state = dict(self.saved, epoch="old-login", heartbeat=time.time(),
-                         native_worker="old-login", quick_worker="old-login", paced_worker="old-login")
+                         native_worker="old-login", quick_worker="old-login", paced_worker="old-login",
+                         queue_worker="old-login")
             db.executemany("INSERT OR REPLACE INTO state VALUES(?,?)",
                            [(k, json.dumps(v)) for k, v in state.items()])
             db.execute("INSERT INTO projects VALUES(?,?)", (fixture.SLOT, str(self.client.project)))
@@ -71,6 +72,7 @@ class ListenerUpgradeTest(unittest.TestCase):
         result = self.client.call("repair", scripts=scripts)
         self.assertTrue(result.get("ok"), result)
         self.assertTrue(self.client.call("status")["queuedDelivery"])
+        self.assertTrue(self.client.call("status")["fastDelivery"])
         self.assertEqual((self.folder / "wechat_ilink.py").read_text(), fixture.TRANSPORT)
         self.assertEqual((self.folder / "approval.py").read_text(), scripts["approval.py"])
         with closing(sqlite3.connect(self.store)) as db:
@@ -141,6 +143,7 @@ class ListenerUpgradeTest(unittest.TestCase):
             fields = {k: json.loads(v) for k, v in db.execute("SELECT key,value FROM state")}
             self.assertNotEqual(fields["epoch"], "old-login")
             self.assertEqual(fields["queue_worker"], fields["epoch"])
+            self.assertEqual(fields["fast_worker"], fields["epoch"])
             for key, value in self.saved.items():
                 self.assertEqual(fields[key], value)
         p = self.client.hook("ls -la demo; wc -l demo/sample.tsv")

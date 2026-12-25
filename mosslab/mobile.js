@@ -13,7 +13,7 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
   // Forwarding and task routing belong to the remote project binding.
   let savedNative = false, savedTasks = false;
   const needsUpdate = () => !server?.nativeAvailable || server.quickReplies !== true ||
-    server.pacedDelivery !== true || server.queuedDelivery !== true;
+    server.pacedDelivery !== true || server.queuedDelivery !== true || server.fastDelivery === false;
 
   function render() {
     const busy = !!active || !!nonce, locked = busy || !prefs;
@@ -33,16 +33,19 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     $('mobileBind').disabled = $('mobileUnbind').disabled = busy;
     diagnostics.hidden = !bound || !!nonce;
     repair.disabled = !bound || busy;
+    $('mobileQuick').hidden = !bound || server.quickReplies !== true || !server.pending.length;
     $('mobileSetup').hidden = !wechat.checked;
     $('mobileAccount').textContent = !server ? '可刷新状态，检查远端环境。'
       : server.expired ? '登录已失效，请重新绑定。'
       : !bound ? '使用专用 ClawBot。请勿复用正在运行的 OpenClaw 机器人。'
-      : !server.contact ? '已绑定。请先给 ClawBot 发送「待审批」，再刷新状态。'
+      : !server.contact ? '已绑定。请私聊 ClawBot 发送「待审批」。'
       : server.starting ? '后台已启动，正在等待微信响应。'
       : !server.online ? '已绑定，微信服务离线。审批将交回 Codex。'
-      : '私聊已建立。此服务器账号的所有课题共用绑定。';
+      : '已建立私聊，同一服务器账号共用绑定。';
     if (!busy) {
-      note.textContent = !changed && bound && needsUpdate()
+      note.textContent = !changed && bound && server.fastDelivery === false
+        ? '自动切换审批尚未就绪。处理完待办后点「修复微信连接」更新，无需重新绑定。'
+        : !changed && bound && needsUpdate()
         ? '处理完待审批请求后，点「修复微信连接」。无需改开关或重新保存。'
         : !changed ? '开关按课题保存。绑定和解绑立即生效。'
         : prefs.wechat && !wechat.checked ? '保存后将撤销本课题的微信待审批请求。'
@@ -134,13 +137,12 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     const hint = list.childElementCount
       ? '「已提交」仅表示微信接口接受了请求，手机是否收到请在微信中确认。'
       : '当前服务未提供诊断信息。';
-    $('mobileQuick').hidden = server.quickReplies !== true;
     const upgrade = needsUpdate()
       ? (server.queuedDelivery === undefined || !server.nativeAvailable ? '当前为旧版服务。' : '') +
-        '连续审批尚未就绪。处理完待办后，点「修复微信连接」更新服务，保留绑定和课题设置。'
+        '连续审批服务需更新。处理完待办后点「修复微信连接」，保留绑定和课题设置。'
       : '';
     const sessionHint = server.enabled
-      ? '仅关闭再打开窗口会接回原会话，不会加载新钩子。如会话启动时未启用微信，请在工作结束后输入 /exit，再从「继续会话」进入并用 /hooks 核对。'
+      ? '重开窗口不会加载新钩子。需要更新时，等工作结束后输入 /exit，选择「继续会话」并用 /hooks 核对。'
       : '';
     $('mobileDiagnosticsHint').textContent = upgrade + sessionHint + hint;
   }
@@ -157,7 +159,7 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     status.textContent = '正在检查服务器…';
     status.classList.remove('available');
     diagnostics.hidden = true;
-    $('mobileActivity').hidden = true;
+    $('mobileActivity').hidden = $('mobileHistory').hidden = true;
     try {
       server = await api('status');
     } catch (err) {
@@ -188,6 +190,7 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     records($('mobilePending'), server.pending, '');
     records($('mobileHistory'), server.history, '暂无审批记录');
     $('mobilePending').hidden = !server.pending.length;
+    $('mobileHistory').hidden = !server.history.length;
     $('mobileActivity').hidden = false;
   }
 
@@ -273,7 +276,8 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     await refresh(api);
     if (!server.bound || server.expired) throw Error('微信绑定已变更，请刷新状态。');
     if (needsUpdate()) throw Error('尚未确认连续审批服务已生效。请稍后刷新状态，若仍未就绪，请再次点「修复微信连接」。');
-    return '已确认连续审批服务运行中。请重新私聊 ClawBot 发送「待审批」，再点「刷新状态」查看诊断。';
+    return server.contact ? '已确认连续审批服务运行中，无需重新绑定。'
+      : '已确认连续审批服务运行中。请重新私聊 ClawBot 发送「待审批」。';
   });
   $('mobileSave').onclick = () => run(wechat.checked && needsUpdate()
     ? '正在更新微信服务并保存，可能需要几十秒…' : '正在保存…', async api => {
@@ -298,6 +302,7 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
   };
   wechat.onchange = () => {
     if (!wechat.checked) native.checked = tasks.checked = false;
+    $('mobileSetup').open = wechat.checked && !prefs.wechat;
     render();
   };
   native.onchange = tasks.onchange = render;
@@ -318,8 +323,8 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
   $('mobileProject').querySelector('strong').textContent = name+' · '+host;
   $('mobileProject').querySelector('small').textContent = root;
   persistent.checked = wechat.checked = native.checked = tasks.checked = false;
-  $('mobileActivity').hidden = $('mobileSetup').hidden = true;
-  $('mobileHistory').open = false;
+  $('mobileActivity').hidden = $('mobileSetup').hidden = $('mobileHistory').hidden = true;
+  diagnostics.querySelector('details').open = $('mobileSetup').open = $('mobileHistory').open = false;
   status.textContent = '读取课题设置…';
   dialog.showModal();
   dialog.scrollTop = 0;

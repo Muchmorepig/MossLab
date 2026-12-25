@@ -123,7 +123,26 @@ class ApprovalSequenceTest(unittest.TestCase):
             gate.unlink()
         client.outcome(proc, "allow")
 
-    def test_reminder_targets_only_remaining_request_and_cannot_be_replayed(self):
+    def test_reconnect_does_not_wait_for_in_flight_receipt(self):
+        client = self.client
+        gate = client.folder / "hold-receipt"
+        gate.touch()
+        try:
+            proc = client.hook("pwd")
+            card = fixture.wait_for(lambda: next((m for m in self.deliveries() if "pwd" in m["text"]), None))
+            client.desktop(True)
+            proc.wait(timeout=2)  # simulated HTTPS is still waiting on the gate
+            client.outcome(proc)
+            status = client.call("status")
+            self.assertFalse(status["pending"])
+            self.assertEqual(status["history"][0]["decision"], "交回 Codex")
+        finally:
+            gate.unlink()
+        client.message("1", quote=card["mid"], context="too-late")
+        self.first_reply("too-late")
+        self.assertEqual(client.call("status")["history"][0]["decision"], "交回 Codex")
+
+    def test_no_duplicate_reminder_and_original_cannot_be_replayed(self):
         client = self.client
         first = client.hook("pwd")
         second = client.hook("ls -lah data")
@@ -141,17 +160,17 @@ class ApprovalSequenceTest(unittest.TestCase):
             self.assertEqual(sum("同意" + code in m["text"] for m in self.deliveries()), 1)
         client.message("同意" + one, context="after-first")
         client.outcome(first, "allow")
-        reminder = self.first_reply("after-first")
-        self.assertIn("ls -lah data", reminder["text"])
-        self.assertIn("同意" + two, reminder["text"])
-        self.assertIn("拒绝" + two, reminder["text"])
-        self.assertNotIn("\npwd\n", reminder["text"])
-        client.message("2", quote=reminder["mid"], context="after-second")
+        original, = [m for m in self.deliveries() if "同意" + two in m["text"]]
+        client.message("2", quote=original["mid"], context="after-second")
         client.outcome(second, "deny")
+        receipt = self.first_reply("after-second")
+        self.assertIn("已收到「拒绝 " + two, receipt["text"])
+        self.assertEqual(sum("ls -lah data" in m["text"] for m in self.deliveries()), 1)
+        self.assertFalse(any(m["context"] == "after-first" for m in self.deliveries()))
 
         third = client.hook("date")
         three = client.pending()
-        client.message("1", quote=reminder["mid"], context="replay")
+        client.message("1", quote=original["mid"], context="replay")
         self.first_reply("replay")
         self.assertEqual([row["code"] for row in client.call("status")["pending"]], [three])
         client.message("拒绝" + three, context="last-answer")
