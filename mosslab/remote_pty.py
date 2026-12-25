@@ -194,8 +194,10 @@ class Images:
         if (not isinstance(context, str) or (context and not context.isprintable())
                 or not path.isprintable() or saved_identity(path) != identity):
             raise NotCodex
+        # Codex parses a pasted path as one shell word: a literal space
+        # otherwise turns the entire path into draft text, not an attachment.
         payload = b"".join(b"\x1b[200~" + text.encode() + b"\x1b[201~"
-                           for text in (path, context) if text)
+                           for text in (shlex.quote(path), context) if text)
         if len(payload) > 4095:
             raise NotCodex
         # Recheck immediately before a single nonblocking write. Do not put

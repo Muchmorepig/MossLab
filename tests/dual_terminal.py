@@ -179,7 +179,8 @@ int main(void) {
     expect(rows).to_contain_text("back-two")
     path, = set(images.iterdir()) - before
     assert path.suffix == ".png" and path.read_bytes() == pasted
-    assert output.read_bytes() == b"\x1b[200~" + str(path).encode() + b"\x1b[201~ check"
+    word, = re.fullmatch(rb"\x1b\[200~([^\x1b\r\n]+)\x1b\[201~ check", output.read_bytes()).groups()
+    assert shlex.split(word.decode()) == [str(path)]
 
     # Same PTY, same clipboard, but the foreground process is now a plain Shell.
     # Only a capability probe may leave the browser, never screenshot bytes.

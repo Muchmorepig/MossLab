@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import select
+import shlex
 import struct
 import subprocess
 import sys
@@ -310,7 +311,7 @@ finally:
             assert reply(i) == {"inserted": True}
             image(i, insert=True)
             assert reply(i)["error"]
-            expected = b"\x1b[200~" + bytes(path) + b"\x1b[201~"
+            expected = b"\x1b[200~" + shlex.quote(str(path)).encode() + b"\x1b[201~"
             if context:
                 expected += b"\x1b[200~" + context.encode() + b"\x1b[201~"
             leave(expected)
