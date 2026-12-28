@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/workbench.css">
 <link rel="stylesheet" href="/chat.css">
 <link rel="stylesheet" href="/personal.css">
+<link rel="stylesheet" href="/context-share.css">
 <link rel="stylesheet" href="/shortcuts.css">
 <link rel="stylesheet" href="/project-home.css">
 <link rel="stylesheet" href="/research-workspace.css">
@@ -201,6 +202,7 @@
   <div id="projectSummary" class="project-page" role="tabpanel" aria-labelledby="projectSummaryTab">
     <div class="project-intro">
       <div><h1 id="projectName"></h1><small id="projectUpdated"></small></div>
+      <button id="shareContext" type="button" aria-haspopup="dialog" aria-controls="contextShare" title="预览并发布到当前课题的 Linux 服务器">共享给 Codex</button>
       <button id="editProjectBrief" class="primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12a2.83 2.83 0 0 1 4 4L8 20l-5 1zM14 6l4 4"/></svg><span>编辑概况</span></button>
     </div>
     <div class="project-columns">
@@ -618,6 +620,7 @@
       <button id="termCodex" title="启动 Codex (Ctrl+Alt+C)" aria-keyshortcuts="Control+Alt+C">启动 Codex</button>
       <button id="termResume" title="从远端 Codex 的会话列表中选择">继续会话</button>
       <button id="termCenterStart" type="button" hidden title="Codex 会话中心 (Ctrl+Alt+M)" aria-keyshortcuts="Control+Alt+M" aria-haspopup="dialog" aria-controls="codexCenter">会话中心</button>
+      <button id="terminalShareContext" type="button" aria-haspopup="dialog" aria-controls="contextShare" title="选择个人记忆和当前课题资料">共享上下文</button>
       <button id="termBind" class="primary" hidden>关联服务器目录</button>
     </div>
     <div id="termProbe" hidden>
@@ -1217,7 +1220,10 @@ draw();
 </script><script src="/personal-core.js"></script>
 <script src="/personal-space.js"></script>
 <script src="/personal-chat.js"></script>
-<script src="/chat-view.js"></script><script src="/chat.js"></script><script src="/keybindings.js"></script><!--native-terminal--><script src="/project-suggestions.js"></script>
+<script src="/chat-view.js"></script><script src="/chat.js"></script><script src="/keybindings.js"></script><!--context-compat--><script src="/context-share.js"></script>
+<script>
+  for(const id of ['shareContext','terminalShareContext'])$(id).onclick=()=>window.contextShare.open();
+</script><!--native-terminal--><script src="/project-suggestions.js"></script>
 <script src="/research.js"></script>
 <script src="/project-home.js"></script>
 <script src="/research-workspace.js"></script><script src="/shortcuts.js"></script></html>

@@ -99,6 +99,9 @@ def check_browser(url, project_path, tmp):
             page.get_by_role("button", name="创建", exact=True).click()
         assert bind.value.ok, (bind.value.status, bind.value.text().encode("unicode_escape"))
         check_project_overview(page)
+        if os.name != "nt" and "#terminal=" in url:
+            from context_browser import check_context
+            check_context(page, Path(project_path))
         check_navigation(page, has_settings="#terminal=" in url)
         if "#terminal=" not in url:
             page.keyboard.press("Control+Alt+p")
@@ -251,7 +254,7 @@ if __name__ == "__main__":
     check_launch()
     import unittest
     for name in ("test_persistent_pty.py", "test_wechat_ilink.py", "test_mobile_approval.py", "test_approval_sequence.py",
-                 "test_listener_upgrade.py",
+                 "test_listener_upgrade.py", "test_context_remote.py", "test_context_share.py",
                  "test_codex_socket.py", "test_wechat_tasks.py", "test_search_project.py", "test_codex_sessions.py"):
         suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"), pattern=name)
         if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():

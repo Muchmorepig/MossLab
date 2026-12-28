@@ -19,6 +19,7 @@ mod storage;
 mod terminal;
 mod mobile;
 mod codex_sessions;
+mod context_share;
 
 use axum::{
     body::{to_bytes, Body}, extract::{Request, State},
@@ -268,6 +269,8 @@ async fn handle(app: App, request: Request) -> Result<Response> {
             "/file-search.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/file-search.js"))),
             "/file-search.css" => Some(("text/css",include_bytes!("../mosslab/file-search.css"))),
             "/workbench.css" => Some(("text/css",include_bytes!("../mosslab/workbench.css"))),
+            "/context-share.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/context-share.js"))),
+            "/context-share.css" => Some(("text/css",include_bytes!("../mosslab/context-share.css"))),
             "/personal.css" => Some(("text/css",include_bytes!("../mosslab/personal.css"))),
             "/personal-core.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/personal-core.js"))),
             "/personal-space.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/personal-space.js"))),
@@ -295,12 +298,15 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     }
     let launched = request.headers().contains_key(header::ORIGIN)
         && request.headers().get("X-MossLab-SSH").map(|v| v.as_bytes()) == Some(app.terminal_key.as_bytes());
-    if method == Method::POST && matches!(path.as_str(), "/api/remote/mobile" | "/api/remote/codex-status" | "/api/remote/codex-sessions" | "/api/remote/preview" | "/api/remote/prepare" | "/api/remote/nas" | "/api/remote/sheet" | "/api/remote/search") {
+    if method == Method::POST && matches!(path.as_str(), "/api/remote/context" | "/api/remote/mobile" | "/api/remote/codex-status" | "/api/remote/codex-sessions" | "/api/remote/preview" | "/api/remote/prepare" | "/api/remote/nas" | "/api/remote/sheet" | "/api/remote/search") {
         if !launched {
             return Err(Problem(StatusCode::FORBIDDEN,"请从桌面版或本次启动的 SSH 专用地址打开。"));
         }
-        let body = tokio::time::timeout(Duration::from_secs(15), to_bytes(request.into_body(), 128 * 1024))
+        // A reviewed 64 KiB snapshot may expand when escaped in the local JSON request.
+        let limit = if path == "/api/remote/context" { 256 } else { 128 } * 1024;
+        let body = tokio::time::timeout(Duration::from_secs(15), to_bytes(request.into_body(), limit))
             .await.map_err(|_| bad("请求超时"))?.map_err(|_| bad("文件请求过大"))?;
+        if path == "/api/remote/context" { return context_share::handle(app, &body).await; }
         if path == "/api/remote/mobile" { return mobile::handle(app, &body).await; }
         if path == "/api/remote/codex-status" { return terminal::codex_status(app, &body).await; }
         if path == "/api/remote/codex-sessions" { return codex_sessions::handle(app, &body).await; }
