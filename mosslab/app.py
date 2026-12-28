@@ -3,6 +3,8 @@ import argparse
 import base64
 import binascii
 import chat
+import context_share
+import secrets
 import io
 import json
 import os
@@ -21,6 +23,7 @@ from urllib.parse import urlsplit
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent
+CONTEXT_KEY = secrets.token_hex(32)
 DATA = Path(os.environ.get("MOSSLAB_DATA_DIR", Path.home() / ".mosslab"))
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS project(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
@@ -89,6 +92,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
         self.send_header("X-Content-Type-Options", "nosniff")
         if attachment:
             self.send_header("Content-Disposition", f'attachment; filename="{attachment}"')
@@ -138,8 +142,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {"error":"仅限本机访问"})
         path = urlsplit(self.path).path
         if path == "/":
-            return self.send_bytes(200, (ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
-        local_assets = {"/research.js", "/research-workspace.js", "/research-workspace.css",
+            launch = f'<script>window.mossContextCompat="{CONTEXT_KEY}";document.currentScript.remove()</script>'
+            page = (ROOT / "index.html").read_bytes().replace(b"<!--context-compat-->", launch.encode())
+            return self.send_bytes(200, page, "text/html; charset=utf-8")
+        local_assets = {"/context-share.js", "/context-share.css", "/research.js", "/research-workspace.js", "/research-workspace.css",
                         "/project-home.js", "/project-home.css", "/project-suggestions.js",
                         "/workbench.css", "/chat.js", "/chat.css", "/chat-view.js",
                         "/chat-markdown.js", "/keybindings.js", "/shortcuts.js", "/shortcuts.css",
@@ -173,6 +179,9 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         if not self.local() or (origin and origin != "http://" + self.headers["Host"]):
             return self.reply(403, {"error":"仅限本机工作台"})
+        if self.path == "/api/remote/context" and (
+                not origin or self.headers.get("X-MossLab-SSH") != CONTEXT_KEY):
+            return self.reply(403, {"error":"请从本次启动的工作台打开共享窗口。"})
         if self.path == "/api/personal" and not origin:
             return self.reply(403, {"error":"个人空间仅限本机工作台访问"})
         if self.headers.get_content_type() != "application/json":
@@ -190,6 +199,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.path in ("/api/chat/models", "/api/chat/complete"):
                 return self.reply(200, chat.handle(self.path, obj, field))
             with closing(connect()) as db, db:
+                if self.path == "/api/remote/context":
+                    return self.reply(200, context_share.run(db, obj))
                 if self.path == "/api/personal":
                     status, result = personal_store.run(db, obj)
                     db.commit()

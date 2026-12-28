@@ -761,6 +761,7 @@ window.projectTerminal = (() => {
     $('termPath').textContent = p?.root || '';
     $('termDestination').hidden = !bound;
     $('termBind').hidden = bound;
+    $('terminalShareContext').hidden = !bound || !key;
     $('termLast').hidden = !session?.collapsed;
     $('termPreference').hidden = !bound || !key;
     autoCollapse.checked = !!p?.terminal_auto_collapse;
