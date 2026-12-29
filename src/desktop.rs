@@ -2,7 +2,7 @@
 use rfd::{FileDialog, MessageDialog, MessageLevel};
 use std::{
     collections::HashMap, error::Error, path::{Component, Path, PathBuf, Prefix},
-    process::Command, rc::Rc,
+    process::Command, rc::Rc, sync::{Arc, atomic::{AtomicBool, Ordering}},
 };
 use tao::{
     dpi::{LogicalSize, PhysicalSize},
@@ -33,7 +33,24 @@ enum Action {
     Transfer(String, serde_json::Value),
     PickFolder(i64, bool),
     OpenFolder(i64),
+    SetupSsh(String, String),
+    SetupFinished(String, Option<&'static str>),
+    CancelSetup(String),
     Exit,
+}
+
+fn setup_result(view: &WebView, token: &str, error: Option<&str>) {
+    let reply = serde_json::json!([token, error]);
+    let _ = view.evaluate_script(&format!("window.mossSshSetupDone?.(...{reply})"));
+}
+
+fn approve_setup(window: &Window, host: &str) -> bool {
+    MessageDialog::new().set_parent(window).set_title("MossLab · 配置免密登录")
+        .set_description(format!(
+            "允许这台电脑以后通过密钥登录 {host} 吗？\n\n\
+             MossLab 会在本机用户的 .ssh\\mosslab 目录中创建或复用一把无口令的专用密钥，将公钥追加到该账号的 ~/.ssh/authorized_keys。仅在你有权为此账号添加密钥时继续。\n\n\
+             在接下来的 OpenSSH 窗口中，请先向管理员核对新主机的指纹，再输入服务器密码。输入时不会显示字符。MossLab 不会接收密码。"
+        )).set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes
 }
 
 pub fn report_error(error: &dyn Error) {
@@ -255,13 +272,19 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
             let Ok(message) = serde_json::from_str::<serde_json::Value>(request.body()) else { return };
             let positive = |key: &str| message[key].as_i64().filter(|&n| n > 0);
             let ticket = || message["ticket"].as_str().filter(|s| s.len()==32).map(str::to_owned);
-            let figure_token = || message["token"].as_str().filter(|s| {
+            let request_token = || message["token"].as_str().filter(|s| {
                 s.len() == 32 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
             }).map(str::to_owned);
             let action = match message["action"].as_str() {
-                Some("open-figure") => figure_token().map(Action::OpenFigure),
-                Some("close-figure") => figure_token().map(Action::CloseFigure),
-                Some("focus-workbench") => figure_token().map(Action::FocusWorkbench),
+                Some("open-figure") => request_token().map(Action::OpenFigure),
+                Some("close-figure") => request_token().map(Action::CloseFigure),
+                Some("focus-workbench") => request_token().map(Action::FocusWorkbench),
+                Some("setup-ssh") => request_token().and_then(|token| {
+                    let host = message["host"].as_str()?;
+                    if !super::directory::valid_host(host) || message.as_object()?.len() != 3 { return None; }
+                    Some(Action::SetupSsh(token, host.to_owned()))
+                }),
+                Some("cancel-ssh-setup") => request_token().map(Action::CancelSetup),
                 Some("save-remote") => ticket().map(Action::Download),
                 Some("cancel-remote") => ticket().map(Action::CancelDownload),
                 Some("pick-folder") => positive("id").map(|id| Action::PickFolder(id, message["nas"] == true)),
@@ -275,6 +298,7 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
     let mut readers = HashMap::new();
     let mut figure: Option<(String, Reader)> = None;
     let mut downloads = HashMap::<String, tokio::sync::oneshot::Sender<()>>::new();
+    let mut setup: Option<(String, Arc<AtomicBool>)> = None;
     let actions = events.create_proxy();
     events.run_return(|event, target, flow| {
         *flow = ControlFlow::Wait;
@@ -330,7 +354,39 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
                     focus(&window, &workbench);
                 }
             }
-            Event::UserEvent(Action::ResetFigure) => figure = None,
+            Event::UserEvent(Action::ResetFigure) => {
+                figure = None;
+                if let Some((_, stop)) = &setup { stop.store(true, Ordering::Release); }
+            }
+            Event::UserEvent(Action::SetupSsh(token, host)) => {
+                if setup.is_some() {
+                    setup_result(&workbench, &token, Some("已有一项登录配置正在进行，请稍后重试。"));
+                    return;
+                }
+                if !approve_setup(&window, &host) {
+                    setup_result(&workbench, &token, Some("已取消配置，原有连接未更改。"));
+                    return;
+                }
+                let stop = Arc::new(AtomicBool::new(false));
+                setup = Some((token.clone(), stop.clone()));
+                let proxy = actions.clone();
+                let job = runtime.spawn_blocking(move || super::ssh_setup::run(&host, &stop));
+                runtime.spawn(async move {
+                    let error = job.await.unwrap_or(Err("配置未完成，请重新测试连接。")).err();
+                    let _ = proxy.send_event(Action::SetupFinished(token, error));
+                });
+            }
+            Event::UserEvent(Action::CancelSetup(token)) => {
+                if let Some((id, stop)) = &setup {
+                    if *id == token { stop.store(true, Ordering::Release); }
+                }
+            }
+            Event::UserEvent(Action::SetupFinished(token, error)) => {
+                if setup.as_ref().is_some_and(|(id, _)| *id == token) {
+                    setup = None;
+                    setup_result(&workbench, &token, error);
+                }
+            }
             Event::UserEvent(Action::Read(url)) => {
                 match open_reader(target, &mut context, actions.clone(), url) {
                     Ok(reader) => { readers.insert(reader.window.id(), reader); }
@@ -401,5 +457,6 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
             _ => {}
         }
     });
+    if let Some((_, stop)) = setup { stop.store(true, Ordering::Release); }
     Ok(())
 }

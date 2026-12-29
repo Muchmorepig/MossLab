@@ -93,6 +93,11 @@ body{background:#f6f6ef}
 .project-item svg:first-child { fill: #d9e7ce; }
 #registerServer { margin-top: 12px; }
 #registerServer label:first-of-type { margin-top: 4px; }
+.ssh-test { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:12px; font-size:14px; }
+.ssh-test button { flex:none; padding:6px 12px; }
+.ssh-test [role=status] { flex:1 1 145px; color:var(--ml-accent,#305b43); line-height:1.5; }
+#dialog #localOnly { margin-right:auto; }
+#projectError,#directoryStatus { line-height:1.5; overflow-wrap:anywhere; }
 #projectError:empty, #startStatus:empty { display: none; }
 @media (max-width: 450px), (max-height: 660px) {
   .landing { padding: 18px; }

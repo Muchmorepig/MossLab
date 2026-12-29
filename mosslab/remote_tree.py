@@ -7,8 +7,10 @@ import subprocess
 from pathlib import Path
 
 SOURCE = Path(__file__).with_name("list_directory.py").read_bytes()
+SSH_ERRORS = [line.split("\t")[:2] for line in
+              Path(__file__).with_name("ssh_errors.tsv").read_text(encoding="utf-8").splitlines()]
 SSH_OPTIONS = ["-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
-               "-oClearAllForwardings=yes", "-oForwardAgent=no", "-oConnectTimeout=8"]
+               "-oClearAllForwardings=yes", "-oForwardAgent=no", "-oForwardX11=no", "-oConnectTimeout=8"]
 SCHEMA = """CREATE TABLE IF NOT EXISTS project_directory(
  project INTEGER PRIMARY KEY REFERENCES project(id), host TEXT NOT NULL, root TEXT NOT NULL)"""
 PROJECTS = """SELECT p.id,p.name,d.host,d.root FROM project p
@@ -20,6 +22,19 @@ def location(host, root):
         raise ValueError("请填写 SSH 别名或 用户名@主机")
     if not root.startswith("/") or "\x00" in root:
         raise ValueError("请填写服务器上的绝对目录")
+
+
+def ssh_failure(code, stderr):
+    # Return fixed descriptions only, never OpenSSH output or the remote banner.
+    text = stderr[:16384].decode("utf-8", errors="replace").lower()
+    for patterns, message in SSH_ERRORS:
+        if any(pattern in text for pattern in patterns.split("|")):
+            return message
+    if code in (126, 127):
+        return "远端无法启动 python3，请检查非交互 SSH 环境中的 PATH 和执行权限。"
+    if code == 255 or code < 0:
+        return "SSH 连接失败。请在本机终端用同一主机名测试非交互登录。"
+    return "远端目录检查异常退出，请检查非交互 SSH 环境和 python3（需 3.7 或以上）。"
 
 
 def page(host, root, parts, offset):
@@ -40,17 +55,23 @@ def page(host, root, parts, offset):
         result = subprocess.run([ssh, *config, *SSH_OPTIONS, host, "python3 -I -"],
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                                 input=script, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, timeout=35)
+                                stderr=subprocess.PIPE, timeout=35)
     except FileNotFoundError:
         raise ValueError("本机需要安装 OpenSSH 客户端") from None
     except subprocess.TimeoutExpired:
-        raise ValueError("连接超时，请检查服务器并重试") from None
+        raise ValueError("连接或读取目录超时。请检查内网或 VPN、SSH 端口和服务器负载。") from None
     if result.returncode:
-        raise ValueError("SSH 读取失败，请检查主机、密钥登录与远端 python3")
+        raise ValueError(ssh_failure(result.returncode, result.stderr))
     try:
         response = json.loads(result.stdout)
     except (UnicodeError, ValueError):
-        raise ValueError("服务器返回了无效的目录数据") from None
-    if "error" in response:
-        raise ValueError(response["error"])
-    return response
+        raise ValueError("服务器返回的目录数据格式异常。请检查非交互 SSH 登录时是否输出了额外文字。") from None
+    if isinstance(response, dict):
+        if isinstance(response.get("entries"), list):
+            return response
+        error = response.get("error")
+        if error == "python_version":
+            raise ValueError("服务器上的 python3 版本过低，请使用 Python 3.7 或以上版本。")
+        if error in ("没有读取该目录的权限", "目录不存在、已移动或是符号链接"):
+            raise ValueError(error)
+    raise ValueError("无法读取指定目录，请检查路径")

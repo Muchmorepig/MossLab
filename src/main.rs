@@ -11,6 +11,8 @@ mod preferences;
 mod personal;
 mod project_state;
 mod directory;
+#[cfg(any(windows, test))]
+mod ssh_setup;
 mod nas;
 mod research;
 mod remote_files;
@@ -321,7 +323,10 @@ async fn handle(app: App, request: Request) -> Result<Response> {
         // local_request above checks the origin against this process's loopback address.
         return Err(Problem(StatusCode::FORBIDDEN, "个人空间仅限本机工作台访问"));
     }
-    let data = if method == Method::POST && (chat_request || path.starts_with("/api/research/") || matches!(path.as_str(), "/api/projects"|"/api/templates"|"/api/directory"|"/api/tree"|"/api/personal")) {
+    if path == "/api/directory/test" && !request.headers().contains_key(header::ORIGIN) {
+        return Err(Problem(StatusCode::FORBIDDEN, "请从本机工作台测试连接"));
+    }
+    let data = if method == Method::POST && (chat_request || path.starts_with("/api/research/") || matches!(path.as_str(), "/api/projects"|"/api/templates"|"/api/directory"|"/api/directory/test"|"/api/tree"|"/api/personal")) {
         let mime = request.headers().get(header::CONTENT_TYPE).and_then(|h|h.to_str().ok()).unwrap_or("");
         if !mime.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json") {
             return Err(Problem(StatusCode::UNSUPPORTED_MEDIA_TYPE, "需要 JSON"));
@@ -338,6 +343,10 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     tokio::task::spawn_blocking(move || {
         let data = data.map(|bytes| serde_json::from_slice::<Value>(&bytes))
             .transpose().map_err(|_| bad("无效 JSON"))?;
+        if let Some(obj) = data.as_ref().filter(|_| path == "/api/directory/test") {
+            directory::verified_root(obj)?;
+            return Ok(json_response(StatusCode::OK, json!({"ok":true})));
+        }
         if let Some(obj) = data.as_ref().filter(|_| chat_request) {
             // The unprivileged compatibility API can only use credentials supplied
             // by its caller. Stored connections require this launch's capability.
@@ -366,7 +375,13 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     }).await.map_err(internal)?
 }
 async fn dispatch(State(app): State<App>, request: Request) -> Response {
-    handle(app, request).await.unwrap_or_else(|e| json_response(e.0, json!({"error":e.1})))
+    handle(app, request).await.unwrap_or_else(|e| {
+        let mut body = json!({"error":e.1});
+        if directory::offer_setup(e.1) {
+            body["ssh_setup"] = Value::Bool(true);
+        }
+        json_response(e.0, body)
+    })
 }
 
 fn main() {

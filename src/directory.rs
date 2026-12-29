@@ -5,12 +5,40 @@ use serde_json::{json, Value};
 use std::{
     io::{Read, Write},
     process::{Command, Stdio},
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
 
 const SCRIPT: &str = include_str!("../mosslab/list_directory.py");
-const SSH_FAILURE: &str = "SSH 读取失败，请检查主机、密钥登录与远端 python3";
+const SSH_FAILURE: &str = "SSH 连接失败。请在本机终端用同一主机名测试非交互登录。";
+const SSH_ERRORS: &str = include_str!("../mosslab/ssh_errors.tsv");
+const TIMEOUT: &str = "连接或读取目录超时。请检查内网或 VPN、SSH 端口和服务器负载。";
+
+// OpenSSH diagnostics may include local paths, account names and remote text.
+// Only a fixed message from the shared table can reach the UI.
+fn ssh_failure(code: Option<i32>, stderr: &[u8]) -> &'static str {
+    let text = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    for line in SSH_ERRORS.lines() {
+        if let Some((patterns, message)) = line.split_once('\t') {
+            if patterns.split('|').any(|pattern| text.contains(pattern)) {
+                return message.trim_end_matches("\tsetup");
+            }
+        }
+    }
+    match code {
+        Some(126 | 127) => "远端无法启动 python3，请检查非交互 SSH 环境中的 PATH 和执行权限。",
+        Some(255) | None => SSH_FAILURE,
+        _ => "远端目录检查异常退出，请检查非交互 SSH 环境和 python3（需 3.7 或以上）。",
+    }
+}
+
+// Only an unknown host or an authentication failure may offer enrollment.
+// A changed fingerprint, network or folder error must not start this flow.
+pub(super) fn offer_setup(message: &str) -> bool {
+    SSH_ERRORS.lines().filter_map(|line| line.strip_suffix("\tsetup"))
+        .any(|line| line.split_once('\t').is_some_and(|(_, text)| text == message))
+}
 
 fn valid_host_part(part: &str) -> bool {
     !part.is_empty() && !part.starts_with(['-', '.'])
@@ -36,14 +64,21 @@ fn ssh_client() -> Command {
     { Command::new("ssh") }
 }
 
-pub(super) fn ssh_connection(host: &str) -> Command {
-    let mut ssh = ssh_client();
+pub(super) fn common_options(ssh: &mut Command) {
     if let Some(config) = std::env::var_os("MOSSLAB_SSH_CONFIG") {
         ssh.arg("-F").arg(config);
     }
-    ssh.args(["-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oClearAllForwardings=yes",
+    ssh.args(["-T", "-oClearAllForwardings=yes",
               "-oForwardAgent=no", "-oForwardX11=no", "-oConnectTimeout=8", "-oServerAliveInterval=20",
-              "-oServerAliveCountMax=3", "-oEscapeChar=none", host]);
+              "-oServerAliveCountMax=3", "-oEscapeChar=none"]);
+}
+
+pub(super) fn ssh_connection(host: &str) -> Command {
+    let mut ssh = ssh_client();
+    common_options(&mut ssh);
+    #[cfg(windows)]
+    super::ssh_setup::apply_identity(&mut ssh, host);
+    ssh.args(["-oBatchMode=yes", "-oStrictHostKeyChecking=yes", host]);
     ssh
 }
 
@@ -57,18 +92,28 @@ pub(super) fn read_page(host: &str, root: &str, parts: &Value, offset: u64) -> R
     let script = format!("{SCRIPT}\nrun('{payload}')\n");
     let mut child = ssh_connection(host)
         .arg("python3 -I -")
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit())
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
         .spawn().map_err(|_| bad("无法启动本机 OpenSSH 客户端"))?;
 
     let mut input = child.stdin.take().expect("piped stdin");
     let output = child.stdout.take().expect("piped stdout");
-    // Drain concurrently so that a full pipe cannot block timeout enforcement.
-    let worker = thread::spawn(move || -> std::io::Result<Vec<u8>> {
-        input.write_all(script.as_bytes())?;
-        drop(input);
+    let mut errors = child.stderr.take().expect("piped stderr");
+    // Drain both pipes even on early authentication failure. A proxy process
+    // can inherit a pipe after ssh exits, so waiting must remain time bounded.
+    let (sent, diagnostics) = mpsc::channel();
+    thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = errors.by_ref().take(16 * 1024).read_to_end(&mut buf);
+        let _ = sent.send(buf);
+        let _ = std::io::copy(&mut errors, &mut std::io::sink());
+    });
+    let (sent, result) = mpsc::channel();
+    thread::spawn(move || {
         let mut bytes = Vec::new();
-        output.take(4 * 1024 * 1024).read_to_end(&mut bytes)?;
-        Ok(bytes)
+        let write = input.write_all(script.as_bytes());
+        drop(input);
+        let read = output.take(4 * 1024 * 1024).read_to_end(&mut bytes);
+        let _ = sent.send(write.and(read).map(|_| bytes));
     });
     let deadline = Instant::now() + Duration::from_secs(35);
     let status = loop {
@@ -76,15 +121,21 @@ pub(super) fn read_page(host: &str, root: &str, parts: &Value, offset: u64) -> R
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(bad("连接超时，请检查服务器并重试"));
+            return Err(bad(TIMEOUT));
         }
         thread::sleep(Duration::from_millis(50));
     };
-    if !status.success() { return Err(bad(SSH_FAILURE)); }
-    let bytes = worker.join().map_err(|_| bad(SSH_FAILURE))?.map_err(|_| bad(SSH_FAILURE))?;
-    let value: Value = serde_json::from_slice(&bytes).map_err(|_| bad("服务器返回了无效的目录数据"))?;
+    if !status.success() {
+        let stderr = diagnostics.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
+        return Err(bad(ssh_failure(status.code(), &stderr)));
+    }
+    let bytes = result.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .map_err(|_| bad(TIMEOUT))?.map_err(|_| bad(SSH_FAILURE))?;
+    let value: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| bad("服务器返回的目录数据格式异常。请检查非交互 SSH 登录时是否输出了额外文字。"))?;
     if value["entries"].is_array() { return Ok(value); }
     Err(bad(match value["error"].as_str() {
+        Some("python_version") => "服务器上的 python3 版本过低，请使用 Python 3.7 或以上版本。",
         Some("没有读取该目录的权限") => "没有读取该目录的权限",
         Some("目录不存在、已移动或是符号链接") => "目录不存在、已移动或是符号链接",
         _ => "无法读取指定目录，请检查路径",
@@ -127,4 +178,30 @@ pub(super) fn handle(db: &Connection, path: &str, obj: &Value) -> Result<Respons
         read_page(&host, &root, &obj["parts"], offset)?
     };
     Ok(json_response(StatusCode::OK, result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distinguish_ssh_failures_without_returning_remote_text() {
+        for (code, diagnostic, expected) in [
+            (255, "No ED25519 host key is known for x\nHost key verification failed.", "尚未信任"),
+            (255, "REMOTE HOST IDENTIFICATION HAS CHANGED!\nHost key verification failed.", "指纹已变化"),
+            (255, "Permission denied (publickey,password).", "免密登录失败"),
+            (255, "Could not resolve hostname", "找不到 SSH 主机"),
+            (255, "Connection timed out", "超时"),
+            (255, "Connection refused", "拒绝连接"),
+            (127, "python3: command not found", "python3"),
+            (126, "", "python3"),
+            (255, "", "SSH 连接失败"),
+        ] {
+            let raw = format!("private-account-location {diagnostic}");
+            let message = ssh_failure(Some(code), raw.as_bytes());
+            assert!(message.contains(expected), "{message}");
+            assert_eq!(offer_setup(message), matches!(expected, "尚未信任" | "免密登录失败"));
+            assert!(!message.contains("private-account-location"));
+        }
+    }
 }
