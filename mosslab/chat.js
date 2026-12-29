@@ -1,10 +1,10 @@
 'use strict';
 // The legacy browser/Python client uses session-only keys. Native connections resolve secrets in Rust.
 const projectChat = (() => {
-  const keys = new Map(), drafts = new Map();
+  const keys = new Map(), drafts = new Map(), noHistory = new Set();
   const input = $('chatInput'), log = $('chatMessages'), scroller = $('chatScroll');
   const defaults = {ollama:'http://127.0.0.1:11434', openai:''};
-  const emptySelection = () => ({history:true, brief:false, memory:false, docs:[], text:'', personal:null});
+  const emptySelection = (history=true) => ({history, brief:false, memory:false, docs:[], text:'', personal:null});
   let session, listRequest, previewSerial = 0, historyLimit = 6;
   const channel = s => JSON.stringify([s.provider,s.base_url,s.service_id,s.model]);
   const credential = (id,s) => JSON.stringify([id,s.provider,s.base_url]);
@@ -29,7 +29,97 @@ const projectChat = (() => {
   sizes.observe(log);
   const status = message => stat('chatStatus',message);
   const same = s => session===s;
-  const store = (s,action,fields={}) => api('chat-'+action,fields,s.project);
+  const store = (s,action,fields={}) => api('chat-'+action,
+    s.conversation && action!=='create' && action!=='settings' ? {conversation:s.conversation,...fields} : fields,s.project);
+  const drawer=$('chatThreads'), toggle=$('chatThreadsToggle'), search=$('chatThreadSearch');
+  const threadList=$('chatThreadList'), renameDialog=$('chatRenameDialog'), renameInput=$('chatRenameInput');
+  const compact=matchMedia('(max-width:820px)');
+  const listDate=new Intl.DateTimeFormat('zh-CN',{month:'numeric',day:'numeric'});
+  const draftKey=(s,id=s.conversation)=>JSON.stringify([s.project,id]);
+  const threadTitle=s=>s.conversations.find(c=>c.id===s.conversation)?.title||'新对话';
+  let wideDrawer=true;
+  function showDrawer(show){
+    if(!compact.matches)wideDrawer=show;
+    drawer.hidden=!show;
+    toggle.setAttribute('aria-expanded',String(show));
+    toggle.title=show?'收起对话列表':'展开对话列表';
+    toggle.setAttribute('aria-label',toggle.title);
+  }
+  showDrawer(!compact.matches);
+  compact.addEventListener('change',()=>showDrawer(!compact.matches && wideDrawer));
+  toggle.onclick=()=>{
+    showDrawer(drawer.hidden);
+    if(!drawer.hidden)search.focus();
+  };
+  document.addEventListener('pointerdown',e=>{
+    if(compact.matches && !drawer.hidden && !drawer.contains(e.target) && !toggle.contains(e.target)
+       && !renameDialog.open)showDrawer(false);
+  });
+  drawer.onkeydown=e=>{
+    if(e.key==='Escape' && !e.isComposing && !search.value){
+      e.preventDefault();showDrawer(false);toggle.focus();
+    }
+  };
+  function saveDraft(s){
+    if(!s.conversation)return;
+    const draft=input.value||s.pendingQuestion;
+    if(draft)drafts.set(draftKey(s),draft);
+    else drafts.delete(draftKey(s));
+  }
+  function filterThreads(){
+    const query=search.value.trim().toLowerCase();
+    let count=0;
+    for(const row of threadList.children){
+      row.hidden=!row.firstElementChild.title.toLowerCase().includes(query);
+      if(!row.hidden)count++;
+    }
+    $('chatThreadCount').textContent=count;
+    $('chatThreadEmpty').hidden=!!count || !threadList.childElementCount;
+  }
+  search.oninput=filterThreads;
+  function renderThreads(s){
+    const title=$('chatThreadTitle');
+    title.textContent=title.title=threadTitle(s);
+    const rows=s.conversations.map(c=>{
+      const selected=c.id===s.conversation;
+      const row=textNode('div','');
+      row.className='chat-thread';
+      const select=btn('',()=>changeThread('history',{conversation:c.id}));
+      select.dataset.conversation=c.id;
+      select.title=c.title;
+      const date=new Date(c.updated);
+      const stamp=Number.isNaN(+date)?'':listDate.format(date);
+      const detail=[!selected && drafts.has(draftKey(s,c.id))?'草稿':'',c.count+' 轮',stamp].filter(Boolean);
+      select.append(textNode('span',c.title),textNode('small',detail.join(' · ')));
+      row.append(select);
+      if(selected){
+        select.setAttribute('aria-current','true');
+        const actions=$('chatThreadActions').content.firstElementChild.cloneNode(true);
+        actions.querySelector('#chatRename').onclick=()=>{
+          renameInput.value=c.title;renameInput.setCustomValidity('');
+          renameDialog.showModal();renameInput.select();
+        };
+        actions.querySelector('#chatDelete').onclick=()=>changeThread('delete');
+        row.append(actions);
+      }
+      return row;
+    });
+    threadList.replaceChildren(...rows);filterThreads();
+    if(rows[0]?.firstElementChild.hasAttribute('aria-current'))threadList.scrollTop=0;
+  }
+  $('chatNew').onclick=()=>changeThread('create');
+  $('chatRenameCancel').onclick=()=>renameDialog.close();
+  renameInput.oninput=()=>renameInput.setCustomValidity('');
+  $('chatRenameForm').onsubmit=e=>{
+    e.preventDefault();
+    const title=renameInput.value.trim();
+    if(!title || Array.from(title).length>80){
+      renameInput.setCustomValidity('请输入 1 至 80 个字符的标题。');
+      renameInput.reportValidity();return;
+    }
+    renameDialog.close();
+    changeThread('rename',{title});
+  };
   const failure = e => e.name==='AbortError'?'已停止等待，问题已保留。':e.message;
   async function relay(action,fields,signal,read){
     const response=await fetch('/api/chat/'+action,{
@@ -64,6 +154,9 @@ const projectChat = (() => {
     const locked=pending||s.loading;
     const c=s.config, sel=s.selection;
     $('chatSettings').disabled=$('chatContext').disabled=$('clearChat').disabled=locked;
+    $('chatNew').disabled=locked;
+    $('chatNew').title=pending?'请等待当前回答完成或点击停止':'新建对话';
+    for(const button of threadList.querySelectorAll('button'))button.disabled=locked;
     $('chatSend').disabled=s.loading;
     $('chatSend').hidden=pending;
     $('chatStop').hidden=!pending;
@@ -78,7 +171,7 @@ const projectChat = (() => {
       $('chatSettings').setAttribute('aria-label',c?'切换模型，当前为 '+modelName(c):'选择或添加模型');
     }
     $('chatGuide').textContent=c?'需要结合课题内容时，可在「引用资料」中选择个人记忆、课题资料或文献。':
-      '在左上角选择模型，支持 Ollama 和 OpenAI 兼容 API。';
+      '在上方选择模型，支持 Ollama 和 OpenAI 兼容 API。';
     const info=[];
     if(sel.personal)info.push('本轮个人记忆 '+sel.personal.ids.length+' 条');
     if(sel.brief)info.push('课题概况');
@@ -120,37 +213,93 @@ const projectChat = (() => {
     }
     article.append(answer);return article;
   }
-  async function open(project){
+  function displayHistory(s,data){
+    replies.reset();log.replaceChildren();status('');
+    s.conversation=data.conversation;
+    s.conversations=data.conversations;
+    // Returning to a thread must not silently undo an explicit history opt-out.
+    s.selection.history=!noHistory.has(draftKey(s));
+    s.turns=data.turns;
+    s.more=data.more;
+    if(window.mossSettings)for(const t of s.turns)t.label=window.mossSettings.label(t);
+    log.append(...s.turns.map(t=>turnElement(t)));
+    input.value=drafts.get(draftKey(s))||'';
+    if(compact.matches)showDrawer(false);
+    renderThreads(s);s.loading=false;update(s);resize();scrollToLatest();
+  }
+  async function open(project,conversation){
     const s=session={project,config:null,turns:[],selection:emptySelection(),loading:true};
-    replies.reset();log.replaceChildren();status('');input.value=drafts.get(project)||'';
+    replies.reset();log.replaceChildren();status('');input.value='';
+    threadList.replaceChildren();search.value='';filterThreads();stat('chatThreadTitle');
     update(s);resize();
     try{
-      const [data,config]=await Promise.all([store(s,'history'),window.mossSettings?.load(project)]);
+      const [data,config]=await Promise.all([store(s,'history',conversation?{conversation}:{latest:true}),window.mossSettings?.load(project)]);
       if(!same(s))return;
       s.config=window.mossSettings?config:data.settings;
       if(!window.mossSettings && s.config)delete s.config.service_id;
-      s.turns=data.turns;
-      if(window.mossSettings)for(const t of s.turns)t.label=window.mossSettings.label(t);
-      s.more=data.more;
-      log.append(...s.turns.map(t=>turnElement(t)));
+      displayHistory(s,data);
     }catch(e){
       if(!same(s))return;
       status('读取对话失败。'+e.message);
       $('chatStatus').append(btn('重试',()=>open(project)));
       return;
     }
-    s.loading=false;update(s);scrollToLatest();
+  }
+  function resetSources(){
+    previewSerial++;proposed=null;personalChat.clear();
+    $('contextPreview').textContent='';$('chatDocList').replaceChildren();
   }
   function leave(){
     if(!session)return;
-    const draft=input.value||session.pendingQuestion;
-    if(draft)drafts.set(session.project,draft);
-    else drafts.delete(session.project);
+    saveDraft(session);
     window.mossSettings?.closeMenu();
     session.controller?.abort();replies.reset();
-    listRequest?.abort();previewSerial++;
-    session=null;personalChat.clear();log.replaceChildren();input.value='';
-    $('contextPreview').textContent='';$('chatDocList').replaceChildren();
+    listRequest?.abort();resetSources();
+    session=null;log.replaceChildren();input.value='';
+    threadList.replaceChildren();search.value='';stat('chatThreadTitle');
+    if(renameDialog.open)renameDialog.close();
+    if(compact.matches)showDrawer(false);
+  }
+  async function changeThread(action,fields={}){
+    const s=session;
+    if(!s || s.controller || s.loading)return;
+    if(action==='history' && s.conversation===fields.conversation){
+      if(compact.matches)showDrawer(false);
+      input.focus();return;
+    }
+    if(action==='delete' && !confirm('删除对话「'+threadTitle(s)+'」和其中的全部消息、草稿？此操作无法撤销，其他对话和课题资料将保留。'))return;
+    if(action==='clear' && !confirm('清空「'+threadTitle(s)+'」中的全部消息？此操作无法撤销。自定义标题、草稿、其他对话及已整理的课题资料将保留。'))return;
+    if((action==='history'||action==='create') && s.turns.some(t=>!t.id) &&
+       !confirm('本对话有未保存的回答，切换后将丢失。请先复制内容。仍要切换吗？'))return;
+    s.loading=true;update(s);window.mossSettings?.closeMenu();
+    try{
+      const data=await store(s,action,fields);
+      if(!same(s))return;
+      if(action==='delete'){
+        drafts.delete(draftKey(s));noHistory.delete(draftKey(s));resetSources();
+        await open(s.project,data.conversation);
+        return;
+      }
+      if(action==='create'||action==='history'){
+        // Commit only after a successful read. A failed switch leaves both
+        // the old transcript and its unsent question available.
+        saveDraft(s);resetSources();
+        if(action==='create')search.value='';
+        const next=session={project:s.project,config:s.config,selection:emptySelection()};
+        displayHistory(next,action==='create'?{...data,turns:[],more:false}:data);
+        if(tab==='chat')input.focus({preventScroll:true});
+        return;
+      }
+      if(action==='clear'){
+        s.turns=[];s.more=false;s.selection=emptySelection(s.selection.history);
+        replies.reset();log.replaceChildren();resetSources();
+      }
+      search.value='';s.conversations=data.conversations;renderThreads(s);status('');
+    }catch(e){
+      if(same(s))status(e.message);
+    }finally{
+      if(same(s)){s.loading=false;update(s)}
+    }
   }
   $('olderChat').onclick=async()=>{
     const s=session;
@@ -166,17 +315,7 @@ const projectChat = (() => {
     }catch(e){if(same(s))status(e.message)}
     finally{if(same(s)){s.loading=false;update(s)}}
   };
-  $('clearChat').onclick=async()=>{
-    const s=session;
-    if(!confirm('清空本课题的所有问答记录？此操作无法撤销，已整理的课题建议、研究历程、模型设置和其他课题资料将保留。'))return;
-    s.loading=true;update(s);
-    try{
-      await store(s,'clear');
-      if(!same(s))return;
-      s.turns=[];s.more=false;s.selection=emptySelection();replies.reset();log.replaceChildren();status('');
-    }catch(e){if(same(s))status(e.message)}
-    finally{if(same(s)){s.loading=false;update(s)}}
-  };
+  $('clearChat').onclick=()=>changeThread('clear');
 
   // Local SQLite stores just the service type, address and model. Never persist keys.
   function settings(){
@@ -241,7 +380,7 @@ const projectChat = (() => {
       if(!same(s))return;
       const id=credential(s.project,c);
       if(key)keys.set(id,key);else keys.delete(id);
-      if(!s.config||channel(c)!==channel(s.config))s.selection=emptySelection();
+      if(!s.config||channel(c)!==channel(s.config))s.selection=emptySelection(s.selection.history);
       s.config=c;update(s);status('');$('modelDialog').close();input.focus();
     }catch(error){stat('modelStatus',error.message)}
     finally{$('saveChatSettings').disabled=false}
@@ -298,7 +437,7 @@ const projectChat = (() => {
     const s=session, sel=s.selection;
     $('includeHistory').disabled=!historyLimit;
     $('includeHistory').checked=!!historyLimit&&sel.history;
-    stat('chatLimitHint',historyLimit?'附带当前模型最近的对话（最多 '+historyLimit+' 轮）':'已在“对话与资料”中关闭历史对话');
+    stat('chatLimitHint',historyLimit?'附带本对话中当前模型的最近记录（最多 '+historyLimit+' 轮）':'已在“对话与资料”中关闭历史对话');
     $('includeBrief').disabled=!(brief.direction||brief.plan||brief.datasets);
     $('includeBrief').checked=sel.brief&&!$('includeBrief').disabled;
     stat('briefLabel',$('includeBrief').disabled?'课题概况（请先填写并保存）':dirty?'已保存的课题概况（不含未保存的修改）':'已保存的课题概况');
@@ -326,11 +465,13 @@ const projectChat = (() => {
   };
   $('applyChatContext').onclick=()=>{
     if(!proposed)return;
+    if(proposed.history)noHistory.delete(draftKey(session));
+    else if(historyLimit)noHistory.add(draftKey(session));
     session.selection=proposed;update(session);$('contextDialog').close();input.focus();
   };
   function sourceSaved(kind){
     if(session?.selection[kind]){
-      session.selection={...emptySelection(),history:session.selection.history};update(session);
+      session.selection=emptySelection(session.selection.history);update(session);
       status((kind==='memory'?'课题记忆':'课题概况')+'已更新，如需使用最新内容，请重新选择引用资料。');
     }
   }
@@ -393,9 +534,10 @@ const projectChat = (() => {
       live.finish(reply);
       s.pendingQuestion='';s.saving=true;update(s);
       try{
-        const {id}=await store(s,'turn',record);
+        const {id,conversations}=await store(s,'turn',record);
         if(!same(s))return;
         s.turns.push({...record,id});
+        s.conversations=conversations;search.value='';renderThreads(s);update(s);
         // Keep the user's words distinct from model output and any cited sources.
         let captured=[];
         try{
@@ -441,7 +583,7 @@ const projectChat = (() => {
     const changed=!s.config || !config || channel(config)!==channel(s.config);
     const hadSources=s.selection.brief||s.selection.memory||s.selection.docs.length||s.selection.personal;
     if(changed){
-      s.selection=emptySelection();
+      s.selection=emptySelection(s.selection.history);
       if($('contextDialog').open)$('contextDialog').close();
     }
     s.config=config;

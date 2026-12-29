@@ -5,7 +5,7 @@ from remote_files_browser import check_file_toolbar, workbook, tiny_pdf
 
 
 WORKSPACE_TABS = (
-    ("chat", "对话", 1), ("overview", "课题", 2), ("research", "研究", 3),
+    ("overview", "课题", 1), ("chat", "对话", 2), ("research", "研究", 3),
     ("server", "文件", 6), ("terminal", "终端", 7), ("templates", "图表", 8),
 )
 

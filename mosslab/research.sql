@@ -106,3 +106,47 @@ INSERT INTO project_history(project,kind,revision,source,memory)
  SELECT project,'memory',revision,'升级前的课题记忆',memory FROM project_memory m
  WHERE NOT EXISTS (SELECT 1 FROM project_history h
                    WHERE h.project=m.project AND h.kind='memory' AND h.revision=m.revision);
+
+-- Keep turn IDs intact: service attribution, personal-memory flags and saved
+-- suggestions already refer to them. Conversation IDs must never be reused by
+-- a late reply from a second window after a conversation has been deleted.
+SAVEPOINT conversations;
+CREATE TABLE IF NOT EXISTS project_chat_conversation(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, project INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+ title TEXT, suggested TEXT, legacy INTEGER NOT NULL DEFAULT 0,
+ activity INTEGER NOT NULL DEFAULT 0,
+ updated TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS project_chat_activity ON project_chat_conversation(project,activity DESC,id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS project_chat_legacy ON project_chat_conversation(project) WHERE legacy=1;
+CREATE TABLE IF NOT EXISTS chat_turn_conversation(
+ turn INTEGER PRIMARY KEY REFERENCES project_chat_turn(id) ON DELETE CASCADE,
+ conversation INTEGER NOT NULL REFERENCES project_chat_conversation(id)
+);
+CREATE INDEX IF NOT EXISTS conversation_page ON chat_turn_conversation(conversation,turn);
+
+CREATE TRIGGER IF NOT EXISTS initial_project_conversation AFTER INSERT ON project BEGIN
+ INSERT INTO project_chat_conversation(project,legacy) VALUES(NEW.id,1);
+END;
+INSERT INTO project_chat_conversation(project,legacy,suggested)
+ SELECT p.id,1,CASE WHEN EXISTS(SELECT 1 FROM project_chat_turn t WHERE t.project=p.id) THEN '历史对话' END
+ FROM project p WHERE NOT EXISTS(SELECT 1 FROM project_chat_conversation c WHERE c.project=p.id AND c.legacy=1)
+ AND (NOT EXISTS(SELECT 1 FROM project_chat_conversation c WHERE c.project=p.id)
+      OR EXISTS(SELECT 1 FROM project_chat_turn t LEFT JOIN chat_turn_conversation m ON m.turn=t.id
+                WHERE t.project=p.id AND m.turn IS NULL));
+INSERT INTO chat_turn_conversation(turn,conversation)
+ SELECT t.id,c.id FROM project_chat_turn t JOIN project_chat_conversation c ON c.project=t.project AND c.legacy=1
+ WHERE NOT EXISTS(SELECT 1 FROM chat_turn_conversation m WHERE m.turn=t.id);
+
+CREATE VIEW IF NOT EXISTS project_chat_list AS
+ SELECT c.id,c.project,COALESCE(c.title,c.suggested,'新对话') AS title,c.updated,c.activity,
+        (SELECT count(*) FROM chat_turn_conversation m WHERE m.conversation=c.id) AS count
+ FROM project_chat_conversation c;
+
+-- A stable activity order even if several requests share the same millisecond.
+CREATE TRIGGER IF NOT EXISTS touch_project_conversation AFTER UPDATE OF title,suggested ON project_chat_conversation BEGIN
+ UPDATE project_chat_conversation SET updated=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+  activity=(SELECT max(activity)+1 FROM project_chat_conversation WHERE project=NEW.project)
+  WHERE id=NEW.id;
+END;
+RELEASE conversations;

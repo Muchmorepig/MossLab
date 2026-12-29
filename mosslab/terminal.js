@@ -37,7 +37,9 @@ window.projectTerminal = (() => {
   const hotkey = s => s.mode==='shell' ? 'Ctrl+Alt+'+s.slot : s.lane===0 ? 'Ctrl+Alt+0' : keys.label('terminalCycle');
   const launchHint = blocked => keys.label('terminalShell')+' 新建 Shell'+(blocked ? '' : ' · '+keys.label('terminalCodex')+' 启动 Codex');
   const shellTabs = $('termShellTabs'), codexTab = $('termTabCodex');
+  // "visible" guards foreground-only actions including deferred clipboard writes.
   const visible = s => s === session && !live.hidden;
+  const shown = s => present(s) && !s.surface.hidden && !live.hidden;
 
   let assets, linkAssets, review, reviewAssets, mobileAssets, previewRequest=0;
   const encoder = new TextEncoder();
@@ -81,6 +83,18 @@ window.projectTerminal = (() => {
   let binding=null, laneNames=[], previousSnapshot='', tabsQueued=false;
   const validLane=lane=>Number.isInteger(lane) && lane>=0 && lane<maxSessions;
   const displayName=lane=>laneNames[lane] || laneName(lane);
+  const panes=window.createTerminalPanes({
+    screen, sessions, active:()=>session, activate, capacity:maxSessions, focus:focusTerminal,
+    title:tabName, status:s=>program(s)?.label || (s.attention?'待查看':s.message),
+    redraw:layout, canLaunchCodex:()=>!codexBlocked(),
+    launch(mode,placement) {
+      if(mode==='shell')return start(mode,null,{placement});
+      // Never attach an arbitrary secondary tmux session. A lane which is
+      // occupied on the server can be explicitly attached in the center.
+      const lane=Array.from({length:maxSessions},(_,i)=>i).find(i=>!codex(i));
+      if(lane!=null)start(mode,null,{placement,lane,intent:lane?'new':'auto'});
+    }
+  });
   function notifyProject() {
     const p=currentProject();
     if (!key || !p?.root || sameTarget(binding,p)) return;
@@ -459,6 +473,7 @@ window.projectTerminal = (() => {
       b.title = tabName(s)+' · '+s.host+' · '+s.root+' · '+(program(s)?.label || (s.attention ? '待查看' : s.message))+
         (s.backgroundOutput ? ' · 有新输出' : '')+' · '+hotkey(s)+' · 双击重命名';
     }
+    panes.refresh();
     notifyTabs();
   }
 
@@ -475,7 +490,7 @@ window.projectTerminal = (() => {
     updateStatus();
   }
 
-  let displayed = null;
+  let displayed = null, painted = new Set();
   function layout() {
     const page = onPage();
     const available = session && !session.collapsed;
@@ -491,7 +506,8 @@ window.projectTerminal = (() => {
     // status visible in the toolbar without duplicating live regions.
     const target = bar.hidden ? $('termInline') : details;
     if (connection.parentElement !== target) target.prepend(connection);
-    if (!live.hidden) session.backgroundOutput = false;
+    panes.render(!live.hidden);
+    for(const s of sessions)if(shown(s))s.backgroundOutput=false;
     peek.setAttribute('aria-expanded', String(!live.hidden));
     divider.hidden = pin.hidden = mode !== 'split' || !available || live.classList.contains('expanded');
     pin.setAttribute('aria-pressed', String(pinned));
@@ -502,23 +518,29 @@ window.projectTerminal = (() => {
     updateHistoryMode(next?.historyView);
     if (displayed && next!==displayed) {
       resetCopy();
-      cancelHistory(displayed);
+      if(!shown(displayed))cancelHistory(displayed);
       cancelImage(displayed);
       imageStatus.hidden = true;
     }
     // Don't show dimensions from the previous view during the first paint.
     if (next !== displayed) $('termSize').textContent = '';
-    if (next && next !== displayed && next.term && !next.beforeFit) {
-      // xterm suspends rendering for hidden surfaces. Resizing before the
-      // first visible paint leaves the scrollbar at the previous height,
-      // which can hide the live prompt in a short split.
-      next.beforeFit = next.term.onRender(() => {
-        next.beforeFit.dispose();
-        next.beforeFit = null;
-        if (visible(next)) fitScreen();
+    const now=new Set(sessions.filter(shown));
+    for(const s of painted)if(!now.has(s))cancelHistory(s);
+    for(const s of now){
+      if(painted.has(s) || !s.term || s.beforeFit)continue;
+      // xterm suspends hidden surfaces. Fit each newly exposed PTY after paint.
+      s.beforeFit=s.term.onRender(()=>{
+        s.beforeFit.dispose();
+        s.beforeFit=null;
+        if(shown(s))fitScreen();
       });
-      next.term.refresh(0, next.term.rows - 1);
+      s.term.refresh(0,s.term.rows-1);
     }
+    painted=now;
+    if(next && latest.parentElement!==next.surface)
+      next.surface.append(imageStatus,copyStatus,historyMode,latest);
+    if(!next && latest.parentElement!==screen.parentElement)
+      screen.parentElement.append(imageStatus,copyStatus,historyMode,latest);
     displayed = next;
     if (next) { fitScreen(); revealTab(); }
   }
@@ -715,6 +737,7 @@ window.projectTerminal = (() => {
       };
     } else if (available) {
       if (id==='terminalFocus') action = toggleFocus;
+      else if (id==='terminalSplit' && !live.hidden) action = panes.open;
       else if (id==='terminalJump') action = jumpToAlert;
       else if (id==='terminalCycle' && sessions.length>1) {
         const tabs = orderedTabs();
@@ -837,8 +860,10 @@ window.projectTerminal = (() => {
   }
 
   function fitScreen() {
-    const s = session;
-    if (!s?.fit || s.beforeFit || !screen.clientWidth || !screen.clientHeight) return;
+    if (live.hidden || !screen.clientWidth || !screen.clientHeight) return;
+    for(const s of sessions)if(shown(s) && s.fit && !s.beforeFit)fitPane(s);
+  }
+  function fitPane(s) {
     const dims = s.fit.proposeDimensions();
     if (!dims) return;
     const cols = Math.min(500, Math.max(2, dims.cols));
@@ -847,12 +872,12 @@ window.projectTerminal = (() => {
       s.term.resize(cols, rows);
       if (s.ready) send(s, JSON.stringify({cols, rows}));
     }
-    $('termSize').textContent = cols + ' × ' + rows;
+    if(s===session)$('termSize').textContent = cols + ' × ' + rows;
   }
   let resizeFrame = 0;
   new ResizeObserver(() => {
     if (resizeFrame) return;
-    resizeFrame = requestAnimationFrame(() => { resizeFrame = 0; fitScreen(); revealTab(); });
+    resizeFrame = requestAnimationFrame(() => { resizeFrame = 0; if(!live.hidden)layout(); });
   }).observe(screen);
   new ResizeObserver(revealTab).observe(shellTabs);
 
@@ -871,18 +896,17 @@ window.projectTerminal = (() => {
     divider.hidden = pin.hidden = on || panel.dataset.mode !== 'split';
   }
 
-  function activate(next, focus=true) {
+  function activate(next, focus=true, placement=null) {
     if (!present(next)) return;
     if (next===session) {
       if (next.collapsed) $('termRestore').click();
       if (focus) openSplit();
       return;
     }
-    if (session) session.surface.hidden = true;
+    panes.select(next,session,placement);
     session = next;
     next.visited = ++visit;
     next.collapsed = false;
-    next.surface.hidden = false;
     closedMode = closedRequest = null;
     if (focus && !onPage()) split = true;
     $('termLast').hidden = true;
@@ -911,10 +935,13 @@ window.projectTerminal = (() => {
     s.socket?.close();
     if (s.scrollFrame) cancelAnimationFrame(s.scrollFrame);
     s.links?.dispose();
+    s.beforeFit?.dispose();
     s.term?.dispose();
+    s.heading?.bar.remove();
     s.surface.remove();
   }
   function resetDock() {
+    panes.reset();
     review?.close(false);
     split = pinned = returnToBar = false;
     expand(false);
@@ -972,14 +999,13 @@ window.projectTerminal = (() => {
       focusTerminal();
       return false;
     }
+    const neighbor=panes.remove(s);
     dispose(s);
     if (sessions.length) {
       rebuildTabs();
-      if (!session) activate(recentSession());
+      if (!session) activate(neighbor||recentSession());
       else {
-        // Preserve the foreground terminal and its scrollback exactly.
-        updateStatus();
-        revealTab();
+        layout();
         focusTerminal();
       }
       return true;
@@ -997,6 +1023,11 @@ window.projectTerminal = (() => {
   function collapse() {
     if (!session?.ended || session.collapsed) return;
     const moveFocus = live.contains(document.activeElement);
+    if(panes.split() && panes.find(session)){
+      const neighbor=panes.remove(session);
+      activate(neighbor,moveFocus);
+      return;
+    }
     if (connected()) {
       activate(recentSession(),moveFocus);
       return;
@@ -1042,7 +1073,7 @@ window.projectTerminal = (() => {
     state(s,type,message);
     if (session!==s) return;
     $('termCollapse').hidden = false;
-    if (autoCollapse.checked && !s.failed && !reading) collapse();
+    if (autoCollapse.checked && !s.failed && !reading && !panes.split()) collapse();
   }
 
   // Only explicit paste actions on the active terminal may send clipboard
@@ -1299,11 +1330,11 @@ window.projectTerminal = (() => {
       if (job.distance<=0) cancelHistory(s);
       return;
     }
-    if (distance<=0 || s.imageJob || !s.ready || !visible(s)) return;
+    if (distance<=0 || s.imageJob || !s.ready || !shown(s)) return;
     const id=++historyId;
     const job=s.historyRequest={id,distance};
     function fetchHistory() {
-      if (!s.ready || !visible(s)) return cancelHistory(s);
+      if (!s.ready || !shown(s)) return cancelHistory(s);
       s.lastCapture=performance.now();
       job.timer=setTimeout(()=>{
         if (s.historyRequest!==job) return;
@@ -1439,9 +1470,9 @@ window.projectTerminal = (() => {
     const job=s.historyRequest;
     if (!job || job.id!==reply.id) return;
     cancelHistory(s);
-    if (!visible(s) || !s.ready || document.querySelector('dialog:modal')) return;
+    if (!shown(s) || !s.ready || document.querySelector('dialog:modal')) return;
     if (reply.error || typeof reply.text!=='string') {
-      imageNotice('无法读取当前 tmux 会话的历史，请稍后重试。',true);
+      if(visible(s))imageNotice('无法读取当前 tmux 会话的历史，请稍后重试。',true);
       return;
     }
     const view=document.createElement('div');
@@ -1454,7 +1485,7 @@ window.projectTerminal = (() => {
     const bottom=view.scrollHeight-view.clientHeight;
     if (bottom<=1) {
       view.remove();
-      imageNotice('当前会话还没有更早的终端输出。');
+      if(visible(s))imageNotice('当前会话还没有更早的终端输出。');
       return;
     }
     const focused=s.surface.contains(document.activeElement);
@@ -1485,7 +1516,7 @@ window.projectTerminal = (() => {
   }
   function enableHistory(s) {
     s.surface.addEventListener('wheel',e=>{
-      if (!s.persistent || !visible(s) || !s.ready || s.historyView ||
+      if (!s.persistent || !shown(s) || !s.ready || s.historyView ||
           !e.deltaY || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.defaultPrevented) return;
       // Coalesce a touchpad gesture while the first snapshot is in flight.
       e.preventDefault();
@@ -1508,7 +1539,7 @@ window.projectTerminal = (() => {
 
   function markPosition(s, output = false) {
     if (!present(s)) return;
-    if (output && !s.ended && !visible(s) && !s.backgroundOutput) {
+    if (output && !s.ended && !shown(s) && !s.backgroundOutput) {
       s.backgroundOutput = true;
       updateStatus();
     }
@@ -1638,8 +1669,8 @@ window.projectTerminal = (() => {
     term.attachCustomKeyEventHandler(e => shortcut(s, e));
     term.onScroll(() => markPosition(s));
     term.onWriteParsed(() => markPosition(s, true));
+    if(shown(s))fitScreen();
     if (visible(s)) {
-      fitScreen();
       if (onPage() || panel.contains(document.activeElement) || document.activeElement===document.body) focusTerminal();
     }
   }
@@ -1670,6 +1701,8 @@ window.projectTerminal = (() => {
       }
       if (!old && sessions.length>=maxSessions) { showLimit(); return false; }
     }
+    if(request.placement && (request.placement.anchor!==session || !present(session) || live.hidden))return false;
+    const slotToRestore=old&&panes.find(old);
     const index = old ? sessions.indexOf(old) : sessions.length;
     if (old) dispose(old);
     // Stable digits are also the direct shortcuts. Reuse a free number
@@ -1685,11 +1718,17 @@ window.projectTerminal = (() => {
     const s = {id, mode, host, root, name, slot, lane, intent, thread:mode==='resume'?thread:null,
       surface, state:'pending', message:'正在连接…',
       ready:false, ended:false, collapsed:false, scrollFrame:0, unread:false};
+    if(slotToRestore)slotToRestore.item=s;
+    function selectPane(){
+      if(shown(s) && session!==s)activate(s,false);
+    }
+    surface.addEventListener('pointerdown',selectPane,true);
+    surface.addEventListener('focusin',selectPane,true);
     makeTab(s);
     sessions.splice(index,0,s);
     $('termError').textContent = '';
     rebuildTabs();
-    activate(s);
+    activate(s,true,request.placement);
     // A shortcut can open the dock directly from a focused file preview.
     // Hand focus to the connecting tab until xterm's input is ready.
     s.button.focus({preventScroll:true});

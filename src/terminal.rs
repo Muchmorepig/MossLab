@@ -40,6 +40,7 @@ pub(super) fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/mobile.css" => (css, include_bytes!("../mosslab/mobile.css")),
         "/qrcode.js" => (js, include_bytes!("../target/mosslab-web/qrcode.js")),
         "/history-render.js" => (js, include_bytes!("../mosslab/history-render.js")),
+        "/terminal-panes.js" => (js, include_bytes!("../mosslab/terminal-panes.js")),
         "/terminal.js" => (js, include_bytes!("../mosslab/terminal.js")),
         "/codex-center.js" => (js, include_bytes!("../mosslab/codex-center.js")),
         "/codex-center.css" => (css, include_bytes!("../mosslab/codex-center.css")),

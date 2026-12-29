@@ -33,6 +33,31 @@ def request(base, path, data=None, headers=None):
         return error.code, error.read()
 
 
+def check_conversations(base, project, headers):
+    def chat(action, **fields):
+        status, body = request(base, "/api/research/chat-" + action, dict(project=project, **fields), headers)
+        assert status == 200, body
+        return json.loads(body)
+
+    first = chat("history")["conversation"]
+    args = dict(provider="ollama", model="demo", base_url="http://127.0.0.1:11434", reply="独立回复")
+    chat("turn", conversation=first, question="保留的提问", **args)
+    other = chat("create")["conversation"]
+    assert first != other and chat("history", latest=True)["turns"] == []
+    chat("turn", conversation=other, question="另一个话题", personal=1, **args)
+    chat("rename", conversation=other, title="图表设计")
+    page = chat("history", conversation=other)
+    assert page["conversations"][0]["title"] == "图表设计"
+    assert len(page["turns"]) == 1 and page["turns"][0]["personal"] == 1
+    assert len(chat("recent")["turns"]) == 2
+    assert request(base, "/api/research/chat-delete", dict(project=13, conversation=other), headers)[0] == 400
+    chat("clear", conversation=other)
+    assert not chat("history", conversation=other)["turns"]
+    chat("delete", conversation=other)
+    assert chat("history", conversation=first)["turns"][0]["question"] == "保留的提问"
+    print("PASS native project conversations, isolated history, scoped delete and personal metadata")
+
+
 def check_nas(base, headers, tmp, project):
     root = tmp / 'NAS 共享'
     root.mkdir()
@@ -210,6 +235,7 @@ def run():
                 assert status == 200 and json.loads(result) == {"figure_layout": "window", "status_bar": False}
                 after_project = preferences()
                 assert after_project["figure_layout"] == "window" and not after_project["status_bar"]
+                check_conversations(base,project,headers)
                 check_nas(base,headers,Path(folder),project)
                 assert request(base, "/api/projects", {"name": "new"})[0] == 409
                 template = dict(project=project, title="Demo", source="Fig 2", color="#223344",

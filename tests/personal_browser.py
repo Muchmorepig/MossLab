@@ -268,7 +268,7 @@ def run(folder, python):
             expect(page.locator("#chat")).to_be_visible()
             page.keyboard.press("Alt+8")
             expect(page.locator("#templates")).to_be_visible()
-            page.keyboard.press("Alt+1")
+            page.keyboard.press("Alt+2")
             expect(page.locator("#chatInput")).to_be_visible()
         configure(page, url)
         check_learning(page, calls, first)

@@ -18,11 +18,65 @@ pub(super) fn chat_settings(obj: &Value) -> Result<(&str, &str, &str)> {
     Ok((provider, base_url, model))
 }
 
-fn chat_history(db: &Connection, project: i64, obj: &Value) -> Result<Value> {
+fn latest_conversation(db: &Connection, project: i64) -> Result<i64> {
+    Ok(db.query_row("SELECT id FROM project_chat_conversation WHERE project=?
+        ORDER BY activity DESC,id DESC LIMIT 1", [project], |r| r.get(0))?)
+}
+
+fn conversation_id(db: &Connection, project: i64, obj: &Value, action: &str) -> Result<i64> {
+    let selected = if let Some(value) = obj.get("conversation") {
+        let id = value.as_i64().filter(|&id| id > 0).ok_or_else(|| bad("无效的对话编号"))?;
+        db.query_row("SELECT id FROM project_chat_conversation WHERE project=? AND id=?",
+            [project,id], |r| r.get(0)).optional()?
+    } else if matches!(action, "chat-rename" | "chat-delete") {
+        return Err(bad("请选择对话"));
+    } else if action == "chat-history" && obj["latest"] == true {
+        return latest_conversation(db, project);
+    } else {
+        // An unscoped legacy client must never clear an unrelated conversation.
+        db.query_row("SELECT id FROM project_chat_conversation WHERE project=? AND legacy=1",
+            [project], |r| r.get(0)).optional()?
+    };
+    selected.ok_or_else(|| bad("此对话已删除或不属于当前课题，请刷新对话列表。"))
+}
+
+fn conversation_list(db: &Connection, project: i64, id: i64, mut result: Value) -> Result<Value> {
+    let mut stmt = db.prepare("SELECT id,title,count,updated FROM project_chat_list
+        WHERE project=? ORDER BY activity DESC,id DESC")?;
+    let list = stmt.query_map([project], |r| Ok(json!({
+        "id":r.get::<_,i64>(0)?, "title":r.get::<_,String>(1)?,
+        "count":r.get::<_,i64>(2)?, "updated":r.get::<_,String>(3)?
+    })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    result["conversation"] = json!(id);
+    result["conversations"] = Value::Array(list);
+    Ok(result)
+}
+
+fn chat_history(db: &Connection, project: i64, obj: &Value, recent: bool) -> Result<Value> {
     let last = match obj.get("before") {
         None => i64::MAX,
         Some(value) => value.as_i64().filter(|&id| id > 0).ok_or_else(|| bad("无效的对话位置"))? - 1,
     };
+    // Only the local project review requests mixed recent turns. Model context
+    // and pagination always come from one conversation in the current project.
+    let id = if recent { None } else { Some(conversation_id(db, project, obj, "chat-history")?) };
+    let mut stmt = db.prepare("SELECT t.id,t.provider,t.base_url,t.model,t.question,t.reply,s.service_id,
+        COALESCE(p.items,0),m.conversation FROM project_chat_turn t
+        JOIN chat_turn_conversation m ON m.turn=t.id
+        LEFT JOIN chat_turn_service s ON s.turn=t.id LEFT JOIN personal_chat_turn p ON p.turn=t.id
+        WHERE t.project=?1 AND t.id<=?2 AND (?3 IS NULL OR m.conversation=?3)
+        ORDER BY t.id DESC LIMIT 51")?;
+    let mut turns = stmt.query_map(params![project, last, id], |r| Ok(json!({
+        "id":r.get::<_, i64>(0)?, "provider":r.get::<_, String>(1)?, "base_url":r.get::<_, String>(2)?,
+        "model":r.get::<_, String>(3)?, "question":r.get::<_, String>(4)?, "reply":r.get::<_, String>(5)?,
+        "service_id":r.get::<_,Option<i64>>(6)?, "personal":r.get::<_,i64>(7)?,
+        "conversation":r.get::<_,i64>(8)?
+    })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let more = turns.len() > 50;
+    turns.truncate(50);
+    turns.reverse();
+    let mut result = json!({"turns":turns,"more":more});
+    let Some(id) = id else { return Ok(result); };
     let settings = db.query_row(
         "SELECT c.provider,c.base_url,c.model,m.service_id FROM project_chat_settings c
          LEFT JOIN project_chat_model a ON a.project=c.project
@@ -30,19 +84,69 @@ fn chat_history(db: &Connection, project: i64, obj: &Value) -> Result<Value> {
         |r| Ok(json!({"provider":r.get::<_, String>(0)?, "base_url":r.get::<_, String>(1)?,
                       "model":r.get::<_, String>(2)?, "service_id":r.get::<_, Option<i64>>(3)?})),
     ).optional()?;
-    let mut stmt = db.prepare("SELECT t.id,t.provider,t.base_url,t.model,t.question,t.reply,s.service_id,
-        COALESCE(p.items,0) FROM project_chat_turn t LEFT JOIN chat_turn_service s ON s.turn=t.id
-        LEFT JOIN personal_chat_turn p ON p.turn=t.id
-        WHERE t.project=? AND t.id<=? ORDER BY t.id DESC LIMIT 51")?;
-    let mut turns = stmt.query_map(params![project, last], |r| Ok(json!({
-        "id":r.get::<_, i64>(0)?, "provider":r.get::<_, String>(1)?, "base_url":r.get::<_, String>(2)?,
-        "model":r.get::<_, String>(3)?, "question":r.get::<_, String>(4)?, "reply":r.get::<_, String>(5)?,
-        "service_id":r.get::<_,Option<i64>>(6)?, "personal":r.get::<_,i64>(7)?
-    })))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let more = turns.len() > 50;
-    turns.truncate(50);
-    turns.reverse();
-    Ok(json!({"settings":settings, "turns":turns, "more":more}))
+    result["settings"] = json!(settings);
+    conversation_list(db, project, id, result)
+}
+
+fn change_chat(db: &Connection, project: i64, obj: &Value, action: &str) -> Result<Value> {
+    if action == "chat-create" {
+        db.execute("INSERT INTO project_chat_conversation(project,activity)
+            SELECT ?1,COALESCE(max(activity),0)+1 FROM project_chat_conversation WHERE project=?1", [project])?;
+        return conversation_list(db, project, db.last_insert_rowid(), json!({}));
+    }
+    let mut id = conversation_id(db, project, obj, action)?;
+    let mut result = json!({});
+    match action {
+        "chat-rename" => {
+            let title = field(obj, "title", 80, false)?;
+            if title.chars().any(|c| c.is_control() || matches!(c,'\u{2028}'|'\u{2029}')) {
+                return Err(bad("对话标题应为单行文字"));
+            }
+            db.execute("UPDATE project_chat_conversation SET title=? WHERE project=? AND id=?",
+                params![title,project,id])?;
+        }
+        "chat-turn" => {
+            let (provider, base_url, model) = chat_settings(obj)?;
+            let question = field(obj, "question", 12000, false)?;
+            db.execute("INSERT INTO project_chat_turn(project,provider,base_url,model,question,reply) VALUES(?,?,?,?,?,?)",
+                params![project, provider, base_url, model, question, field(obj, "reply", 100000, false)?])?;
+            let turn = db.last_insert_rowid();
+            if let Some(count) = obj.get("personal") {
+                let count = count.as_i64().filter(|n| (0..=6).contains(n))
+                    .ok_or_else(|| bad("个人记忆数量无效"))?;
+                if count > 0 {
+                    db.execute("INSERT INTO personal_chat_turn(turn,items) VALUES(?,?)", [turn, count])?;
+                }
+            }
+            if let Some(service) = obj.get("service_id").filter(|s| !s.is_null()) {
+                let service = service.as_i64().filter(|&id| id > 0).ok_or_else(|| bad("无效的服务编号"))?;
+                db.execute("INSERT INTO chat_turn_service(turn,service_id)
+                    SELECT ?,id FROM chat_service WHERE id=? AND provider=? AND base_url=?",
+                    params![turn,service,provider,base_url])?;
+            }
+            db.execute("INSERT INTO chat_turn_conversation(turn,conversation) VALUES(?,?)", [turn,id])?;
+            let words = question.split_whitespace().collect::<Vec<_>>().join(" ");
+            let summary: String = words.chars().take(32).collect();
+            db.execute("UPDATE project_chat_conversation SET suggested=COALESCE(suggested,?)
+                WHERE project=? AND id=?", params![summary.trim_end(),project,id])?;
+            result["id"] = json!(turn);
+        }
+        "chat-clear" | "chat-delete" => {
+            db.execute("DELETE FROM project_chat_turn WHERE project=? AND id IN
+                (SELECT turn FROM chat_turn_conversation WHERE conversation=?)", [project,id])?;
+            if action == "chat-clear" {
+                db.execute("UPDATE project_chat_conversation SET suggested=NULL WHERE project=? AND id=?", [project,id])?;
+                result["cleared"] = json!(true);
+            } else {
+                db.execute("DELETE FROM project_chat_conversation WHERE project=? AND id=?", [project,id])?;
+                db.execute("INSERT INTO project_chat_conversation(project,legacy) SELECT ?1,1
+                    WHERE NOT EXISTS(SELECT 1 FROM project_chat_conversation WHERE project=?1)", [project])?;
+                id = latest_conversation(db, project)?;
+            }
+        }
+        _ => return Err(bad("未知对话操作")),
+    }
+    conversation_list(db, project, id, result)
 }
 
 fn import_document(db: &Connection, project: i64, obj: &Value) -> Result<(i64, bool)> {
@@ -91,8 +195,11 @@ pub(super) fn handle(db: &Connection, path: &str, obj: &Value) -> Result<Respons
         return Err(bad("课题不存在"));
     }
     // Serialize each change with its on-disk snapshot, including across app windows.
-    let write = !matches!(path,"/api/research/index"|"/api/research/chat-history"|"/api/research/document");
-    let tx = write.then(|| Transaction::new_unchecked(db, TransactionBehavior::Immediate)).transpose()?;
+    let tx = match path {
+        "/api/research/index" | "/api/research/document" => None,
+        "/api/research/chat-history" | "/api/research/chat-recent" => Some(db.unchecked_transaction()?),
+        _ => Some(Transaction::new_unchecked(db, TransactionBehavior::Immediate)?),
+    };
     let mut document = None;
     let mut result = match path {
         "/api/research/storage" | "/api/research/location" | "/api/research/sync"
@@ -113,7 +220,8 @@ pub(super) fn handle(db: &Connection, path: &str, obj: &Value) -> Result<Respons
             }
             Value::Object(saved)
         }
-        "/api/research/chat-history" => chat_history(db, project, obj)?,
+        "/api/research/chat-history" => chat_history(db, project, obj, false)?,
+        "/api/research/chat-recent" => chat_history(db, project, obj, true)?,
         "/api/research/chat-settings" => {
             let (provider, base_url, model) = chat_settings(obj)?;
             db.execute("INSERT INTO project_chat_settings(project,provider,base_url,model) VALUES(?,?,?,?)
@@ -122,31 +230,9 @@ pub(super) fn handle(db: &Connection, path: &str, obj: &Value) -> Result<Respons
             super::models::import_legacy(db)?;
             json!({"saved":true})
         }
-        "/api/research/chat-turn" => {
-            let (provider, base_url, model) = chat_settings(obj)?;
-            db.execute("INSERT INTO project_chat_turn(project,provider,base_url,model,question,reply) VALUES(?,?,?,?,?,?)",
-                params![project, provider, base_url, model, field(obj, "question", 12000, false)?,
-                        field(obj, "reply", 100000, false)?])?;
-            let turn = db.last_insert_rowid();
-            if let Some(count) = obj.get("personal") {
-                let count = count.as_i64().filter(|n| (0..=6).contains(n))
-                    .ok_or_else(|| bad("个人记忆数量无效"))?;
-                if count > 0 {
-                    db.execute("INSERT INTO personal_chat_turn(turn,items) VALUES(?,?)", [turn, count])?;
-                }
-            }
-            if let Some(service) = obj.get("service_id").filter(|s| !s.is_null()) {
-                let service = service.as_i64().ok_or_else(|| bad("无效的服务编号"))?;
-                db.execute("INSERT INTO chat_turn_service(turn,service_id)
-                    SELECT ?,id FROM chat_service WHERE id=? AND provider=? AND base_url=?",
-                    params![turn,service,provider,base_url])?;
-            }
-            json!({"id":turn})
-        }
-        "/api/research/chat-clear" => {
-            db.execute("DELETE FROM project_chat_turn WHERE project=?", [project])?;
-            json!({"cleared":true})
-        }
+        "/api/research/chat-turn" | "/api/research/chat-clear" | "/api/research/chat-create"
+            | "/api/research/chat-rename" | "/api/research/chat-delete" =>
+            change_chat(db, project, obj, path.trim_start_matches("/api/research/"))?,
         "/api/research/import" => {
             let (id, added) = import_document(db, project, obj)?;
             document = Some(id);
@@ -180,7 +266,8 @@ pub(super) fn handle(db: &Connection, path: &str, obj: &Value) -> Result<Respons
         _ => return Err(Problem(StatusCode::NOT_FOUND,"未找到")),
     };
     if matches!(path, "/api/research/memory" | "/api/research/brief" | "/api/research/import"
-        | "/api/research/chat-turn" | "/api/research/chat-clear" | "/api/research/save-hypothesis") {
+        | "/api/research/chat-turn" | "/api/research/chat-clear" | "/api/research/chat-delete"
+        | "/api/research/chat-rename" | "/api/research/save-hypothesis") {
         storage::export_change(db, project, path, document, &mut result)?;
     }
     if let Some(tx) = tx { tx.commit()?; }

@@ -9,6 +9,7 @@ window.mossKeys=(()=>{
     codexCenter:['Codex 会话中心','Ctrl+Alt+M'],
     terminalToggle:['展开或收起终端','Ctrl+`'],
     terminalFocus:['切换专注模式','Ctrl+Shift+J'],
+    terminalSplit:['打开终端分屏菜单','Ctrl+Alt+D'],
     terminalJump:['定位到终端提醒','Ctrl+Alt+J'],
     terminalCycle:['切换已打开的会话','Ctrl+Alt+K'],
     terminalCodex:['启动或切回 Codex CLI','Ctrl+Alt+C'],
@@ -79,7 +80,7 @@ window.mossKeys=(()=>{
       fileSearch:'#deskFileSearch,#projectFileSearch,#fileSearchAgain,#figureSearch',
       codexCenter:'#termCenterStart,#termCenter',
       terminalShell:'#termShell,#termNewShell',terminalToggle:'#termMinimize',
-      terminalFocus:'#termFocus',terminalCodex:'#termCodex',terminalJump:'#termAlert'
+      terminalSplit:'#termSplit',terminalFocus:'#termFocus',terminalCodex:'#termCodex',terminalJump:'#termAlert'
     };
     for(const [id,selector] of Object.entries(buttons)){
       for(const b of document.querySelectorAll(selector)){

@@ -285,7 +285,7 @@ if __name__ == "__main__":
     from codex_launch import check_launch
     check_launch()
     import unittest
-    for name in ("test_install_ssh_key.py", "test_persistent_pty.py", "test_wechat_ilink.py", "test_mobile_approval.py", "test_approval_sequence.py",
+    for name in ("test_chat_conversations.py", "test_install_ssh_key.py", "test_persistent_pty.py", "test_wechat_ilink.py", "test_mobile_approval.py", "test_approval_sequence.py",
                  "test_listener_upgrade.py", "test_context_remote.py", "test_context_share.py",
                  "test_codex_socket.py", "test_wechat_tasks.py", "test_search_project.py", "test_codex_sessions.py"):
         suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"), pattern=name)

@@ -78,7 +78,7 @@ def check_workspace_shortcuts(page):
         expect(current).to_have_attribute("data-panel", panel)
         expect(page.locator(content)).to_be_visible()
 
-    switch(2, "overview", "#projectSummary")
+    switch(1, "overview", "#projectSummary")
     # Ctrl+Alt+number belongs to SSH. It must not trigger Alt+number.
     page.keyboard.press("Control+Alt+1")
     expect(current).to_have_attribute("data-panel", "overview")
@@ -87,7 +87,7 @@ def check_workspace_shortcuts(page):
     expect(page.locator("#projectMemoryTab")).to_have_attribute("aria-selected", "true")
     switch(5, "research", "#exploreIdeas")
     expect(page.locator("#exploreIdeasTab")).to_have_attribute("aria-selected", "true")
-    switch(2, "overview", "#projectSummary")
+    switch(1, "overview", "#projectSummary")
     expect(page.locator("#projectSummaryTab")).to_have_attribute("aria-selected", "true")
     expect(page.locator("#memoryText")).to_be_hidden()
     switch(3, "research", "#exploreIdeas")
@@ -96,7 +96,7 @@ def check_workspace_shortcuts(page):
     switch(7, "terminal", "#termStart")
     expect(page.locator("#termScreen .xterm")).to_have_count(0)
     switch(8, "templates", "#templates")
-    switch(1, "chat", "#chat")
+    switch(2, "chat", "#chat")
 
 
 def check_settings(page, url):

@@ -83,7 +83,7 @@ const projectHome=(()=>{
     stat('pendingCount',String(n));$('pendingCount').hidden=!n;
     const nav=document.querySelector('#tabs [data-panel=overview]');
     nav.classList.toggle('awaiting-review',!!n);
-    nav.title='课题 · Alt+2'+(n?' · '+n+' 条更新待确认':'');
+    nav.title='课题 · Alt+1'+(n?' · '+n+' 条更新待确认':'');
     stat('reviewUpdates',n?'核对 '+n+' 条':'设置');
     const area=$('agentSummary');
     area.replaceChildren();
@@ -418,7 +418,7 @@ const projectHome=(()=>{
     $('runDigest').disabled=$('digestConnect').disabled=true;
     stat('digestStatus','正在读取近期对话…');$('projectDigest').showModal();
     try{
-      const {turns}=await api('chat-history');
+      const {turns}=await api('chat-recent');
       if(digest!==task)return;
       recent=turns.filter(eligible).slice(-12).reverse().map(({id,question})=>({id,question}));
       for(const t of recent){
