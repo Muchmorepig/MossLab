@@ -457,25 +457,36 @@ $('keepEditing').onclick=()=>$('desktopClose').close();
 $('discardAndClose').onclick=()=>window.ipc.postMessage('discard-and-close');
 window.addEventListener('beforeunload',e=>{if(unsavedProject()||window.projectTerminal?.connected()){e.preventDefault();e.returnValue=''}});
 $('createStart').onclick=()=>{
-  $('projectForm').reset();$('newLocation').value=workspace.default_location||'';$('registerServer').open=false;stat('projectError');$('dialog').showModal();
+  $('projectForm').reset();$('newLocation').value=workspace.default_location||'';
+  $('registerServer').open=false;$('localOnly').hidden=true;projectCheck.clear();$('dialog').showModal();
+};
+$('registerServer').querySelector('summary').onclick=e=>{if($('cancel').disabled)e.preventDefault()};
+$('registerServer').ontoggle=()=>{
+  $('localOnly').hidden=!$('registerServer').open;
+  if(!$('cancel').disabled)projectCheck.clear();
 };
 $('dialog').oncancel=e=>{if($('cancel').disabled)e.preventDefault()};
 document.querySelectorAll('.closeDialog').forEach(b=>b.onclick=()=>b.closest('dialog').close());
-submit($('projectForm'),'projectError',async()=>{
+$('projectForm').onsubmit=async e=>{
+  e.preventDefault();
+  if($('cancel').disabled)return;
   const fields={name:$('name').value.trim(),location:$('newLocation').value.trim(),make_default:$('newDefault').checked};
-  if(!fields.name)throw Error('请填写课题名称');
+  if(!fields.name)return stat('projectError','请填写课题名称');
   const host=$('attachHost').value.trim(),root=$('attachRoot').value.trim();
-  if($('registerServer').open&&(host||root)){
-    if(!host||!root)throw Error('请同时填写 SSH 主机和项目根目录');
+  const localOnly=e.submitter===$('localOnly');
+  if(!localOnly&&$('registerServer').open&&(host||root)){
+    if(!host||!root)return stat('projectError','请同时填写 SSH 主机和项目根目录');
     Object.assign(fields,{host,root});
   }
-  $('cancel').disabled=true;
-  stat('projectError',fields.host?'正在验证服务器目录…':'');
+  projectCheck.clear();projectCheck.busy(true);
+  if(fields.host)stat('projectTestStatus','正在验证服务器目录…');
   try{
-    const p=await request('/api/projects',fields);
+    const p=await projectCheck.save('/api/projects',fields);
+    if(localOnly&&(host||root))pendingDirectories.set(p.id,{host,root});
     await openProject(p.id);
-  }finally{$('cancel').disabled=false}
-});
+  }catch(err){stat('projectError',err.message)}
+  finally{stat('projectTestStatus');projectCheck.busy(false)}
+};
 const briefFields=['direction','plan','datasets'];
 const briefToggles=$('briefForm').querySelectorAll('[data-expand]');
 function focusBrief(field=''){

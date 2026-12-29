@@ -1,0 +1,14 @@
+remote host identification has changed|host key has changed|has changed and you have requested strict checking|revoked host key|possible dns spoofing	服务器指纹已变化或密钥已吊销，连接已停止。请先向管理员核对指纹。
+host key is known for	尚未信任这台服务器。请先在本机终端用 ssh 登录，向管理员核对指纹后再确认。	setup
+host key verification failed	服务器指纹验证失败。请在本机终端登录并向管理员核对指纹。
+bad configuration option|bad owner or permissions on|bad permissions: ignore key|can't open user config file|cannot open user config file|terminating, 1 bad configuration options	无法使用本机 SSH 配置，请检查配置文件、权限和 MOSSLAB_SSH_CONFIG。
+could not resolve hostname|name or service not known|no such host is known	找不到 SSH 主机。请核对地址或本机 SSH 配置中的 Host 别名。
+connection timed out|operation timed out|timeout, server|timed out during banner exchange	连接服务器超时。请检查内网或 VPN、服务器地址和 SSH 端口。
+no route to host|network is unreachable|network unreachable|host is unreachable	无法到达服务器。请检查内网或 VPN 连接和服务器地址。
+connection refused	服务器拒绝连接。请确认 SSH 服务和端口。使用自定义端口时请填写对应的 SSH 别名。
+no matching host key type|no matching key exchange method|no matching cipher|no matching mac	本机与服务器的 SSH 协商失败。请联系管理员检查双方支持的算法。
+too many authentication failures	SSH 尝试的密钥过多。请在该主机的配置中指定 IdentityFile 和 IdentitiesOnly yes。
+agent refused operation|sign_and_send_pubkey: signing failed|unprotected private key file|load key "|no such identity:	SSH 密钥不可用。请检查私钥路径、文件权限和本机 ssh-agent 是否已解锁密钥。
+permission denied (|authentication failed|permission denied, please try again|no supported authentication methods	SSH 免密登录失败。请核对用户名和 SSH 别名，并为这台服务器配置密钥或解锁 ssh-agent 中的密钥。	setup
+connection closed by|connection reset by|kex_exchange_identification|connection aborted	SSH 连接已中断，请检查服务器、跳板机和网络。
+python3: command not found|python3: not found|python3: no such file|command not found: python3|python3: permission denied|unknown option: -i	远端无法运行 python3。请检查非交互 SSH 环境中的 PATH、执行权限和 Python 版本（需 3.7 或以上）。

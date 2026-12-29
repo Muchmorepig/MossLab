@@ -184,6 +184,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {"error":"请从本次启动的工作台打开共享窗口。"})
         if self.path == "/api/personal" and not origin:
             return self.reply(403, {"error":"个人空间仅限本机工作台访问"})
+        if self.path == "/api/directory/test" and not origin:
+            return self.reply(403, {"error":"请从本机工作台测试连接"})
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, {"error":"需要 JSON"})
         try:
@@ -198,6 +200,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.stream_chat(obj)
             if self.path in ("/api/chat/models", "/api/chat/complete"):
                 return self.reply(200, chat.handle(self.path, obj, field))
+            if self.path == "/api/directory/test":
+                host, root = field(obj, "host", 250), field(obj, "root", 4096)
+                remote_tree.location(host, root)
+                remote_tree.page(host, root, [], 0)
+                return self.reply(200, {"ok": True})
             with closing(connect()) as db, db:
                 if self.path == "/api/remote/context":
                     return self.reply(200, context_share.run(db, obj))

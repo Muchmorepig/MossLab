@@ -584,8 +584,9 @@
   <form id="directoryForm">
     <h2>关联服务器目录</h2><p id="directoryProject" class="hint"></p>
     <label for="serverHost">SSH 主机</label><input id="serverHost" placeholder="lab 或 user@server" required maxlength="250" spellcheck="false">
-    <p class="hint">使用本机已配置的 SSH 密钥或 agent。首次连接请先在终端确认主机指纹。</p>
+    <p class="hint">若端口或密钥单独配置，请填 SSH 别名。<span class="ssh-setup-tip">需能免密登录。</span></p>
     <label for="serverRoot">项目根目录</label><input id="serverRoot" placeholder="/data/projects/Mp_scIsoSeq" required maxlength="4096" spellcheck="false">
+    <div class="ssh-test"><button type="button" id="testDirectory">测试连接</button><button type="button" id="setupDirectory" hidden>配置免密登录</button><button type="button" id="stopDirectory" hidden>取消配置</button><span id="directoryTestStatus" role="status"></span></div>
     <p id="directoryStatus" role="status"></p>
     <div class="actions"><button class="primary" id="bind">连接并保存</button><button type="button" id="closeDirectory">关闭</button></div>
   </form>
@@ -981,11 +982,13 @@
     <label class="pick"><input type="checkbox" id="newDefault">设为新课题的默认位置</label>
     <details id="registerServer">
       <summary>关联服务器目录（可选）</summary>
-      <label for="attachHost">SSH 主机</label><input id="attachHost" placeholder="lab 或 user@server">
-      <label for="attachRoot">项目根目录</label><input id="attachRoot" placeholder="/data/projects/my-project">
+      <label for="attachHost">SSH 主机</label><input id="attachHost" placeholder="lab 或 user@server" maxlength="250" spellcheck="false">
+      <small>若端口或密钥单独配置，请填 SSH 别名。<span class="ssh-setup-tip">需能免密登录。</span></small>
+      <label for="attachRoot">项目根目录</label><input id="attachRoot" placeholder="/data/projects/my-project" maxlength="4096" spellcheck="false">
+      <div class="ssh-test"><button type="button" id="testProject">测试连接</button><button type="button" id="setupProject" hidden>配置免密登录</button><button type="button" id="stopProject" hidden>取消配置</button><span id="projectTestStatus" role="status"></span></div>
     </details>
     <p id="projectError" role="alert"></p>
-    <div class="actions"><button class="primary">创建</button><button type="button" id="cancel">取消</button></div>
+    <div class="actions"><button class="primary" id="createProject">创建</button><button type="button" id="cancel">取消</button><button type="submit" id="localOnly" hidden>先在本地创建</button></div>
   </form>
 </dialog>
 <dialog id="storageDialog" aria-labelledby="storageTitle">
@@ -1026,7 +1029,13 @@ function textNode(tag,text){const node=document.createElement(tag);node.textCont
 function message(text,error=false){$('message').textContent=text;$('message').classList.toggle('error',error)}
 async function request(path, body){
   const res=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  const data=await res.json();if(!res.ok)throw Error(data.error||'请求失败');return data;
+  const data=await res.json();
+  if(!res.ok){
+    const error=Error(data.error||'请求失败');
+    error.sshSetup=data.ssh_setup===true;
+    throw error;
+  }
+  return data;
 }
 function draw(){
   const grid=$('dots');grid.replaceChildren();
@@ -1190,30 +1199,127 @@ function renderTree(initial){
   tree.append(root);root.open=true;
 }
 $('refreshTree').onclick=()=>window.nasPanel?.selected() ? window.nasPanel.open() : renderTree();
+// Keep unverified input only in this window, never in a project's saved binding.
+const pendingDirectories=new Map();
+const canSetUpSsh=!!(window.ipc?.postMessage && window.mossTerminalKey);
+if(canSetUpSsh){
+  for(const tip of document.querySelectorAll('.ssh-setup-tip'))tip.textContent='首次连接可用密码配置免密登录。';
+}
+let sshEnrollment=null;
+window.mossSshSetupDone=(token,error)=>{
+  if(sshEnrollment?.token!==token)return;
+  const job=sshEnrollment;
+  sshEnrollment=null;
+  if(error)job.reject(Error(error));else job.resolve();
+};
+function enrollSsh(host){
+  if(!canSetUpSsh||sshEnrollment)throw Error('当前无法启动免密登录配置。');
+  const token=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+  return new Promise((resolve,reject)=>{
+    sshEnrollment={token,resolve,reject};
+    try{window.ipc.postMessage(JSON.stringify({action:'setup-ssh',token,host}))}
+    catch(err){sshEnrollment=null;reject(err)}
+  });
+}
+function serverCheck(host,root,slot,status,error,controls){
+  const button=$('test'+slot), setup=$('setup'+slot), stop=$('stop'+slot);
+  const fields=[host,root,button,setup,...controls];
+  function clear(){
+    status.textContent='';
+    error.textContent='';
+    setup.hidden=true;
+    stop.hidden=true;
+  }
+  function busy(value){
+    for(const el of fields)el.disabled=value;
+  }
+  host.addEventListener('input',clear);
+  root.addEventListener('input',clear);
+  stop.onclick=()=>{
+    if(!sshEnrollment)return;
+    stop.disabled=true;
+    status.textContent='正在取消配置…';
+    window.ipc.postMessage(JSON.stringify({action:'cancel-ssh-setup',token:sshEnrollment.token}));
+  };
+  async function enroll(target){
+    setup.hidden=true;
+    stop.hidden=false;stop.disabled=false;
+    status.textContent='请确认授权，并在 OpenSSH 窗口核对指纹、输入密码。输入时不会显示字符。';
+    try{
+      await enrollSsh(target.host);
+      if(host.value.trim()!==target.host || root.value.trim()!==target.root){
+        throw Error('连接信息已更改，请重新测试连接。');
+      }
+      status.textContent='免密登录验证成功，正在读取目录…';
+    }finally{stop.hidden=true}
+  }
+  async function check(configure){
+    if(button.disabled)return;
+    clear();
+    const target={host:host.value.trim(),root:root.value.trim()};
+    if(!target.host||!target.root){
+      error.textContent='请同时填写 SSH 主机和项目根目录';
+      (target.host?root:host).focus();
+      return;
+    }
+    busy(true);
+    status.textContent='正在验证 SSH 登录和目录读取…';
+    try{
+      if(configure)await enroll(target);
+      await request('/api/directory/test',target);
+      status.textContent='连接成功，可以读取项目目录。';
+    }catch(err){
+      status.textContent='';
+      setup.hidden=!(canSetUpSsh&&err.sshSetup);
+      error.textContent=setup.hidden?err.message:'该主机需要验证身份。可配置免密登录，也可使用已配置的 SSH 别名。';
+    }finally{busy(false)}
+  }
+  button.onclick=()=>check(false);
+  setup.onclick=()=>check(true);
+  async function save(path,target){
+    try{return await request(path,target)}
+    catch(err){
+      if(!canSetUpSsh||!err.sshSetup||!target.host)throw err;
+      await enroll(target);
+      // Only retry an explicit, pre-write SSH rejection. Never retry a
+      // timeout, unknown result, changed fingerprint or a database error.
+      return request(path,target);
+    }
+  }
+  return {clear,busy,save};
+}
+const directoryCheck=serverCheck($('serverHost'),$('serverRoot'),'Directory',
+  $('directoryTestStatus'),$('directoryStatus'),[$('bind'),$('closeDirectory')]);
+const projectCheck=serverCheck($('attachHost'),$('attachRoot'),'Project',
+  $('projectTestStatus'),$('projectError'),[$('createProject'),$('localOnly'),$('cancel'),
+    $('name'),$('newLocation'),$('newDefault'),$('chooseNewLocation')]);
 $('linkDirectory').onclick=()=>{
   const project=currentProject();
   if(!project)return;
-  $('serverHost').value=project.host || '';$('serverRoot').value=project.root || '';
-  $('directoryProject').textContent=project.name;$('directoryStatus').textContent='';
+  const target=project.host ? project : pendingDirectories.get(project.id);
+  $('serverHost').value=target?.host || '';$('serverRoot').value=target?.root || '';
+  $('directoryProject').textContent=project.name;directoryCheck.clear();
   $('directoryDialog').showModal();
 };
 $('closeDirectory').onclick=()=>$('directoryDialog').close();
 $('directoryDialog').oncancel=e=>{if($('bind').disabled)e.preventDefault()};
 $('directoryForm').onsubmit=async e=>{
   e.preventDefault();
+  if($('bind').disabled)return;
   const project=currentProject(), host=$('serverHost').value.trim(), root=$('serverRoot').value.trim();
   const change=host!==project.host || root!==project.root;
   if(change && window.projectTerminal?.connected() && !confirm('更改服务器目录将断开本课题的全部 SSH 会话。继续？'))return;
-  $('bind').disabled=$('closeDirectory').disabled=true;
-  $('directoryStatus').textContent='正在连接并读取项目目录…';
+  directoryCheck.clear();directoryCheck.busy(true);
+  $('directoryTestStatus').textContent='正在连接并读取项目目录…';
   try{
-    const page=await request('/api/directory',{project:project.id,host,root});
+    const page=await directoryCheck.save('/api/directory',{project:project.id,host,root});
+    pendingDirectories.delete(project.id);
     if(change)window.projectTerminal?.leave();
     Object.assign(project,{host,root});
     window.projectTerminal?.show();
     $('directoryDialog').close();renderTree(page);
   }catch(err){$('directoryStatus').textContent=err.message}
-  finally{$('bind').disabled=$('closeDirectory').disabled=false}
+  finally{$('directoryTestStatus').textContent='';directoryCheck.busy(false)}
 };
 
 draw();

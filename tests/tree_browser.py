@@ -93,8 +93,21 @@ def check_browser(url, project_path, tmp):
         page.locator("#newLocation").fill(str(local))
         page.locator("#newDefault").check()
         page.locator("#registerServer summary").click()
-        page.locator("#attachHost").fill("test-lab")
+        page.locator("#attachHost").fill("test-new")
         page.locator("#attachRoot").fill(project_path)
+        page.locator("#testProject").click()
+        expect(page.locator("#projectError")).to_contain_text("尚未信任", timeout=45000)
+        page.locator("#createProject").click()
+        expect(page.locator("#projectError")).to_contain_text("尚未信任", timeout=45000)
+        expect(page.locator("#attachHost")).to_be_enabled(timeout=45000)
+        page.locator("#attachHost").fill("test-lab")
+        expect(page.locator("#projectError")).to_be_empty()
+        with page.expect_response(lambda r: r.url.endswith("/api/directory/test"), timeout=45000) as checked:
+            page.locator("#testProject").click()
+        assert checked.value.json() == {"ok": True}
+        expect(page.locator("#projectTestStatus")).to_contain_text("连接成功")
+        assert not page.request.get(url.split("#")[0].rstrip("/") + "/api/workspace").json()["projects"]
+        print("PASS first-use SSH failure and read-only retry without creating a project")
         with page.expect_response(lambda r: r.url.endswith("/api/projects"), timeout=45000) as bind:
             page.get_by_role("button", name="创建", exact=True).click()
         assert bind.value.ok, (bind.value.status, bind.value.text().encode("unicode_escape"))
@@ -150,8 +163,26 @@ def check_browser(url, project_path, tmp):
         page.get_by_role("button", name="新建课题").click()
         expect(page.locator("#newLocation")).to_have_value(str(local))
         page.locator("#name").fill("另一个课题")
-        page.get_by_role("button", name="创建", exact=True).click()
+        page.locator("#registerServer summary").click()
+        expect(page.locator("#attachHost")).to_have_value("")
+        page.locator("#attachHost").fill("test-new")
+        page.locator("#attachRoot").fill(project_path)
+        with page.expect_request("**/api/projects") as local_request:
+            page.locator("#localOnly").click()
+        assert not {"host", "root"}.intersection(local_request.value.post_data_json)
         check_project_overview(page)
+        page.locator("#tabs [data-panel=server]").click()
+        page.locator("#linkDirectory").click()
+        expect(page.locator("#serverHost")).to_have_value("test-new")
+        expect(page.locator("#serverRoot")).to_have_value(project_path)
+        page.locator("#serverHost").fill("test-lab")
+        page.locator("#testDirectory").click()
+        expect(page.locator("#directoryTestStatus")).to_contain_text("连接成功", timeout=45000)
+        page.locator("#closeDirectory").click()
+        page.locator("#tabs [data-panel=overview]").click()
+        projects = page.request.get(url.split("#")[0].rstrip("/") + "/api/workspace").json()["projects"]
+        assert projects[0]["host"] == "test-lab" and not projects[1]["host"]
+        print("PASS local creation with draft server settings and unchanged bindings after testing")
         second = project_folder(page)
         assert second.parent.samefile(local) and not first.samefile(second)
         if os.name != "nt":
@@ -206,7 +237,8 @@ def check(tmp):
                       f"AuthorizedKeysFile {client}.pub\nStrictModes no\nPasswordAuthentication no\nUsePAM no\n")
     public = (tmp / "host.pub").read_text().split()
     (tmp / "known").write_text(f"[127.0.0.1]:{port} {public[0]} {public[1]}\n")
-    (tmp / "ssh_config").write_text(f"Host test-lab\n HostName 127.0.0.1\n Port {port}\n User {getpass.getuser()}\n"
+    (tmp / "ssh_config").write_text("Host test-new\n UserKnownHostsFile /dev/null\n GlobalKnownHostsFile /dev/null\n"
+                                    f"Host test-lab test-new\n HostName 127.0.0.1\n Port {port}\n User {getpass.getuser()}\n"
                                     f" IdentityFile {client}\n IdentitiesOnly yes\n UserKnownHostsFile {tmp}/known\n")
     wrapper = tmp / "ssh"
     wrapper.write_text(f'#!/bin/sh\nexec /usr/bin/ssh -F "{tmp}/ssh_config" "$@"\n')
@@ -253,7 +285,7 @@ if __name__ == "__main__":
     from codex_launch import check_launch
     check_launch()
     import unittest
-    for name in ("test_persistent_pty.py", "test_wechat_ilink.py", "test_mobile_approval.py", "test_approval_sequence.py",
+    for name in ("test_install_ssh_key.py", "test_persistent_pty.py", "test_wechat_ilink.py", "test_mobile_approval.py", "test_approval_sequence.py",
                  "test_listener_upgrade.py", "test_context_remote.py", "test_context_share.py",
                  "test_codex_socket.py", "test_wechat_tasks.py", "test_search_project.py", "test_codex_sessions.py"):
         suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"), pattern=name)

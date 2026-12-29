@@ -2,6 +2,7 @@
 import base64
 import json
 import os
+import sys
 from contextlib import ExitStack
 
 
@@ -39,6 +40,9 @@ def listing(request):
 
 
 def run(encoded):
+    if sys.version_info < (3, 7):  # os.scandir(fd) requires Python 3.7.
+        print(json.dumps({"error": "python_version"}))
+        return
     try:
         result = listing(json.loads(base64.b64decode(encoded)))
     except PermissionError:
