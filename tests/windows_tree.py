@@ -34,8 +34,9 @@ REMOTE_ROOT = "/data/地钱 课题"
 
 
 class KeyLogin(asyncssh.SSHServer):
-    def __init__(self, client_key):
+    def __init__(self, client_key, enrolled):
         self.client_key = client_key
+        self.enrolled = enrolled
 
     def begin_auth(self, username):
         return True
@@ -44,13 +45,38 @@ class KeyLogin(asyncssh.SSHServer):
         return True
 
     def validate_public_key(self, username, key):
+        if username == "fixture-setup":
+            return key in self.enrolled
         return username == "research" and key == self.client_key
+
+    def kbdint_auth_supported(self):
+        return True
+
+    def get_kbdint_challenge(self, username, lang, submethods):
+        # Only the loopback fixture can authorize the one-time mock setup.
+        # Windows OpenSSH's BatchMode and the verifier must use public key auth.
+        return username == "fixture-setup" and not self.enrolled
 
 
 async def serve(tmp):
+    enrolled = []
     # The Linux CI job executes the production directory reader. Here the SSH
     # peer models its reply so the Windows job can exercise the actual client.
     async def directory(process):
+        if process.get_extra_info("username") == "fixture-setup":
+            if process.command and process.command.startswith("python3 -I -c 'import base64,sys;"):
+                _, public, payload = process.command.rsplit(" ", 2)
+                assert base64.b64decode(payload) == (ROOT / "mosslab/install_ssh_key.py").read_bytes()
+                assert not enrolled
+                enrolled.append(asyncssh.import_public_key("ssh-ed25519 " + public))
+                (tmp / "enrolled.pub").write_text(public, encoding="ascii")
+                process.exit(0)
+                return
+            if process.command == "true":
+                assert enrolled
+                process.exit(0)
+                return
+            assert enrolled and process.command == "python3 -I -"
         if process.command and process.command.endswith(" codex-sessions"):
             source = (ROOT / "mosslab/codex_sessions.py").read_bytes()
             assert await process.stdin.readexactly(len(source)) == source
@@ -190,7 +216,7 @@ async def serve(tmp):
 
     logging.basicConfig(level=logging.INFO)
     client = asyncssh.read_public_key(tmp / "client.pub")
-    listener = await asyncssh.create_server(lambda: KeyLogin(client), "127.0.0.1", 0,
+    listener = await asyncssh.create_server(lambda: KeyLogin(client, enrolled), "127.0.0.1", 0,
                                             server_host_keys=[str(tmp / "host")], process_factory=directory, encoding=None)
     print(listener.get_port(), flush=True)
     await listener.wait_closed()
@@ -261,7 +287,7 @@ def desktop_page(playwright, app, debug_port):
     return page
 
 
-def close_window(app, title="苔序 · MossLab"):
+def close_window(app, title="苔序 · MossLab", dialog_button=None):
     # Deliver the same close event as the title bar's X to the verified host PID.
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
@@ -278,8 +304,48 @@ def close_window(app, title="苔序 · MossLab"):
     owner = wintypes.DWORD()
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
     assert owner.value == app.pid, "Wrong owner for MossLab native window"
+    if dialog_button is not None:
+        user32.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.GetDlgItem.restype = wintypes.HWND
+        button = user32.GetDlgItem(hwnd, dialog_button)
+        assert button, "Expected a native confirmation button"
+        assert user32.PostMessageW(button, 0x00F5, 0, 0)  # BM_CLICK
+        return
     wm_close = 0x0010
     assert user32.PostMessageW(hwnd, wm_close, 0, 0), ctypes.WinError(ctypes.get_last_error())
+
+
+def check_enrollment(app, page, tmp):
+    page.locator("#registerServer summary").click()
+    page.locator("#attachHost").fill("test-setup")
+    page.locator("#attachRoot").fill(REMOTE_ROOT)
+    page.locator("#testProject").click()
+    setup = page.locator("#setupProject")
+    expect(setup).to_be_visible(timeout=25000)
+    assert not (tmp / "enrolled.pub").exists()
+    title = "MossLab · 配置免密登录"
+    page.evaluate("setTimeout(()=>document.querySelector('#setupProject').click(), 50)")
+    close_window(app, title, 7)  # IDNO
+    expect(page.locator("#projectError")).to_contain_text("已取消")
+    assert not (tmp / "enrolled.pub").exists()
+    # The app must leave the draft intact. A second click starts one setup.
+    page.locator("#testProject").click()
+    expect(setup).to_be_visible(timeout=25000)
+    page.evaluate("setTimeout(()=>document.querySelector('#setupProject').click(), 50)")
+    close_window(app, title, 6)  # IDYES
+    try:
+        expect(page.locator("#projectTestStatus")).to_contain_text("连接成功", timeout=45000)
+    except AssertionError:
+        print("Setup diagnosis:", ascii(page.locator("#projectError").text_content()), flush=True)
+        raise
+    key, = (tmp / "profile/.ssh/mosslab").glob("*/id_ed25519.pub")
+    assert key.read_text().split()[1] == (tmp / "enrolled.pub").read_text()
+    assert key.with_name("verified").exists()
+    page.locator("#testProject").click()
+    expect(page.locator("#projectTestStatus")).to_contain_text("连接成功", timeout=25000)
+    expect(page.locator("#name")).to_have_value("桌面课题")
+    page.locator("#registerServer summary").click()
+    print("PASS WebView2 enrollment consent, cancellation, dedicated key, OpenSSH verification and reuse", flush=True)
 
 
 def check_desktop(env):
@@ -301,6 +367,7 @@ def check_desktop(env):
         close_window(app, "选择课题的本地保存位置")
         expect(page.locator("#chooseNewLocation")).to_be_enabled()
         expect(page.locator("#newLocation")).to_have_value(str(expected))
+        check_enrollment(app, page, expected.parent)
         page.get_by_role("button", name="创建", exact=True).click()
         check_project_overview(page)
         page.locator("#deskShortcuts").click()
@@ -540,8 +607,10 @@ def check(tmp):
         known = tmp / "known"
         known.write_bytes(f"[127.0.0.1]:{port} ".encode() + (tmp / "host.pub").read_bytes())
         config = tmp / "课题 SSH 配置"
-        config.write_text(f'Host test-lab\n HostName 127.0.0.1\n Port {port}\n User research\n'
-                          f' IdentityFile "{(tmp / "client").as_posix()}"\n IdentitiesOnly yes\n'
+        config.write_text(f'Host test-new\n UserKnownHostsFile "{(tmp / "missing").as_posix()}"\n'
+                          f'Host test-setup\n User fixture-setup\n'
+                          f'Host test-lab test-new\n User research\n IdentityFile "{(tmp / "client").as_posix()}"\n'
+                          f'Host test-lab test-new test-setup\n HostName 127.0.0.1\n Port {port}\n IdentitiesOnly yes\n'
                           f' UserKnownHostsFile "{known.as_posix()}"\n', encoding="utf-8")
         ssh = Path(os.environ["SystemRoot"]) / "System32/OpenSSH/ssh.exe"
         payload = base64.b64encode(json.dumps(dict(root=REMOTE_ROOT, parts=[], offset=0)).encode()).decode()
@@ -552,7 +621,10 @@ def check(tmp):
         env = dict(os.environ, MOSSLAB_DATA_DIR=str(tmp / "研究 数据"), MOSSLAB_SSH_CONFIG=str(config))
         with running([EXE, "--port", "0"], env=env) as app:
             check_browser(startup_line(app).split()[-1], REMOTE_ROOT, tmp)
-        check_desktop(env)
+        profile = tmp / "profile"
+        profile.mkdir()
+        subprocess.run(["icacls", profile, "/inheritance:r", "/grant:r", f"{account}:(OI)(CI)F"], check=True)
+        check_desktop(dict(env, USERPROFILE=str(profile)))
 
 
 if __name__ == "__main__":
