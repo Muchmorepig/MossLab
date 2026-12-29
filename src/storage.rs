@@ -323,19 +323,28 @@ fn export_notes(db: &Connection, project: i64, root: &Path, change: &str) -> Res
             "# 课题概况\n\n## 研究方向\n\n{direction}\n\n## 已有方案\n\n{plan}\n\n## 已有数据\n\n{datasets}")?)
         })?;
     }
-    if matches!(change, "" | "chat-turn" | "chat-clear") {
+    if matches!(change, "" | "chat-turn" | "chat-clear" | "chat-delete" | "chat-rename") {
         publish(&dir.join("对话记录.md"), |f| {
             writeln!(f, "# 对话记录")?;
             let mut stmt = db.prepare(
-                "SELECT question,reply FROM project_chat_turn WHERE project=? ORDER BY id",
+                "SELECT c.id,c.title,t.question,t.reply FROM project_chat_list c
+                 JOIN chat_turn_conversation m ON m.conversation=c.id
+                 JOIN project_chat_turn t ON t.id=m.turn AND t.project=c.project
+                 WHERE c.project=? ORDER BY c.id,t.id",
             )?;
             let mut rows = stmt.query([project])?;
+            let mut previous = None;
             while let Some(row) = rows.next()? {
+                let id: i64 = row.get(0)?;
+                if previous != Some(id) {
+                    writeln!(f, "\n## {} · 对话 #{id}", row.get::<_, String>(1)?)?;
+                    previous = Some(id);
+                }
                 writeln!(
                     f,
-                    "\n## 提问\n\n{}\n\n## 回复\n\n{}",
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?
+                    "\n### 提问\n\n{}\n\n### 回复\n\n{}",
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?
                 )?;
             }
             Ok(())

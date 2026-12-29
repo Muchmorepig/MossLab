@@ -423,3 +423,60 @@ body:has(#termLive.expanded) { overflow:hidden; }
   color:var(--term-info,#a1d5ee); background:var(--term-surface,#273d36);
 }
 #termScreen .history-fence { font-size:12px; color:var(--term-subtle,#b8cec3); }
+
+/* The terminal canvas stays separate from the file review split. */
+#termLive #termSplit { display:inline-flex; gap:5px; align-items:center; padding-inline:7px; white-space:nowrap; }
+#termLive #termSplit.has-split, #termLive #termSplit[aria-expanded=true] {
+  color:var(--term-accent,#b5edd4); background:var(--term-active,#345447);
+}
+#termLive #termTabs .session-tab.in-layout:not(:has([aria-pressed=true])) {
+  box-shadow:inset 0 -2px var(--term-border,#537369);
+}
+#termLive #paneMenu {
+  position:fixed; inset:auto; margin:0; width:min(264px,calc(100vw - 12px));
+  max-height:calc(100dvh - 12px); padding:8px; overflow:auto; border-radius:10px;
+  background:var(--term-bar,#1d312b); color:var(--term-text,#dbe9e1);
+  border:1px solid var(--term-border,#445f55); box-shadow:0 10px 35px #0004;
+}
+#paneMenu .pane-caption {
+  font-size:12px; line-height:1.4; color:var(--term-subtle,#b3cbbf); padding:6px 8px; overflow-wrap:anywhere;
+}
+#paneMenu :not(:first-child).pane-caption {
+  border-top:1px solid var(--term-border,#445f55); margin-top:6px; padding-top:10px;
+}
+#termLive #paneMenu > button { display:block; text-align:left; width:100%; overflow-wrap:anywhere; }
+#termLive #paneMenu button:disabled { opacity:.5; cursor:not-allowed; }
+.pane-axes { display:flex; gap:4px; padding:3px; margin-bottom:6px; background:var(--term-bg,#111e1c); border-radius:7px; }
+#termLive .pane-axes button { flex:1; display:flex; align-items:center; justify-content:center; gap:6px; padding:4px; }
+.pane-axes button::before { content:''; width:14px; height:12px; border:1px solid currentColor; border-radius:2px;
+  background:linear-gradient(currentColor,currentColor) center/1px 100% no-repeat; }
+.pane-axes button[data-axis=y]::before { background-size:100% 1px; }
+#termLive .pane-axes [aria-pressed=true] { background:var(--term-active,#345447); color:var(--term-accent,#b5edd4); }
+.pane-heading {
+  position:absolute; display:flex; align-items:center; padding:0 3px; gap:4px; overflow:hidden;
+  color:var(--term-subtle,#a8c4b9); background:var(--term-bar,#1d312b); border-radius:5px;
+}
+.pane-heading.current { background:var(--term-active,#345447); box-shadow:inset 3px 0 var(--term-accent,#b5edd4); }
+#termLive .pane-heading button { min-height:22px; font-size:12px; padding:2px 6px; border:0; border-radius:4px; }
+#termLive .pane-heading .pane-name {
+  flex:1; min-width:60px; font-weight:600; text-align:left; cursor:grab; font-size:13px;
+}
+.pane-heading small, .pane-heading .pane-name { font-size:12px; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
+.pane-heading small { color:var(--term-subtle,#b9cfc5); }
+.pane-heading:is([data-state=attention],[data-state=pending]) small { color:var(--term-pending,#ffda95); }
+.pane-heading[data-state=error] small { color:var(--term-error,#ffaea7); }
+.pane-heading.pane-drop { box-shadow:inset 0 0 0 2px var(--term-accent,#b5edd4); }
+.pane-divider { position:absolute; cursor:col-resize; touch-action:none; user-select:none; z-index:4; }
+.pane-divider::after { content:''; position:absolute; inset:0 4px; background:var(--term-border,#46635b); border-radius:3px; }
+.pane-divider[aria-orientation=horizontal] { cursor:row-resize; }
+.pane-divider[aria-orientation=horizontal]::after { inset:4px 0; }
+.pane-divider:is(:hover,:focus-visible)::after { background:var(--term-accent,#b5edd4); }
+#termScreen .term-surface { overflow:hidden; container-type:inline-size; }
+@container(max-width:440px) {
+  #termLive #termHistoryMode { top:8px; bottom:auto; }
+  #termLive #termLatest { max-width:95%; white-space:nowrap; padding-inline:10px; }
+}
+@media(max-width:970px) {
+  #termLive #termSplit span { display:none; }
+  #termLive #termSplit { padding-inline:4px; }
+}

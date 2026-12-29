@@ -44,7 +44,7 @@ function choosePanel(section,view){
   if(section==='chat')projectChat.scrollToLatest();
 }
 // Workspace navigation. Keep the key numbers stable even in clients without SSH.
-const navSlots=['chat','overview','research','memory','explore','server','terminal','templates'];
+const navSlots=['overview','chat','research','memory','explore','server','terminal','templates'];
 panels.forEach(button=>{
   const digit=String(navSlots.indexOf(button.dataset.panel)+1), key='Alt+'+digit;
   const name=button.querySelector('.nav-label').textContent;

@@ -37,7 +37,7 @@ def run(folder, python):
             expect(loc("#projectSummary")).to_be_visible()
 
         def open_review():
-            page.keyboard.press("Alt+2")
+            page.keyboard.press("Alt+1")
             loc("#projectReviewTab").click()
             expect(loc("#projectReview")).to_be_visible()
 
@@ -55,7 +55,7 @@ def run(folder, python):
         page.goto(base)
         select()
         expect(loc("#currentPlan")).to_have_text("旧计划")
-        page.keyboard.press("Alt+1")
+        page.keyboard.press("Alt+2")
         configure(page, url)
         send(page, calls, "下一步比较四个发育阶段。我决定仅使用独立重复。")
         expect(loc("#pendingCount")).to_have_text("2")
@@ -110,7 +110,7 @@ def run(folder, python):
         loc("#listAutoModels").click()
         expect(loc("#autoModel option")).to_have_count(1)
         loc("#useAutoModel").click()
-        page.keyboard.press("Alt+1")
+        page.keyboard.press("Alt+2")
         q = "这些样本要按重复分组比较。"
         send(page, calls, q)
         expect(loc("#pendingCount")).to_have_text("1")
@@ -124,7 +124,7 @@ def run(folder, python):
         expect(loc("#pendingCount")).to_be_hidden()
         loc("#autoSuggest").uncheck()
         expect(loc("#autoSuggest")).to_be_enabled()
-        page.keyboard.press("Alt+1")
+        page.keyboard.press("Alt+2")
         send(page, calls, "我计划独立分析这批数据。")
         assert len(inferred) == 1
         open_review()

@@ -77,6 +77,7 @@ window.mossShortcuts = (() => {
       binding('terminal','terminalRename','改名'),
       binding('terminal','terminalClose'),
       binding('terminal','terminalJump'),
+      binding('terminal','terminalSplit','左右 上下 窗格 布局'),
       binding('terminal','terminalFocus'),
       ['terminal','复制选中内容','鼠标拖选松开 / Ctrl+Shift+C'],
       ['terminal','粘贴到终端','Ctrl+Shift+V'],

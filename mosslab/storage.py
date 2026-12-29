@@ -136,6 +136,19 @@ def _hypothesis(content):
     return "".join(lines)
 
 
+def _conversation_notes(db, pid):
+    rows = db.execute("""SELECT c.id,c.title,t.question,t.reply FROM project_chat_list c
+        JOIN chat_turn_conversation m ON m.conversation=c.id
+        JOIN project_chat_turn t ON t.id=m.turn AND t.project=c.project
+        WHERE c.project=? ORDER BY c.id,t.id""", (pid,))
+    previous = None
+    for cid, title, question, reply in rows:
+        if cid != previous:
+            yield f"\n## {title} · 对话 #{cid}\n"
+            previous = cid
+        yield f"\n### 提问\n\n{question}\n\n### 回复\n\n{reply}\n"
+
+
 def _export(db, pid, folder, action=None, document=None):
     if action != "import":
         notes = _directory(folder / "memory")
@@ -145,9 +158,8 @@ def _export(db, pid, folder, action=None, document=None):
             row = db.execute("SELECT direction,plan,datasets FROM project_brief WHERE project=?", (pid,)).fetchone()
             direction, plan, datasets = row or ("", "", "")
             _write(notes / "课题概况.md", f"# 课题概况\n\n## 研究方向\n\n{direction}\n\n## 已有方案\n\n{plan}\n\n## 已有数据\n\n{datasets}\n")
-        if action in (None, "chat-turn", "chat-clear"):
-            turns = db.execute("SELECT question,reply FROM project_chat_turn WHERE project=? ORDER BY id", (pid,))
-            _write(notes / "对话记录.md", "# 对话记录\n", (f"\n## 提问\n\n{q}\n\n## 回复\n\n{r}\n" for q, r in turns))
+        if action in (None, "chat-turn", "chat-clear", "chat-rename", "chat-delete"):
+            _write(notes / "对话记录.md", "# 对话记录\n", _conversation_notes(db, pid))
         if action in (None, "save-hypothesis"):
             ideas = db.execute("SELECT content FROM project_hypothesis WHERE project=? ORDER BY id", (pid,))
             _write(notes / "研究方向.md", "# 研究方向\n", (_hypothesis(idea) for idea, in ideas))

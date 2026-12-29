@@ -246,6 +246,37 @@ def check_backup(page):
     page.locator("#pcClose").click()
 
 
+def check_threads(page, calls):
+    original = page.locator("#chatThreadList [data-conversation]").get_attribute("data-conversation")
+    original_turns = page.locator(".chat-turn").count()
+    draft = page.locator("#chatInput")
+    draft.fill("原话题草稿")
+    page.locator("#chatNew").click()
+    expect(page.locator("#chatThreadList [data-conversation]")).to_have_count(2)
+    expect(page.locator(".chat-turn")).to_have_count(0)
+    expect(draft).to_have_value("")
+    send(page, calls, "独立话题首问")
+    assert len(calls[-1][2]["messages"]) == 2
+    expect(page.locator("#chatThreadTitle")).to_have_text("独立话题首问")
+    page.locator("#chatRename").click()
+    page.locator("#chatRenameInput").fill("单独整理图表")
+    page.locator("#chatRenameSave").click()
+    expect(page.locator("#chatThreadTitle")).to_have_text("单独整理图表")
+    page.locator(f'#chatThreadList [data-conversation="{original}"]').click()
+    expect(draft).to_have_value("原话题草稿")
+    expect(page.locator(".chat-turn")).to_have_count(original_turns)
+    page.locator("#chatThreadSearch").fill("图表")
+    only = page.locator("#chatThreadList [data-conversation]:visible")
+    expect(only).to_have_count(1)
+    only.click()
+    expect(page.locator(".chat-turn")).to_have_count(1)
+    page.once("dialog", lambda d: d.accept())
+    page.locator("#chatDelete").click()
+    expect(page.locator(".chat-turn")).to_have_count(original_turns)
+    expect(draft).to_have_value("原话题草稿")
+    print("PASS independent threads, model context, search, drafts and scoped delete")
+
+
 def run(folder, python):
     streams = {q: [ECHO] for q in ("本地引用", "外部引用", "另一个课题")}
     with serve(folder, python) as (api, base), model_server(streams) as (url, calls), sync_playwright() as pw:
@@ -268,7 +299,7 @@ def run(folder, python):
             expect(page.locator("#chat")).to_be_visible()
             page.keyboard.press("Alt+8")
             expect(page.locator("#templates")).to_be_visible()
-            page.keyboard.press("Alt+1")
+            page.keyboard.press("Alt+2")
             expect(page.locator("#chatInput")).to_be_visible()
         configure(page, url)
         check_learning(page, calls, first)
@@ -289,6 +320,7 @@ def run(folder, python):
         send(page, calls, "重新打开后也不重发")
         check_revocation(page, base, calls)
         check_backup(page)
+        check_threads(page, calls)
         for pid in (first, second):
             archive = Path(api("storage", pid)["folder"]) / "memory/对话记录.md"
             transcript = archive.read_text("utf-8")

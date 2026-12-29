@@ -448,6 +448,29 @@ def check_limit(page, tmp):
         expect(notice).to_be_hidden()
         expect(screens).to_have_count(5)
         assert len(sockets) == 6
+        # Add existing Shell and Codex tabs at full capacity. Rearranging the
+        # views must not open another PTY or redirect the active shell input.
+        page.keyboard.press("Control+Alt+d")
+        page.locator('#paneMenu [data-axis=x]').click()
+        page.locator('#paneMenu [data-pane-action=show]').first.click()
+        expect(visible).to_have_count(2)
+        pane = page.locator('.term-surface[aria-label="Shell 1"]')
+        expect(pane.locator("textarea")).to_be_focused()
+        page.keyboard.type("echo split-active")
+        page.keyboard.press("Enter")
+        expect(pane.locator(".xterm-rows")).to_contain_text("split-active")
+        expect(page.locator('.term-surface[data-lane="0"] .xterm-rows')).not_to_contain_text("split-active")
+        page.locator("#termSplit").click()
+        page.locator('#paneMenu [data-pane-action=rotate]').click()
+        expect(page.locator(".pane-divider")).to_have_attribute("aria-orientation", "horizontal")
+        page.locator(".pane-heading.current").get_by_text("放大", exact=True).click()
+        expect(visible).to_have_count(1)
+        page.locator("#termSplit").click()
+        expect(visible).to_have_count(2)
+        page.locator(".pane-heading.current").get_by_text("收起", exact=True).click()
+        expect(visible).to_have_count(1)
+        expect(codex).to_have_attribute("aria-pressed", "true")
+        assert len(sockets) == 6
         for remaining in range(4, -1, -1):
             close_current(remaining)
         expect(page.locator("#termStart")).to_be_visible()
