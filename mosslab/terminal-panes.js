@@ -273,7 +273,9 @@ window.createTerminalPanes = function({screen, sessions, active, activate, launc
   menu.onkeydown=e=>{
     if(e.key==='Escape'){e.preventDefault();e.stopPropagation();dismiss();focus()}
   };
-  trigger.onclick=open;
+  // Exclude the invoker from the native popover's light-dismiss targets.
+  trigger.popoverTargetElement=menu;
+  trigger.onclick=e=>{e.preventDefault();open()};
   window.addEventListener('resize',dismiss);
   return {select,remove,reset,render,refresh,open,find,split:()=>!!root&&!root.item};
 };

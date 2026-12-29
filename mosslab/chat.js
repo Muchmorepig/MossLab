@@ -1,7 +1,7 @@
 'use strict';
 // The legacy browser/Python client uses session-only keys. Native connections resolve secrets in Rust.
 const projectChat = (() => {
-  const keys = new Map(), drafts = new Map(), noHistory = new Set();
+  const keys = new Map(), drafts = new Map(), noHistory = new Map();
   const input = $('chatInput'), log = $('chatMessages'), scroller = $('chatScroll');
   const defaults = {ollama:'http://127.0.0.1:11434', openai:''};
   const emptySelection = (history=true) => ({history, brief:false, memory:false, docs:[], text:'', personal:null});
@@ -36,6 +36,9 @@ const projectChat = (() => {
   const compact=matchMedia('(max-width:820px)');
   const listDate=new Intl.DateTimeFormat('zh-CN',{month:'numeric',day:'numeric'});
   const draftKey=(s,id=s.conversation)=>JSON.stringify([s.project,id]);
+  // A model switch used to reset all source controls. Keep that default for
+  // a new destination but restore opt-outs on returning to this model/thread.
+  const includePrior=(s,c=s.config)=>!c || !noHistory.get(draftKey(s))?.has(channel(c));
   const threadTitle=s=>s.conversations.find(c=>c.id===s.conversation)?.title||'新对话';
   let wideDrawer=true;
   function showDrawer(show){
@@ -218,7 +221,7 @@ const projectChat = (() => {
     s.conversation=data.conversation;
     s.conversations=data.conversations;
     // Returning to a thread must not silently undo an explicit history opt-out.
-    s.selection.history=!noHistory.has(draftKey(s));
+    s.selection.history=includePrior(s);
     s.turns=data.turns;
     s.more=data.more;
     if(window.mossSettings)for(const t of s.turns)t.label=window.mossSettings.label(t);
@@ -380,7 +383,7 @@ const projectChat = (() => {
       if(!same(s))return;
       const id=credential(s.project,c);
       if(key)keys.set(id,key);else keys.delete(id);
-      if(!s.config||channel(c)!==channel(s.config))s.selection=emptySelection(s.selection.history);
+      if(!s.config||channel(c)!==channel(s.config))s.selection=emptySelection(includePrior(s,c));
       s.config=c;update(s);status('');$('modelDialog').close();input.focus();
     }catch(error){stat('modelStatus',error.message)}
     finally{$('saveChatSettings').disabled=false}
@@ -465,8 +468,12 @@ const projectChat = (() => {
   };
   $('applyChatContext').onclick=()=>{
     if(!proposed)return;
-    if(proposed.history)noHistory.delete(draftKey(session));
-    else if(historyLimit)noHistory.add(draftKey(session));
+    if(session.config && historyLimit){
+      const key=draftKey(session), excluded=noHistory.get(key)||new Set();
+      if(proposed.history)excluded.delete(channel(session.config));
+      else excluded.add(channel(session.config));
+      if(excluded.size)noHistory.set(key,excluded);else noHistory.delete(key);
+    }
     session.selection=proposed;update(session);$('contextDialog').close();input.focus();
   };
   function sourceSaved(kind){
@@ -583,7 +590,7 @@ const projectChat = (() => {
     const changed=!s.config || !config || channel(config)!==channel(s.config);
     const hadSources=s.selection.brief||s.selection.memory||s.selection.docs.length||s.selection.personal;
     if(changed){
-      s.selection=emptySelection(s.selection.history);
+      s.selection=emptySelection(includePrior(s,config));
       if($('contextDialog').open)$('contextDialog').close();
     }
     s.config=config;
