@@ -39,6 +39,7 @@ window.hypothesisHistory=(()=>{
       }
     }
     projectHome.updateAgenda();
+    window.evidenceReviews?.hypothesesChanged();
     if($('resultDialog').open)related();
   }
 
@@ -228,6 +229,7 @@ window.hypothesisHistory=(()=>{
     ($('hypQuestion').value?$('hypPrediction'):$('hypQuestion')).focus({preventScroll:true});
   }
   $('newHypothesis').onclick=e=>{displayed=null;edit({trigger:e.currentTarget})};
+  $('hypAssess').onclick=()=>window.evidenceReviews.fromHypothesis(displayed,activeVersion);
   $('hypRevise').onclick=()=>edit({record:displayed});
   $('hypParallel').onclick=()=>edit({parent:displayed});
   $('hypCancel').onclick=()=>{
@@ -292,5 +294,5 @@ window.hypothesisHistory=(()=>{
       d.busy=false;if(d.gen===epoch)form.inert=false;
     }
   };
-  return {items,code,load,view,leave,fromResult,editing,resultsChanged,related};
+  return {items,code,load,view,leave,current:()=>dialog.open&&displayed?{id:displayed.id,version:activeVersion,origin}:null,fromResult,editing,resultsChanged,related};
 })();

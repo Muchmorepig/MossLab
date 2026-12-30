@@ -35,7 +35,9 @@ const projectHome=(()=>{
   $('overview').addEventListener('focusout',e=>{
     if(menu.getAttribute('aria-expanded')==='true'&&e.relatedTarget&&!sidebar.contains(e.relatedTarget)&&!menu.contains(e.relatedTarget))toggleMenu(false);
   });
-  function show(next=view){
+  function show(next,section='updates'){
+    const requested=next;
+    next=next||view;
     if(!next)return;
     view=next;
     for(const [key,id] of Object.entries(views))$(id).hidden=key!==next;
@@ -48,9 +50,10 @@ const projectHome=(()=>{
     }
     toggleMenu(false,narrow.matches&&sidebar.contains(document.activeElement));
     if(next==='summary')summary();
+    if(requested==='review')window.evidenceReviews?.section(section,data.suggestions.length);
   }
   tabs.forEach((button,index)=>{
-    button.onclick=()=>show(button.dataset.view);
+    button.onclick=()=>show(button.dataset.view,'default');
     button.onkeydown=e=>{
       if(e.altKey||e.ctrlKey||e.metaKey||e.isComposing)return;
       const n=tabs.length,prev=(index+n-1)%n,next=(index+1)%n;
@@ -311,6 +314,7 @@ const projectHome=(()=>{
     snoozed.clear();watching=expanded=false;
     $('projectDetails').open=false;sidebar.scrollTop=0;
     window.resultBook.open();
+    window.evidenceReviews?.open();
     view='summary';queue=Promise.resolve();review=version=null;
     revision=snapshot.revision;data=snapshot.data||initials();history=snapshot.history||[];
     available=!snapshot.error;
@@ -321,6 +325,7 @@ const projectHome=(()=>{
     for(const id of ['projectSummary','projectHistory','projectReview'])$(id).scrollTop=0;
   }
   function leave(){
+    window.evidenceReviews?.leave();
     window.resultBook.leave();
     snoozed.clear();$('agendaList').replaceChildren();
     $('focusOpen').onclick=$('focusLater').onclick=null;
@@ -633,6 +638,6 @@ const projectHome=(()=>{
     }catch(e){if(task===digest)stat('digestStatus','整理失败。'+e.message)}
     finally{if(task===digest)$('digestChoices').inert=$('digestModel').disabled=$('digestConnect').disabled=$('runDigest').disabled=false}
   };
-  return {open,leave,refresh,show,saved,propose,learn,updateAgenda,editing:()=>$('reviewDialog').open,
+  return {open,leave,refresh,show,currentView:()=>view,saved,propose,learn,updateAgenda,editing:()=>$('reviewDialog').open,
     notes:()=>data?.notes||[],saveNotes:notes=>write(d=>({...d,notes}))};
 })();

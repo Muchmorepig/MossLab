@@ -153,6 +153,7 @@ window.resultBook=(()=>{
   }
   function showRecord(r,origin,message=''){
     const s=begin('研究结果',false,origin);
+    s.record=r;
     const versions=snapshots.get(identify(r))||[r];
     const picker=document.createElement('select');
     picker.id='resultVersion';picker.setAttribute('aria-label','查看结果版本');
@@ -190,6 +191,7 @@ window.resultBook=(()=>{
       window.hypothesisHistory.related();
       const link=btn('关联假设',()=>window.hypothesisHistory.fromResult(r,link));
       link.id='resultHypothesis';bar.append(link);
+      if(!$('fileQuickPreview')?.open)window.evidenceReviews?.attachResult(r,detail,bar);
     }
     if(r.bound && authorized()){
       const check=btn('核对来源',async()=>{
@@ -342,5 +344,5 @@ window.resultBook=(()=>{
     }
   };
   const latest=()=>loadError?[]:Array.from(snapshots.values(),versions=>versions[0]);
-  return {capture,open,leave,refresh,latest,showRecord,versions:()=>loadError?[]:records,editing:()=>!!(session?.dirty||session?.busy)};
+  return {capture,open,leave,refresh,latest,showRecord,current:()=>dialog.open&&session?.record?{record:session.record,origin:session.origin}:null,versions:()=>loadError?[]:records,editing:()=>!!(session?.dirty||session?.busy)};
 })();

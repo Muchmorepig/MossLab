@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="/results.css">
 <link rel="stylesheet" href="/research-workspace.css">
 <link rel="stylesheet" href="/hypothesis-history.css">
+<link rel="stylesheet" href="/evidence-reviews.css">
 <main id="landing" class="landing">
   <button id="homePersonal" type="button" class="personal-trigger" aria-haspopup="dialog" aria-label="个人空间" title="个人空间">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20a7.5 6 0 0 1 15 0"/></svg><span class="pc-count" hidden></span>
@@ -335,8 +336,97 @@
   <div id="projectReview" class="project-page" role="tabpanel" aria-labelledby="projectReviewTab" hidden>
     <div class="project-intro">
       <h1>判断变化</h1>
+      <button id="erReturn" class="er-link" hidden>返回原处</button>
     </div>
-    <p class="review-empty">暂无自动复评记录。下方是从对话或研究笔记中整理的建议，确认后才会写入课题。</p>
+    <div class="er-tabs" role="group" aria-label="判断变化">
+      <button id="erReviews" aria-pressed="false" aria-controls="erWorkspace">假设复评</button>
+      <button id="erUpdates" aria-pressed="true" aria-controls="erPending">待确认的更新</button>
+    </div>
+    <section id="erWorkspace" hidden aria-label="假设复评">
+      <div class="er-row er-pick">
+        <select id="erHyp" aria-label="选择研究假设及预测版本"></select>
+        <button id="erHistory" class="er-link" aria-controls="erLog">复评记录</button>
+        <button id="erReload" class="er-link">刷新</button>
+      </div>
+      <div id="erEmpty" hidden>
+        <h2>先记下一个可以检验的预测</h2>
+        <p>在研究笔记中保存假设，再选择材料说明它如何影响你的判断。</p>
+        <button id="erNotebook">前往研究笔记</button>
+      </div>
+      <div id="erLog" hidden></div>
+      <div id="erBody" hidden>
+        <div class="er-row er-heading">
+          <h2 id="erQuestion"></h2>
+          <button id="erOriginal" class="er-link">查看原预测</button>
+        </div>
+        <div id="erComparison" class="er-compare">
+          <div class="er-before" id="erBefore"></div>
+          <div class="er-current">
+            <div id="erRead" hidden></div>
+            <div id="erDraft">
+              <label for="erTitle">本次判断 · 草稿</label>
+              <input id="erTitle" required maxlength="500" placeholder="这次判断有何变化？">
+              <textarea id="erReason" rows="2" maxlength="4000" required aria-label="判断依据" placeholder="哪些观察或限制改变了你的判断？"></textarea>
+            </div>
+          </div>
+        </div>
+        <div class="er-row er-heading">
+          <h2>关联证据</h2><small id="erCount" aria-live="polite"></small>
+          <button id="erAdd" class="er-link">＋ 关联材料</button>
+        </div>
+        <form id="erMaterialForm" autocomplete="off" hidden>
+          <div class="er-fields">
+            <label>材料类型<select id="erKind">
+              <option value="result">研究结果</option><option value="document">文献原文</option><option value="sample">样本表快照</option>
+            </select></label>
+            <label id="erRefRow"><span id="erRefTitle">成果版本</span><select id="erRef"></select></label>
+            <label id="erLabelRow" hidden>样本表名称与版本<input id="erLabel" maxlength="500" placeholder="例如 samples.tsv · v1"></label>
+          </div>
+          <button type="button" id="erExcerpt" class="er-link" hidden>查看已存原文，选择引文</button>
+          <div id="erPaper" hidden><div id="erPaperText"></div><button type="button" id="erTakeQuote">使用选中文本</button></div>
+          <div id="erDetailFields" class="er-fields" hidden>
+            <label><span id="erLocationLabel">页码或段落</span><input id="erLocator" maxlength="200"></label>
+            <label><span id="erQuoteLabel">原文摘录</span><textarea id="erQuote" maxlength="4000" rows="2"></textarea></label>
+          </div>
+          <div class="er-fields">
+            <label>数据来源组<input id="erSource" maxlength="120" list="erGroups" required placeholder="给同一批样本使用同一个组名"></label>
+            <datalist id="erGroups"></datalist>
+            <label>样本独立性<select id="erRelation"><option value="unknown">待核实</option><option value="independent">独立数据</option><option value="partial">部分重叠</option></select></label>
+          </div>
+          <label>分组依据<input id="erBasis" required maxlength="500" placeholder="样本编号、数据集编号或待核实的原因"></label>
+          <small id="erGroupHint"></small>
+          <div class="er-fields">
+            <label>对当前预测的影响<select id="erStance"><option value="unclear">暂无法判断</option><option value="support">支持</option><option value="refute">反驳</option><option value="limit">限制范围</option></select></label>
+            <label>这份材料说明了什么？<textarea id="erInterpretation" maxlength="2000" rows="2" required></textarea></label>
+          </div>
+          <div class="er-row er-actions"><span id="erMaterialError" role="alert"></span><button type="button" id="erCancelMaterial">取消</button><button type="submit" id="erAttach" class="primary">加入本次复评</button></div>
+        </form>
+        <div id="erSources"></div>
+        <div id="erOpenQuestions" class="er-fields">
+          <label>仍待核对<input id="erUnresolved" maxlength="2000" placeholder="尚未解决的问题（可选）"></label>
+          <label>记录人<input id="erAuthor" maxlength="120" placeholder="可留空"></label>
+        </div>
+        <div id="erDecision">
+          <div class="er-row" role="group" aria-label="我的意见">
+            <strong>我的意见</strong>
+            <button data-decision="agree" aria-pressed="false">同意</button>
+            <button data-decision="dissent" aria-pressed="false">保留异议</button>
+            <button data-decision="defer" aria-pressed="false">暂缓</button>
+            <button id="erSave" class="primary">保存复评</button>
+          </div>
+          <label id="erOpinionRow" hidden><span id="erOpinionLabel"></span><textarea id="erOpinion" rows="2" maxlength="2000"></textarea></label>
+          <small>保存到本机当前课题，原预测和课题记忆保持不变。</small>
+        </div>
+        <div id="erRecorded" class="er-row" hidden>
+          <span id="erRecordedInfo"></span>
+          <button id="erNew">再次复评</button>
+          <button id="erPreview" class="primary">预览课题记忆</button>
+        </div>
+        <div id="erConflict" hidden></div>
+      </div>
+      <div id="erMessage" role="status"></div>
+    </section>
+    <div id="erPending">
     <div class="project-intro">
       <h2>待确认的更新</h2><button id="reviewChat">整理近期对话</button>
     </div>
@@ -354,6 +444,7 @@
       </details>
     </div>
     <div id="suggestionList"></div>
+    </div>
   </div>
   <div id="projectHistory" class="project-page" role="tabpanel" aria-labelledby="projectHistoryTab" hidden>
     <div class="project-intro"><h1>研究历程</h1><small>恢复会生成新版本，原记录保留。</small></div>
@@ -736,6 +827,18 @@
 <p id="message" role="status" aria-live="polite"></p>
 <div class="topline"><h2>我的模板</h2><span id="count" class="hint"></span></div><section id="cards" aria-label="已保存模板"></section>
 </div></section></main>
+<dialog id="erMemoryDialog" class="project-dialog" aria-labelledby="erMemoryHeading">
+  <h2 id="erMemoryHeading">追加到课题记忆</h2>
+  <p id="erDestination"></p>
+  <details><summary>查看当前记忆</summary><div id="erExisting"></div></details>
+  <h3>拟追加的内容</h3>
+  <div id="erAddition"></div>
+  <p id="erMemoryError" role="alert"></p>
+  <div class="er-row er-actions">
+    <button id="erCancelMemory" type="button">取消</button>
+    <button id="erConfirm" type="button" class="primary">确认追加</button>
+  </div>
+</dialog>
 <dialog id="hypothesisDialog" aria-labelledby="hypTitle">
   <div class="hyp-top">
     <h2 id="hypTitle">研究假设</h2>
@@ -747,6 +850,7 @@
     <div class="hyp-meta"><label for="hypVersion">版本记录</label><select id="hypVersion"></select></div>
     <div id="hypView"></div>
     <div class="hyp-foot">
+      <button id="hypAssess" type="button">复评此版</button>
       <button id="hypParallel" type="button">添加并列解释</button>
       <button id="hypRevise" type="button" class="primary">修订假设</button>
     </div>
@@ -1440,4 +1544,5 @@ draw();
 <script src="/results.js"></script>
 <script src="/project-home.js"></script>
 <script src="/hypothesis-history.js"></script>
+<script src="/evidence-reviews.js"></script>
 <script src="/research-workspace.js"></script><script src="/shortcuts.js"></script></html>

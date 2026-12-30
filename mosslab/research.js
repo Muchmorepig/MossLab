@@ -434,7 +434,7 @@ async function loadProjects(){
   }
 }
 loadProjects();
-function unsavedProject(){return dirty||memoryDirty||window.researchWorkspace?.dirty()||window.resultBook?.editing()||window.hypothesisHistory?.editing()||projectHome.editing()}
+function unsavedProject(){return dirty||memoryDirty||window.researchWorkspace?.dirty()||window.resultBook?.editing()||window.hypothesisHistory?.editing()||window.evidenceReviews?.editing()||projectHome.editing()}
 $('backHome').onclick=()=>{
   if(unsavedProject()&&!confirm('课题还有未保存的修改。返回首页并放弃这些修改？'))return;
   if(window.projectTerminal?.connected()&&!confirm(window.projectTerminal.disconnectNotice()+'确定返回首页？'))return;
