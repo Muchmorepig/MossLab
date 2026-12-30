@@ -41,7 +41,8 @@ function harness(broken=false) {
   $('figurePanel').hidden=true;
   $('figureFollow').checked=true;
   let revision=1;
-  const watches=[],reads=[],sent=[];
+  const watches=[],reads=[],sent=[],locations=[];
+  window.mossTerm={previewPath:paths=>locations.push(paths.absolute)};
   class Image extends Element {
     naturalWidth=800; naturalHeight=640;
     async decode(){ if(broken) throw Error(); }
@@ -61,7 +62,7 @@ function harness(broken=false) {
   for (const name of ['figure-links','figure-crop','figure-review']) runInNewContext(asset(name+'.js'),ctx);
   const api=window.createFigureReview({prepare(){},focus(){},attach(blob,context){sent.push({blob,context});return true;}});
   api.sync(true,true);
-  return {api,$,watches,reads,sent,update(fail=false){revision++;broken=fail;watches.at(-1).done({changed:true});}};
+  return {api,$,watches,reads,sent,locations,update(fail=false){revision++;broken=fail;watches.at(-1).done({changed:true});}};
 }
 
 test('top and side dividers have independent values and do not fetch a second copy',async t=>{
@@ -89,10 +90,15 @@ test('top and side dividers have independent values and do not fetch a second co
 });
 
 test('refresh preserves zoom and viewport, discards corrupt replacements and stops on close',async t=>{
-  const {api,$,reads,update,watches}=harness();
+  const {api,$,reads,update,watches,locations}=harness();
+  async function revisionReady(revision){
+    for(let i=0;i<100 && watches.at(-1)?.version!==revision;i++)await wait(5);
+    assert.equal(watches.at(-1)?.version,revision);
+  }
   t.after(()=>api.close(false));
   api.show('/lab/图 1.png');
-  await wait(20);
+  await revisionReady('1');
+  assert.deepEqual(locations,['/lab/图 1.png']);
   const view=$('figureView'),stage=$('figureStage');
   assert.equal(watches.at(-1).version,'1');
   const first=stage.firstElementChild;
@@ -102,22 +108,24 @@ test('refresh preserves zoom and viewport, discards corrupt replacements and sto
   view.scrollTo(47,122);
   await wait(10);
   update();
-  await wait(20);
+  await revisionReady('2');
   assert.equal(reads.length,2);
   assert.equal(watches.at(-1).version,'2');
   assert.notEqual(stage.firstElementChild,first);
   assert.deepEqual([view.scrollLeft,view.scrollTop,$('figureFit').textContent],[47,122,'125%']);
   const good=stage.firstElementChild;
   update(true);
-  await wait(10);
+  await revisionReady('3');
   assert.equal(stage.firstElementChild,good);
   assert.equal(watches.at(-1).version,'3');
   assert.match($('figureHint').textContent,/已保留/);
   update(false);
-  await wait(10);
+  await revisionReady('4');
   assert.notEqual(stage.firstElementChild,good);
   api.show('other.png');
-  await wait(10);
+  assert.equal(locations.at(-1),'/lab/other.png');
+  for(let i=0;i<100 && watches.length<5;i++)await wait(5);
+  assert.equal(watches.length,5);
   api.close();
   assert.ok(watches.at(-1).signal.aborted);
   assert.ok($('figurePanel').hidden);

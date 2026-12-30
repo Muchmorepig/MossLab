@@ -125,6 +125,19 @@ class AgentTest(unittest.TestCase):
                          dict(managed=True, generation=PANE["generation"], threadId="thread",
                               state="running", turnId="turn", queueCount=None))
 
+    def test_read_interruption_preserves_identity_but_no_controls(self):
+        def offline(path):
+            raise OSError("private")
+        self.ns["CodexSocket"] = offline
+        status = self.request(brief=True)
+        self.assertTrue(status["managed"])
+        self.assertEqual(status["generation"], PANE["generation"])
+        self.assertEqual(status["state"], "unknown")
+        self.assertNotIn("threadId", status)
+        self.assertNotIn("private", str(status))
+        self.assertIn("error", self.request("add", text="test"))
+        self.assertFalse(self.rpc.writes)
+
     def test_controls_and_no_replay(self):
         payload = "first\nsecond $(pwd)"
         self.assertEqual(self.request("add", text=payload)["queueId"], "new")

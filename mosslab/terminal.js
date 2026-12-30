@@ -1817,8 +1817,9 @@ window.projectTerminal = (() => {
           s.persistent = !shell && result.persistent === true;
           s.wechat = s.persistent && result.wechat === true;
           if(!shell && result.managed===true)watch(lane);
-          else if(!shell && intent==='attach' && !watches.has(lane))watch(lane);
-          else if(!shell && intent!=='attach')unwatch(lane);
+          // tmux new-session -A can also reconnect to a managed thread.
+          else if(s.persistent && intent!=='new' && !watches.has(lane))watch(lane,intent==='auto');
+          else if(s.persistent && intent==='new')unwatch(lane);
           s.term.options.disableStdin = false;
           send(s, JSON.stringify({cols:s.term.cols, rows:s.term.rows}));
           state(s,'ready', s.persistent ? '已连接 · tmux' : '已连接');
@@ -1947,7 +1948,7 @@ window.projectTerminal = (() => {
     if(w.generation && w.generation!==reply.generation)return;
     w.generation=reply.generation;w.misses=0;
     const s=codex(lane), label=managedLabels.get(reply.state);
-    if(s?.ready){
+    if(s?.ready&&s.persistent){
       s.managed=true;
       s.agent=label?{label,state:reply.state==='failed'?'error':reply.state,
         blocked:['approval','input'].includes(reply.state)}:null;
@@ -1957,13 +1958,13 @@ window.projectTerminal = (() => {
     const token=[reply.threadId,reply.turnId,reply.state].join('/');
     if(label && w.last && w.last!==token && ['completed','failed','interrupted','approval','input'].includes(reply.state)){
       const notice=$('termLimitNotice');
-      notice.textContent=displayName(lane)+' · '+label;
+      notice.textContent=displayName(lane)+' · 托管 · '+label;
       notice.hidden=false;
       clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>{notice.hidden=true},6000);
     }
     if(label)w.last=token;
   }
-  function watch(lane){
+  function watch(lane,probeOnly=false){
     unwatch(lane);
     const w={target:binding,misses:0};
     watches.set(lane,w);
@@ -1976,7 +1977,7 @@ window.projectTerminal = (() => {
           const reply=await agentRequest(w.target,{action:'summary',lane},false,w.abort.signal);
           if(!current())return;
           if(!reply.managed || !reply.generation || (w.generation && reply.generation!==w.generation)){
-            if(++w.misses>=4 || (w.generation && reply.generation))return unwatch(lane);
+            if((probeOnly && !w.generation) || ++w.misses>=4 || (w.generation && reply.generation))return unwatch(lane);
           }else if(!$('codexCenter')?.open)observe(lane,reply);
         }catch{
           if(!current())return;

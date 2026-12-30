@@ -230,7 +230,7 @@
   function remember(pane,reply){
     if(pane.generation && reply?.generation!==pane.generation)reply=null;
     const state=reply?.managed && Object.hasOwn(states,reply.state)?reply.state:'unknown';
-    const count=Array.isArray(reply?.queue)?reply.queue.length:reply?.queueCount??null;
+    const count=reply?.canQueue===false?null:Array.isArray(reply?.queue)?reply.queue.length:reply?.queueCount??null;
     const prev=statuses.get(pane.lane);
     statuses.set(pane.lane,{state,count});
     if(reply?.managed && reply.generation && reply.threadId)api().observe(pane.lane,reply);
@@ -356,15 +356,22 @@
       $('ccSummary').textContent=[states[state],'对话 '+reply.threadId.slice(-8),
         reply.canQueue?'排队 '+(reply.queue?.length??0)+' 条':'队列不可用',reply.message].filter(Boolean).join(' · ');
       renderSection(d);
-      d.timer=setTimeout(()=>readTools(d,true),6000);
+      d.misses=0;
     }catch(e){
       if(!current(d)||d.read!==controller)return;
-      d.value=null;d.rendered='';
+      d.value=null;d.rendered='';d.misses=(d.misses||0)+1;
       if(!peek)remember(d.pane,null);
       display.replaceChildren();
       $('ccSummary').textContent=e.message||'连接中断，请刷新后重新核对目标。';
     }finally{
-      if(current(d)&&d.read===controller){d.read=null;updateControls()}
+      if(current(d)&&d.read===controller){
+        d.read=null;updateControls();
+        // Retry reads only. Keep an uncertain submission and its draft intact.
+        if(!peek&&!d.stale){
+          const delay=d.misses?Math.min(30000,4000*d.misses):6000;
+          d.timer=setTimeout(()=>readTools(d,true),delay);
+        }
+      }
     }
   }
   async function write(d,action,queueId){
@@ -452,16 +459,29 @@
     const blocked=scan||handoff||detail?.writing?'请稍候':'';
     const content=document.createDocumentFragment();
     for(const lane of lanes){
-      const item=local.get(lane), pane=panes.get(lane);
+      const sameNumber=local.get(lane), pane=panes.get(lane);
+      // A regular, non-persistent CLI can occupy the same number locally as
+      // a detached tmux pane. Never put one process's controls on the other.
+      const separate=!!(pane && sameNumber && !sameNumber.persistent);
+      const item=separate?null:sameNumber;
       const other=pane&&(!item||item.ended);
       const name=api().name(lane);
+      if(separate){
+        const {row,actions}=line(name+' · 普通连接',sameNumber.active?'当前标签':'本机标签',
+          sameNumber.state||'正在连接',sameNumber.attention?'warn':'');
+        row.dataset.lane=lane;
+        if(sameNumber.active)row.classList.add('cc-current');
+        actions.append(button(sameNumber.ended?'查看输出':'切换','focus',()=>focus(lane)),
+          button('关闭标签','close',()=>{if(canLeave()){dialog.close();api().close(lane)}}));
+        content.append(row);
+      }
       const writer=data?.history.find(h=>h.locked && h.lane===lane);
       const managedState=statuses.get(lane);
       const meta=[lane===0?'主会话':'Codex '+(lane+1), pane?.managed?'托管':pane||item?.persistent?'tmux':'普通连接',
         managedState?.count!=null?'排队 '+managedState.count+' 条':'',
         writer?.title || (pane?when(pane.created):''),item?.active?'当前标签':''].filter(Boolean);
       const state=states[managedState?.state] || (other?(pane.attached?'其他窗口已连接':'后台保留'):item?.state||'正在连接');
-      const {row,actions}=line(name,meta.join(' · '),state,urgent(lane)?'warn':
+      const {row,actions}=line(separate?name+' · tmux':name,meta.join(' · '),state,urgent(lane)?'warn':
         managedState?.state==='failed'?'cc-error':managedState?.state==='unknown'||item?.ended&&!other?'':'live');
       const pending=managedState?.state==='approval'||item?.state==='待确认';
       const phone=data?.wechat&&pane?.wechat;
@@ -469,7 +489,8 @@
       if(route)row.querySelector('.cc-copy').append(node('small',route,'cc-route'));
       row.dataset.lane=lane;
       if(item?.active)row.classList.add('cc-current');
-      if(other)actions.append(attach(lane,s));
+      if(separate&&!sameNumber.ended)row.querySelector('.cc-copy').append(node('small','关闭同编号的普通标签后可接回。'));
+      else if(other)actions.append(attach(lane,s));
       if(item)actions.append(button(item.ended?'查看输出':'切换','focus',()=>focus(lane)));
       if(pane?.instance){
         for(const mode of (pane.managed?['status','peek']:['peek'])){
@@ -519,7 +540,9 @@
       const {row,actions}=line(h.title||'未命名对话',meta,text,h.locked?'warn':'');
       row.dataset.thread=h.id;row.dataset.locked=String(h.locked??'unknown');
       row.querySelector('small').title=meta+' · '+h.id;
-      if(h.locked&&local)actions.append(button('切换','focus',()=>focus(local.lane)));
+      if(h.locked&&local&&pane&&!local.persistent)
+        actions.append(button('核对会话','conflict',()=>{},'该编号对应多个连接，请在上方分别核对。'));
+      else if(h.locked&&local)actions.append(button('切换','focus',()=>focus(local.lane)));
       else if(h.locked&&pane)actions.append(attach(pane.lane,s));
       else actions.append(button('继续','resume',()=>go(freeLane(api().snapshot()),'resume',h.id),
           h.locked?'该对话正在其他进程中打开':why,'在独立终端中继续这条对话'));

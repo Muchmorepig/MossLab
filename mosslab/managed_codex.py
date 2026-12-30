@@ -350,4 +350,8 @@ def managed_request(request):
                         message="尚未确认唯一可用的对话，请在终端检查登录和当前会话。")
         return {"error": "未能唯一确认当前课题的原对话，未操作。请在终端核对。"}
     except Exception:
+        if pane and request.get("action") == "status":
+            # A connection failure does not mean the registered pane exited.
+            return dict(managed=True, state="unknown", generation=pane["generation"],
+                        message="暂时无法读取托管状态，请在终端检查 Codex 版本和连接。")
         return {"error": "未确认托管接口状态，请在终端检查 Codex 版本和连接。"}

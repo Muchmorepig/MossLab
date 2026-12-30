@@ -342,4 +342,5 @@ def inspect_sessions(request):
 
 
 if __name__ == "__main__":
-    print(json.dumps(inspect_sessions(json.loads(sys.stdin.buffer.readline(65536))), ensure_ascii=False, separators=(",", ":")))
+    result = inspect_sessions(json.loads(sys.stdin.buffer.readline(65536)))
+    sys.stdout.buffer.write(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))

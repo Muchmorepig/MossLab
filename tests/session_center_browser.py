@@ -190,6 +190,7 @@ def check_managed_center(page, center):
     """Exercise controls without a real agent, secrets, phone or model requests."""
     endpoint = "**" + ENDPOINT
     generation = "fixture-generation"
+    initial_read = True
     tid = str(uuid.uuid4())
     turn = str(uuid.uuid4())
     writes = []
@@ -200,6 +201,7 @@ def check_managed_center(page, center):
     ]
 
     def fixture(route):
+        nonlocal initial_read
         req = route.request.post_data_json
         action = req["action"]
         if action == "inspect":
@@ -214,6 +216,9 @@ def check_managed_center(page, center):
                                            threadId=tid, turnId=turn, state="approval" if other else "running",
                                            queueCount=len(queue)))
         if action == "status":
+            if initial_read:
+                initial_read = False
+                return route.fulfill(status=503, json=dict(error="暂时离线"))
             other = req["lane"] == 1
             return route.fulfill(json=dict(
                 managed=True, generation="second" if other else generation, threadId=tid, turnId=turn,
@@ -247,13 +252,36 @@ def check_managed_center(page, center):
         expect(center.locator("#centerLive article").first).to_have_attribute("data-lane", "1")
         expect(other).to_contain_text("待审批")
         expect(other).to_contain_text("微信")
+        # An independent native CLI may share a lane number with a detached
+        # managed pane. Its controls and task state must remain separate.
+        page.evaluate("""() => {
+            const api=window.projectTerminal.center, snapshot=api.snapshot;
+            window.originalSnapshot=snapshot;
+            api.snapshot=()=>({...snapshot(),items:[{
+              lane:1,ready:true,active:true,persistent:false,state:'普通就绪'
+            }]});
+            window.dispatchEvent(new Event('mosslab:codex-tabs'));
+        }""")
+        expect(other).to_have_count(2)
+        native = other.filter(has_text="普通就绪")
+        expect(native.locator("[data-action=focus]")).to_have_count(1)
+        expect(native.locator("[data-action=status]")).to_have_count(0)
+        expect(other.filter(has_text="待审批").locator("[data-action=close]")).to_have_count(0)
+        page.evaluate("""() => {
+            window.projectTerminal.center.snapshot=window.originalSnapshot;
+            delete window.originalSnapshot;
+            window.dispatchEvent(new Event('mosslab:codex-tabs'));
+        }""")
         other.locator("[data-action=peek]").click()
         output = center.locator("#ccDisplay")
         expect(output).to_have_text("<em>read-only snapshot</em>")
         expect(output.locator("em")).to_have_count(0)
         expect(center.locator("#ccCompose")).to_be_hidden()
         primary.locator("[data-action=status]").click()
-        expect(output).to_contain_text("<em>queued</em>")
+        expect(center.locator("#ccSummary")).to_contain_text("暂时离线")
+        expect(center.locator("#ccInterrupt")).to_be_disabled()
+        expect(output).to_contain_text("<em>queued</em>", timeout=12000)
+        assert not writes
         expect(output.locator("em")).to_have_count(0)
         for tab, expected in (("plan", "Check the report"), ("commands", "退出码 0"),
                               ("context", "Example model"), ("diff", "+ <b>test</b>"), ("results", "notes.md")):
