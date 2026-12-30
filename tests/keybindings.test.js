@@ -5,9 +5,9 @@ const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 const source=readFileSync(join(__dirname,'../mosslab/keybindings.js'),'utf8');
 
-function registry(){
+function registry(platform="Win32"){
   const events={};
-  const window={addEventListener:(type,fn)=>{events[type]=fn},dispatchEvent:()=>{}};
+  const window={navigator:{platform},addEventListener:(type,fn)=>{events[type]=fn},dispatchEvent:()=>{}};
   runInNewContext(source,{window,Event,document:{querySelectorAll:()=>[]}});
   window.mossSettings={saveShortcuts:async data=>window.mossKeys.apply(data)};
   return {keys:window.mossKeys,events};
@@ -47,4 +47,33 @@ test('reassign, reuse a released chord, reset and survive an unsuccessful save',
   await keys.save(null);
   assert.equal(keys.customized(),false);
   assert.equal(keys.action(search),'fileSearch');
+});
+
+test('MossTerm quick toggle follows the platform and respects IME, remap and disable',async()=>{
+  const ctrl={code:'KeyB',key:'b',ctrlKey:true};
+  const cmd={code:'KeyB',key:'b',metaKey:true};
+  const backup={...ctrl,altKey:true};
+  for(const platform of ['Win32','Linux x86_64','MacIntel']){
+    const {keys}=registry(platform);
+    const mac=platform==='MacIntel',quick=mac?cmd:ctrl,id='terminalTreeQuick';
+    assert.equal(keys.action(quick),id);
+    assert.equal(keys.action({...quick,code:'Unidentified'}),id);
+    assert.equal(keys.action(mac?ctrl:cmd),undefined);
+    assert.equal(keys.aria(id),mac?'Meta+B':'Control+B');
+    assert.equal(keys.action(backup),'terminalTree');
+    for(const extra of [{isComposing:true},{keyCode:229},{defaultPrevented:true},{shiftKey:true}])
+      assert.equal(keys.action({...quick,...extra}),undefined);
+    await assert.rejects(keys.save(id,'Ctrl+Alt+B'));
+    await keys.save(id,keys.disabled);
+    assert.equal(keys.action(quick),undefined);
+    assert.equal(keys.aria(id),'');
+    assert.equal(keys.action(backup),'terminalTree');
+    await keys.save('fileSearch','Ctrl+Shift+P');
+    assert.equal(keys.action(quick),undefined);
+    await keys.save(id,'Ctrl+Shift+B');
+    assert.equal(keys.action({...ctrl,shiftKey:true}),id);
+    assert.equal(keys.action(quick),undefined);
+    await keys.save(id,keys.original(id));
+    assert.equal(keys.action(quick),id);
+  }
 });

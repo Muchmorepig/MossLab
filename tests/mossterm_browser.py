@@ -1,5 +1,7 @@
 """Exercise both Windows entry points against the existing disposable OpenSSH peer."""
 from contextlib import contextmanager
+import ctypes
+from ctypes import wintypes
 import os
 from pathlib import Path
 import subprocess
@@ -97,7 +99,21 @@ def check_browser(page, link, base, tmp):
         page.locator("#mtDetachLive").click()
     popup = opened.value
     popup.on("pageerror", lambda error: errors.append(str(error)))
+    expect(popup.locator("#mtCaption")).to_be_hidden()
     expect(popup.locator("#mtWorkspace #termScreen .xterm-rows")).to_contain_text("shell-ready")
+    expect(popup.locator("#mtFavorites")).to_be_enabled()
+    popup.locator("#mtTree").click()
+    expect(popup.locator("#mtWorkspace #projectFiles")).to_be_hidden()
+    field = popup.locator("#termScreen .xterm textarea")
+    field.focus()
+    expect(popup.locator("#mtTree")).to_have_attribute("aria-keyshortcuts", "Control+B Control+Alt+B")
+    popup.keyboard.press("Control+b")
+    expect(popup.locator("#mtWorkspace #projectFiles")).to_be_visible()
+    expect(field).to_be_focused()
+    popup.keyboard.press("Control+b")
+    expect(popup.locator("#mtWorkspace #projectFiles")).to_be_hidden()
+    popup.keyboard.press("Control+Alt+b")
+    expect(popup.locator("#mtWorkspace #projectFiles")).to_be_visible()
     assert popup.url == base + "/mossterm-window.html"
     assert popup.evaluate("document.querySelector('#termScreen .xterm') === opener.originalTerminal")
     expect(page.locator("#termScreen .xterm")).to_have_count(0)
@@ -140,7 +156,7 @@ def check_browser(page, link, base, tmp):
     print("PASS saved project in MossTerm reuses the original project without creating a copy")
 
 
-def check_native(playwright, env):
+def check_native(playwright, env, tmp):
     port = fixture.available_port()
     env = dict(env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=(
         f"--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"))
@@ -148,20 +164,63 @@ def check_native(playwright, env):
         page = fixture.desktop_page(playwright, app, port)
         page.locator("#projectList").get_by_role("button", name="MossTerm integration").click()
         page.locator("#terminalTab").click()
-        page.locator("#mtDetachStart").click()
-        # WebView2's secondary window may not be exposed as a Playwright page.
-        page.wait_for_function("""() => {
-            if (!window.mossTerm?.floating) return false;
-            const button = window.mossTerm.element('mtDock');
-            return button && button.ownerDocument !== document &&
-              button.ownerDocument.location.pathname === '/mossterm-window.html' &&
-              button.getBoundingClientRect().width > 0;
-        }""")
-        page.evaluate("window.mossTerm.element('mtDock').click()")
-        expect(page.locator("#terminal #termShell")).to_be_visible()
+        page.locator("#termShell").click()
+        rows = page.locator("#termScreen .xterm-rows")
+        expect(rows).to_contain_text("shell-ready", timeout=25000)
+        page.evaluate("window.originalTerminal = document.querySelector('#termScreen .xterm'); void 0")
+        # Access the child through its opener. A WebView2 child need not appear
+        # in the debugger's list of Playwright pages.
+        title = "MossTerm · MossTerm integration"
+        user = ctypes.WinDLL("user32", use_last_error=True)
+        user.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+        user.FindWindowW.restype = wintypes.HWND
+        user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        for name in ("GetWindowRect", "GetClientRect"):
+            getattr(user, name).argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        for name in ("IsWindowVisible", "IsZoomed"):
+            getattr(user, name).argtypes = [wintypes.HWND]
+
+        def wait_for(check):
+            for _ in range(120):
+                if check():
+                    return
+                page.wait_for_timeout(80)
+            raise AssertionError("Windows frame did not reach expected state")
+
+        for close in ("mtDock", "mtWindowClose", "native"):
+            page.locator("#mtDetachLive").click()
+            page.wait_for_function("""() => {
+                if (!window.mossTerm?.floating) return false;
+                const button = window.mossTerm.element('mtWindowClose');
+                return button && button.ownerDocument !== document &&
+                  button.ownerDocument.location.pathname === '/mossterm-window.html' &&
+                  button.ownerDocument.querySelector('#termScreen .xterm') === window.originalTerminal &&
+                  button.ownerDocument.body.classList.contains('mt-native') &&
+                  button.getBoundingClientRect().width > 0;
+            }""")
+            wait_for(lambda: user.IsWindowVisible(user.FindWindowW(None, title)))
+            hwnd = user.FindWindowW(None, title)
+            pid = wintypes.DWORD()
+            user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            assert pid.value == app.pid, "Unexpected external browser window"
+            outer, client = wintypes.RECT(), wintypes.RECT()
+            assert user.GetWindowRect(hwnd, ctypes.byref(outer)) and user.GetClientRect(hwnd, ctypes.byref(client))
+            assert outer.bottom - outer.top - client.bottom < 20, "Unexpected native title bar"
+            if close == "mtDock":
+                for maximized in (True, False):
+                    page.evaluate("window.mossTerm.element('mtMaximize').click()")
+                    wait_for(lambda: bool(user.IsZoomed(hwnd)) == maximized)
+            if close == "native":
+                fixture.close_window(app, title)
+            else:
+                page.evaluate("id=>window.mossTerm.element(id).click()", close)
+            expect(rows).to_contain_text("shell-ready", timeout=15000)
+            assert page.evaluate("document.querySelector('#termScreen .xterm') === window.originalTerminal")
+            wait_for(lambda: not user.IsWindowVisible(hwnd))
+        finish_shell(page, tmp)
         fixture.close_window(app)
         assert app.wait(timeout=15) == 0
-    print("PASS Windows WebView2 native popup and return to the embedded terminal")
+    print("PASS Windows single-bar WebView2, maximize, restore, native close and live SSH re-dock")
 
 
 if __name__ == "__main__":
@@ -176,4 +235,4 @@ if __name__ == "__main__":
                     check_browser(browser.new_page(viewport={"width": 1440, "height": 900}), link, base, tmp)
                 finally:
                     browser.close()
-            check_native(pw, env)
+            check_native(pw, env, tmp)

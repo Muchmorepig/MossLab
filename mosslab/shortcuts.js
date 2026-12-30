@@ -67,6 +67,8 @@ window.mossShortcuts = (() => {
     );
     if(window.projectTerminal) rows.push(
       binding('terminal','terminalToggle'),
+      binding('terminal','terminalTreeQuick','工作目录 文件树 侧栏 tmux'),
+      binding('terminal','terminalTree','工作目录 文件树 侧栏'),
       binding('terminal','codexCenter','并行 新建 历史 占用 诊断 分支'),
       binding('terminal','terminalCodex'),
       ['terminal','切换到 Codex 主会话','Ctrl+Alt+0'],
@@ -216,6 +218,7 @@ window.mossShortcuts = (() => {
     <div id="shortcutError" role="status"></div>
     <div class="shortcut-actions">
       <button id="shortcutDefault" type="button">恢复默认</button>
+      <button id="shortcutDisable" type="button" hidden>停用</button>
       <button id="shortcutCancel" type="button">取消</button>
       <button id="shortcutSave" class="primary" type="button" disabled>保存</button>
     </div>`;
@@ -223,6 +226,7 @@ window.mossShortcuts = (() => {
   const record=editor.querySelector('#shortcutRecord'), error=editor.querySelector('#shortcutError');
   const save=editor.querySelector('#shortcutSave'), cancel=editor.querySelector('#shortcutCancel');
   const restore=editor.querySelector('#shortcutDefault');
+  const disable=editor.querySelector('#shortcutDisable');
   let editing, pending, busy=false;
   function edit(id){
     editing=id;
@@ -233,6 +237,8 @@ window.mossShortcuts = (() => {
     save.disabled=!!id;
     save.textContent=id?'保存':'恢复默认';
     restore.hidden=record.hidden=!id;
+    disable.hidden=id!=='terminalTreeQuick';
+    if(!disable.hidden)error.textContent='当前为 '+keys.label(id)+'。需要终端原有按键时，可停用此快捷键。';
     if(id){
       record.textContent='请按下新的快捷键';
       restore.disabled=keys.label(id)===keys.original(id);
@@ -264,12 +270,13 @@ window.mossShortcuts = (() => {
     }
   },true);
   restore.onclick=()=>{preview(keys.original(editing));record.focus()};
+  disable.onclick=()=>{preview(keys.disabled);record.focus()};
   resetAll.onclick=()=>edit(null);
   cancel.onclick=()=>editor.close();
   editor.oncancel=e=>{if(busy)e.preventDefault()};
   save.onclick=async()=>{
     if(busy||save.disabled)return;
-    busy=cancel.disabled=save.disabled=restore.disabled=true;
+    busy=cancel.disabled=save.disabled=restore.disabled=disable.disabled=true;
     try{
       await keys.save(editing,pending);
       feedback.textContent=editing?keys.title(editing)+' · 已保存 '+keys.label(editing):'已恢复全部默认快捷键';
@@ -281,7 +288,7 @@ window.mossShortcuts = (() => {
       error.classList.add('error');
       save.disabled=false;
     }finally{
-      busy=cancel.disabled=false;
+      busy=cancel.disabled=disable.disabled=false;
       restore.disabled=!editing||keys.label(editing)===keys.original(editing);
     }
   };

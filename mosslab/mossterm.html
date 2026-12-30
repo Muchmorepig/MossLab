@@ -45,8 +45,49 @@
     </button>
     <button type="button" id="mtSwitch">切换目录</button>
     <button type="button" id="mtDock">收回 MossLab</button>
+    <div id="mtCaption" role="group" aria-label="窗口控制">
+      <button type="button" id="mtMinimize" aria-label="最小化" title="最小化">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5h10"/></svg>
+      </button>
+      <button type="button" id="mtMaximize" aria-label="最大化或还原" title="最大化或还原">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9"/><path d="M5.5 5.5v-3h8v8h-3m-8-5h8v8h-8z"/></svg>
+      </button>
+      <button type="button" id="mtWindowClose" aria-label="关闭独立窗口并收回终端" title="关闭独立窗口并收回终端">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg>
+      </button>
+    </div>
   </div>
-  <div id="mtBody"></div>
+  <div id="mtBody">
+    <button type="button" id="mtShade" aria-label="关闭文件树抽屉" hidden></button>
+  </div>
+  <dialog id="mtFileMenu" aria-labelledby="mtMenuTitle">
+    <div id="mtMenuTitle"></div><div id="mtChoices"></div>
+  </dialog>
+  <template id="mtFileTools">
+    <div id="mtTreeTools" role="group" aria-label="文件树工具">
+      <button type="button" id="mtFold" title="折叠全部子目录" aria-label="折叠全部子目录">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3l5 5 5-5M7 21l5-5 5 5M5 12h14"/></svg>
+      </button>
+      <button type="button" id="mtExpand" title="展开已加载的目录" aria-label="展开已加载的目录">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8l5-5 5 5M7 16l5 5 5-5M5 12h14"/></svg>
+      </button>
+      <button type="button" id="mtLocate" title="定位最近预览的文件" aria-label="定位最近预览的文件">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>
+      </button>
+      <button type="button" id="mtFollow" aria-pressed="false" title="跟随当前 Shell 目录" aria-label="跟随当前 Shell 目录">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6l2 3h10v10H3zM7 11l2 2-2 2m5 0h4"/></svg>
+      </button>
+      <button type="button" id="mtFavorites" title="收藏的文件和目录" aria-label="收藏的文件和目录" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.8 6.2.9-4.5 4.5 1.1 6.3-5.6-3-5.6 3 1.1-6.3L3 9.7l6.2-.9Z"/></svg>
+      </button>
+      <button type="button" id="mtTreeDone" title="收起文件树" aria-label="收起文件树">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+      </button>
+    </div>
+    <div id="mtTreeNote" role="status" hidden></div>
+    <div id="mtGrip" role="separator" tabindex="0" aria-orientation="vertical" aria-label="文件树宽度"
+         aria-valuemin="190" aria-valuemax="560" title="拖动或按左右键调整宽度，双击或按 Home 恢复"></div>
+  </template>
 </div>
 <template id="mtDetachButton">
   <button type="button" title="在独立窗口打开 MossTerm" aria-label="在独立窗口打开 MossTerm">

@@ -287,7 +287,7 @@ if __name__ == "__main__":
     import unittest
     for name in ("test_chat_conversations.py", "test_install_ssh_key.py", "test_persistent_pty.py", "test_wechat_ilink.py", "test_mobile_approval.py", "test_approval_sequence.py",
                  "test_listener_upgrade.py", "test_context_remote.py", "test_context_share.py",
-                 "test_codex_socket.py", "test_wechat_tasks.py", "test_search_project.py", "test_codex_sessions.py"):
+                 "test_codex_socket.py", "test_wechat_tasks.py", "test_managed_codex.py", "test_task_receipts.py", "test_search_project.py", "test_codex_sessions.py"):
         suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"), pattern=name)
         if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
             raise SystemExit(1)

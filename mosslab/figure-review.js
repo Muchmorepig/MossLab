@@ -460,6 +460,7 @@ window.createFigureReview = ({prepare,focus,attach,changed,detached=false}) => {
       }
     }
     const relative=hit.path, saved=locations.get(relative);
+    window.mossTerm?.previewPath?.({host:project.host,absolute:project.root.replace(/\/+$/,'')+'/'+relative});
     const line=hit.line || restore.line, endLine=hit.endLine || restore.endLine;
     const isDocument=!window.figureLinks.resolve(relative,project.root);
     if (isDocument || current?.file.relative!==relative) {

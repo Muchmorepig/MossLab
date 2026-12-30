@@ -143,6 +143,7 @@ window.projectTerminal = (() => {
       full:sessions.length>=maxSessions,max:maxSessions,total:sessions.length,
       items:codices().map(s=>({
         lane:s.lane,name:s.name,ready:s.ready,persistent:!!s.persistent,ended:s.ended,
+        wechat:!!s.wechat, managed:!!s.managed,
         active:s===session,attention:!!needsAttention(s),thread:s.thread,
         state:program(s)?.label || (s.attention ? '待查看' : s.message)
       }))};
@@ -251,7 +252,7 @@ window.projectTerminal = (() => {
     }
     updateStatus();
   }
-  function program(s=session) { return s?.dialog || s?.program; }
+  function program(s=session) { return s?.dialog || s?.agent || s?.program; }
   function needsAttention(s) { return s.attention || program(s)?.blocked; }
   function pendingSession() {
     // Prefer a specific approval to an unrelated bell. Never switch away
@@ -931,6 +932,7 @@ window.projectTerminal = (() => {
     }
     panes.select(next,session,placement);
     session = next;
+    window.dispatchEvent(new Event('mossdirectorychange'));
     next.visited = ++visit;
     next.collapsed = false;
     closedMode = closedRequest = null;
@@ -986,6 +988,7 @@ window.projectTerminal = (() => {
     probe=null;
     closedMode = closedRequest = returnFocus = null;
     binding = null;
+    for(const lane of watches.keys())unwatch(lane);
     laneNames = [];
     window.dispatchEvent(new CustomEvent('mosslab:codex-project',{detail:null}));
     closedPersistent = false;
@@ -1016,12 +1019,12 @@ window.projectTerminal = (() => {
   function reconnectLabel() {
     return closedRequest?.lane>0 ? '重新连接 '+displayName(closedRequest.lane) : reconnectLabels[closedMode];
   }
-  function closeSession(s) {
+  function closeSession(s,confirmed=false) {
     if (!present(s)) return false;
     const prompt = s.persistent
       ? '断开 '+tabName(s)+' 会清空本地输出，此会话将保留在服务器的 tmux 中。要结束会话，请返回 Codex 输入 /exit。确定断开？'
       : '关闭 '+tabName(s)+' 将清空本次输出，前台程序可能停止。确定关闭？';
-    if (s.ready && !panel.ownerDocument.defaultView.confirm(prompt)) {
+    if (s.ready && !confirmed && !panel.ownerDocument.defaultView.confirm(prompt)) {
       focusTerminal();
       return false;
     }
@@ -1089,7 +1092,8 @@ window.projectTerminal = (() => {
     s.ready = false;
     s.ended = true;
     s.attention = false;
-    s.program = s.dialog = null;
+    s.program = s.dialog = s.agent = null;
+    if(!disconnected && s.managed)unwatch(s.lane);
     s.failed = type === 'error';
     if (s.term) {
       s.term.options.disableStdin = true;
@@ -1693,6 +1697,21 @@ window.projectTerminal = (() => {
     },true);
     // The remote process controls these bytes. Do not render the payload,
     // infer commands, synthesize keystrokes or interpret OSC 9;4 progress.
+    if(s.mode==='shell')term.parser.registerOscHandler(7, data=>{
+      if(!present(s)||s.ended)return true;
+      let cwd=null;
+      try{
+        const url=new URL(data);
+        const path=decodeURIComponent(url.pathname);
+        if(data.length<=12288 && url.protocol==='file:' && !url.search && !url.hash &&
+            path.startsWith('/') && !/[\x00-\x1f\x7f-\x9f\\]/.test(path))cwd=path;
+      }catch{}
+      if(cwd!==s.cwd){
+        s.cwd=cwd;
+        if(s===session)window.dispatchEvent(new Event('mossdirectorychange'));
+      }
+      return true;
+    });
     term.parser.registerOscHandler(9, data => {
       if (data && !/^\d+;/.test(data)) attention(s);
       return true;
@@ -1778,6 +1797,7 @@ window.projectTerminal = (() => {
       ws.onopen = () => {
         const hello={project:id, host, root, mode, cols:s.term.cols, rows:s.term.rows};
         if (!shell) Object.assign(hello,{lane,thread,intent});
+        if(request.managed===true)hello.managed=true;
         send(s, JSON.stringify(hello));
       };
       ws.onmessage = event => {
@@ -1795,6 +1815,11 @@ window.projectTerminal = (() => {
         else if (result.ready) {
           s.ready = true;
           s.persistent = !shell && result.persistent === true;
+          s.wechat = s.persistent && result.wechat === true;
+          if(!shell && result.managed===true)watch(lane);
+          // tmux new-session -A can also reconnect to a managed thread.
+          else if(s.persistent && intent!=='new' && !watches.has(lane))watch(lane,intent==='auto');
+          else if(s.persistent && intent==='new')unwatch(lane);
           s.term.options.disableStdin = false;
           send(s, JSON.stringify({cols:s.term.cols, rows:s.term.rows}));
           state(s,'ready', s.persistent ? '已连接 · tmux' : '已连接');
@@ -1829,18 +1854,155 @@ window.projectTerminal = (() => {
     session?.term?.focus();
   };
   window.addEventListener('pagehide', leave);
+  // A directory report is a navigation hint, never an SSH command or a change
+  // of the saved project binding. Only the active shell may steer the tree.
+  function activeDirectory(){
+    const s=session;
+    return s?.mode==='shell' && s.ready && sameTarget(s) ? s.cwd || null : null;
+  }
+  function insertTreePath(path){
+    const s=session;
+    if(!s || s.mode==='shell' || !canAttach(s) || s.historyView || s.imageJob ||
+       s.attention || typeof path!=='string' || /[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(path) ||
+       !path.startsWith(s.root.replace(/\/+$/,'')+'/') || path.split('/').some(t=>t==='..'||t==='.') ||
+       path.length>8192 || s.socket.bufferedAmount>512*1024) return false;
+    s.term.focus();
+    s.term.paste(path);
+    return true;
+  }
+  function preview(path){
+    const target=binding;
+    if(!snapshot().bound || typeof path!=='string' || !path || path.length>4096 ||
+       path.split('/').some(p=>!p || p.startsWith('.')) || /[\x00-\x1f\x7f-\x9f\\]/.test(path))return false;
+    window.mossTerm?.previewPath?.({host:target.host,absolute:target.root.replace(/\/+$/,'')+'/'+path});
+    window.mossTerm?.placeDialog($('fileQuickPreview'),panel.ownerDocument);
+    remoteFiles.openTerminal(target,path,null,null,$('termCenter').hidden?$('termCenterStart'):$('termCenter'));
+    return true;
+  }
+  async function agentRequest(target,fields,mobile=false,signal){
+    const {id:project,host,root}=target;
+    if(binding!==target || !snapshot().bound)throw Error('课题已切换。');
+    const res=await fetch('/api/remote/'+(mobile?'mobile':'codex-sessions'),{
+      method:'POST',redirect:'error',cache:'no-store',signal,
+      headers:{'Content-Type':'application/json','X-MossLab-SSH':key},
+      body:JSON.stringify({project,host,root,...fields})
+    });
+    const data=await res.json();
+    if(binding!==target || !snapshot().bound)throw Error('课题已切换。');
+    if(!res.ok || data.error)throw Error(data.error||'读取会话失败。');
+    return data;
+  }
+  // Closing only the selected WebSocket detaches its own client. Never issue
+  // detach-client -a or touch any other terminal, even on an ambiguous result.
+  async function handoff(lane,instance){
+    const target=binding, s=codex(lane);
+    const ready=()=>s && codex(lane)===s && s.ready && s.persistent && s.wechat &&
+      !s.imageJob && !program(s)?.blocked && !s.attention && binding===target && snapshot().bound;
+    if(!validLane(lane)|| !instance || !ready())throw Error('请先核对当前提示或审批，确认此标签已启用微信和 tmux。');
+    const check=async()=>{
+      const detail=await agentRequest(target,{action:'inspect'});
+      const pane=detail.lanes.find(x=>x.lane===lane);
+      if(!detail.wechat || !pane?.wechat || pane.instance!==instance)
+        throw Error('未确认原会话或微信启动参数，请刷新会话中心。');
+      return pane;
+    };
+    const contact=async()=>{
+      const status=await agentRequest(target,{action:'status'},true);
+      if(!status.enabled||!status.online||!status.contact||status.expired||!status.fastDelivery)
+        throw Error('微信审批未就绪，请检查绑定、私聊及后台服务。');
+    };
+    if(!panel.ownerDocument.defaultView.confirm('将 '+tabName(s)+' 交给微信？仅断开该标签并清空本地输出。请确认已在 /hooks 信任审批钩子。已显示的申请仍需在终端处理，只有之后符合条件的新申请会转发。'))return false;
+    await contact();
+    const before=await check();
+    if(before.clients!==1 || !ready())throw Error('存在其他连接或会话状态发生变化，未断开。');
+    if(!closeSession(s,true))return false;
+    try{
+      for(const delay of [300,700,1500]){
+        await new Promise(resolve=>setTimeout(resolve,delay));
+        if((await check()).clients===0){
+          await contact();
+          if((await check()).clients===0)return true;
+        }
+      }
+      throw Error('仍有客户端连接。');
+    }catch(err){throw Error('本机已断开，未确认微信接管。'+err.message+' 请刷新或接回检查。')}
+  }
+
+  // Observe compact metadata only. Don't persist user text, changes or commands.
+  // The expanded inspector owns its own reads while open.
+  const watches=new Map(), managedLabels=new Map([
+    ['running','运行中'],['approval','待确认'],['input','等待输入'],['idle','空闲'],
+    ['completed','本轮已完成'],['failed','本轮失败'],['interrupted','本轮已停止']
+  ]);
+  function unwatch(lane){
+    const w=watches.get(lane);
+    if(!w)return;
+    clearTimeout(w.timer);w.abort?.abort();watches.delete(lane);
+    const s=codex(lane);
+    if(s){s.agent=null;s.managed=false;updateStatus()}
+  }
+  function observe(lane,reply){
+    if(!validLane(lane)||!snapshot().bound || !reply?.managed || !reply.generation)return;
+    let w=watches.get(lane);
+    if(!w){watch(lane);w=watches.get(lane)}
+    if(w.generation && w.generation!==reply.generation)return;
+    w.generation=reply.generation;w.misses=0;
+    const s=codex(lane), label=managedLabels.get(reply.state);
+    if(s?.ready&&s.persistent){
+      s.managed=true;
+      s.agent=label?{label,state:reply.state==='failed'?'error':reply.state,
+        blocked:['approval','input'].includes(reply.state)}:null;
+      if(s.agent&&!s.agent.blocked)s.attention=false;
+      updateStatus();
+    }
+    const token=[reply.threadId,reply.turnId,reply.state].join('/');
+    if(label && w.last && w.last!==token && ['completed','failed','interrupted','approval','input'].includes(reply.state)){
+      const notice=$('termLimitNotice');
+      notice.textContent=displayName(lane)+' · 托管 · '+label;
+      notice.hidden=false;
+      clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>{notice.hidden=true},6000);
+    }
+    if(label)w.last=token;
+  }
+  function watch(lane,probeOnly=false){
+    unwatch(lane);
+    const w={target:binding,misses:0};
+    watches.set(lane,w);
+    const current=()=>watches.get(lane)===w && w.target===binding && snapshot().bound;
+    async function tick(){
+      if(!current())return;
+      if(!$('codexCenter')?.open){
+        w.abort=new AbortController();
+        try{
+          const reply=await agentRequest(w.target,{action:'summary',lane},false,w.abort.signal);
+          if(!current())return;
+          if(!reply.managed || !reply.generation || (w.generation && reply.generation!==w.generation)){
+            if((probeOnly && !w.generation) || ++w.misses>=4 || (w.generation && reply.generation))return unwatch(lane);
+          }else if(!$('codexCenter')?.open)observe(lane,reply);
+        }catch{
+          if(!current())return;
+          w.misses++;
+          const s=codex(lane);
+          if(s?.agent){s.agent=null;updateStatus()}
+        }
+      }
+      if(current())w.timer=setTimeout(tick,w.misses?Math.min(45000,5000*w.misses):12000);
+    }
+    w.timer=setTimeout(tick,3500+lane*500);
+  }
   const center={
+    handoff,observe,preview,
     snapshot, setNames, rename:renameLane,
     name:lane=>validLane(lane) ? displayName(lane) : '',
     check:()=>snapshot().bound ? checkCodex() : undefined,
-    async launch(lane,mode='codex',thread=null,intent='auto') {
+    async launch(lane,mode='codex',thread=null,intent='auto',managed=false) {
       if (!validLane(lane) || !snapshot().bound || !['codex','resume','fork'].includes(mode) ||
           !['auto','new','attach'].includes(intent) ||
           (thread!==null && (typeof thread!=='string' ||
             !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(thread))) ||
           (mode==='codex' && thread) || (mode==='fork' && !thread) ||
           (intent==='attach' && mode!=='codex')) return false;
-      return start(mode,null,{lane,thread,intent:thread ? 'new' : intent});
+      return start(mode,null,{lane,thread,managed,intent:thread ? 'new' : intent});
     },
     activate(lane) {
       const s=validLane(lane) && codex(lane);
@@ -1851,5 +2013,5 @@ window.projectTerminal = (() => {
     close:lane=>validLane(lane) && snapshot().bound && closeSession(codex(lane)),
   };
   return {show, leave, connected, layout, terminalShortcut, focusTerminal, attachCopyListeners,
-    disconnectNotice, prepareSettings, changeFigureLayout, applyFigureLayout, center};
+    disconnectNotice, prepareSettings, changeFigureLayout, applyFigureLayout, center,activeDirectory,insertTreePath};
 })();

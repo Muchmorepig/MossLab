@@ -3,7 +3,7 @@
 //! immutable bindings from projects on the shared terminal and file protocols.
 use super::{bad, connection, directory, internal, json_response, preferences, terminal, App,
             Connection, Response, Result, StatusCode};
-use rusqlite::{params, Transaction, TransactionBehavior};
+use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::{json, Value};
 
 // This reserved marker can never be an OpenSSH hostname. The WebView cannot
@@ -27,6 +27,14 @@ CREATE TABLE IF NOT EXISTS mossterm_terminal_names(
  lane INTEGER NOT NULL CHECK(lane BETWEEN 0 AND 4), name TEXT NOT NULL,
  PRIMARY KEY(slot,lane)
 );
+CREATE TABLE IF NOT EXISTS mossterm_tree_layout(
+ binding INTEGER NOT NULL, host TEXT NOT NULL, root TEXT NOT NULL, layout TEXT NOT NULL,
+ PRIMARY KEY(binding,host,root)
+);
+CREATE TRIGGER IF NOT EXISTS mossterm_tree_forget AFTER DELETE ON mossterm_target
+ BEGIN DELETE FROM mossterm_tree_layout WHERE binding=-OLD.id; END;
+CREATE TRIGGER IF NOT EXISTS mossterm_tree_project_delete AFTER DELETE ON project
+ BEGIN DELETE FROM mossterm_tree_layout WHERE binding=OLD.id; END;
 ";
 
 fn targets(db: &Connection) -> Result<Vec<Value>> {
@@ -55,9 +63,47 @@ fn remember(db: &Connection, host: &str, root: &str, page: Value) -> Result<Valu
     Ok(json!({"targets":list,"target":list.first(),"page":page}))
 }
 
+// WebView and browser origins use a random port on each launch. Store display
+// preferences with the verified local binding, never on the research server.
+fn tree_layout(db: &Connection, obj: &Value) -> Result<Value> {
+    let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
+    let (host, root) = terminal::binding(&tx, obj).map_err(bad)?;
+    let id = obj["project"].as_i64().ok_or_else(|| bad("无效的工作目录"))?;
+    let stored: Option<String> = tx.query_row(
+        "SELECT layout FROM mossterm_tree_layout WHERE binding=? AND host=? AND root=?",
+        params![id, host, root], |row| row.get(0),
+    ).optional()?;
+    let mut layout: Value = stored.and_then(|s| serde_json::from_str(&s).ok())
+        .filter(Value::is_object).unwrap_or_else(|| json!({}));
+    if let Some(patch) = obj.get("layout") {
+        let fields = patch.as_object().ok_or_else(|| bad("文件树设置无效"))?;
+        for (name, value) in fields {
+            let valid = match name.as_str() {
+                "visible" | "follow" => value.is_boolean(),
+                "width" => value.is_null() || value.as_u64().is_some_and(|w| (190..=560).contains(&w)),
+                "favorites" => value.as_array().is_some_and(|rows| rows.len() <= 24 &&
+                    rows.iter().all(|v| v.as_str().is_some_and(|s| s.len() <= 4096 &&
+                        !s.chars().any(char::is_control) && s.split('/').all(|part|
+                            !part.is_empty() && !part.starts_with('.'))))),
+                _ => false,
+            };
+            if !valid { return Err(bad("请检查文件树设置或收藏路径")); }
+            layout[name.as_str()] = value.clone();
+        }
+        let encoded = layout.to_string();
+        if encoded.len() > 65536 { return Err(bad("收藏路径过长，请减少收藏")); }
+        tx.execute("INSERT INTO mossterm_tree_layout(binding,host,root,layout) VALUES(?,?,?,?)
+            ON CONFLICT(binding,host,root) DO UPDATE SET layout=excluded.layout",
+            params![id, host, root, encoded])?;
+    }
+    tx.commit()?;
+    Ok(layout)
+}
+
 fn run(db: &Connection, obj: &Value) -> Result<Value> {
     let action = obj["action"].as_str().ok_or_else(|| bad("缺少连接操作"))?;
     match action {
+        "tree-layout" => return tree_layout(db, obj),
         "list" => {
             let home = if cfg!(unix) { std::env::var("HOME").unwrap_or_default() } else { String::new() };
             return Ok(json!({"targets":targets(db)?, "local_supported":cfg!(unix), "home":home}));
@@ -166,6 +212,36 @@ mod tests {
         assert!(run(&db, &request).is_ok());
         assert_ne!(open("lab")["target"]["id"], id);
         assert!(terminal::binding(&db, &request).is_err());
+    }
+
+    #[test]
+    fn tree_layout_is_scoped_and_separate_from_terminal_settings() {
+        let db = database();
+        let rec = remember(&db, "lab", "/data", json!({})).ok().unwrap();
+        let id = &rec["target"]["id"];
+        let mut q = json!({"action":"tree-layout", "project":id,"host":"lab","root":"/data"});
+        assert_eq!(run(&db, &q).ok(), Some(json!({})));
+        q["layout"] = json!({"visible":false,"favorites":["figures/plot 1.pdf"]});
+        assert!(run(&db, &q).is_ok());
+        q["layout"] = json!({"width":280});
+        assert_eq!(run(&db, &q).ok().unwrap()["visible"], false);
+        for bad in [json!({"width":570}), json!({"follow":1}), json!({"favorites":["../elsewhere"]})] {
+            q["layout"] = bad;
+            assert!(run(&db, &q).is_err());
+        }
+        q.as_object_mut().unwrap().remove("layout");
+        q["root"] = json!("/other");
+        assert!(run(&db, &q).is_err());
+        q["root"] = json!("/data");
+        db.execute("INSERT INTO project VALUES(1,'P')", []).unwrap();
+        db.execute("INSERT INTO project_directory VALUES(1,'lab','/data')", []).unwrap();
+        q["project"] = json!(1);
+        assert_eq!(run(&db, &q).ok(), Some(json!({})));
+        q["project"] = id.clone();
+        assert_eq!(run(&db, &q).ok().unwrap()["width"], 280);
+        q["action"] = json!("forget");
+        assert!(run(&db, &q).is_ok());
+        assert_eq!(db.query_row("SELECT count(*) FROM mossterm_tree_layout", [], |r| r.get::<_,i64>(0)).unwrap(), 0);
     }
 
     #[test]

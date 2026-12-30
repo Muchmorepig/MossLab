@@ -43,6 +43,26 @@ class SessionDiagnostics(unittest.TestCase):
         self.assertNotIn(b"SENSITIVE", p.stdout)
         return json.loads(p.stdout)
 
+    def control(self, action, **fields):
+        # Match the production SSH wire format, including the separate module namespace.
+        package = Path(__file__).resolve().parents[1] / "mosslab"
+        agent = b"".join((package / name).read_bytes() + b"\n"
+                         for name in ("codex_socket.py", "managed_codex.py"))
+        cmd = [sys.executable, "-I", "-u", "-c",
+               'import sys;agent=dict(__name__="mosslab_agent");'
+               f'exec(sys.stdin.buffer.read({len(agent)}),agent);exec(sys.stdin.buffer.read({len(SCRIPT)}))',
+               "codex-sessions"]
+        payload = dict(action=action, root=str(self.root), slot=SLOT, lane=2, **fields)
+        result = subprocess.run(cmd, env=self.env, input=agent + SCRIPT + json.dumps(payload).encode() + b"\n",
+                                capture_output=True, timeout=8, check=True)
+        return json.loads(result.stdout)
+
+    def test_ssh_control_without_a_registered_pane(self):
+        self.assertFalse(self.control("inspect")["lanes"])
+        self.assertFalse(self.control("summary")["managed"])
+        self.assertIn("error", self.control("peek", instance="old"))
+        self.assertIn("error", self.control("add", generation="old", threadId="old", text="test"))
+
     def test_unlocked_file_and_actual_writers(self):
         import fcntl
         tid = str(uuid.uuid4())
@@ -158,13 +178,21 @@ class SessionDiagnostics(unittest.TestCase):
     def test_live_detached_server(self):
         name = self.server_name(2)
         opts = [TMUX, "-L", name, "-f", "/dev/null"]
-        subprocess.run(opts + ["new-session", "-d", "-s", name, "sleep", "25"],
+        self.env["MOSSLAB_WECHAT"] = "1"
+        subprocess.run(opts + ["new-session", "-d", "-s", name, "sh", "-c", "echo test-marker && sleep 25"],
                        env=self.env, check=True, timeout=5)
         try:
             lane, = self.check()["lanes"]
             self.assertEqual(lane["lane"], 2)
             self.assertIs(lane["attached"], False)
             self.assertGreater(lane["pid"], 0)
+            before, = self.control("inspect")["lanes"]
+            self.assertTrue(before["wechat"])
+            self.assertEqual(before["clients"], 0)
+            snapshot = self.control("peek", instance=before["instance"])
+            self.assertIn("test-marker", snapshot["text"])
+            self.assertIn("error", self.control("peek", instance="stale"))
+            self.assertEqual(self.control("inspect")["lanes"], [before])
         finally:
             subprocess.run(opts + ["kill-server"], env=self.env, timeout=4)
 

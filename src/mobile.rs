@@ -121,6 +121,7 @@ pub(super) async fn handle(app: App, body: &[u8]) -> Result<Response> {
         // The opt-in is bound to the remote project slot and cleared on unbind.
         req["native"] = json!(wechat && v["native"].as_bool() == Some(true));
         req["tasks"] = json!(wechat && v["tasks"].as_bool() == Some(true));
+        req["notifications"] = json!(wechat && v["tasks"] == true && v["notifications"] == true);
     }
     let result = remote(&host, req).await?;
     if result.get("error").is_some() {

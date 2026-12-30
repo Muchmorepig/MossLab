@@ -1,7 +1,7 @@
 //! Native Windows host. The event loop owns the workbench, figure preview and paper readers.
 use rfd::{FileDialog, MessageDialog, MessageLevel};
 use std::{
-    collections::HashMap, error::Error, path::{Component, Path, PathBuf, Prefix},
+    cell::RefCell, collections::HashMap, error::Error, path::{Component, Path, PathBuf, Prefix},
     process::Command, rc::Rc, sync::{Arc, atomic::{AtomicBool, Ordering}},
 };
 use tao::{
@@ -12,15 +12,17 @@ use tao::{
         run_return::EventLoopExtRunReturn,
         windows::{IconExtWindows, WindowBuilderExtWindows},
     },
-    window::{Icon, Window, WindowBuilder, WindowId},
+    window::{Icon, ResizeDirection, Window, WindowBuilder, WindowId},
 };
 use url::Url;
-use wry::{NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows};
+use wry::{NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 const TITLE: &str = "苔序 · MossLab";
 type DesktopResult<T> = Result<T, Box<dyn Error>>;
 
+#[derive(Clone)]
 enum Action {
+    Terminal(WindowId, TermCommand),
     Read(Url),
     Follow(WindowId, Url),
     OpenFigure(String),
@@ -65,6 +67,14 @@ fn new_window(
     target: &EventLoopWindowTarget<Action>,
     title: &str,
 ) -> DesktopResult<Rc<Window>> {
+    build_window(target, title, true)
+}
+
+fn build_window(
+    target: &EventLoopWindowTarget<Action>,
+    title: &str,
+    decorations: bool,
+) -> DesktopResult<Rc<Window>> {
     let mut size = LogicalSize::new(1180.0_f64, 820.0_f64);
     if let Some(screen) = target.primary_monitor() {
         let bounds = screen.size().to_logical::<f64>(screen.scale_factor());
@@ -73,6 +83,8 @@ fn new_window(
     }
     let window = WindowBuilder::new()
         .with_title(title)
+        .with_decorations(decorations)
+        .with_undecorated_shadow(!decorations)
         .with_resizable(true)
         .with_inner_size(size)
         .with_min_inner_size(LogicalSize::new(360, 320))
@@ -95,6 +107,75 @@ fn focus(window: &Window, view: &WebView) {
     }
     window.set_focus();
     let _ = view.focus();
+}
+
+// Use WebView2's new-window contract, not a second navigation. The browser
+// associates this blank view with the opener and keeps the original JS objects,
+// PTYs and SSH sockets alive when their DOM is moved to the new window.
+#[derive(Clone, Copy)]
+enum TermCommand {
+    Release,
+    Minimize,
+    Maximize,
+    Drag,
+    Resize(ResizeDirection),
+}
+
+impl TermCommand {
+    fn parse(message: &str) -> Option<Self> {
+        use ResizeDirection::*;
+        Some(match message {
+            "close" => Self::Release,
+            "minimize" => Self::Minimize,
+            "maximize" => Self::Maximize,
+            "drag" => Self::Drag,
+            "resize-n" => Self::Resize(North),
+            "resize-ne" => Self::Resize(NorthEast),
+            "resize-e" => Self::Resize(East),
+            "resize-se" => Self::Resize(SouthEast),
+            "resize-s" => Self::Resize(South),
+            "resize-sw" => Self::Resize(SouthWest),
+            "resize-w" => Self::Resize(West),
+            "resize-nw" => Self::Resize(NorthWest),
+            _ => return None,
+        })
+    }
+}
+
+fn open_terminal_window(
+    target: &EventLoopWindowTarget<Action>,
+    proxy: EventLoopProxy<Action>,
+    popup_url: String,
+    features: wry::NewWindowFeatures,
+) -> DesktopResult<Reader> {
+    let window = build_window(target, "MossTerm", false)?;
+    let id = window.id();
+    let navigation = popup_url.clone();
+    let title_bar = window.clone();
+    let reader = proxy.clone();
+    // The child only controls its own frame. No SSH launch key, filesystem
+    // commands or workbench IPC handler are installed in this WebView.
+    let view = WebViewBuilder::new()
+        .with_environment(features.opener.environment)
+        .with_navigation_handler(move |uri| uri == navigation)
+        .with_new_window_req_handler(move |uri, _| request_reader(&reader, &uri))
+        .with_document_title_changed_handler(move |title| {
+            if title.starts_with("MossTerm · ") { title_bar.set_title(&title); }
+        })
+        .with_ipc_handler(move |request| {
+            if request.uri().to_string() != popup_url { return; }
+            if let Some(cmd) = TermCommand::parse(request.body()) {
+                let _ = proxy.send_event(Action::Terminal(id, cmd));
+            }
+        })
+        .with_devtools(false)
+        .with_default_context_menus(false)
+        .with_browser_accelerator_keys(false)
+        .with_background_color((33, 43, 44, 255))
+        .build(window.as_ref())?;
+    window.set_visible(true);
+    focus(&window, &view);
+    Ok(Reader { view, window })
 }
 
 fn open_figure(
@@ -236,6 +317,10 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
     let allowed = origin.clone();
     let ipc_origin = origin.clone();
     let terminal_popup = format!("{origin}mossterm-window.html");
+    let terminal: Rc<RefCell<Option<Reader>>> = Rc::new(RefCell::new(None));
+    let term_holder = terminal.clone();
+    let term_target: EventLoopWindowTarget<Action> = (*events).clone();
+    let mut term_maximized = false;
     let workbench = WebViewBuilder::new_with_web_context(&mut context)
         .with_initialization_script(format!(
             "if (location.href === '{origin}' && window === top) {{window.mossTerminalKey = '{terminal_key}'; window.mossStartTerm = {standalone};}}"
@@ -263,9 +348,17 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
             }
             true
         })
-        .with_new_window_req_handler(move |uri, _| {
-            if uri == terminal_popup { NewWindowResponse::Allow }
-            else { request_reader(&read, &uri) }
+        .with_new_window_req_handler(move |uri, features| {
+            if uri != terminal_popup { return request_reader(&read, &uri); }
+            if term_holder.borrow().is_some() { return NewWindowResponse::Deny; }
+            match open_terminal_window(&term_target, read.clone(), uri, features) {
+                Ok(child) => {
+                    let webview = child.view.webview();
+                    *term_holder.borrow_mut() = Some(child);
+                    NewWindowResponse::Create { webview }
+                }
+                Err(_) => NewWindowResponse::Deny,
+            }
         })
         .with_ipc_handler(move |request| {
             if request.uri().to_string() != ipc_origin { return; }
@@ -307,6 +400,56 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
     events.run_return(|event, target, flow| {
         *flow = ControlFlow::Wait;
         match event {
+            Event::UserEvent(Action::Terminal(id, cmd)) => {
+                let Some(frame) = terminal.borrow().as_ref()
+                    .filter(|t| t.window.id() == id).map(|t| t.window.clone()) else { return };
+                match cmd {
+                    TermCommand::Release => {
+                        term_maximized = false;
+                        let old = terminal.borrow_mut().take();
+                        drop(old);
+                        focus(&window, &workbench);
+                    }
+                    TermCommand::Minimize => frame.set_minimized(true),
+                    TermCommand::Maximize => frame.set_maximized(!frame.is_maximized()),
+                    TermCommand::Drag => { let _ = frame.drag_window(); }
+                    TermCommand::Resize(direction) => {
+                        if !frame.is_maximized() { let _ = frame.drag_resize_window(direction); }
+                    }
+                }
+            }
+            Event::WindowEvent { window_id, event, .. }
+                if terminal.borrow().as_ref().is_some_and(|t| t.window.id() == window_id) =>
+            {
+                match event {
+                    WindowEvent::CloseRequested => {
+                        // Alt+F4 or taskbar close: return the live DOM before dropping the host.
+                        let proxy = actions.clone();
+                        let result = workbench.evaluate_script_with_callback(
+                            "if (window.mossTerm?.floating) window.mossTerm.route('terminal')",
+                            move |_| { let _ = proxy.send_event(Action::Terminal(window_id, TermCommand::Release)); },
+                        );
+                        if result.is_err() {
+                            let _ = actions.send_event(Action::Terminal(window_id, TermCommand::Release));
+                        }
+                    }
+                    WindowEvent::Destroyed => {
+                        let old = terminal.borrow_mut().take();
+                        drop(old);
+                    }
+                    WindowEvent::Resized(_) => {
+                        if let Some(child) = terminal.borrow().as_ref() {
+                            let maximized = child.window.is_maximized();
+                            if maximized != term_maximized {
+                                term_maximized = maximized;
+                                let _ = child.view.evaluate_script(&format!(
+                                    "document.documentElement.classList.toggle('mt-maximized',{maximized})"));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
             Event::WindowEvent { window_id, event: WindowEvent::CloseRequested | WindowEvent::Destroyed, .. }
                 if matches!(&figure, Some((_, reader)) if reader.window.id() == window_id) =>
             {
@@ -359,6 +502,8 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
                 }
             }
             Event::UserEvent(Action::ResetFigure) => {
+                let old = terminal.borrow_mut().take();
+                drop(old);
                 figure = None;
                 if let Some((_, stop)) = &setup { stop.store(true, Ordering::Release); }
             }

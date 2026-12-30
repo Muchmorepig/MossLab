@@ -695,7 +695,18 @@ def main():
         )
         # Keep project approvals available in every lane. Only the primary
         # may register the project-wide WeChat task socket.
-        if persistent and wechat and lane == 0:
+        if persistent and config.get("managed") is True and intent != "attach":
+            # Only the native backend supplies this embedded source. Keep the
+            # tmux command short, independent of project files and PYTHONPATH.
+            import zlib
+            script = config.get("managedScript")
+            if not isinstance(script, str) or not script:
+                launch_error("缺少托管会话组件，请重新启动。")
+            packed = base64.b64encode(zlib.compress(script.encode(), 9)).decode("ascii")
+            program = ("import zlib,base64,sys;exec(zlib.decompress(base64.b64decode('"
+                       + packed + "')));sys.exit(run_managed(sys.argv[1:]))")
+            command += 'exec python3 -I -c ' + shlex.quote(program) + ' "$@"; '
+        elif persistent and wechat and lane == 0:
             # Older remote installs and non-opted-in panes keep the normal CLI.
             command += ('relay="$HOME/.local/share/mosslab-mobile/wechat_tasks.py"; '
                         'if [ -f "$relay" ]; then exec python3 -I "$relay" "$@"; fi; ')

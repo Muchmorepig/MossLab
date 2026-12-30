@@ -13,7 +13,7 @@ window.mossTerm=(()=>{
   const title=document.title, defaults={local:'',ssh:''};
   const moves=new Map();
   let target=null, popup=null, pending=null, local=false, version=0;
-  let syncStyle, resize, compact, busy=false;
+  let syncStyle, caption, busy=false;
   const fields=serverCheck(host,root,'Term',$('mtStatus'),$('mtError'),
     [$('mtConnect'),$('mtLab'),$('mtSsh'),$('mtLocal')]);
   const error=err=>{$('mtError').textContent=err.message};
@@ -140,17 +140,8 @@ window.mossTerm=(()=>{
   function placeDialog(node,doc){
     if(popup && !node.open && node.ownerDocument!==doc)move(node,doc.body);
   }
-  function tree(show){
-    frame.classList.toggle('mt-tree-off',!show);
-    frame.classList.toggle('mt-tree-on',show);
-    $('mtTree').setAttribute('aria-expanded',String(show));
-  }
-  function toggleTree(){tree(frame.classList.contains('mt-tree-off'))}
-  $('mtTree').onclick=toggleTree;
+  const sidebar=mosstermSidebar(frame,command);
   $('mtSearch').onclick=()=>window.openMossTermSearch($('mtSearch').ownerDocument);
-  body.addEventListener('click',e=>{
-    if(compact?.matches && e.target.closest('.remote-open,#termLive,#termStart'))tree(false);
-  });
   // Copy static styles and mirror lazy xterm/figure stylesheet loads only.
   // No application scripts, capability, terminal data or API keys are copied.
   function linkWindow(doc){
@@ -181,12 +172,55 @@ window.mossTerm=(()=>{
       }else if(mossKeys.match(e,'fileSearch')){
         e.preventDefault();if(!e.repeat)$('mtSearch').click();
       }
-      if(e.key==='Escape'&&!doc.querySelector('dialog:modal')&&remoteFiles.previewing())$('fileClose').click();
+      if(e.key==='Escape'&&!e.defaultPrevented&&!terminal.contains(e.target)&&remoteFiles.previewing())$('fileClose').click();
     });
     doc.addEventListener('click',e=>{
       if(e.target.closest?.('#fileSearchAgain,#projectFileSearch'))$('mtSearch').click();
     });
     doc.defaultView.addEventListener('pagehide',()=>{if(popup===doc)dock(false)},{once:true});
+  }
+  // The Windows WebView owns an undecorated frame. In browser mode the browser
+  // continues to draw and operate its own window controls.
+  function closeDetached(win){
+    if(!win || win.closed)return;
+    try{
+      if(win.ipc?.postMessage){win.ipc.postMessage('close');return}
+    }catch{}
+    win.close();
+  }
+  function installCaption(doc){
+    const win=doc.defaultView;
+    if(!win.ipc?.postMessage)return;
+    const send=action=>{if(popup===doc)win.ipc.postMessage(action)};
+    doc.body.classList.add('mt-native');
+    const bar=doc.getElementById('mtBar');
+    const listeners=new AbortController(), options={signal:listeners.signal};
+    doc.getElementById('mtMinimize').addEventListener('click',()=>send('minimize'),options);
+    doc.getElementById('mtMaximize').addEventListener('click',()=>send('maximize'),options);
+    doc.getElementById('mtWindowClose').addEventListener('click',()=>dock(),options);
+    let origin;
+    bar.addEventListener('mousedown',e=>{
+      origin=e.button===0&&!e.target.closest('button,#mtCaption')?[e.clientX,e.clientY]:null;
+    },options);
+    bar.addEventListener('mousemove',e=>{
+      if(!origin||e.buttons!==1){origin=null;return}
+      if(Math.hypot(e.clientX-origin[0],e.clientY-origin[1])<3)return;
+      origin=null;send('drag');
+    },options);
+    bar.addEventListener('dblclick',e=>{
+      if(e.button===0&&!e.target.closest('button,#mtCaption'))send('maximize');
+    },options);
+    for(const edge of ['n','e','s','w','ne','nw','se','sw']){
+      const handle=doc.createElement('div');
+      handle.className='mt-edge mt-'+edge;
+      handle.style.cursor=edge+'-resize';
+      handle.setAttribute('aria-hidden','true');
+      handle.addEventListener('mousedown',e=>{
+        if(e.button===0){e.preventDefault();send('resize-'+edge)}
+      },options);
+      doc.body.append(handle);
+    }
+    return listeners;
   }
   function mount(page,doc){
     const p=currentProject();
@@ -199,6 +233,7 @@ window.mossTerm=(()=>{
       doc.body.classList.add('mt-detached');
       linkWindow(doc);
       move(frame,doc.body);
+      caption=installCaption(doc);
     }else{
       document.body.classList.add('mt-only');
       move(frame,$('desk'));
@@ -212,10 +247,8 @@ window.mossTerm=(()=>{
     $('mtDock').hidden=!!target;
     $('mtKind').textContent=p.local_shell?'本机':'SSH · '+p.host;
     $('mtPath').textContent=$('mtPath').title=p.root;
-    compact=win.matchMedia('(max-width:760px)');
-    resize=()=>tree(!compact.matches);
-    compact.addEventListener('change',resize);resize();
     if(!remoteFiles.previewing() && (!server.querySelector('#tree details') || page || nasPanel?.selected()))renderTree(page);
+    sidebar.mount(p);
     if(doc){
       // Keep the project window usable while the original controls live in the popup.
       if($('termLive').classList.contains('expanded'))$('termFocus').click();
@@ -225,19 +258,20 @@ window.mossTerm=(()=>{
     win.requestAnimationFrame(()=>projectTerminal.layout());
   }
   function unmount(close=true){
-    if(pending){pending.close();pending=null}
+    if(pending){closeDetached(pending);pending=null}
     if(!mounted())return;
     const win=popup?.defaultView;
     if($('termLive').classList.contains('expanded'))$('termFocus').click();
-    compact.removeEventListener('change',resize);
+    caption?.abort();caption=null;
+    sidebar.unmount();
     syncStyle?.disconnect();
     if(popup)popup.querySelectorAll('dialog[open]').forEach(d=>d.close());
     for(const [node,mark] of [...moves].reverse())mark.replaceWith(node);
-    moves.clear();popup=null;target=null;compact=null;
+    moves.clear();popup=null;target=null;
     document.body.classList.remove('mt-only','mt-local');
     frame.hidden=server.hidden=true;
     document.title=title;
-    if(close && win && !win.closed)win.close();
+    if(close)closeDetached(win);
   }
   function dock(close=true){
     unmount(close);choosePanel('terminal');
@@ -254,16 +288,16 @@ window.mossTerm=(()=>{
     function ready(){
       if(child!==pending)return;
       if(!child||child.closed||attempts++>150){
-        pending=null;child?.close();
+        pending=null;closeDetached(child);
         alert('未能打开 MossTerm 窗口，请允许本机弹出窗口后重试。');return;
       }
       try{
         if(child.location.href===location.origin+'/mossterm-window.html' && child.document.body){
           pending=null;
-          if(currentProject()!==p||$('desk').hidden){child.close();return}
+          if(currentProject()!==p||$('desk').hidden){closeDetached(child);return}
           mount(null,child.document);return;
         }
-      }catch{pending=null;child.close();return}
+      }catch{pending=null;closeDetached(child);return}
       setTimeout(ready,30);
     }
     ready();
@@ -274,7 +308,7 @@ window.mossTerm=(()=>{
       if(section==='terminal'||section==='server'){dock();if(section==='server')choosePanel('server');return true}
       return false;
     }
-    if(section==='server')tree(true);
+    if(section==='server')sidebar.show();
     else if(section==='terminal')projectTerminal.show('terminal');
     return true;
   }
@@ -295,6 +329,298 @@ window.mossTerm=(()=>{
     $('landing').hidden=true;
     document.addEventListener('DOMContentLoaded',showHome,{once:true});
   }
-  return {command,element,route,toggleTree,unmount,placeDialog,get target(){return target},
+  return {command,element,route,toggleTree:sidebar.toggle,previewPath:sidebar.previewPath,unmount,placeDialog,get target(){return target},
     get mounted(){return mounted()},get floating(){return !!popup}};
 })();
+
+// A path from an OSC report or a saved bookmark is only a lookup hint.
+// Never construct remote requests, run cd, or resolve symlinks from it.
+function mosstermRelative(root,path){
+  if(typeof path!=='string'||!path.startsWith('/')||path.length>4096||
+     /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(path))return null;
+  const base=root.replace(/\/+$/,''), full=path.replace(/\/+$/,'');
+  if(full===base)return '.';
+  if(!full.startsWith(base+'/'))return null;
+  const relative=full.slice(base.length+1);
+  return relative.split('/').every(part=>part&&!part.startsWith('.'))?relative:null;
+}
+
+function mosstermSidebar(frame,command){
+  const files=$('projectFiles'), list=$('tree'), menu=$('mtFileMenu'), button=$('mtTree');
+  list.before($('mtFileTools').content);
+  const close=$('mtTreeDone');
+  const grip=$('mtGrip'), shade=$('mtShade'), follow=$('mtFollow'), note=$('mtTreeNote');
+  let ctx, writes=Promise.resolve(), locating=0, hideTimer, followTimer;
+  function message(text=''){
+    clearTimeout(hideTimer);
+    note.textContent=text;note.hidden=!text;
+    if(text)hideTimer=setTimeout(()=>{note.hidden=true},5000);
+  }
+  function update(patch){
+    const state=ctx;
+    Object.assign(state.layout,patch);
+    Object.assign(state.dirty,patch);
+    writes=writes.then(()=>command('tree-layout',state.target,{layout:patch}))
+      .catch(()=>{if(ctx===state)message('未能保存文件树设置，当前窗口仍可使用。')});
+  }
+  function width(px){
+    if(px)frame.style.setProperty('--mt-width',px+'px');
+    else frame.style.removeProperty('--mt-width');
+    if(files.clientWidth)grip.setAttribute('aria-valuenow',String(files.offsetWidth));
+  }
+  function display(show){
+    frame.classList.toggle('mt-tree-off',!show);
+    frame.classList.toggle('mt-tree-on',show);
+    const drawer=show&&ctx.compact.matches;
+    const label=(show?'收起':'展开')+'文件树';
+    button.setAttribute('aria-expanded',String(show));
+    button.setAttribute('aria-label',label);
+    const shortcuts=['terminalTreeQuick','terminalTree'].filter(id=>mossKeys.aria(id));
+    const hint=' ('+shortcuts.map(mossKeys.label).join(' / ')+')';
+    button.setAttribute('aria-keyshortcuts',shortcuts.map(mossKeys.aria).join(' '));
+    button.title=label+hint;
+    close.title='收起文件树'+hint;
+    if(show)close.setAttribute('aria-keyshortcuts',button.getAttribute('aria-keyshortcuts'));
+    shade.hidden=!drawer;
+    if(!show){
+      ++locating;
+      if(files.contains(ctx.doc.activeElement))button.focus({preventScroll:true});
+    }else{
+      width(ctx.layout.width);
+      scheduleFollow();
+    }
+  }
+  function show(on=true){
+    if(!ctx)return;
+    if(!ctx.compact.matches)update({visible:on});
+    display(on);
+    if(on&&ctx.compact.matches)close.focus({preventScroll:true});
+  }
+  function toggle(){show(frame.classList.contains('mt-tree-off'))}
+  function resize(){display(!ctx.compact.matches&&ctx.layout.visible)}
+  button.onclick=toggle;
+  shade.onclick=close.onclick=()=>{show(false);button.focus({preventScroll:true})};
+  list.addEventListener('click',e=>{
+    if(ctx?.compact.matches&&e.target.closest('.remote-open'))show(false);
+  });
+  function shortcut(e){
+    if(!ctx||e.defaultPrevented||e.isComposing||e.keyCode===229||ctx.doc.querySelector('dialog:modal'))return;
+    const drawer=e.key==='Escape'&&!shade.hidden;
+    const action=mossKeys.action(e);
+    if(!drawer&&action!=='terminalTree'&&action!=='terminalTreeQuick')return;
+    // xterm uses a hidden textarea. Capture the shortcut before it can become
+    // a PTY byte, but keep editing commands in actual text inputs untouched.
+    const terminal=e.target.closest?.('#termScreen .xterm textarea');
+    if(!drawer&&!terminal&&e.target.closest?.('input,textarea,select,[contenteditable]'))return;
+    e.preventDefault();e.stopPropagation();
+    if(e.repeat)return;
+    const restore=!shade.hidden&&ctx.returnFocus;
+    ctx.returnFocus=ctx.compact.matches&&shade.hidden?terminal:null;
+    toggle();
+    if(restore?.isConnected)restore.focus({preventScroll:true});
+  }
+  window.addEventListener('mosskeyschange',()=>{
+    if(ctx)display(frame.classList.contains('mt-tree-on'));
+  });
+
+  function setWidth(value,save){
+    const px=value===null?null:Math.max(190,Math.min(560,Math.floor(ctx.win.innerWidth*.42),Math.round(value)));
+    width(px);
+    if(save)update({width:px});
+  }
+  grip.onpointerdown=e=>{
+    if(e.button!==0||ctx.compact.matches)return;
+    e.preventDefault();grip.setPointerCapture(e.pointerId);
+  };
+  grip.onpointermove=e=>{
+    if(grip.hasPointerCapture(e.pointerId))setWidth(e.clientX-files.getBoundingClientRect().left,false);
+  };
+  grip.onpointerup=e=>{
+    if(grip.hasPointerCapture(e.pointerId))setWidth(e.clientX-files.getBoundingClientRect().left,true);
+  };
+  grip.onpointercancel=()=>{if(ctx)width(ctx.layout.width)};
+  grip.ondblclick=()=>setWidth(null,true);
+  grip.onkeydown=e=>{
+    if(!['ArrowLeft','ArrowRight','Home'].includes(e.key))return;
+    e.preventDefault();
+    setWidth(e.key==='Home'?null:files.offsetWidth+(e.key==='ArrowRight'?16:-16),true);
+  };
+  $('mtFold').onclick=()=>{
+    ++locating;
+    for(const node of list.querySelectorAll('details details[open]'))node.open=false;
+    locationText(ctx.target,[]);
+  };
+  $('mtExpand').onclick=()=>{
+    ++locating;
+    for(const node of list.querySelectorAll('details')){
+      if(treeEntries.get(node)?.loaded)node.open=true;
+    }
+  };
+
+  function previewPath(paths){
+    if(!ctx||paths.nas||paths.local||paths.lossy||paths.host!==ctx.target.host)return;
+    ctx.selected=mosstermRelative(ctx.target.root,paths.absolute);
+  }
+  function highlight(item){
+    list.querySelector('[data-mt-current]')?.removeAttribute('data-mt-current');
+    item.setAttribute('data-mt-current','');
+    item.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+  // Listing pages hold 200 rows each. Bound I/O and cancel stale walks on
+  // directory switch, refresh, manual collapse, or a newer navigation action.
+  async function reveal(relative,automatic=false){
+    const seq=++locating, root=list.querySelector(':scope > details');
+    if(!root||!relative)return;
+    const current=()=>ctx&&seq===locating&&list.contains(root);
+    let item=root, prefix='', pages=automatic?0:5;
+    const missing=()=>{if(!automatic&&current())message('找不到该路径，请刷新或在对应目录显示更多。')};
+    const parts=relative==='.'?[]:relative.split('/');
+    if(parts.length>(automatic?12:64))return missing();
+    for(const name of parts){
+      const parent=treeEntries.get(item);
+      if(!parent?.expand)return missing();
+      await parent.expand();
+      if(!current())return;
+      prefix=prefix?prefix+'/'+name:name;
+      const find=()=>Array.from(item.lastElementChild.children).find(row=>{
+        const paths=treeEntries.get(row)?.paths;
+        return paths&&!paths.lossy&&paths.relative===prefix;
+      });
+      let child=find();
+      while(!child&&pages-->0){
+        const next=parent.more();
+        if(!next)break;
+        await next;
+        if(!current())return;
+        child=find();
+      }
+      if(!child)return missing();
+      item=child;
+    }
+    if(!current())return;
+    const info=treeEntries.get(item);
+    if(automatic&&!info.expand)return;
+    if(info.expand)info.expand();
+    highlight(item.matches('details')?item.firstElementChild:item);
+  }
+  $('mtLocate').onclick=()=>{
+    if(ctx.selected)reveal(ctx.selected);
+    else message('请先在当前工作目录中预览文件。');
+  };
+  function scheduleFollow(){
+    clearTimeout(followTimer);
+    if(!ctx?.layout.follow||!frame.classList.contains('mt-tree-on'))return;
+    ++locating;
+    followTimer=setTimeout(()=>{
+      const path=projectTerminal.activeDirectory?.();
+      if(ctx?.layout.follow&&frame.classList.contains('mt-tree-on'))
+        reveal(mosstermRelative(ctx.target.root,path),true);
+    },350);
+  }
+  window.addEventListener('mossdirectorychange',scheduleFollow);
+  function updateFollow(){
+    const enabled=ctx.layout.follow;
+    follow.setAttribute('aria-pressed',String(enabled));
+    follow.title=enabled?'正在跟随 Shell，点击固定当前目录':'固定当前目录，点击跟随 Shell';
+  }
+  follow.onclick=()=>{
+    ++locating;
+    update({follow:!ctx.layout.follow});updateFollow();
+    if(ctx.layout.follow){
+      if(!mosstermRelative(ctx.target.root,projectTerminal.activeDirectory?.()))
+        message('等待 Shell 报告工作目录内的路径。');
+      scheduleFollow();
+    }else message('已固定文件树，不再跟随 Shell。');
+  };
+
+  const choices=$('mtChoices');
+  function option(label,action){
+    const choice=textNode('button',label);
+    choice.type='button';
+    choice.onclick=()=>{menu.close();action()};
+    choices.append(choice);
+  }
+  function popup(title,x,y){
+    $('mtMenuTitle').textContent=title;
+    menu.showModal();
+    menu.style.left=Math.max(6,Math.min(x,ctx.win.innerWidth-menu.offsetWidth-6))+'px';
+    menu.style.top=Math.max(6,Math.min(y,ctx.win.innerHeight-menu.offsetHeight-6))+'px';
+  }
+  menu.onclick=e=>{
+    if(e.target===menu)menu.close();
+  };
+  function star(path){
+    const old=ctx.layout.favorites;
+    const next=old.includes(path)?old.filter(saved=>saved!==path):[...old,path];
+    const bytes=s=>new TextEncoder().encode(s).length;
+    if(next.length>24||bytes(path)>4096||bytes(JSON.stringify(next))>64000)
+      return message('最多收藏 24 项，路径总长度不能超过 64 KB。');
+    update({favorites:next});
+    message(next.length>old.length?'已收藏':'已取消收藏');
+  }
+  $('mtFavorites').onclick=e=>{
+    const box=e.currentTarget.getBoundingClientRect();
+    choices.replaceChildren();
+    for(const path of ctx.layout.favorites){
+      option(path,()=>reveal(path));
+      option('移除收藏',()=>star(path));
+    }
+    if(!ctx.layout.favorites.length)option('右键单击文件或目录即可收藏',()=>{});
+    menu.classList.add('mt-stars');
+    popup('收藏',box.left,box.bottom);
+  };
+  list.addEventListener('contextmenu',e=>{
+    if(!ctx||!ctx.ready)return;
+    const row=e.target.closest('summary,.remote-row');
+    if(!row)return;
+    const item=row.matches('summary')?row.parentElement:row;
+    const info=treeEntries.get(item);
+    if(!info||info.paths.nas)return;
+    e.preventDefault();
+    const {paths}=info, relative=paths.relative;
+    choices.replaceChildren();menu.classList.remove('mt-stars');
+    if(!info.expand){
+      option('预览',()=>row.querySelector('.remote-open').click());
+      option('下载',()=>row.querySelector('.remote-save').click());
+    }
+    option('查看并复制路径',()=>remoteFiles.showPaths(paths,frame.ownerDocument));
+    if(!paths.lossy&&relative!=='.'&&mosstermRelative(ctx.target.root,paths.absolute)===relative){
+      option(ctx.layout.favorites.includes(relative)?'取消收藏':'添加到收藏',()=>star(relative));
+      option('插入当前 Codex 草稿',()=>{
+        if(!projectTerminal.insertTreePath?.(paths.absolute))
+          return message('请先切换到已连接的 Codex 会话。');
+        if(ctx.compact.matches)show(false);
+      });
+    }
+    popup(relative,e.clientX,e.clientY);
+  });
+
+  function mount(project){
+    const doc=frame.ownerDocument, win=doc.defaultView;
+    const {id,host,root}=project;
+    const state=ctx={doc,win,compact:win.matchMedia('(max-width:760px)'),target:{id,host,root},
+      layout:{visible:true,width:null,follow:false,favorites:[]},dirty:{}};
+    message();resize();updateFollow();
+    state.compact.addEventListener('change',resize);
+    doc.addEventListener('keydown',shortcut,true);
+    $('mtFavorites').disabled=true;
+    writes.then(()=>command('tree-layout',state.target)).then(saved=>{
+      if(state!==ctx)return;
+      state.layout={...state.layout,...saved,...state.dirty};
+      if(!state.compact.matches)resize();
+      updateFollow();scheduleFollow();
+    }).catch(()=>{
+      if(ctx===state)message('无法读取文件树偏好，已使用默认布局。');
+    }).finally(()=>{
+      if(ctx===state){state.ready=true;$('mtFavorites').disabled=false}
+    });
+  }
+  function unmount(){
+    ++locating;clearTimeout(followTimer);
+    if(menu.open)menu.close();
+    ctx.compact.removeEventListener('change',resize);
+    ctx.doc.removeEventListener('keydown',shortcut,true);
+    ctx=null;
+  }
+  return {toggle,show,previewPath,mount,unmount};
+}

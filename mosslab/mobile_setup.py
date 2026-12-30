@@ -157,6 +157,7 @@ def setup(req):
             if result.get("bound") and not result.get("expired") and result.get("enabled"):
                 result.setdefault("diagnostics", {})["session"] = session_diagnostic(req["root"], slot)
             result["tasks"] = a.read(db, "task_target") == slot
+            result["notifications"] = result["tasks"] and a.read(db, "task_notifications") == slot
             if result["tasks"] and (BASE / "wechat_tasks.py").is_file():
                 import wechat_tasks
                 result.setdefault("diagnostics", {})["tasks"] = wechat_tasks.status(db, slot)
@@ -177,7 +178,9 @@ def setup(req):
                 return {"error": "请先扫码绑定微信。"}
             # Replacing a script on disk cannot update an imported module in a
             # live listener. Never restart a current one shared by other projects.
-            if a.running() and not fast_worker(a, db):
+            notify = tasks and req.get("notifications") is True
+            if a.running() and (not fast_worker(a, db) or
+                                (notify and a.read(db, "receipt_worker") != a.read(db, "epoch"))):
                 repaired = a.repair(db)
                 if not repaired.get("ok"):
                     return repaired
@@ -190,7 +193,9 @@ def setup(req):
                     return {"error": "请先扫码绑定微信。"}
                 if (BASE / "wechat_tasks.py").is_file():
                     import wechat_tasks
-                    error = wechat_tasks.configure(db, slot, tasks)
+                    if notify and a.read(db, "receipt_worker") != a.read(db, "epoch"):
+                        return {"error": "请先修复微信连接，以启用任务通知。"}
+                    error = wechat_tasks.configure(db, slot, tasks, notify)
                     if error:
                         return error
                 if not native and a.read(db, "native:" + slot):
