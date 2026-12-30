@@ -1,0 +1,32 @@
+/* Keep line numbers aligned with a horizontally scrollable, unwrapped textarea. */
+#remotePreview #fileView.mt-script-view {
+  display:flex; overflow:hidden; scrollbar-gutter:auto;
+  background:var(--ml-paper); color:var(--ml-ink);
+}
+#fileView.mt-script-view :is(.mt-script-source,.mt-script-lines) {
+  font:13px/1.65 "Cascadia Mono",ui-monospace,Consolas,monospace;
+  tab-size:4; white-space:pre; padding:12px 9px; margin:0;
+}
+#fileView.mt-script-view .mt-script-lines {
+  flex:none; text-align:right; color:var(--ml-muted); background:var(--ml-soft);
+  user-select:none; overflow:hidden; padding-bottom:40px;
+}
+#fileView.mt-script-view .mt-script-source {
+  resize:none; flex:1; min-width:0; min-height:0; width:0; overflow:auto;
+  border:0; border-radius:0; color:inherit; background:transparent; outline-offset:-2px;
+}
+#remotePreview #fileTools:has(.mt-script-run) {
+  gap:5px; background:var(--ml-soft); color:var(--ml-ink); padding:6px 9px;
+}
+#remotePreview #fileTools:has(.mt-script-run) button {
+  min-height:28px; padding:4px 7px; background:transparent; color:var(--ml-ink);
+  font-size:12px; border:0;
+}
+#remotePreview #fileTools:has(.mt-script-run) button:enabled:hover { background:var(--ml-hover) }
+#remotePreview #fileTools:has(.mt-script-run) .mt-script-run { color:var(--ml-accent); font-weight:600 }
+#remotePreview .mt-script-status,#remotePreview .mt-script-position {
+  color:var(--ml-muted); font-size:12px; font-variant-numeric:tabular-nums;
+}
+#remotePreview .mt-script-position { margin-right:auto }
+#remotePreview .mt-script-status.dirty { color:var(--ml-accent) }
+#remotePreview .mt-script-error { color:var(--ml-error,#ae493a); overflow-wrap:anywhere }

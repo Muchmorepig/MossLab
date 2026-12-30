@@ -8,6 +8,8 @@ window.mossTerm=(()=>{
   const standalone=window.mossStartTerm || fragment.get('mode')==='mossterm';
   delete window.mossStartTerm;
   if(!key)return null;
+  const child=window.mossSpace;
+  delete window.mossSpace;
   const home=$('mtHome'), root=$('mtRoot'), host=$('mtHost'), form=$('mtForm');
   const frame=$('mtWorkspace'), body=$('mtBody'), server=$('server'), terminal=$('terminal');
   const title=document.title, defaults={local:'',ssh:''};
@@ -28,6 +30,8 @@ window.mossTerm=(()=>{
     if(!res.ok)throw Object.assign(Error(data.error||'无法完成连接操作'),{sshSetup:data.ssh_setup===true});
     return data;
   }
+  const display=command('display').catch(()=>({}));
+  const spaces=createTermWorkspace({frame,command,display,child,key});
   function select(on){
     defaults[local?'local':'ssh']=root.value;
     local=on;
@@ -38,6 +42,7 @@ window.mossTerm=(()=>{
     host.required=!on;
     root.value=defaults[on?'local':'ssh'];
     root.placeholder=on?'/Users/…':'/data/projects';
+    $('mtStartTitle').textContent=on?'本机工作空间':'连接服务器';
     $('mtRootLabel').textContent=on?'本机工作目录':'服务器工作目录';
     $('mtHelp').textContent=on?'在此电脑上使用 Shell 和已安装的 Codex。需要 Python 3，无需 SSH。':
       '使用本机 OpenSSH 配置。'+(canSetUpSsh?'首次连接可用密码配置免密登录。':'请先配置免密登录。');
@@ -61,8 +66,8 @@ window.mossTerm=(()=>{
     for(const p of items){
       const row=textNode('div',''),open=textNode('button','');
       row.className='mt-row';open.className='mt-recent';
-      const name=project?p.name:p.local_shell?'本机':p.host;
-      const path=project?p.host+' · '+p.root:p.root;
+      const name=project?p.name:p.root.split('/').filter(Boolean).at(-1)||'/';
+      const path=(p.local_shell?'本机':p.host)+' · '+p.root;
       open.title=name+' · '+path;
       open.append(textNode('strong',name),textNode('small',path));row.append(open);
       open.onclick=()=>{
@@ -91,20 +96,21 @@ window.mossTerm=(()=>{
     }
   }
   function showHome(){
-    const seq=++version;
+    const seq=++version, fromLab=!$('landing').hidden;
     document.title='MossTerm';
     $('landing').hidden=$('desk').hidden=true;
     home.hidden=false;
     run(async()=>{
-      const [data,lab]=await Promise.all([command('list'),request('/api/workspace')]);
+      const [data,lab]=await Promise.all([command('list'),request('/api/workspace').catch(()=>null)]);
       if(seq!==version)return;
-      workspace=lab;
+      if(lab)workspace=lab;
       $('mtLocal').hidden=!data.local_supported;
       if(data.local_supported && !defaults.local)defaults.local=data.home;
       if(!local && !root.value)select(data.local_supported && (data.targets[0]?.local_shell ?? true));
       recentList($('mtRecent'),data.targets,false);
-      const linked=lab.projects.filter(p=>p.host && p.root).reverse();
-      $('mtProjectsTitle').hidden=!linked.length;
+      const linked=(lab?.projects||[]).filter(p=>p.host && p.root).reverse();
+      $('mtLinked').hidden=!linked.length;
+      if(fromLab)$('mtLinked').open=true;
       recentList($('mtProjects'),linked,true);
     });
   }
@@ -124,9 +130,10 @@ window.mossTerm=(()=>{
     document.title=title;loadProjects();
   };
   $('mtSwitch').onclick=()=>{
+    if(!spaces.canLeave()||!remoteFiles.canLeave())return;
     if(projectTerminal.connected()&&!confirm(projectTerminal.disconnectNotice()+'确定切换目录？'))return;
     if(remoteFiles.busy()&&!confirm('下载还在进行。确定切换工作目录？'))return;
-    remoteFiles.closePreview();projectTerminal.leave();unmount();showHome();
+    remoteFiles.closePreview(true);projectTerminal.leave();unmount();showHome();
   };
   function move(node,destination){
     if(!node)return;
@@ -249,6 +256,9 @@ window.mossTerm=(()=>{
     $('mtPath').textContent=$('mtPath').title=p.root;
     if(!remoteFiles.previewing() && (!server.querySelector('#tree details') || page || nasPanel?.selected()))renderTree(page);
     sidebar.mount(p);
+    move($('mtLocation'),$('termStatusBar'));
+    $('termStatusBar').prepend($('mtLocation'));
+    spaces.mount(p,!!doc);
     if(doc){
       // Keep the project window usable while the original controls live in the popup.
       if($('termLive').classList.contains('expanded'))$('termFocus').click();
@@ -261,6 +271,7 @@ window.mossTerm=(()=>{
     if(pending){closeDetached(pending);pending=null}
     if(!mounted())return;
     const win=popup?.defaultView;
+    spaces.unmount();
     if($('termLive').classList.contains('expanded'))$('termFocus').click();
     caption?.abort();caption=null;
     sidebar.unmount();
@@ -325,11 +336,23 @@ window.mossTerm=(()=>{
   addButton('mtDetachStart','termStartSettings','独立窗口');
   addButton('mtDetachLive','termFocus');
   window.addEventListener('pagehide',()=>{if(popup)unmount()});
-  if(standalone){
+  if(child){
+    $('landing').hidden=true;
+    document.addEventListener('DOMContentLoaded',async()=>{
+      try{
+        target=child.target;
+        workspace=await request('/api/workspace');
+        mount(child.page);
+        child.ready();
+      }catch{child.failure()}
+    },{once:true});
+  }else if(standalone){
     $('landing').hidden=true;
     document.addEventListener('DOMContentLoaded',showHome,{once:true});
   }
-  return {command,element,route,toggleTree:sidebar.toggle,previewPath:sidebar.previewPath,unmount,placeDialog,get target(){return target},
+  return {command,display,element,route,takeSpace:spaces.takeSpace,toggleZen:spaces.toggleZen,
+    exitZen:spaces.exitZen,applyDisplay:spaces.applyDisplay,otherWork:spaces.otherWork,toggleTree:sidebar.toggle,previewPath:sidebar.previewPath,unmount,placeDialog,get target(){return target},
+    get foreground(){return !mounted() || (!$('mtStage').hidden && !window.frameElement?.hidden)},
     get mounted(){return mounted()},get floating(){return !!popup}};
 })();
 

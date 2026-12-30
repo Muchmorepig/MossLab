@@ -37,9 +37,11 @@ window.projectTerminal = (() => {
   const hotkey = s => s.mode==='shell' ? 'Ctrl+Alt+'+s.slot : s.lane===0 ? 'Ctrl+Alt+0' : keys.label('terminalCycle');
   const launchHint = blocked => keys.label('terminalShell')+' 新建 Shell'+(blocked ? '' : ' · '+keys.label('terminalCodex')+' 启动 Codex');
   const shellTabs = $('termShellTabs'), codexTab = $('termTabCodex');
-  // "visible" guards foreground-only actions including deferred clipboard writes.
-  const visible = s => s === session && !live.hidden;
-  const shown = s => present(s) && !s.surface.hidden && !live.hidden;
+  // A hidden workspace keeps its PTYs alive but must not claim shortcuts,
+  // focus or a pending clipboard operation from another workspace.
+  const foreground = () => window.mossTerm?.foreground!==false;
+  const visible = s => s === session && !live.hidden && foreground();
+  const shown = s => present(s) && !s.surface.hidden && !live.hidden && foreground();
 
   let assets, linkAssets, review, reviewAssets, mobileAssets, previewRequest=0;
   const encoder = new TextEncoder();
@@ -75,7 +77,7 @@ window.projectTerminal = (() => {
   const launchLabels = {shell:'打开 Shell',codex:'启动 Codex',resume:'继续会话'};
   const reconnectLabels = {shell:'重新连接 Shell', codex:'重新连接 Codex', resume:'重新选择会话'};
   let probe=null;
-  const sameTarget=(q,p=currentProject())=>!!q && q.id===p?.id && q.host===p.host && q.root===p.root;
+  const sameTarget=(q,p=currentProject())=>!!q && !!p && q.id===p.id && q.host===p.host && q.root===p.root;
   const codexBlocked=()=>sameTarget(probe) && probe.state!=='ready';
 
   // Names belong to a project binding, not to a thread. They are refreshed
@@ -159,6 +161,25 @@ window.projectTerminal = (() => {
       previousSnapshot=next;
       window.dispatchEvent(new Event('mosslab:codex-tabs'));
     });
+  }
+
+  // Only display metadata crosses this boundary. OSC 7 is an optional hint
+  // from the foreground shell, never the target for uploads or execution.
+  function status() {
+    const p=currentProject(), s=sameTarget(session,p)?session:null;
+    return {
+      host:p?.host||'', root:p?.root||'', local:!!p?.local_shell,
+      cwd:s?.ready && s.mode==='shell' && s.cwd || p?.root || '',
+      name:s?.name||'', mode:s?.mode||'', state:s?.state||'idle',
+      ready:!!s?.ready, ended:!!s?.ended
+    };
+  }
+  let previousStatus='';
+  function notifyStatus() {
+    const detail=status(), next=JSON.stringify(detail);
+    if(next===previousStatus)return;
+    previousStatus=next;
+    window.dispatchEvent(new CustomEvent('mosslab:terminal-status',{detail}));
   }
 
   function reflectProbe() {
@@ -291,6 +312,7 @@ window.projectTerminal = (() => {
       const req=reconnect(s);
       start(req.mode,s,req);
     };
+    panes.bindTab(s);
     labelTab(s);
   }
   function labelTab(s) {
@@ -329,7 +351,7 @@ window.projectTerminal = (() => {
       codexTab.ondblclick = null;
       codexTab.removeAttribute('aria-label');
     }
-    codexTab.setAttribute('aria-keyshortcuts',(cli ? 'Control+Alt+0 ' : '')+keys.aria('terminalCodex'));
+    codexTab.setAttribute('aria-keyshortcuts',(cli ? 'Control+Alt+0 '+panes.orderKeys+' ' : '')+keys.aria('terminalCodex'));
     $('termTabResume').hidden = !!cli;
     reflectProbe();
     const onlyPrimary = !!cli && list.length===1;
@@ -482,9 +504,10 @@ window.projectTerminal = (() => {
       b.dataset.state = needsAttention(s) ? 'attention' : s.ended ? s.state :
         s===session ? 'active' : s.backgroundOutput ? 'unread' : s.state;
       b.title = tabName(s)+' · '+s.host+' · '+s.root+' · '+(program(s)?.label || (s.attention ? '待查看' : s.message))+
-        (s.backgroundOutput ? ' · 有新输出' : '')+' · '+hotkey(s)+' · 双击重命名';
+        (s.backgroundOutput ? ' · 有新输出' : '')+' · '+hotkey(s)+' · 双击重命名 · 拖动或聚焦后 Alt+Shift+←/→ 排序 · 拖至窗格边缘分屏';
     }
     panes.refresh();
+    notifyStatus();
     notifyTabs();
   }
 
@@ -643,7 +666,7 @@ window.projectTerminal = (() => {
   },true);
 
   function focusTerminal(reveal = false) {
-    if (live.hidden || panel.ownerDocument.querySelector('dialog:modal')) return;
+    if (!foreground() || live.hidden || panel.ownerDocument.querySelector('dialog:modal')) return;
     const term = session?.term;
     if (reveal && (session?.attention || program()?.blocked)) {
       // Only explicit navigation to a notification can jump past scrollback.
@@ -680,6 +703,8 @@ window.projectTerminal = (() => {
 
   function toggleFocus() {
     const entering = !live.classList.contains('expanded');
+    // Detaching the legacy expanded dock first clears its inert workspace.
+    if (window.mossTerm?.mounted && entering) return window.mossTerm.toggleZen();
     if (entering) {
       returnToBar = live.hidden;
       if (live.hidden) openSplit();
@@ -734,7 +759,7 @@ window.projectTerminal = (() => {
   // Reserve only the workbench shortcuts. All other keys, including Escape
   // and Ctrl+C, still belong to the focused terminal application.
   function terminalShortcut(e) {
-    if ($('desk').hidden || !keys.usable(e)) return;
+    if (!foreground() || $('desk').hidden || !keys.usable(e)) return;
     const id = keys.action(e);
     const fixed = e.ctrlKey && e.altKey && !e.shiftKey;
     if ((!id && !fixed) || e.target.ownerDocument?.querySelector('dialog:modal')) return;
@@ -910,6 +935,7 @@ window.projectTerminal = (() => {
   new ResizeObserver(revealTab).observe(shellTabs);
 
   function expand(on) {
+    if (!on && window.mossTerm?.mounted) window.mossTerm.exitZen?.();
     $('termLive').classList.toggle('expanded', on);
     $('termFocusShortcuts').hidden = !on || !window.mossShortcuts;
     $('termFocus').setAttribute('aria-pressed', String(on));
@@ -961,6 +987,7 @@ window.projectTerminal = (() => {
     sessions.splice(sessions.indexOf(s),1);
     if (session===s) session = null;
     labelVisibility.unobserve(s.button);
+    panes.unbindTab(s);
     s.socket?.close();
     if (s.scrollFrame) cancelAnimationFrame(s.scrollFrame);
     s.links?.dispose();
@@ -1104,7 +1131,7 @@ window.projectTerminal = (() => {
     state(s,type,message);
     if (session!==s) return;
     $('termCollapse').hidden = false;
-    if (autoCollapse.checked && !s.failed && !reading && !panes.split()) collapse();
+    if (!s.script && autoCollapse.checked && !s.failed && !reading && !panes.split()) collapse();
   }
 
   // Only explicit paste actions on the active terminal may send clipboard
@@ -1356,7 +1383,7 @@ window.projectTerminal = (() => {
   attachCopyListeners(window);
 
   function shortcut(s, e) {
-    if (session !== s) return false;
+    if (!visible(s)) return false;
     if (s.imageJob && (e.key==='Escape' || e.key==='Enter') && !e.isComposing) {
       e.preventDefault();
       if (e.type==='keydown' && e.key==='Escape') {
@@ -1734,11 +1761,14 @@ window.projectTerminal = (() => {
         const url=new URL(data);
         const path=decodeURIComponent(url.pathname);
         if(data.length<=12288 && url.protocol==='file:' && !url.search && !url.hash &&
-            path.startsWith('/') && !/[\x00-\x1f\x7f-\x9f\\]/.test(path))cwd=path;
+            path.length<=4096 && path.startsWith('/') && !/[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069\\]/.test(path))cwd=path;
       }catch{}
       if(cwd!==s.cwd){
         s.cwd=cwd;
-        if(s===session)window.dispatchEvent(new Event('mossdirectorychange'));
+        if(s===session){
+          notifyStatus();
+          window.dispatchEvent(new Event('mossdirectorychange'));
+        }
       }
       return true;
     });
@@ -1767,7 +1797,7 @@ window.projectTerminal = (() => {
     const shell = mode==='shell';
     const lane = shell ? null : request.lane ?? 0;
     const thread=request.thread ?? null, intent=request.intent ?? 'auto';
-    const old = retry || (!shell ? codex(lane) : session?.collapsed && session.mode==='shell' ? session : null);
+    const old = retry || (!shell ? codex(lane) : !request.script && session?.collapsed && session.mode==='shell' ? session : null);
     if (old && !old.ended) {
       if (intent!=='auto' || thread) return false;
       activate(old);
@@ -1801,7 +1831,7 @@ window.projectTerminal = (() => {
     screen.append(surface);
     autoCollapse.checked = !!currentProject().terminal_auto_collapse;
     const s = {id, mode, host, root, name, slot, lane, intent, thread:mode==='resume'?thread:null,
-      surface, state:'pending', message:'正在连接…',
+      surface, state:'pending', message:'正在连接…',script:!!request.script,
       ready:false, ended:false, collapsed:false, scrollFrame:0, unread:false};
     if(slotToRestore)slotToRestore.item=s;
     function selectPane(){
@@ -1816,7 +1846,7 @@ window.projectTerminal = (() => {
     activate(s,true,request.placement);
     // A shortcut can open the dock directly from a focused file preview.
     // Hand focus to the connecting tab until xterm's input is ready.
-    s.button.focus({preventScroll:true});
+    if(foreground())s.button.focus({preventScroll:true});
     try {
       assets ??= Promise.all(['/xterm.css','/xterm.js','/addon-fit.js'].map(loadFile));
       await assets;
@@ -1825,7 +1855,9 @@ window.projectTerminal = (() => {
       const ws = s.socket = new WebSocket('ws://' + location.host + '/api/terminal', 'mosslab.' + key);
       ws.binaryType = 'arraybuffer';
       ws.onopen = () => {
+        if (!present(s) || s.ended || !sameTarget(s)) { ws.close(); return; }
         const hello={project:id, host, root, mode, cols:s.term.cols, rows:s.term.rows};
+        if(request.script)hello.script=request.script;
         if (!shell) Object.assign(hello,{lane,thread,intent});
         if(request.managed===true)hello.managed=true;
         send(s, JSON.stringify(hello));
@@ -1889,6 +1921,19 @@ window.projectTerminal = (() => {
   function activeDirectory(){
     const s=session;
     return s?.mode==='shell' && s.ready && sameTarget(s) ? s.cwd || null : null;
+  }
+  // A user-confirmed script launch must never type into an existing PTY.
+  // Bind the saved version to a single new socket. The backend revalidates
+  // the file immediately before execution; a retry only opens a plain Shell.
+  async function runScript({project,host,root,parts,revision,fingerprint}) {
+    if(!key || !foreground() || !sameTarget({id:project,host,root},settingsProject()))
+      throw Error('工作目录已切换，请重新打开脚本。');
+    if(!Array.isArray(parts) || !parts.length || !parts.every(p=>typeof p==='string'&&p) ||
+       typeof revision!=='string' || !revision || typeof fingerprint!=='string' || !fingerprint)
+      throw Error('请先保存脚本，再运行。');
+    if(sessions.length>=maxSessions)throw Error(limitMessage);
+    const script={parts:parts.slice(),revision,fingerprint};
+    if(!await start('shell',null,{script}))throw Error('无法打开新的脚本终端，请重试。');
   }
   function insertTreePath(path){
     const s=session;
@@ -2043,5 +2088,6 @@ window.projectTerminal = (() => {
     close:lane=>validLane(lane) && snapshot().bound && closeSession(codex(lane)),
   };
   return {show, leave, connected, layout, terminalShortcut, focusTerminal, attachCopyListeners,
-    disconnectNotice, prepareSettings, changeFigureLayout, applyFigureLayout, center,activeDirectory,insertTreePath};
+    disconnectNotice, prepareSettings, changeFigureLayout, applyFigureLayout, center,activeDirectory,insertTreePath,
+    status,runScript};
 })();

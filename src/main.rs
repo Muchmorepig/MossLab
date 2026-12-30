@@ -250,11 +250,25 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     if !local_request(request.headers(), app.port) { return Err(Problem(StatusCode::FORBIDDEN,"仅限本机访问")); }
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
-    if method == Method::GET && path == "/" {
-        let mut page = response(StatusCode::OK, "text/html; charset=utf-8", PAGE.replace("<!--native-settings-->", include_str!("../mosslab/settings.html")).replace(
-            "<!--native-terminal-->", &format!(r#"{}<link rel="stylesheet" href="/remote-files.css"><link rel="stylesheet" href="/settings.css"><link rel="stylesheet" href="/theme.css"><script src="/settings.js"></script><script src="/markdown-links.js"></script><script src="/file-content.js"></script><script src="/remote-files.js"></script><link rel="stylesheet" href="/file-search.css"><script src="/file-search.js"></script><script src="/nas.js"></script><link rel="stylesheet" href="/codex-center.css"><script src="/codex-center.js"></script><script src="/history-render.js"></script><script src="/terminal-panes.js"></script><link rel="stylesheet" href="/mossterm.css"><script src="/mossterm.js"></script><script src="/terminal.js" data-terminal-limit="{TERMINAL_LIMIT}"></script>"#, include_str!("../mosslab/mossterm.html"))));
+    if method == Method::GET && matches!(path.as_str(), "/" | "/mossterm-space.html") {
+        let nested = path == "/mossterm-space.html";
+        let markup = if nested {
+            PAGE.replacen("<title>", r#"<script src="/term-child.js"></script><title>"#, 1)
+        } else { PAGE.to_owned() };
+        let mut page = response(StatusCode::OK, "text/html; charset=utf-8", markup.replace("<!--native-settings-->", include_str!("../mosslab/settings.html")).replace(
+            "<!--native-terminal-->", &format!(r#"{}<link rel="stylesheet" href="/remote-files.css"><link rel="stylesheet" href="/settings.css"><link rel="stylesheet" href="/theme.css"><script src="/settings.js"></script><script src="/markdown-links.js"></script><script src="/file-content.js"></script><link rel="stylesheet" href="/script-editor.css"><script src="/script-editor.js"></script><script src="/remote-files.js"></script><link rel="stylesheet" href="/file-search.css"><script src="/file-search.js"></script><script src="/nas.js"></script><link rel="stylesheet" href="/codex-center.css"><script src="/codex-center.js"></script><script src="/history-render.js"></script><script src="/terminal-panes.js"></script><link rel="stylesheet" href="/mossterm.css"><link rel="stylesheet" href="/term-home.css"><script src="/term-home.js"></script><link rel="stylesheet" href="/term-workspace.css"><script src="/term-workspace.js"></script><script src="/mossterm.js"></script><script src="/terminal.js" data-terminal-limit="{TERMINAL_LIMIT}"></script>"#, include_str!("../mosslab/mossterm.html"))));
         let csp = page.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap()
             .replace("connect-src 'self'", &format!("connect-src 'self' ws://127.0.0.1:{0} ws://localhost:{0}", app.port));
+        // Only the extra, same-origin terminal view can be embedded. The main
+        // page and every download still reject all ancestors. No launch token
+        // is included in the HTML, frame URL or browsing history.
+        let csp = if nested {
+            page.headers_mut().insert("X-Frame-Options", header::HeaderValue::from_static("SAMEORIGIN"));
+            csp.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+        } else {
+            let host = request.headers()[header::HOST].to_str().unwrap();
+            format!("{csp}; frame-src http://{host}/mossterm-space.html")
+        };
         page.headers_mut().insert(header::CONTENT_SECURITY_POLICY, csp.parse().unwrap());
         return Ok(page);
     }
@@ -264,6 +278,11 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     if method == Method::GET {
         let asset: Option<(&str, &'static [u8])> = match path.as_str() {
             "/file-tree.js" => Some(("text/javascript", include_bytes!("../mosslab/file-tree.js"))),
+            "/term-child.js" => Some(("text/javascript", include_bytes!("../mosslab/term-child.js"))),
+            "/term-home.js" => Some(("text/javascript", include_bytes!("../mosslab/term-home.js"))),
+            "/term-home.css" => Some(("text/css", include_bytes!("../mosslab/term-home.css"))),
+            "/term-workspace.js" => Some(("text/javascript", include_bytes!("../mosslab/term-workspace.js"))),
+            "/term-workspace.css" => Some(("text/css", include_bytes!("../mosslab/term-workspace.css"))),
             "/mossterm.js" => Some(("text/javascript", include_bytes!("../mosslab/mossterm.js"))),
             "/mossterm.css" => Some(("text/css", include_bytes!("../mosslab/mossterm.css"))),
             "/mossterm-window.html" => Some(("text/html; charset=utf-8", b"<!doctype html><meta charset=utf-8><title>MossTerm</title><body>")),
@@ -312,15 +331,20 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     }
     let launched = request.headers().contains_key(header::ORIGIN)
         && request.headers().get("X-MossLab-SSH").map(|v| v.as_bytes()) == Some(app.terminal_key.as_bytes());
-    if method == Method::POST && matches!(path.as_str(), "/api/mossterm" | "/api/remote/context" | "/api/remote/mobile" | "/api/remote/codex-status" | "/api/remote/codex-sessions" | "/api/remote/preview" | "/api/remote/prepare" | "/api/remote/nas" | "/api/remote/sheet" | "/api/remote/search") {
+    if method == Method::POST && matches!(path.as_str(), "/api/mossterm" | "/api/remote/context" | "/api/remote/mobile" | "/api/remote/codex-status" | "/api/remote/codex-sessions" | "/api/remote/save-script" | "/api/remote/preview" | "/api/remote/prepare" | "/api/remote/nas" | "/api/remote/sheet" | "/api/remote/search") {
         if !launched {
             return Err(Problem(StatusCode::FORBIDDEN,"请从桌面版或本次启动的 SSH 专用地址打开。"));
         }
         // A reviewed 64 KiB snapshot may expand when escaped in the local JSON request.
-        let limit = if path == "/api/remote/context" { 256 } else { 128 } * 1024;
+        let limit = match path.as_str() {
+            "/api/remote/save-script" => 2048,
+            "/api/remote/context" => 256,
+            _ => 128,
+        } * 1024;
         let body = tokio::time::timeout(Duration::from_secs(15), to_bytes(request.into_body(), limit))
             .await.map_err(|_| bad("请求超时"))?.map_err(|_| bad("文件请求过大"))?;
         if path == "/api/mossterm" { return mossterm::handle(app, &body).await; }
+        if path == "/api/remote/save-script" { return remote_files::save_script(app, &body).await; }
         if path == "/api/remote/context" { return context_share::handle(app, &body).await; }
         if path == "/api/remote/mobile" { return mobile::handle(app, &body).await; }
         if path == "/api/remote/codex-status" { return terminal::codex_status(app, &body).await; }

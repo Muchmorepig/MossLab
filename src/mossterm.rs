@@ -15,6 +15,9 @@ pub(super) fn is_local(host: &str) -> bool {
 }
 
 pub(super) const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS mossterm_display(
+ id INTEGER PRIMARY KEY CHECK(id=1), layout TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS mossterm_target(
  id INTEGER PRIMARY KEY AUTOINCREMENT, host TEXT NOT NULL, root TEXT NOT NULL,
  recent INTEGER NOT NULL, auto_collapse INTEGER NOT NULL DEFAULT 0,
@@ -100,9 +103,43 @@ fn tree_layout(db: &Connection, obj: &Value) -> Result<Value> {
     Ok(layout)
 }
 
+// Device-wide presentation settings. Only allow known controls and opaque
+// connection IDs. Never persist a PTY handle, command, credential or file body.
+fn display(db: &Connection, obj: &Value) -> Result<Value> {
+    let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
+    let raw: Option<String> = tx.query_row(
+        "SELECT layout FROM mossterm_display WHERE id=1", [], |row| row.get(0),
+    ).optional()?;
+    let mut layout = raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .filter(Value::is_object).unwrap_or_else(|| json!({}));
+    if let Some(patch) = obj.get("layout") {
+        let entries = patch.as_object().ok_or_else(|| bad("布局设置无效"))?;
+        for (name, value) in entries {
+            let valid = match name.as_str() {
+                "top" | "rail" => value.is_boolean(),
+                "strength" => value.as_u64().is_some_and(|n| n <= 100),
+                "background" => matches!(value.as_str(), Some("off" | "ridge" | "wave")),
+                "tools" | "hiddenTools" => value.as_array().is_some_and(|v| v.len() <= 8 &&
+                    v.iter().all(|t| matches!(t.as_str(), Some("spaces" | "files" | "search" |
+                        "sessions" | "appearance" | "settings")))),
+                "order" | "hiddenSpaces" => value.as_array().is_some_and(|v| v.len() <= 256 &&
+                    v.iter().all(|id| id.as_i64().is_some_and(|n| n < 0))),
+                _ => false,
+            };
+            if !valid { return Err(bad("布局选项无效")); }
+            layout[name.as_str()] = value.clone();
+        }
+        tx.execute("INSERT INTO mossterm_display(id,layout) VALUES(1,?)
+                    ON CONFLICT(id) DO UPDATE SET layout=excluded.layout", [layout.to_string()])?;
+    }
+    tx.commit()?;
+    Ok(layout)
+}
+
 fn run(db: &Connection, obj: &Value) -> Result<Value> {
     let action = obj["action"].as_str().ok_or_else(|| bad("缺少连接操作"))?;
     match action {
+        "display" => return display(db, obj),
         "tree-layout" => return tree_layout(db, obj),
         "list" => {
             let home = if cfg!(unix) { std::env::var("HOME").unwrap_or_default() } else { String::new() };
@@ -179,6 +216,22 @@ mod tests {
         db.execute_batch(SCHEMA).unwrap();
         db.execute_batch(include_str!("../mosslab/research.sql")).unwrap();
         db
+    }
+
+    #[test]
+    fn display_settings_merge_with_appearance_and_reject_unknown_controls() {
+        let db = database();
+        let save = |layout| run(&db, &json!({"action":"display","layout":layout}));
+        assert!(save(json!({"rail":false,"tools":["files","spaces"],"order":[-3,-1]})).is_ok());
+        assert!(save(json!({"strength":42,"background":"wave"})).is_ok());
+        for patch in [json!({"strength":101}),json!({"tools":["unknown"]}),json!({"order":[1]}),
+                      json!({"rail":true,"command":"invalid"})] {
+            assert!(save(patch).is_err());
+        }
+        let prefs = run(&db, &json!({"action":"display"})).ok().unwrap();
+        assert_eq!(prefs["rail"], false);
+        assert_eq!(prefs["strength"], 42);
+        assert_eq!(prefs["order"], json!([-3,-1]));
     }
 
     #[test]

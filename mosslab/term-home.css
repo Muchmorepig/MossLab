@@ -1,0 +1,147 @@
+/* Keep the launch surface independent of the project dashboard. */
+#mtHome {
+  background:var(--ml-base,#f9faf6);padding:clamp(18px,5vw,66px);
+  grid-template-columns:minmax(0,1fr);
+}
+.mt-launcher {width:min(860px,100%);min-width:0}
+.mt-welcome {position:relative;isolation:isolate;padding:30px 0 34px}
+#mtHome #mtBrand {
+  display:flex;align-items:center;gap:10px;font:650 clamp(32px,5vw,46px)/1.2 system-ui,sans-serif;
+  letter-spacing:-.05em;margin-bottom:24px
+}
+#mtHome #mtBrand::after {
+  content:"";background:var(--ml-accent);width:.48em;height:.1em;align-self:flex-end;margin:0 0 .16em -.12em
+}
+#mtHome button svg,#mtHome #mtBrand svg {
+  display:block;flex:none;width:17px;height:17px;stroke:currentColor;stroke-width:1.7;
+  fill:none;stroke-linecap:round;stroke-linejoin:round
+}
+#mtHome #mtBrand svg {width:.44em;height:.7em;stroke-width:3.6;color:var(--ml-accent)}
+.mt-actions,.mt-actions [role=group],.mt-submit,.mt-foot,.mt-dialog-heading {
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap
+}
+#mtHome .mt-actions button,#mtHome .mt-foot button {
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;color:var(--ml-ink)
+}
+#mtHome .mt-actions button {
+  background:var(--ml-paper);border:1px solid var(--ml-line);
+  border-radius:8px;padding:10px 16px;font-size:14px;font-weight:500
+}
+#mtHome .mt-actions [aria-pressed=true] {
+  background:var(--ml-primary,#305b43);color:var(--ml-on-primary,#fff);border-color:transparent
+}
+#mtHome .mt-actions [aria-pressed=true]:hover {background:var(--ml-primary-hover,#204530)}
+.mt-columns {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(32px,7vw,74px)}
+#mtHome #mtForm,.mt-history {min-width:0;padding:0}
+#mtHome .mt-columns h2 {
+  border-bottom:1px solid var(--ml-line);padding:0 0 12px;font-size:15px;
+  font-weight:600;color:var(--ml-ink);margin:0
+}
+#mtHome #mtForm label {font-size:13px;font-weight:500;margin:16px 0 6px}
+#mtHome #mtForm input {
+  min-width:0;border-radius:7px;font:14px/1.4 ui-monospace,Consolas,monospace;
+  padding:10px 12px;background:var(--ml-input,var(--ml-paper))
+}
+#mtHome #mtHelp {font-size:12px;line-height:1.7}
+#mtHome p:empty {margin:0}
+#mtHome .mt-submit {margin-top:16px;gap:7px}
+#mtHome #mtCheck {display:flex;flex-wrap:wrap;gap:4px;margin:0}
+#mtHome #mtConnect {
+  width:auto;padding:10px 16px;margin:0;font-size:14px;border-radius:7px;
+  font-weight:550;border:1px solid var(--ml-line);background:var(--ml-paper);color:var(--ml-accent)
+}
+#mtHome #mtConnect:hover {background:var(--ml-hover)}
+#mtLinked {margin-top:16px}
+#mtHome #mtProjectsTitle {
+  width:fit-content;max-width:100%;font-size:13px;font-weight:500;
+  color:var(--ml-muted);padding-block:6px;margin:0;cursor:pointer
+}
+#mtHome #mtProjectsTitle:hover {color:var(--ml-accent)}
+#mtHome .mt-row {
+  padding:4px 0;border-bottom:1px solid color-mix(in srgb,var(--ml-line) 65%,transparent)
+}
+#mtHome .mt-row .mt-recent {padding:8px 9px}
+#mtHome .mt-row strong {font-weight:550;margin-bottom:3px}
+#mtHome .mt-row small {font-size:12px}
+#mtRecent,#mtProjects {max-height:min(32dvh,320px);overflow:auto}
+#mtHome .mt-foot {
+  margin-top:38px;justify-content:space-between;color:var(--ml-muted);
+  padding-top:12px;border-top:1px solid var(--ml-line)
+}
+#mtHome .mt-foot button {color:inherit;padding-inline:7px}
+#mtHome #mtAppearanceButton svg path:nth-child(2) {stroke-width:3}
+@media(hover:hover) and (pointer:fine) {
+  #mtHome .mt-row:not(:hover,:focus-within) .mt-forget {opacity:0}
+}
+@media(max-width:660px) {
+  .mt-welcome {padding:16px 0 30px}
+  .mt-columns {grid-template-columns:minmax(0,1fr);gap:32px}
+  #mtRecent,#mtProjects {max-height:none}
+  .mt-actions,.mt-actions [role=group] {gap:7px}
+  #mtHome .mt-actions button {font-size:13px;padding:9px 10px;gap:6px}
+  #mtHome .mt-foot {margin-top:22px}
+}
+@media(max-width:395px) {
+  .mt-actions [role=group] {display:contents}
+  #mtHome .mt-actions button {flex:1;padding-inline:6px;white-space:nowrap}
+  #mtHome .mt-actions button svg {display:none}
+}
+
+/* Static contours use the current theme. Bound terminal opacity to keep
+   text legible and do not intercept the pointer, selection or drag handles. */
+#mtHills,#mtWorkspace #mtStartHills,#mtWorkspace #termLive #mtTermHills {
+  position:absolute;pointer-events:none;user-select:none;
+  width:83%;height:100%;right:0;top:0;z-index:-1;stroke-width:1.15;
+  color:var(--ml-accent);fill:none;stroke:currentColor;opacity:var(--mt-strength,.42);
+  mask-image:linear-gradient(to right,transparent 12%,#000 77%,transparent)
+}
+#mtStartHills,#termLive #mtTermHills {display:none}
+#mtWorkspace #termStart {position:relative}
+#mtWorkspace #mtStartHills,#mtWorkspace #termLive #mtTermHills {
+  display:block;inset:auto 0 0 auto;z-index:1;width:min(77%,840px);
+  height:min(40%,270px);opacity:calc(.16 * var(--mt-strength,.42))
+}
+#mtWorkspace #termLive #mtTermHills {
+  color:var(--term-accent,#cbefb9);opacity:calc(.10 * var(--mt-strength,.42))
+}
+@media(max-width:660px) {#mtHills {width:62%;height:68%;mask-image:linear-gradient(to right,transparent 20%,#000)}}
+
+#mtAppearance,#mtReadDialog {
+  width:min(360px,94vw);max-width:94vw;max-height:92dvh;overflow:auto;padding:20px;
+  background:var(--ml-paper);color:var(--ml-ink);border:1px solid var(--ml-line);
+  border-radius:14px;box-shadow:0 14px 60px #07181622
+}
+#mtAppearance::backdrop,#mtReadDialog::backdrop {background:var(--ml-backdrop,#0b151b45)}
+#mtAppearance .mt-dialog-heading,#mtReadDialog .mt-dialog-heading {
+  justify-content:space-between;flex-wrap:nowrap;gap:10px
+}
+#mtAppearance .mt-dialog-heading h2,#mtReadDialog .mt-dialog-heading h2 {
+  margin:0;color:var(--ml-ink);font-size:16px;font-weight:600;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+}
+#mtAppearanceClose,#mtReadDialog #mtReadClose {
+  flex:none;border:0;background:transparent;color:var(--ml-muted);
+  font-size:21px;border-radius:6px;width:30px;height:30px;padding:0
+}
+#mtAppearanceClose:hover,#mtReadDialog #mtReadClose:hover {background:var(--ml-hover)}
+#mtAppearance label {font-size:13px;display:flex;justify-content:space-between;margin:18px 0 6px}
+#mtAppearance small {display:block;margin-top:4px;color:var(--ml-muted);font-size:12px}
+#mtAppearance select {font-size:14px;color:var(--ml-ink);border:1px solid var(--ml-line);background:var(--ml-soft)}
+#mtAppearance input {height:28px;margin:0;padding:0;accent-color:var(--ml-accent)}
+#mtAppearanceNotice {font-size:13px;color:var(--ml-error,#a33624);overflow-wrap:anywhere}
+#mtReadDialog[open] {display:flex;flex-direction:column;gap:10px;width:min(1000px,94vw);height:min(830px,92dvh);padding:14px}
+#mtReadTools {display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+#mtReadTools :is(button,select,input,label) {min-width:0;max-width:100%;font-size:13px;margin:0;padding:6px;width:auto}
+#mtReadTools button[aria-pressed=true] {color:var(--ml-accent);background:var(--ml-hover)}
+#mtReadTools input[type=search] {flex:1 1 145px}
+#mtReadTools label {display:flex;gap:6px;align-items:center}
+#mtReadContent {
+  flex:1;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;
+  background:var(--ml-base,#f9faf6);border:1px solid var(--ml-line);border-radius:7px
+}
+#mtReadContent img,#mtReadContent canvas {display:block;margin:auto;max-width:100%}
+#mtReadContent img {max-height:100%}
+#mtReadContent canvas {width:100%}
+#mtReadContent .remote-table :is(th,td) {color:var(--ml-ink);border-color:var(--ml-line);background:var(--ml-paper)}
+#mtReadContent .remote-table th,#mtReadContent .remote-table tr:nth-child(even) td {background:var(--ml-soft)}
+#mtReadHint {font-size:12px;color:var(--ml-muted)}

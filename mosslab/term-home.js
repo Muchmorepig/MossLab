@@ -1,0 +1,233 @@
+'use strict';
+
+// All decoration is generated locally. Never interpret stored settings as
+// CSS, SVG markup, URLs or filenames.
+function mtBackdrop(values) {
+  values ??= {};
+  return {
+    background: ['off','ridge','wave'].includes(values.background) ? values.background : 'ridge',
+    strength: Number.isInteger(values.strength) ? Math.max(0,Math.min(100,values.strength)) : 42
+  };
+}
+
+function mtContours(pattern) {
+  if (pattern === 'off') return [];
+  const wave = pattern === 'wave';
+  return Array.from({length:28}, (_,i) => {
+    const z = i/27;
+    // Interpolate between the high ridgeline and the lower edge.
+    return wave
+      ? `M0 110 C160 ${160+z*120} 280 ${-90+z*370} 440 ${85+z*55} S600 ${130+z*190} 700 ${42+z*130}`
+      : `M0 140 C130 120 170 ${64+z*130} 263 ${99+z*81} S406 ${-50+z*295} 510 ${55+z*108} S588 ${30+z*205} 700 ${84+z*88}`;
+  });
+}
+
+window.mossTermAppearance = (() => {
+  if (!window.mossSettings) return null;
+  const dialog=$('mtAppearance'), theme=$('mtTheme'), pattern=$('mtPattern');
+  const strength=$('mtStrength'), notice=$('mtAppearanceNotice');
+  // The same dialog is used from the launcher and the detached workspace.
+  document.body.append(dialog);
+  theme.append(...Array.from($('appTheme').options, option=>option.cloneNode(true)));
+  const hills=$('mtHills'), live=hills.cloneNode(), start=hills.cloneNode();
+  live.id='mtTermHills';
+  start.id='mtStartHills';
+  $('termScreen').after(live);
+  $('termStart').append(start);
+
+  let saved=mtBackdrop(), revision=0, writes=Promise.resolve();
+  function draw() {
+    const background=pattern.value;
+    strength.disabled=background==='off';
+    $('mtPercentage').value=strength.value+'%';
+    for (const svg of [hills,live,start]) {
+      svg.style.setProperty('--mt-strength',String(strength.valueAsNumber/100));
+      if (svg.dataset.pattern===background) continue;
+      svg.dataset.pattern=background;
+      svg.replaceChildren(...mtContours(background).map((shape,i)=>{
+        const line=document.createElementNS(svg.namespaceURI,'path');
+        line.setAttribute('d',shape);
+        line.setAttribute('opacity',String(1-i/33));
+        return line;
+      }));
+    }
+  }
+  function apply(value) {
+    saved=mtBackdrop(value);
+    pattern.value=saved.background;
+    strength.value=String(saved.strength);
+    draw();
+  }
+  const changed=()=>document.body.dispatchEvent(new Event('mosstermappearancechange'));
+  async function reload(layout) {
+    const seq=++revision;
+    await writes;
+    const [display,current]=await Promise.allSettled([
+      layout ?? window.mossTerm.command('display'),window.mossSettings.syncTheme()
+    ]);
+    if (seq!==revision) return;
+    if (display.status==='fulfilled') apply(display.value);
+    if (current.status==='fulfilled') theme.value=current.value;
+  }
+  document.addEventListener('DOMContentLoaded',async()=>{
+    if (!window.mossTerm) return;
+    const initial=revision;
+    const display=await window.mossTerm.display.catch(()=>null);
+    if (revision===initial) apply(display||{});
+  },{once:true});
+  theme.onchange=async()=>{
+    theme.disabled=true;
+    notice.textContent='';
+    try {
+      await window.mossSettings.syncTheme(theme.value);
+      changed();
+    } catch(error) {
+      theme.value=$('appTheme').value;
+      notice.textContent=error.message;
+    } finally { theme.disabled=false; }
+  };
+  function save() {
+    const seq=++revision, layout={background:pattern.value,strength:strength.valueAsNumber};
+    notice.textContent='';
+    draw();
+    writes=writes.then(async()=>{
+      try {
+        const data=await window.mossTerm.command('display',null,{layout});
+        saved=mtBackdrop(data);
+        if (seq===revision) changed();
+      } catch(error) {
+        if (seq===revision) {
+          apply(saved);
+          notice.textContent=error.message;
+        }
+      }
+    });
+  }
+  strength.oninput=draw;
+  pattern.onchange=strength.onchange=save;
+  function open(owner=document) {
+    if (dialog.open) return dialog.ownerDocument.defaultView.focus();
+    window.mossTerm.placeDialog(dialog,owner);
+    theme.value=$('appTheme').value;
+    notice.textContent='';
+    dialog.showModal();
+  }
+  $('mtAppearanceClose').onclick=()=>dialog.close();
+  $('mtAppearanceButton').onclick=()=>open();
+  apply(saved);
+  return {open,reload};
+})();
+
+// A browser file selection grants access to one file, never its directory.
+// It is read-only, never uploaded, and deliberately absent from recent SSH targets.
+function mtReadKind(name) {
+  const ext=name.toLowerCase().split('.').at(-1);
+  if (ext==='pdf') return 'pdf';
+  if (['png','jpg','jpeg','gif','webp'].includes(ext)) return 'image';
+  if (['csv','tsv','tab'].includes(ext)) return 'table';
+  if (['md','markdown'].includes(ext)) return 'md';
+  if (['xlsx','xls','doc','docx','ppt','pptx'].includes(ext)) return 'office';
+  return 'text';
+}
+
+function mtReadSetup() {
+  const picker=$('mtReadFile'), dialog=$('mtReadDialog');
+  const view=$('mtReadContent'), tools=$('mtReadTools'), hint=$('mtReadHint');
+  let current=null;
+  $('mtRead').onclick=()=>picker.click();
+  $('mtReadClose').onclick=()=>dialog.close();
+  dialog.onclose=()=>{
+    current?.dispose?.();
+    current=null;
+    view.replaceChildren();
+    view.className='';
+    tools.replaceChildren();
+    tools.hidden=true;
+    hint.textContent=$('mtReadName').textContent='';
+  };
+  async function pdfPreview(s,data) {
+    const pdf=await import('/pdf.mjs');
+    if (s!==current) return;
+    pdf.GlobalWorkerOptions.workerSrc='/pdf.worker.mjs';
+    const loading=pdf.getDocument({data,isEvalSupported:false,useSystemFonts:true,
+      enableXfa:false,maxImageSize:32000000,stopAtErrors:true});
+    s.dispose=()=>loading.destroy().catch(()=>{});
+    const doc=await loading.promise;
+    if (s!==current) return;
+    const previous=textNode('button','上一页'), next=textNode('button','下一页');
+    tools.append(previous,next);
+    tools.hidden=doc.numPages===1;
+    let index=1;
+    async function paint(number) {
+      index=number;
+      previous.disabled=next.disabled=true;
+      try {
+        const page=await doc.getPage(index);
+        if (s!==current) return;
+        const {width,height}=page.getViewport({scale:1});
+        const scale=Math.min(2*view.clientWidth/width,5000/Math.max(width,height),
+          Math.sqrt(10000000/(width*height)));
+        const viewport=page.getViewport({scale});
+        const canvas=document.createElement('canvas');
+        canvas.width=Math.ceil(viewport.width);
+        canvas.height=Math.ceil(viewport.height);
+        canvas.setAttribute('aria-label','第 '+index+' 页');
+        await page.render({canvasContext:canvas.getContext('2d'),viewport}).promise;
+        page.cleanup();
+        if (s!==current) return;
+        view.replaceChildren(canvas);
+        view.scrollTo(0,0);
+        hint.textContent='第 '+index+' 页，共 '+doc.numPages+' 页';
+      } catch {
+        if (current===s) {
+          view.textContent='无法读取第 '+index+' 页。';
+          hint.textContent='共 '+doc.numPages+' 页';
+        }
+      } finally {
+        previous.disabled=index<=1;
+        next.disabled=index>=doc.numPages;
+      }
+    }
+    previous.onclick=()=>paint(index-1);
+    next.onclick=()=>paint(index+1);
+    await paint(1);
+  }
+  picker.onchange=async()=>{
+    const file=picker.files[0];
+    picker.value='';
+    if (!file) return;
+    const kind=mtReadKind(file.name), ext=file.name.toLowerCase().split('.').at(-1);
+    const s=current={file:{name:file.name,ext,relative:file.name,paths:{lossy:true}}};
+    $('mtReadName').textContent=file.name;
+    hint.textContent='正在本机读取…';
+    dialog.showModal();
+    try {
+      if (kind==='office') throw Error('本机快览不支持此格式。工作空间中的 XLSX 可通过文件树按工作表查看。');
+      if (kind==='image'||kind==='pdf') {
+        if (file.size>64*1024*1024) throw Error('本机快览支持 64 MiB 以内的图片和 PDF。');
+        if (kind==='pdf') await pdfPreview(s,await file.arrayBuffer());
+        else {
+          const img=new Image(), url=URL.createObjectURL(file);
+          s.dispose=()=>URL.revokeObjectURL(url);
+          img.alt=file.name;
+          img.src=url;
+          await img.decode();
+          if (current!==s) return;
+          view.replaceChildren(img);
+          hint.textContent=img.naturalWidth+' × '+img.naturalHeight+' · 只读';
+        }
+      } else {
+        const limit=kind==='table'?2*1024:kind==='md'?512:1024;
+        const data=await file.slice(0,limit*1024).arrayBuffer();
+        if (current!==s) return;
+        await window.fileContent.render(s,kind,data,file.size,{view,tools,hint,isCurrent:()=>current===s});
+      }
+    } catch(error) {
+      if (s!==current) return;
+      hint.textContent='本机只读预览';
+      view.textContent=error.name==='PasswordException'?'此 PDF 需要密码，请在本机阅读器中打开。':
+        error.name==='Error'?error.message:'无法读取此文件。';
+    }
+  };
+}
+if (window.mossSettings) mtReadSetup();

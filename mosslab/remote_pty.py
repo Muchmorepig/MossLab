@@ -641,6 +641,16 @@ def main():
         os.environ.update(TERM="xterm-256color", COLORTERM="truecolor", PWD=os.getcwd())
         shell = os.environ.get("SHELL") or "/bin/sh"
         if config["mode"] == "shell":
+            if "script" in config:
+                # Only a script launch prepends the trusted editor helper.
+                try:
+                    launch_script(config["root"], config["script"])
+                except ScriptChanged:
+                    launch_error("文件已变化，请重新打开确认后再运行。")
+                except FileNotFoundError:
+                    launch_error("找不到脚本或解释器，请检查运行环境的 PATH。")
+                except (ValueError, KeyError, TypeError, OSError):
+                    launch_error("无法核对或启动脚本，请检查路径、内容与权限。")
             os.execl(shell, shell, "-i")
         # Interactive startup also loads tools installed from .bashrc / .zshrc.
         os.environ["MOSSLAB_PROJECT_ROOT"] = os.getcwd()

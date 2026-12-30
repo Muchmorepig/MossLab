@@ -335,7 +335,14 @@ window.remoteFiles = (() => {
     // Workspace transitions may close all dialogs programmatically.
     if (!quickDialog.open && saved) quickPreview.close(false);
   };
-  function closePreview() {
+  function hasDraft() {
+    return window.mossScriptEditor?.hasDraft() ?? false;
+  }
+  function canLeave() {
+    return window.mossScriptEditor?.canLeave(treePreview.active(),pane.ownerDocument.defaultView) ?? true;
+  }
+  function closePreview(discard=false) {
+    if (discard) window.mossScriptEditor?.discardAll();
     if (pathDialog.open) pathDialog.close();
     quickPreview.close(false);
     treePreview.close(false);
@@ -361,6 +368,8 @@ window.remoteFiles = (() => {
     field('fileClose').onclick = () => close(true);
     function close(restore) {
       if (!current) return;
+      if (restore && current.canLeave && !current.canLeave()) return;
+      if (restore) current.discard?.();
       if (pathDialog.open) pathDialog.close();
       const {origin}=current;
       cleanup();
@@ -403,6 +412,8 @@ window.remoteFiles = (() => {
       tools.hidden = !s.back;
     }
     async function preview(file,origin,history=[],restore) {
+      if (current?.canLeave && !current.canLeave()) return;
+      current?.discard?.();
       cleanup();
       window.mossTerm?.previewPath(file.paths);
       const s = current = {file, origin, controller:new AbortController(),sourceMode:restore?.sourceMode,
@@ -417,8 +428,8 @@ window.remoteFiles = (() => {
       if (history.length) {
         s.back=button('返回',()=>{
           if (current!==s) return;
-          const prev=history.pop();
-          return preview(prev.file,origin,history,prev);
+          const prev=history.at(-1);
+          return preview(prev.file,origin,history.slice(0,-1),prev);
         });
         s.back.title='返回 '+history.at(-1).file.paths.relative;
         tools.append(s.back);
@@ -462,6 +473,11 @@ window.remoteFiles = (() => {
         }
         view.replaceChildren();
         view.className = '';
+        if (!quick && kind==='text' && window.mossScriptEditor?.mount(s,data,res.headers.get('X-File-Revision'),{
+          view, tools, hint, resultButton, node, button, formatSize, size:field('fileSize'),
+          isCurrent:()=>current===s,
+          write:async changes => (await fetchFile({body:{...file.body,...changes}},'save-script')).json()
+        })) return;
         if (kind==='pdf') await pdfPreview(s,data);
         else if (kind==='image') await imagePreview(s,data);
         else await window.fileContent.render(s,kind,data,size,{
@@ -592,5 +608,5 @@ window.remoteFiles = (() => {
   function openMatch(location,match,focus,line=null,endLine=null){
     return quickPreview.preview(fileAt(location,match,{line,endLine}),focus);
   }
-  return {row,figureFile,openTerminal,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing:()=>!!treePreview.active(),busy:()=>!!transferJob,nasRequest,search,openMatch,openResult,checkResult,authorized:!!key};
+  return {row,canLeave,hasDraft,figureFile,openTerminal,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing:()=>!!treePreview.active(),busy:()=>!!transferJob,nasRequest,search,openMatch,openResult,checkResult,authorized:!!key};
 })();
