@@ -39,12 +39,13 @@ window.remoteFiles = (() => {
   const pathDialog = $('pathDialog'), pathStatus = $('pathStatus');
   let copyRequest = 0;
   function showPaths(paths) {
-    $('pathSource').textContent = paths.host;
+    $('pathSource').textContent = paths.host==='@local'?'本机':paths.host;
     $('pathAbsolute').textContent = paths.absolute;
     $('pathRelative').textContent = paths.relative;
     $('copyAbsolute').disabled = $('copyRelative').disabled = paths.lossy;
     pathStatus.textContent = paths.lossy
       ? '文件或目录名包含无法用 UTF-8 显示的字符。路径仅供查看，已停用复制。'
+      : paths.host==='@local'?'相对路径以当前本机目录为起点。'
       : paths.local ? '相对路径以当前课题的本地文件夹为起点。'
       : '相对路径以课题关联的 '+(paths.nas?'NAS':'SSH')+' 根目录为起点，点号（.）表示根目录本身。';
     pathDialog.showModal();
@@ -232,6 +233,7 @@ window.remoteFiles = (() => {
     if (restore) treeToggle.focus({preventScroll:true});
   }
   function toggleTree() {
+    if(window.mossTerm?.mounted)return window.mossTerm.toggleTree();
     const current=treePreview.active();
     if (!current || quickDialog.open) return;
     if (compactTree.matches) {
@@ -394,14 +396,14 @@ window.remoteFiles = (() => {
       }
       if (!quick) origin.setAttribute('aria-current','true');
       field('fileTitle').textContent = field('fileTitle').title = file.name;
-      field('filePathText').textContent = (quick?(file.body.local?'本地 · ':'服务器 · '):'')+file.paths.relative;
+      field('filePathText').textContent = (quick?(file.body.local||file.body.host==='@local'?'本地 · ':'服务器 · '):'')+file.paths.relative;
       downloadButton.lastChild.textContent=file.body.local?'另存为':'下载原文件';
       field('filePath').title = file.paths.absolute;
       field('fileBadge').textContent = /^[a-z0-9]{1,5}$/.test(file.ext) ? file.ext.toUpperCase() : 'FILE';
       field('fileBadge').dataset.format = file.ext;
       view.className='file-empty';
       view.setAttribute('aria-busy','true');
-      view.append(node('span',file.body.local?'正在读取本地文件…':file.body.nas?'正在读取 NAS 文件…':'正在通过 SSH 读取文件…'));
+      view.append(node('span',file.body.local||file.body.host==='@local'?'正在读取本地文件…':file.body.nas?'正在读取 NAS 文件…':'正在通过 SSH 读取文件…'));
       pane.hidden = false;
       if (quick) showQuick(origin);
       else {

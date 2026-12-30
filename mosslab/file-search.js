@@ -32,7 +32,7 @@
   let owner, sources, scope, focus, work, rows=[], selected=-1, openFigure;
   function valid() {
     const p=currentProject();
-    return dialog.open && !$('desk').hidden && owner===active && owner===p?.id &&
+    return dialog.open && !$('desk').hidden && owner===p?.id && (owner<0||owner===active) &&
       (!sources.local || sources.local.local===projectFolder) &&
       (!sources.ssh || (sources.ssh.host===p.host && sources.ssh.root===p.root));
   }
@@ -140,18 +140,20 @@
   }
   function open(localOnly=false,display=null){
     const project=currentProject();
-    if(!project||!active||project.id!==active||$('desk').hidden||
+    if(!project||(project.id>0 && project.id!==active)||$('desk').hidden||
        document.querySelector('dialog:modal:not(#fileQuickPreview)'))return;
     window.mossSettings?.closeMenu();
     openFigure=display;
     focus=document.activeElement;
-    owner=active;
+    owner=project.id;
+    labels.ssh=project.local_shell?'本机':'服务器';
+    filters.find(b=>b.dataset.fileScope==='ssh').textContent=labels.ssh;
     sources={};
-    if(projectFolder)sources.local={project:owner,local:projectFolder};
+    if(owner>0&&projectFolder)sources.local={project:owner,local:projectFolder};
     if(project.root && project.host && (!localOnly || sources.local))
       sources.ssh={project:owner,root:project.root,host:project.host};
     $('fileSearchProject').textContent=project.name;
-    $('fileSearchHeading').textContent=display?'选择预览文件':'搜索课题文件';
+    $('fileSearchHeading').textContent=display?'选择预览文件':owner<0?'搜索文件':'搜索课题文件';
     input.value='';
     dialog.showModal();
     choose(localOnly && sources.local?'local':sources.local&&sources.ssh?'all':sources.local?'local':'ssh');

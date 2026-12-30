@@ -164,8 +164,8 @@ enum Request {
 }
 
 fn prepare(db: &std::path::Path, v: &Value) -> Result<Request> {
+    let project = v["project"].as_i64().filter(|id| *id > 0).ok_or_else(|| bad(INVALID))?;
     let (host,root) = terminal::target(db,v).map_err(bad)?;
-    let project = v["project"].as_i64().ok_or_else(|| bad(INVALID))?;
     let action = v["action"].as_str().ok_or_else(|| bad(INVALID))?;
     let mut payload = json!({"action":action, "root":root});
     match action {

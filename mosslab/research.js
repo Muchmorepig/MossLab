@@ -27,16 +27,18 @@ function submit(form, status, task){
   };
 }
 function choosePanel(section,view){
+  if(window.mossTerm?.route(section))return;
   if(section==='overview')projectHome.show(view);
 
   tab=section;
   if ($('reader').open) $('reader').hidden=$('reader').dataset.owner!==section;
   for(const b of panels){
     const selected=b.dataset.panel===section;
+    if(window.mossTerm?.floating && ['server','terminal'].includes(b.dataset.panel))continue;
     $(b.dataset.panel).hidden=!selected;
     if(selected)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
   }
-  window.projectTerminal?.show(section);
+  if(!window.mossTerm?.floating)window.projectTerminal?.show(section);
   if(section==='server' && !window.remoteFiles?.previewing()){
     if(window.nasPanel)window.nasPanel.show();else renderTree();
   }
@@ -58,7 +60,7 @@ panels.forEach(button=>{
 function hideNavKeys(){ $('tabs').classList.remove('show-keys') }
 document.addEventListener('keydown',e=>{
   if(e.key!=='Alt')hideNavKeys();
-  if($('desk').hidden || e.defaultPrevented || e.isComposing || !e.altKey ||
+  if(window.mossTerm?.mounted || $('desk').hidden || e.defaultPrevented || e.isComposing || !e.altKey ||
      e.ctrlKey || e.shiftKey || e.metaKey || e.getModifierState('AltGraph') ||
      document.querySelector('dialog:modal'))return;
   if(e.key==='Alt'){
@@ -435,6 +437,7 @@ function unsavedProject(){return dirty||memoryDirty||window.researchWorkspace?.d
 $('backHome').onclick=()=>{
   if(unsavedProject()&&!confirm('课题还有未保存的修改。返回首页并放弃这些修改？'))return;
   if(window.projectTerminal?.connected()&&!confirm(window.projectTerminal.disconnectNotice()+'确定返回首页？'))return;
+  window.mossTerm?.unmount();
   $('reader').close();
   window.remoteFiles?.closePreview();
   window.projectTerminal?.leave();
@@ -446,7 +449,7 @@ function confirmDesktopClose(){
   const live=window.projectTerminal?.connected();
   const downloading=window.remoteFiles?.busy();
   if(!unsavedProject()&&!live&&!downloading)return true;
-  stat('closeHeading',downloading?'取消下载并退出？':live?'断开 SSH 并退出？':'课题有未保存的修改');
+  stat('closeHeading',downloading?'取消下载并退出？':live?currentProject()?.local_shell?'结束本机终端并退出？':'断开 SSH 并退出？':'课题有未保存的修改');
   stat('closeDetails',(downloading?'退出将中断当前文件下载。':'')+(live?window.projectTerminal.disconnectNotice():'')+
        (unsavedProject()?'退出后会丢失本次修改。可以返回课题保存后再退出。':''));
   stat('discardAndClose',unsavedProject()?'放弃修改并退出':downloading?'取消下载并退出':'断开并退出');

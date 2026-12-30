@@ -221,13 +221,13 @@ fn open_folder(data_dir: &Path, project: i64) -> DesktopResult<()> {
 }
 
 pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
-           tickets: super::remote_files::Tickets, runtime: tokio::runtime::Handle) -> DesktopResult<()> {
+           tickets: super::remote_files::Tickets, runtime: tokio::runtime::Handle, standalone: bool) -> DesktopResult<()> {
     wry::webview_version().map_err(|_| {
         "启动 MossLab 需要 Microsoft Edge WebView2 Runtime。请安装或修复该运行时，再重新打开工作台。"
     })?;
     let mut events = EventLoopBuilder::<Action>::with_user_event().build();
     let mut context = WebContext::new(Some(data_dir.join("WebView2")));
-    let window = new_window(&events, TITLE)?;
+    let window = new_window(&events, if standalone { "MossTerm" } else { TITLE })?;
     let origin = format!("http://127.0.0.1:{port}/");
     let read = events.create_proxy();
     let ipc = events.create_proxy();
@@ -235,9 +235,10 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
     let reload = events.create_proxy();
     let allowed = origin.clone();
     let ipc_origin = origin.clone();
+    let terminal_popup = format!("{origin}mossterm-window.html");
     let workbench = WebViewBuilder::new_with_web_context(&mut context)
         .with_initialization_script(format!(
-            "if (location.href === '{origin}' && window === top) window.mossTerminalKey = '{terminal_key}';"
+            "if (location.href === '{origin}' && window === top) {{window.mossTerminalKey = '{terminal_key}'; window.mossStartTerm = {standalone};}}"
         ))
         .with_url(&origin)
         .with_devtools(false)
@@ -262,7 +263,10 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
             }
             true
         })
-        .with_new_window_req_handler(move |uri, _| request_reader(&read, &uri))
+        .with_new_window_req_handler(move |uri, _| {
+            if uri == terminal_popup { NewWindowResponse::Allow }
+            else { request_reader(&read, &uri) }
+        })
         .with_ipc_handler(move |request| {
             if request.uri().to_string() != ipc_origin { return; }
             if request.body() == "discard-and-close" {

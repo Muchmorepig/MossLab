@@ -1,0 +1,3 @@
+#!/bin/sh
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+exec "${0%/*}/bin/mosslab" --browser

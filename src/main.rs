@@ -19,6 +19,8 @@ mod remote_files;
 mod workbook;
 mod storage;
 mod terminal;
+mod mossterm;
+mod local_terminal;
 mod mobile;
 mod codex_sessions;
 mod context_share;
@@ -248,7 +250,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     let path = request.uri().path().to_owned();
     if method == Method::GET && path == "/" {
         let mut page = response(StatusCode::OK, "text/html; charset=utf-8", PAGE.replace("<!--native-settings-->", include_str!("../mosslab/settings.html")).replace(
-            "<!--native-terminal-->", &format!(r#"<link rel="stylesheet" href="/remote-files.css"><link rel="stylesheet" href="/settings.css"><link rel="stylesheet" href="/theme.css"><script src="/settings.js"></script><script src="/markdown-links.js"></script><script src="/file-content.js"></script><script src="/remote-files.js"></script><link rel="stylesheet" href="/file-search.css"><script src="/file-search.js"></script><script src="/nas.js"></script><link rel="stylesheet" href="/codex-center.css"><script src="/codex-center.js"></script><script src="/history-render.js"></script><script src="/terminal-panes.js"></script><script src="/terminal.js" data-terminal-limit="{TERMINAL_LIMIT}"></script>"#)));
+            "<!--native-terminal-->", &format!(r#"{}<link rel="stylesheet" href="/remote-files.css"><link rel="stylesheet" href="/settings.css"><link rel="stylesheet" href="/theme.css"><script src="/settings.js"></script><script src="/markdown-links.js"></script><script src="/file-content.js"></script><script src="/remote-files.js"></script><link rel="stylesheet" href="/file-search.css"><script src="/file-search.js"></script><script src="/nas.js"></script><link rel="stylesheet" href="/codex-center.css"><script src="/codex-center.js"></script><script src="/history-render.js"></script><script src="/terminal-panes.js"></script><link rel="stylesheet" href="/mossterm.css"><script src="/mossterm.js"></script><script src="/terminal.js" data-terminal-limit="{TERMINAL_LIMIT}"></script>"#, include_str!("../mosslab/mossterm.html"))));
         let csp = page.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap()
             .replace("connect-src 'self'", &format!("connect-src 'self' ws://127.0.0.1:{0} ws://localhost:{0}", app.port));
         page.headers_mut().insert(header::CONTENT_SECURITY_POLICY, csp.parse().unwrap());
@@ -259,6 +261,10 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     }
     if method == Method::GET {
         let asset: Option<(&str, &'static [u8])> = match path.as_str() {
+            "/file-tree.js" => Some(("text/javascript", include_bytes!("../mosslab/file-tree.js"))),
+            "/mossterm.js" => Some(("text/javascript", include_bytes!("../mosslab/mossterm.js"))),
+            "/mossterm.css" => Some(("text/css", include_bytes!("../mosslab/mossterm.css"))),
+            "/mossterm-window.html" => Some(("text/html; charset=utf-8", b"<!doctype html><meta charset=utf-8><title>MossTerm</title><body>")),
             "/research-workspace.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/research-workspace.js"))),
             "/research-workspace.css" => Some(("text/css; charset=utf-8",include_bytes!("../mosslab/research-workspace.css"))),
             "/project-home.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/project-home.js"))),
@@ -300,7 +306,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     }
     let launched = request.headers().contains_key(header::ORIGIN)
         && request.headers().get("X-MossLab-SSH").map(|v| v.as_bytes()) == Some(app.terminal_key.as_bytes());
-    if method == Method::POST && matches!(path.as_str(), "/api/remote/context" | "/api/remote/mobile" | "/api/remote/codex-status" | "/api/remote/codex-sessions" | "/api/remote/preview" | "/api/remote/prepare" | "/api/remote/nas" | "/api/remote/sheet" | "/api/remote/search") {
+    if method == Method::POST && matches!(path.as_str(), "/api/mossterm" | "/api/remote/context" | "/api/remote/mobile" | "/api/remote/codex-status" | "/api/remote/codex-sessions" | "/api/remote/preview" | "/api/remote/prepare" | "/api/remote/nas" | "/api/remote/sheet" | "/api/remote/search") {
         if !launched {
             return Err(Problem(StatusCode::FORBIDDEN,"请从桌面版或本次启动的 SSH 专用地址打开。"));
         }
@@ -308,6 +314,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
         let limit = if path == "/api/remote/context" { 256 } else { 128 } * 1024;
         let body = tokio::time::timeout(Duration::from_secs(15), to_bytes(request.into_body(), limit))
             .await.map_err(|_| bad("请求超时"))?.map_err(|_| bad("文件请求过大"))?;
+        if path == "/api/mossterm" { return mossterm::handle(app, &body).await; }
         if path == "/api/remote/context" { return context_share::handle(app, &body).await; }
         if path == "/api/remote/mobile" { return mobile::handle(app, &body).await; }
         if path == "/api/remote/codex-status" { return terminal::codex_status(app, &body).await; }
@@ -388,7 +395,8 @@ fn main() {
     if let Err(error) = run() {
         eprintln!("MossLab: {error}");
         #[cfg(windows)]
-        if env::args_os().len() == 1 {
+        if env::args_os().len() == 1 || (env::args_os().len() == 2 &&
+            env::args_os().nth(1).is_some_and(|arg| arg == "--mossterm")) {
             desktop::report_error(error.as_ref());
         }
         std::process::exit(1);
@@ -396,13 +404,22 @@ fn main() {
 }
 
 fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<_> = env::args().skip(1).collect();
+    let mut args: Vec<_> = env::args().skip(1).collect();
+    let standalone = if let Some(index) = args.iter().position(|arg| arg == "--mossterm") {
+        args.remove(index);
+        true
+    } else { false };
+    let usage = if cfg!(target_os = "macos") {
+        "mosslab [--mossterm] [--port PORT | --browser]"
+    } else { "mosslab [--mossterm] [--port PORT]" };
     let port = match args.as_slice() {
-        [] if cfg!(windows) => 0,
+        [] if cfg!(windows) || standalone => 0,
         [] => 8765,
+        #[cfg(target_os = "macos")]
+        [flag] if flag == "--browser" => 0,
         [flag, n] if flag == "--port" => n.parse::<u16>()?,
-        [flag] if flag == "--help" || flag == "-h" => { println!("mosslab [--port PORT]"); return Ok(()); }
-        _ => return Err("用法：mosslab [--port PORT]".into()),
+        [flag] if flag == "--help" || flag == "-h" => { println!("{usage}"); return Ok(()); }
+        _ => return Err(format!("用法：{usage}").into()),
     };
     let dir = match env::var_os("MOSSLAB_DATA_DIR") {
         Some(path) => PathBuf::from(path),
@@ -415,6 +432,7 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let path = dir.join("workspace.sqlite3");
     let db = connection(&path)?;
     db.execute_batch(SCHEMA)?;
+    db.execute_batch(mossterm::SCHEMA)?;
     db.execute_batch(personal::SCHEMA)?;
     db.execute_batch(include_str!("../mosslab/research.sql"))?;
     preferences::migrate(&db)?;
@@ -448,13 +466,28 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     #[cfg(windows)]
     if args.is_empty() {
         let server = runtime.spawn(service);
-        let result = desktop::run(port, &dir, &key, tickets, runtime.handle().clone());
+        let result = desktop::run(port, &dir, &key, tickets, runtime.handle().clone(), standalone);
         server.abort();
         runtime.shutdown_background();
         return result;
     }
+    let mode = if standalone { "&mode=mossterm" } else { "" };
+    let link = format!("http://127.0.0.1:{port}/#terminal={key}{mode}");
+    #[cfg(target_os = "macos")]
+    if matches!(args.as_slice(), [flag] if flag == "--browser") {
+        // Keep the launch capability out of shell scripts, terminal output and files.
+        let name = if standalone { "MossTerm" } else { "MossLab" };
+        if !std::process::Command::new("/usr/bin/open").arg(&link)
+            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+            .status()?.success() {
+            return Err("无法打开默认浏览器，请检查 macOS 默认浏览器设置。".into());
+        }
+        println!("{name} 已启动。使用期间请保留此窗口，退出时按 Control+C。");
+        runtime.block_on(service)?;
+        return Ok(());
+    }
     println!("MossLab http://127.0.0.1:{port}");
-    println!("SSH http://127.0.0.1:{port}/#terminal={key}");
+    println!("SSH {link}");
     println!("SQLite: {}", path.display());
     io::stdout().flush()?;
     runtime.block_on(service)?;

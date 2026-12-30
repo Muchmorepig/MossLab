@@ -130,21 +130,27 @@ fn dimensions(v: &Value) -> Result<(u16, u16)> {
 }
 
 pub(super) fn target(db: &Path, request: &Value) -> Result<(String, String)> {
-    let project = request["project"]
-        .as_i64()
-        .filter(|n| *n > 0)
-        .ok_or(INVALID)?;
-    let db = connection(db).map_err(|_| "无法读取课题设置。")?;
+    let db = connection(db).map_err(|_| "无法读取终端设置。")?;
+    binding(&db, request)
+}
+
+pub(super) fn binding(db: &super::Connection, request: &Value) -> Result<(String, String)> {
+    let project = request["project"].as_i64().filter(|n| *n != 0).ok_or(INVALID)?;
+    let query = if project < 0 {
+        "SELECT host,root FROM mossterm_target WHERE id=-?"
+    } else {
+        "SELECT host,root FROM project_directory WHERE project=?"
+    };
     let (host, root): (String, String) = db
         .query_row(
-            "SELECT host,root FROM project_directory WHERE project=?",
+            query,
             [project],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
-        .map_err(|_| "请先关联服务器目录。")?;
+        .map_err(|_| if project < 0 { "独立连接已移除，请重新连接。" } else { "请先关联服务器目录。" })?;
     // Only a verified, saved binding may supply the destination. Reject stale
     // views if another window has since bound the project to a different host.
-    if !directory::valid_host(&host)
+    if !(directory::valid_host(&host) || (project < 0 && super::mossterm::is_local(&host)))
         || !root.starts_with('/')
         || root.contains('\0')
         || root.chars().count() > 4096
@@ -169,11 +175,7 @@ pub(super) async fn codex_status(app: App, body: &[u8]) -> super::Result<Respons
 // Only a complete reply from a successful SSH session can disable the launcher.
 // Never treat a connection error, shell banner or failed startup as "missing".
 async fn probe_codex(host: &str, root: &str) -> Option<bool> {
-    let mut child = Command::from(directory::ssh_connection(host))
-        .arg(format!(
-            "python3 -I -u -c 'import sys;exec(sys.stdin.buffer.read({}))' codex-status",
-            CODEX_STATUS.len()
-        ))
+    let mut child = Command::from(super::local_terminal::relay(host, CODEX_STATUS.len(), true))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -233,7 +235,11 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
     let db = app.db.clone();
     let (host, root, mut prefs, v) = tokio::task::spawn_blocking(move || {
         let (host, root) = target(&db, &v)?;
-        let prefs = if mode == "shell" {
+        let local = super::mossterm::is_local(&host);
+        if local && (intent == "attach" || !v["thread"].is_null() || mode == "fork") {
+            return Err(INVALID);
+        }
+        let prefs = if mode == "shell" || local {
             super::mobile::Settings::default()
         } else {
             super::mobile::settings(&db, &v, true).map_err(|_| "无法读取持久会话设置。")?
@@ -249,17 +255,14 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
     }
     // The remote command contains only a compile-time byte count. Paths and
     // other parameters are separate JSON on stdin, never shell arguments.
-    let mut child = Command::from(directory::ssh_connection(&host))
-        .arg(format!(
-            "python3 -I -u -c 'import sys;exec(sys.stdin.buffer.read({}))'",
-            PTY.len()
-        ))
+    let local = super::mossterm::is_local(&host);
+    let mut child = Command::from(super::local_terminal::relay(&host, PTY.len(), false))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|_| "无法启动本机 OpenSSH 客户端。")?;
+        .map_err(|_| super::local_terminal::launch_error(&host))?;
     let mut tx = child.stdin.take().ok_or(CONNECTION)?;
     let mut rx = child.stdout.take().ok_or(CONNECTION)?;
     let config = json!({"mode":mode,"root":root,"rows":rows,"cols":cols,
@@ -273,11 +276,14 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
         Ok::<_, std::io::Error>(banner)
     };
     let banner = tokio::select! {
-        bytes = timeout(WAIT, init) => bytes.map_err(|_| "SSH 启动超时。")?.map_err(|_| CONNECTION)?,
+        bytes = timeout(WAIT, init) => bytes
+            .map_err(|_| if local { "本机终端启动超时。" } else { "SSH 启动超时。" })?
+            .map_err(|_| if local { "无法启动本机终端，请检查 python3 和 Shell 配置。" } else { CONNECTION })?,
         _ = socket.recv() => return Err(LOST),
     };
     match &banner {
         b"MLPTY2\n" => (),
+        b"NO_DIR\n" if local => return Err("本机目录不存在或无法进入，请重新选择文件夹。"),
         b"NO_DIR\n" => return Err("远程目录不存在或无法进入，请检查课题目录。"),
         _ => return Err("服务器启动信息干扰了终端，请检查非交互式 Shell 的输出。"),
     }
@@ -290,7 +296,8 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
         .send(Message::Text(ready.to_string().into()))
         .await
         .map_err(|_| LOST)?;
-    pump(socket, &mut tx, &mut rx, prefs.persistent).await?;
+    pump(socket, &mut tx, &mut rx, prefs.persistent).await
+        .map_err(|message| if local && message == LOST { "本机终端已断开。" } else { message })?;
     drop(tx);
     let code = timeout(WAIT, child.wait())
         .await
@@ -299,7 +306,8 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
         .code()
         .unwrap_or(255);
     match code {
-        255 => Err(LOST),
+        255 if !local => Err(LOST),
+        127 if local && mode != "shell" => Err("找不到本机 Codex CLI，请在本机 Shell 检查 codex --version 和 PATH。"),
         127 if mode != "shell" => {
             Err("找不到 Codex CLI，请在 SSH Shell 中检查 codex --version 和 PATH。")
         }
