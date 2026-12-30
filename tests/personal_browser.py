@@ -258,12 +258,22 @@ def check_chat_resize(page, calls):
         page.set_viewport_size(dict(width=width, height=height))
         # Let media queries, ResizeObserver and scroll events settle before reading geometry.
         page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
-        assert page.locator("#chatSend").evaluate("""button => {
+        # Font metrics can settle after the first paint when Chinese text reflows.
+        page.evaluate("document.fonts.ready")
+        bounds = page.locator("#chatSend").evaluate("""button => {
             const r = button.getBoundingClientRect(), doc = document.documentElement;
-            return doc.scrollWidth <= innerWidth + 1 && doc.scrollHeight <= innerHeight + 1 &&
-                r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth &&
-                button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
-        }"""), (width, height)
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            const beyond = [...document.querySelectorAll('#desk, #desk *')].filter(el => {
+                const b = el.getBoundingClientRect();
+                return b.right > innerWidth + 1 || b.bottom > innerHeight + 1;
+            }).slice(0, 6).map(el => el.id || el.className || el.tagName);
+            return {width: doc.scrollWidth, height: doc.scrollHeight, button: r.toJSON(),
+                    clickable: button.contains(hit), hit: hit?.id || hit?.tagName, beyond};
+        }""")
+        assert bounds["width"] <= width + 1 and bounds["height"] <= height + 1, (width, height, bounds)
+        rect = bounds["button"]
+        assert rect["top"] >= 0 and rect["bottom"] <= height and rect["right"] <= width, bounds
+        assert bounds["clickable"], bounds
 
     try:
         resize(1280, 760)

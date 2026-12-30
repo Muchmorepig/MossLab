@@ -285,7 +285,7 @@ if __name__ == "__main__":
     from project_overview_browser import run as project_overview
     from project_state import run as project_state
     for backend in (False, True):
-        for case in (personal_store, personal_browser, project_state, project_home, project_overview):
+        for case in (project_overview, personal_store, personal_browser, project_state, project_home):
             with tempfile.TemporaryDirectory() as folder:
                 case(Path(folder), backend)
     from codex_launch import check_launch
