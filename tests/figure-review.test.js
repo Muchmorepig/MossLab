@@ -9,6 +9,12 @@ const {setTimeout:wait} = require('node:timers/promises');
 
 const asset = name => readFileSync(join(__dirname,'../mosslab',name),'utf8');
 const html = asset('index.html');
+// Wait for the watch registration, not a guessed image decode duration.
+async function revisionReady(watches,revision){
+  for(let i=0;i<100 && watches.at(-1)?.version!==revision;i++)await wait(5);
+  assert.equal(watches.at(-1)?.version,revision);
+}
+
 function harness(broken=false) {
   class Element {
     constructor() {
@@ -91,13 +97,9 @@ test('top and side dividers have independent values and do not fetch a second co
 
 test('refresh preserves zoom and viewport, discards corrupt replacements and stops on close',async t=>{
   const {api,$,reads,update,watches,locations}=harness();
-  async function revisionReady(revision){
-    for(let i=0;i<100 && watches.at(-1)?.version!==revision;i++)await wait(5);
-    assert.equal(watches.at(-1)?.version,revision);
-  }
   t.after(()=>api.close(false));
   api.show('/lab/图 1.png');
-  await revisionReady('1');
+  await revisionReady(watches,'1');
   assert.deepEqual(locations,['/lab/图 1.png']);
   const view=$('figureView'),stage=$('figureStage');
   assert.equal(watches.at(-1).version,'1');
@@ -108,19 +110,19 @@ test('refresh preserves zoom and viewport, discards corrupt replacements and sto
   view.scrollTo(47,122);
   await wait(10);
   update();
-  await revisionReady('2');
+  await revisionReady(watches,'2');
   assert.equal(reads.length,2);
   assert.equal(watches.at(-1).version,'2');
   assert.notEqual(stage.firstElementChild,first);
   assert.deepEqual([view.scrollLeft,view.scrollTop,$('figureFit').textContent],[47,122,'125%']);
   const good=stage.firstElementChild;
   update(true);
-  await revisionReady('3');
+  await revisionReady(watches,'3');
   assert.equal(stage.firstElementChild,good);
   assert.equal(watches.at(-1).version,'3');
   assert.match($('figureHint').textContent,/已保留/);
   update(false);
-  await revisionReady('4');
+  await revisionReady(watches,'4');
   assert.notEqual(stage.firstElementChild,good);
   api.show('other.png');
   assert.equal(locations.at(-1),'/lab/other.png');
@@ -138,7 +140,7 @@ test('no cross-tab attachment, no transfer until explicit insert, no late refres
   api.show('../bad.pdf');
   assert.equal(reads.length,0);
   api.show('plots/test.png');
-  await wait(20);
+  await revisionReady(watches,'1');
   const select=$('figureSelect'), insert=$('figureInsert');
   function drag() {
     select.onclick();
@@ -173,11 +175,11 @@ test('an initially incomplete figure recovers on the next stable revision',async
   const {api,$,watches,reads,update}=harness(true);
   t.after(()=>api.close(false));
   api.show('plots/in-progress.png');
-  await wait(20);
+  await revisionReady(watches,'1');
   assert.equal($('figureStage').hidden,true);
   assert.equal(watches.at(-1).version,'1');
   update(false);
-  await wait(20);
+  await revisionReady(watches,'2');
   assert.equal(reads.length,2);
   assert.equal($('figureStage').hidden,false);
   assert.equal(watches.at(-1).version,'2');
@@ -191,7 +193,7 @@ test('documents share the review panel and restore figure scale and source ancho
   const {api,$,watches,reads}=harness();
   t.after(()=>api.close(false));
   api.show('figures/test.png');
-  await wait(20);
+  await revisionReady(watches,'1');
   await $('figurePlus').onclick();
   api.show('[报告](docs/结果.md#L241-L247)');
   await wait(10);

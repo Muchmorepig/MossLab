@@ -436,11 +436,12 @@ async function loadProjects(){
 loadProjects();
 function unsavedProject(){return dirty||memoryDirty||window.researchWorkspace?.dirty()||window.resultBook?.editing()||window.hypothesisHistory?.editing()||window.evidenceReviews?.editing()||projectHome.editing()}
 $('backHome').onclick=()=>{
+  if(window.remoteFiles?.canLeave && !window.remoteFiles.canLeave())return;
   if(unsavedProject()&&!confirm('课题还有未保存的修改。返回首页并放弃这些修改？'))return;
   if(window.projectTerminal?.connected()&&!confirm(window.projectTerminal.disconnectNotice()+'确定返回首页？'))return;
   window.mossTerm?.unmount();
   $('reader').close();
-  window.remoteFiles?.closePreview();
+  window.remoteFiles?.closePreview(true);
   window.projectTerminal?.leave();
   projectChat.leave();projectHome.leave();window.hypothesisHistory?.leave();
   epoch++;active=0;dirty=memoryDirty=false;projectMemory='';$('memoryText').value='';memoryView(false);$('desk').hidden=true;$('landing').hidden=false;
@@ -449,17 +450,19 @@ $('backHome').onclick=()=>{
 function confirmDesktopClose(){
   const live=window.projectTerminal?.connected();
   const downloading=window.remoteFiles?.busy();
-  if(!unsavedProject()&&!live&&!downloading)return true;
-  stat('closeHeading',downloading?'取消下载并退出？':live?currentProject()?.local_shell?'结束本机终端并退出？':'断开 SSH 并退出？':'课题有未保存的修改');
-  stat('closeDetails',(downloading?'退出将中断当前文件下载。':'')+(live?window.projectTerminal.disconnectNotice():'')+
+  const draft=window.remoteFiles?.hasDraft?.(), other=window.mossTerm?.otherWork?.();
+  if(!unsavedProject()&&!draft&&!other&&!live&&!downloading)return true;
+  stat('closeHeading',other?'关闭所有工作空间并退出？':draft?'放弃脚本修改并退出？':downloading?'取消下载并退出？':live?currentProject()?.local_shell?'结束本机终端并退出？':'断开 SSH 并退出？':'课题有未保存的修改');
+  stat('closeDetails',(other?'其他工作空间仍有终端、下载或未保存的脚本。退出会中断普通终端和下载，并丢失未保存的修改。':'')+
+       (draft?'当前脚本的修改尚未保存。':'')+(downloading?'退出将中断当前文件下载。':'')+(live?window.projectTerminal.disconnectNotice():'')+
        (unsavedProject()?'退出后会丢失本次修改。可以返回课题保存后再退出。':''));
-  stat('discardAndClose',unsavedProject()?'放弃修改并退出':downloading?'取消下载并退出':'断开并退出');
+  stat('discardAndClose',other?'关闭全部并退出':unsavedProject()||draft?'放弃修改并退出':downloading?'取消下载并退出':'断开并退出');
   if(!$('desktopClose').open)$('desktopClose').showModal();
   return false;
 }
 $('keepEditing').onclick=()=>$('desktopClose').close();
 $('discardAndClose').onclick=()=>window.ipc.postMessage('discard-and-close');
-window.addEventListener('beforeunload',e=>{if(unsavedProject()||window.projectTerminal?.connected()){e.preventDefault();e.returnValue=''}});
+window.addEventListener('beforeunload',e=>{if(unsavedProject()||window.remoteFiles?.hasDraft?.()||window.mossTerm?.otherWork?.()||window.projectTerminal?.connected()){e.preventDefault();e.returnValue=''}});
 $('createStart').onclick=()=>{
   $('projectForm').reset();$('newLocation').value=workspace.default_location||'';
   $('registerServer').open=false;$('localOnly').hidden=true;projectCheck.clear();$('dialog').showModal();

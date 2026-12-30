@@ -16,7 +16,7 @@ def component(key):
     return name
 
 
-def opened(stack, request):
+def parent_at(stack, request):
     root, parts = request["root"], request["parts"]
     if not root.startswith("/") or not 1 <= len(parts) <= 257:
         raise ValueError("bad path")
@@ -26,16 +26,23 @@ def opened(stack, request):
     for key in parts[:-1]:
         parent = os.open(component(key), folders, dir_fd=parent)
         stack.callback(os.close, parent)
-    name = component(parts[-1])
+    return parent, component(parts[-1])
+
+
+def regular_at(stack, parent, name, access=os.O_RDONLY):
     # Check twice so a renamed link or FIFO cannot redirect or stall the open.
     if not stat.S_ISREG(os.stat(name, dir_fd=parent, follow_symlinks=False).st_mode):
         raise ValueError("not regular")
-    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY, dir_fd=parent)
+    fd = os.open(name, access | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY, dir_fd=parent)
     stack.callback(os.close, fd)
     info = os.fstat(fd)
     if not stat.S_ISREG(info.st_mode):
         raise ValueError("not regular")
     return fd, info
+
+
+def opened(stack, request):
+    return regular_at(stack, *parent_at(stack, request))
 
 
 def revision(info):

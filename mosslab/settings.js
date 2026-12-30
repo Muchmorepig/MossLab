@@ -369,6 +369,7 @@ window.mossSettings = (() => {
     control.disabled=true;
     try{
       preferences(await post('preferences',fields));
+      if(fields.theme)document.body.dispatchEvent(new Event('mosstermappearancechange'));
       if(fields.location)stat('defaultPath','当前默认位置　'+prefs.default_location);
       notice('设置已保存。');
     }catch(e){
@@ -450,5 +451,18 @@ window.mossSettings = (() => {
     if(prefs)prefs.shortcuts=saved.shortcuts;
     window.mossKeys.apply(saved.shortcuts);
   }
-  return {load,complete,closeMenu,label,syncFigureLayout,saveShortcuts};
+  // The standalone appearance picker shares the same theme and media-query listener.
+  // A read refreshes the theme after another workspace changed it on this device.
+  async function syncTheme(theme){
+    await initial;
+    const data=await post('preferences',theme ? {theme} : {});
+    if(!prefs)preferences(data);
+    else {
+      prefs.theme=data.theme;
+      $('appTheme').value=data.theme;
+      applyTheme();
+    }
+    return data.theme;
+  }
+  return {load,complete,closeMenu,label,syncFigureLayout,saveShortcuts,syncTheme};
 })();

@@ -60,6 +60,7 @@ function folderNode(project, label, parts, names, initial){
   node.append(summary,children);
   let started=false, loading=null, next=null;
   const info={paths:entryPaths(project,names,parts),get loaded(){return started},
+    showLocation(){locationText(project,names,parts)},
     expand(){
       if(!node.open)node.open=true;
       if(!started){started=true;loading=loadPage(0,initial)}

@@ -1,0 +1,119 @@
+/* The same live terminal and preview are used in the dock and the workspace.
+   Let the browser size the tab and status rows, including on narrow screens. */
+#mtWorkspace {overflow:hidden}
+#mtWorkspace [hidden] {display:none!important}
+#mtWorkspace #mtBar {gap:5px;padding-block:5px;min-height:44px;background:var(--ml-soft)}
+#mtBar strong {display:flex;align-items:center;gap:6px;font-size:15px}
+#mtBar strong svg {color:var(--ml-accent)}
+#mtBar :is(#mtSwitch,#mtLayout,#mtAdd) {color:var(--ml-muted);gap:5px}
+#mtDrag {flex:1;min-width:8px;align-self:stretch}
+#mtTabs {display:flex;gap:2px;overflow-x:auto;scrollbar-width:thin;min-width:0}
+#mtTabs .mt-tab {display:block;flex:none;cursor:grab;padding:6px 12px;max-width:190px;
+  overflow:hidden;text-overflow:ellipsis;color:var(--ml-muted);font-size:12.5px}
+#mtTabs .mt-tab[aria-pressed=true] {background:var(--ml-paper);font-weight:600;color:var(--ml-ink)}
+#mtWorkspace.mt-top-off #mtTabs,#mtWorkspace.mt-inside > #mtBar,
+#mtWorkspace.mt-child-zen > #mtBar {display:none}
+#mtStage,.mt-child {flex:1;min-height:0;min-width:0;position:relative}
+#mtStage {display:flex}
+.mt-child {width:100%;border:0;display:block;background:var(--ml-base)}
+#mtRail {display:flex;flex:none;flex-direction:column;align-items:center;gap:4px;
+  padding:6px 5px;background:var(--ml-soft);border-right:1px solid var(--ml-line);overflow-y:auto;scrollbar-width:thin}
+#mtRail button,#mtZenExit {color:var(--ml-muted);border:0;border-radius:6px;padding:0;
+  background:transparent;flex:none;width:33px;height:33px;display:grid;place-items:center}
+#mtRail button:is(:hover,:focus-visible),#mtRail #mtTree[aria-expanded=true],#mtZenExit:hover {
+  background:var(--ml-hover);color:var(--ml-accent)
+}
+#mtRail svg,#mtZenExit svg {fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;
+  stroke-linejoin:round;width:18px;height:18px}
+#mtWorkspace .mt-drop {box-shadow:inset 0 0 0 1px var(--ml-accent)}
+#mtBody {min-width:0;grid-template-rows:auto minmax(0,1fr) auto}
+#mtBody #terminal[data-mode=page]:not([hidden]),#mtBody #terminal #termLive:not(.expanded,[hidden]) {display:contents}
+#mtBody #termLive .term-bar {grid-area:1/1/2/-1;min-height:39px;padding:3px 8px;gap:2px}
+#mtBody #termTabs .session-tab {background:none;border-radius:0;border-color:transparent}
+#mtBody #termTabs .session-tab:has([aria-pressed=true]) {
+  box-shadow:0 2px var(--term-accent,#89c99b)
+}
+#mtBody #termStart,#mtBody #termPanes {grid-area:2/2}
+#mtBody #termPanes {background:var(--term-bg,#111e1c);overflow:hidden;position:relative}
+#mtBody #server #projectFiles {grid-area:2/1}
+#mtBody #remotePreview {grid-area:2/3}
+#mtBody #termStatusBar {grid-area:3/1/4/-1;height:31px;gap:8px;padding:0 9px 0 13px;font-size:12px}
+#mtBody #termStatusBar :is(.term-identity,#termShortcuts) {display:none}
+#mtBody #termStatusBar #termDetails {flex:0 1 auto;justify-content:end}
+#mtBody #termDetails > #termConnection {max-width:none}
+#mtBody #termStatusBar #termSettings {padding:4px}
+#mtWorkspace > #mtLocation {display:none}
+#mtLocation {display:flex;align-items:center;gap:10px;flex:1 1 50%;min-width:0;overflow:hidden}
+#mtLocation::before {content:"";width:6px;height:6px;flex:none;border-radius:50%;background:currentColor;opacity:.55}
+#mtLocation[data-state=ready]::before {background:var(--term-ready,#76c695);opacity:1}
+#mtLocation #mtKind,#mtLocation #mtPath {font:12px/1.4 ui-monospace,Consolas,monospace}
+#mtLocation #mtKind {font-weight:600;flex:0 0 auto;max-width:38%;color:var(--term-text,#e6f0eb)}
+#mtLocation #mtPath {display:block;color:var(--term-subtle,#c5d7cd)}
+#mtWorkspace.mt-zen :is(#mtBar,#mtRail,#projectFiles,#mtShade,#remotePreview,.term-bar) {display:none!important}
+#mtZenExit {position:absolute;z-index:8;inset:6px 12px auto auto;
+  color:var(--term-subtle,#c5d7cd);background:var(--term-bg,#111e1c);opacity:.62}
+#mtZenExit:is(:hover,:focus-visible) {opacity:1}
+#mtOptions {padding:18px;width:min(460px,96vw);max-width:96vw;max-height:90dvh;overflow:auto;
+  border:1px solid var(--ml-line);background:var(--ml-paper);color:var(--ml-ink);box-shadow:0 14px 54px #0002}
+#mtOptions h2 {margin:0;font-size:16px}
+#mtOptions button:not(.primary) {background:none;color:var(--ml-muted);border:0;padding:7px;font-size:13px}
+#mtOptions button:not(.primary):is([aria-pressed=true],[aria-current=true],:enabled:hover) {background:var(--ml-hover);color:var(--ml-accent)}
+#mtOptions button:disabled {opacity:.32;cursor:default}
+#mtOptions #mtDismiss {font-size:20px;padding:2px 8px}
+#mtOptions small {display:block;color:var(--ml-muted);overflow:hidden;text-overflow:ellipsis;font-size:12px}
+.mt-options-head,.mt-layout-row,.mt-toggle {display:flex;align-items:center;gap:3px;justify-content:space-between}
+#mtPages {justify-content:start;gap:6px;margin-block:12px}
+#mtOptionsList {max-height:42dvh;overflow:auto}
+.mt-layout-row {padding-block:3px;border-top:1px solid var(--ml-line)}
+#mtOptionsList button {flex-shrink:0}
+#mtOptionsList .mt-shortcut,.mt-layout-row button:first-child {text-align:left;flex:1;min-width:0;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%}
+.mt-toggle {margin:4px 0 10px;font-weight:500;font-size:13px}
+.mt-toggle input {width:16px;height:16px;accent-color:var(--ml-accent)}
+#mtNew :is(input,select) {color:var(--ml-ink);background:var(--ml-soft);font:inherit;border-color:var(--ml-line)}
+#mtNew label {font-size:13px}
+#mtOpenSpace {width:100%;margin-top:16px}
+#mtOptionsHint {overflow-wrap:anywhere;font-size:13px}
+#mtOptionsHint:empty {margin:5px}
+@media(max-width:760px) {
+  #mtBar strong,#mtLayout span,#mtBody #termSize {display:none}
+  #mtRail {padding:5px 3px}
+  #mtTabs .mt-tab {max-width:125px;padding-inline:8px}
+  #mtBody #termStatusBar {padding-inline:6px;gap:5px}
+  #mtLocation {gap:6px}
+  #mtBody #termStatusBar #termDetails {max-width:45%}
+}
+@media(pointer:coarse) {
+  #mtRail button,#mtZenExit {height:40px;width:38px}
+}
+@media(max-width:1100px) {
+  #mtBody #remotePreview {grid-column:1/-1}
+}
+@media(max-width:760px) {
+  #mtBody #server #projectFiles {grid-column:1/-1}
+}
+#mtBody #termStatusBar #termPeek {flex:0 1 auto}
+#mtBody #termPeek :is(#termPeekLabel,svg:first-child,#termPeekKey) {display:none}
+#mtBody:has(#termStatusBar:not([hidden])) #termDestination {display:none}
+#mtSessionName {font:12px ui-monospace,Consolas,monospace;max-width:30%;white-space:nowrap;
+  text-overflow:ellipsis;overflow:hidden;color:var(--term-subtle,#c5d7cd)}
+@media(max-width:620px) {
+  #mtWorkspace:not(.mt-zen) #mtSessionName {display:none}
+}
+
+/* Reserve a spot for the return action outside the pane title hit areas. */
+#mtWorkspace.mt-zen #termStatusBar {padding-right:45px}
+#mtStage:has(#termStatusBar:not([hidden])) #mtZenExit {
+  inset:auto 6px 1px auto;width:30px;height:29px;background:transparent
+}
+#mtWorkspace.mt-zen:has(#termStatusBar[hidden]) .pane-heading {padding-right:48px}
+#mtScriptBack {display:none}
+@media(max-width:1100px) {
+  #mtWorkspace.mt-output #remotePreview {display:none}
+  #mtWorkspace.mt-output:not(.mt-zen) #mtScriptBack {
+    position:absolute;display:block;z-index:5;inset:auto 5px 2px auto;
+    border:0;border-radius:5px;font-size:12px;padding:5px 8px;
+    color:var(--term-accent,#cbefb9);background:var(--term-surface,#28483b)
+  }
+  #mtWorkspace.mt-output:not(.mt-zen) #termStatusBar {padding-right:78px}
+}

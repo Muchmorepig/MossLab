@@ -18,6 +18,13 @@ use tokio::{
 };
 
 const PTY: &[u8] = include_bytes!("../mosslab/remote_pty.py");
+const SCRIPT_PTY: &[u8] = concat!(
+    include_str!("../mosslab/read_remote_file.py"),
+    "\n",
+    include_str!("../mosslab/script_file.py"),
+    "\n",
+    include_str!("../mosslab/remote_pty.py")
+).as_bytes();
 const CODEX_STATUS: &[u8] = include_bytes!("../mosslab/codex_status.py");
 const WINDOW: usize = 256 * 1024;
 // Control messages are separate from the raw PTY stream in both directions.
@@ -248,6 +255,14 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
     })
         .await
         .map_err(|_| INVALID)??;
+    let script = match v.get("script") {
+        Some(spec) if mode == "shell" && !super::remote_files::unsafe_script_path(&root) => {
+            Some(super::remote_files::script_spec(spec).map_err(|_| INVALID)?)
+        }
+        Some(_) => return Err(INVALID),
+        None => None,
+    };
+    let pty = if script.is_some() { SCRIPT_PTY } else { PTY };
     let managed = v.get("managed").and_then(Value::as_bool).unwrap_or(false);
     if managed && (mode == "shell" || intent != "new" || super::mossterm::is_local(&host)) {
         return Err(INVALID);
@@ -260,7 +275,7 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
     // The remote command contains only a compile-time byte count. Paths and
     // other parameters are separate JSON on stdin, never shell arguments.
     let local = super::mossterm::is_local(&host);
-    let mut child = Command::from(super::local_terminal::relay(&host, PTY.len(), false))
+    let mut child = Command::from(super::local_terminal::relay(&host, pty.len(), false))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -272,12 +287,15 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
     let mut config = json!({"mode":mode,"root":root,"rows":rows,"cols":cols,
         "lane":lane,"intent":intent,"thread":thread,
         "slot":prefs.slot,"persistent":prefs.persistent,"wechat":prefs.wechat});
+    if let Some(script) = script {
+        config["script"] = script;
+    }
     if managed {
         config["managed"] = json!(true);
         config["managedScript"] = json!(super::codex_sessions::AGENT);
     }
     let init = async {
-        tx.write_all(PTY).await?;
+        tx.write_all(pty).await?;
         tx.write_all(format!("{config}\n").as_bytes()).await?;
         let mut banner = [0u8; 7];
         rx.read_exact(&mut banner).await?;

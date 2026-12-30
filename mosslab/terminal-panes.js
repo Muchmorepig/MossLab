@@ -38,6 +38,7 @@ window.createTerminalPanes = function({screen, sessions, active, activate, launc
     const origin=placement && find(placement.anchor);
     if(origin){
       const n={a:origin,b:{item:s},axis:placement.axis,ratio:.5};
+      if(placement.before)[n.a,n.b]=[n.b,n.a];
       n.handle=separator(n);
       replace(origin,n);
       zoom=false;
@@ -49,8 +50,9 @@ window.createTerminalPanes = function({screen, sessions, active, activate, launc
   }
   function reset(){
     dismiss();
+    clearDrag();
     screen.querySelectorAll('.pane-divider').forEach(el=>el.remove());
-    root=dragging=null;zoom=compact=false;direction='x';
+    root=null;zoom=compact=false;direction='x';
   }
   function swap(a,b){
     const first=find(a), second=find(b);
@@ -71,6 +73,113 @@ window.createTerminalPanes = function({screen, sessions, active, activate, launc
     if(active()===s)activate(next);
     else {redraw();focus()}
   }
+
+  // Tab order is independent of the stable PTY slot, Codex lane, pane tree
+  // and active session. Only move the label, never the xterm surface.
+  const orderKeys='Alt+Shift+ArrowLeft Alt+Shift+ArrowRight';
+  function reorder(s,index){
+    const from=sessions.indexOf(s);
+    if(from<0 || index<0 || index>=sessions.length || index===from)return;
+    sessions.splice(from,1);
+    sessions.splice(index,0,s);
+    s.tab.parentElement.insertBefore(s.tab,sessions[index+1]?.tab || null);
+    s.tab.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+  function clearHints(){
+    for(const s of sessions){
+      delete s.tab.dataset.insert;
+      delete s.surface.dataset.paneDrop;
+    }
+  }
+  function clearDrag(){
+    dragging=null;
+    clearHints();
+  }
+  function beginDrag(e,s,tab){
+    if(!sessions.includes(s) || !e.dataTransfer)return;
+    dragging={s,tab};
+    e.dataTransfer.effectAllowed='move';
+    // An in-memory identity is required at drop time. No path, command,
+    // remote output or user-defined label is put on the system clipboard.
+    e.dataTransfer.setData('application/x-mosslab-pane','pane');
+  }
+  function bindTab(s){
+    const {button,tab}=s;
+    button.draggable=true;
+    button.setAttribute('aria-keyshortcuts',[button.getAttribute('aria-keyshortcuts'),orderKeys].filter(Boolean).join(' '));
+    button.onkeydown=e=>{
+      if(!e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey || e.isComposing ||
+         !['ArrowLeft','ArrowRight'].includes(e.key))return;
+      e.preventDefault();e.stopPropagation();
+      reorder(s,sessions.indexOf(s)+(e.key==='ArrowLeft'?-1:1));
+      button.focus({preventScroll:true});
+    };
+    button.ondragstart=e=>beginDrag(e,s,true);
+    button.ondragend=clearDrag;
+    tab.ondragleave=()=>delete tab.dataset.insert;
+    tab.ondragover=tab.ondrop=e=>{
+      if(!dragging?.tab || dragging.s===s)return;
+      e.preventDefault();e.stopPropagation();
+      e.dataTransfer.dropEffect='move';
+      const from=sessions.indexOf(dragging.s), to=sessions.indexOf(s);
+      const r=tab.getBoundingClientRect();
+      const dx=e.clientX-r.left-r.width/2;
+      const after=Math.abs(dx)<3?from<to:dx>0;
+      clearHints();
+      if(e.type==='dragover')tab.dataset.insert=after?'after':'before';
+      else {
+        const source=dragging.s;
+        clearDrag();
+        reorder(source,to+(after?1:0)-(from<to?1:0));
+      }
+    };
+  }
+  function unbindTab(s){
+    if(dragging?.s===s)clearDrag();
+    // The primary Codex button doubles as the launcher when its tab closes.
+    s.button.draggable=false;
+    s.button.onkeydown=s.button.ondragstart=s.button.ondragend=null;
+    s.tab.ondragover=s.tab.ondrop=s.tab.ondragleave=null;
+    delete s.tab.dataset.insert;
+  }
+  function dropSide(s,e){
+    if(!dragging.tab || zoom || compact)return 'center';
+    const r=s.surface.getBoundingClientRect();
+    const x=(e.clientX-r.left)/r.width, y=(e.clientY-r.top)/r.height;
+    const edges=[];
+    if(r.width>=2*minWidth+gap)edges.push([x,'left'],[1-x,'right']);
+    if(r.height+(parent(find(s))?header:0)>=2*minHeight+gap)edges.push([y,'top'],[1-y,'bottom']);
+    edges.sort((a,b)=>a[0]-b[0]);
+    return edges.length && edges[0][0]<.25?edges[0][1]:'center';
+  }
+  function paneDrop(e){
+    if(!dragging)return;
+    clearHints();
+    const target=sessions.find(s=>s.surface.contains(e.target) || s.heading?.bar.contains(e.target));
+    const source=dragging.s;
+    if(!target || target===source || !find(target))return;
+    e.preventDefault();e.stopPropagation();
+    e.dataTransfer.dropEffect='move';
+    const side=dropSide(target,e);
+    if(e.type==='dragover'){target.surface.dataset.paneDrop=side;return}
+    clearDrag();
+    if(side==='center'){
+      if(find(source) && (compact || zoom))return activate(source);
+      if(find(source))return swap(source,target);
+      select(source,target);
+    }else{
+      if(find(source))remove(source);
+      select(source,null,{anchor:target,axis:side==='left'||side==='right'?'x':'y',
+                          before:side==='left'||side==='top'});
+    }
+    if(source===active()){redraw();focus()}
+    else activate(source);
+  }
+  screen.addEventListener('dragover',paneDrop,true);
+  screen.addEventListener('drop',paneDrop,true);
+  screen.addEventListener('dragleave',e=>{
+    if(dragging && !screen.contains(e.relatedTarget))clearHints();
+  });
   function makeHeader(s){
     const bar=document.createElement('div');
     bar.className='pane-heading';
@@ -78,28 +187,8 @@ window.createTerminalPanes = function({screen, sessions, active, activate, launc
     const enlarge=btn('放大',()=>toggle(s)), fold=btn('收起',()=>hide(s));
     name.className='pane-name';
     name.draggable=true;
-    name.ondragstart=e=>{
-      dragging=s;
-      e.dataTransfer.effectAllowed='move';
-      e.dataTransfer.setData('application/x-mosslab-pane','pane');
-    };
-    name.ondragend=()=>{dragging=null;screen.querySelectorAll('.pane-drop').forEach(el=>el.classList.remove('pane-drop'))};
-    function allow(e){
-      if(!dragging || dragging===s)return;
-      e.preventDefault();e.stopPropagation();
-      bar.classList.add('pane-drop');
-      e.dataTransfer.dropEffect='move';
-    }
-    for(const el of [bar,s.surface]){
-      el.addEventListener('dragover',allow,true);
-      el.addEventListener('dragleave',()=>bar.classList.remove('pane-drop'));
-      el.addEventListener('drop',e=>{
-        if(!dragging)return;
-        e.preventDefault();e.stopPropagation();
-        bar.classList.remove('pane-drop');
-        swap(dragging,s);
-      },true);
-    }
+    name.ondragstart=e=>beginDrag(e,s,false);
+    name.ondragend=clearDrag;
     bar.append(name,state,enlarge,fold);
     screen.append(bar);
     return {bar,name,state,enlarge,fold};
@@ -263,6 +352,12 @@ window.createTerminalPanes = function({screen, sessions, active, activate, launc
       action('收起当前窗格，保留会话',()=>hide(s),'hide');
       action('退出分屏，保留全部会话',()=>{reset();root={item:s};redraw();focus()},'single');
     }
+    if(sessions.length>1){
+      line('标签顺序');
+      const index=sessions.indexOf(s);
+      if(index>0)action('向左移动标签',()=>{reorder(s,index-1);focus()},'move-left');
+      if(index<sessions.length-1)action('向右移动标签',()=>{reorder(s,index+1);focus()},'move-right');
+    }
     menu.showPopover();
     const r=trigger.getBoundingClientRect();
     menu.style.left=Math.max(6,Math.min(menu.ownerDocument.defaultView.innerWidth-menu.offsetWidth-6,r.right-menu.offsetWidth))+'px';
@@ -277,5 +372,5 @@ window.createTerminalPanes = function({screen, sessions, active, activate, launc
   trigger.popoverTargetElement=menu;
   trigger.onclick=e=>{e.preventDefault();open()};
   window.addEventListener('resize',dismiss);
-  return {select,remove,reset,render,refresh,open,find,split:()=>!!root&&!root.item};
+  return {select,remove,reset,render,refresh,open,find,bindTab,unbindTab,orderKeys,split:()=>!!root&&!root.item};
 };

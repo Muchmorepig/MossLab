@@ -467,7 +467,6 @@ body:has(#termLive.expanded) { overflow:hidden; }
 .pane-heading small { color:var(--term-subtle,#b9cfc5); }
 .pane-heading:is([data-state=attention],[data-state=pending]) small { color:var(--term-pending,#ffda95); }
 .pane-heading[data-state=error] small { color:var(--term-error,#ffaea7); }
-.pane-heading.pane-drop { box-shadow:inset 0 0 0 2px var(--term-accent,#b5edd4); }
 .pane-divider { position:absolute; cursor:col-resize; touch-action:none; user-select:none; z-index:4; }
 .pane-divider::after { content:''; position:absolute; inset:0 4px; background:var(--term-border,#46635b); border-radius:3px; }
 .pane-divider[aria-orientation=horizontal] { cursor:row-resize; }
@@ -481,4 +480,41 @@ body:has(#termLive.expanded) { overflow:hidden; }
 @media(max-width:970px) {
   #termLive #termSplit span { display:none; }
   #termLive #termSplit { padding-inline:4px; }
+}
+
+/* Tab drops move labels. Edge drops split an existing PTY without restarting it. */
+#termShellTabs [data-kind][draggable=true] { cursor:grab; }
+#termShellTabs .session-tab[data-insert] { position:relative; }
+#termShellTabs .session-tab[data-insert]::after {
+  content:''; position:absolute; inset:3px auto 3px 0; width:2px;
+  background:var(--term-accent,#aee8c0); pointer-events:none;
+}
+#termShellTabs .session-tab[data-insert=after]::after { left:auto; right:0; }
+#termScreen .term-surface[data-pane-drop]::after {
+  content:''; position:absolute; inset:0; z-index:5; pointer-events:none;
+  background:color-mix(in srgb,var(--term-accent,#aee8c0) 14%,transparent);
+  box-shadow:inset 0 0 0 2px var(--term-accent,#aee8c0);
+}
+#termScreen .term-surface[data-pane-drop=left]::after { right:50%; }
+#termScreen .term-surface[data-pane-drop=right]::after { left:50%; }
+#termScreen .term-surface[data-pane-drop=top]::after { bottom:50%; }
+#termScreen .term-surface[data-pane-drop=bottom]::after { top:50%; }
+
+/* Preserve hit areas when labels and controls change. Keyboard and touch
+   users never need to discover a hover gesture to close a tab. */
+#mtWorkspace #termShellTabs .session-tab { border-radius:0; }
+#mtWorkspace #termShellTabs .session-tab:has([aria-pressed=true]) {
+  box-shadow:inset 0 -2px var(--term-accent,#aee8c0);
+  background:transparent;
+}
+#mtWorkspace #termShellTabs .session-tab [aria-pressed=false] { color:var(--term-subtle,#b4cabe); }
+#mtWorkspace #termShellTabs .session-tab [aria-pressed=true] { color:var(--term-text,#f5fff2); }
+#mtWorkspace #termShellTabs .session-tab button[data-state=ready]::before { display:none; }
+#mtWorkspace .pane-heading { background:transparent; border-radius:0; }
+#mtWorkspace .pane-heading.current { box-shadow:inset 2px 0 var(--term-accent,#b5edd4); }
+#mtWorkspace .pane-heading:not(.current) .pane-name { color:var(--term-subtle,#b4cabe); }
+@media (hover:hover) and (pointer:fine) {
+  #mtWorkspace #termShellTabs .session-tab:not(:hover,:focus-within) .tab-close {
+    opacity:0;
+  }
 }

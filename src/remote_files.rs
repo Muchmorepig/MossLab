@@ -1,5 +1,5 @@
-//! Read-only, project-bound local, SSH and NAS files. Never put an SSH key, a remote path
-//! or a user-supplied local destination in a download URL.
+//! Bound previews, downloads, and explicit version-checked script saves. Never
+//! put an SSH key, remote path, or user-supplied destination in a download URL.
 use super::{
     bad, internal, json_response, response, terminal, workbook::Workbook, App, Result,
 };
@@ -61,6 +61,8 @@ pub(super) fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/nas.js" => (js, include_bytes!("../mosslab/nas.js")),
         "/markdown-links.js" => (js, include_bytes!("../mosslab/markdown-links.js")),
         "/file-content.js" => (js, include_bytes!("../mosslab/file-content.js")),
+        "/script-editor.js" => (js, include_bytes!("../mosslab/script-editor.js")),
+        "/script-editor.css" => ("text/css", include_bytes!("../mosslab/script-editor.css")),
         "/remote-files.js" => (js, include_bytes!("../mosslab/remote-files.js")),
         "/remote-files.css" => ("text/css", include_bytes!("../mosslab/remote-files.css")),
         "/markdown-it.js" => (js, include_bytes!("../target/mosslab-web/markdown-it.js")),
@@ -287,6 +289,87 @@ fn valid_revision(s: &str) -> bool {
     s.len() <= 128
         && s.split(':').count() == 5
         && s.split(':').all(|v| v.parse::<i128>().is_ok())
+}
+
+const SCRIPT_MAX: usize = 256 * 1024;
+const SAVE_SCRIPT: &str = concat!(
+    include_str!("../mosslab/read_remote_file.py"),
+    "\n",
+    include_str!("../mosslab/script_file.py"),
+    "\nrun = save_request\n"
+);
+
+pub(super) fn unsafe_script_path(name: &str) -> bool {
+    name.chars().any(|c| {
+        c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    })
+}
+
+// Both operations require the same complete, byte-identified preview. Never
+// forward a client-supplied command, interpreter, or extra PTY configuration.
+pub(super) fn script_spec(obj: &Value) -> Result<Value> {
+    let invalid = || bad("请重新打开完整的 UTF-8 脚本再操作。");
+    let name = basename(&obj["parts"])?;
+    if !matches!(
+        name.rsplit_once('.').map(|(_, s)| s.to_ascii_lowercase()).as_deref(),
+        Some("py" | "r" | "sh")
+    ) {
+        return Err(invalid());
+    }
+    for part in obj["parts"].as_array().ok_or_else(invalid)? {
+        let bytes = STANDARD.decode(part.as_str().ok_or_else(invalid)?).map_err(|_| invalid())?;
+        let name = std::str::from_utf8(&bytes).map_err(|_| invalid())?;
+        if unsafe_script_path(name) {
+            return Err(invalid());
+        }
+    }
+    let revision = obj["revision"].as_str().filter(|s| valid_revision(s)).ok_or_else(invalid)?;
+    let fingerprint = obj["fingerprint"].as_str().filter(|s| {
+        s.strip_prefix("sha256:").is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+    }).ok_or_else(invalid)?;
+    Ok(json!({"parts":obj["parts"],"revision":revision,"fingerprint":fingerprint}))
+}
+
+pub(super) async fn save_script(app: App, body: &[u8]) -> Result<Response> {
+    let obj: Value = serde_json::from_slice(body).map_err(|_| bad("脚本保存请求无效。"))?;
+    if obj.get("nas").is_some() || obj.get("local").is_some() {
+        return Err(bad("只允许写入已连接的终端目录。"));
+    }
+    let mut payload = script_spec(&obj)?;
+    let text = obj["text"].as_str()
+        .filter(|s| s.len() <= SCRIPT_MAX && !s.contains('\0'))
+        .ok_or_else(|| bad("脚本必须为不超过 256 KiB 的 UTF-8 文本。"))?;
+    let _permit = transfer_slot(&app)?;
+    let (host, root) = ssh_target(&app, &obj).await?;
+    if unsafe_script_path(&root) {
+        return Err(bad("工作目录含不支持的控制字符。"));
+    }
+    payload["root"] = json!(root);
+    payload["text"] = json!(text);
+    let uncertain = || bad("未能确认保存结果，请保留草稿并重新核对文件。");
+    let (mut child, output) = ssh_script(&host, SAVE_SCRIPT, payload).await.map_err(|_| uncertain())?;
+    let mut bytes = Vec::new();
+    timed(output.take(513).read_to_end(&mut bytes)).await.map_err(|_| uncertain())?;
+    if bytes.len() > 512 || !timed(child.wait()).await.map_err(|_| uncertain())?.success() {
+        return Err(uncertain());
+    }
+    let result: Value = serde_json::from_slice(&bytes).map_err(|_| uncertain())?;
+    match result["error"].as_str() {
+        Some("conflict") => return Err(bad("脚本已在其他地方更改或正在保存。草稿已保留，请复制后重新打开比对。")),
+        Some(_) => return Err(bad("无法保存。请核对文件和目录权限，链接文件不支持编辑。")),
+        None => {}
+    }
+    let mut hash = Sha256::new();
+    hash.update(text.as_bytes());
+    let digest = digest_string(hash);
+    let revision = result["revision"].as_str().filter(|s| valid_revision(s)).ok_or_else(uncertain)?;
+    if result["fingerprint"] != digest || result["size"].as_u64() != Some(text.len() as u64) {
+        return Err(uncertain());
+    }
+    ssh_target(&app, &obj).await.map_err(|_| uncertain())?;
+    Ok(json_response(
+        StatusCode::OK, json!({"revision":revision,"fingerprint":digest,"size":text.len()}),
+    ))
 }
 
 // A single bounded SSH process polls metadata for up to 90 seconds. Dropping
@@ -714,6 +797,30 @@ mod tests {
         for invalid in ["", "123:", "1:2:3:4:5\r\n", "1:2:3::5", "1:2:3:4:5:6"] {
             assert!(!valid_revision(invalid));
         }
+    }
+
+    #[test]
+    fn mossterm_script_spec_requires_a_versioned_script_and_strips_extra_arguments() {
+        let mut req = json!({
+            "parts": [STANDARD.encode("分析"), STANDARD.encode("run.R")],
+            "revision": "1:2:3:4:5",
+            "fingerprint": format!("sha256:{}", "a".repeat(64)),
+            "command": "ignored",
+            "root": "ignored"
+        });
+        let spec = script_spec(&req).ok().unwrap();
+        assert_eq!(spec["parts"], req["parts"]);
+        assert!(spec.get("root").is_none() && spec.get("command").is_none());
+        for name in ["../p.py", "a.txt", "a.sh.bak", "a\u{202e}b.py", "a\n.sh"] {
+            req["parts"] = json!([STANDARD.encode(name)]);
+            assert!(script_spec(&req).is_err());
+        }
+        req["parts"] = json!([STANDARD.encode("ok.py")]);
+        req["fingerprint"] = json!("sha256:short");
+        assert!(script_spec(&req).is_err());
+        req["fingerprint"] = spec["fingerprint"].clone();
+        req["revision"] = Value::Null;
+        assert!(script_spec(&req).is_err());
     }
 
     #[test]

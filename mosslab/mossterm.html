@@ -1,16 +1,26 @@
 <main id="mtHome" hidden aria-labelledby="mtBrand">
-  <div class="mt-card">
-    <div class="mt-head">
-      <svg class="mt-mark" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11"/><path d="m10 13 7 7-7 7m11 0h9"/></svg>
-      <h1 id="mtBrand">MossTerm</h1>
-      <button id="mtLab" type="button">返回 MossLab</button>
-    </div>
-    <div class="mt-content">
-      <form id="mtForm">
-        <div class="mt-tabs" role="group" aria-label="连接方式">
-          <button type="button" id="mtLocal" hidden aria-pressed="false">本机</button>
-          <button type="button" id="mtSsh" aria-pressed="true">SSH 服务器</button>
+  <div class="mt-launcher">
+    <div class="mt-welcome">
+      <svg id="mtHills" aria-hidden="true" viewBox="0 0 680 210" preserveAspectRatio="none"></svg>
+      <h1 id="mtBrand"><svg viewBox="0 0 18 28" aria-hidden="true"><path d="M3 3l11 11L3 25"/></svg>MossTerm</h1>
+      <div class="mt-actions">
+        <div role="group" aria-label="连接方式">
+          <button type="button" id="mtLocal" hidden aria-pressed="false" aria-controls="mtForm">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>本机终端
+          </button>
+          <button type="button" id="mtSsh" aria-pressed="true" aria-controls="mtForm">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h1M7 17.5h1"/></svg>SSH 连接
+          </button>
         </div>
+        <button type="button" id="mtRead" title="在本机只读预览文件" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v1M3 19l3-8h16l-3 8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/></svg>打开文件
+        </button>
+        <input type="file" id="mtReadFile" hidden>
+      </div>
+    </div>
+    <div class="mt-columns">
+      <form id="mtForm">
+        <h2 id="mtStartTitle">连接服务器</h2>
         <div id="mtHostRow">
           <label for="mtHost">主机别名或用户名@主机</label>
           <input id="mtHost" required maxlength="250" placeholder="lab 或 user@server" spellcheck="false" autocomplete="off">
@@ -18,33 +28,75 @@
         <label for="mtRoot" id="mtRootLabel">工作目录</label>
         <input id="mtRoot" required maxlength="4096" placeholder="/data/projects" spellcheck="false" autocomplete="off">
         <p id="mtHelp">使用本机 OpenSSH 配置。<span class="ssh-setup-tip">需能免密登录。</span></p>
-        <button class="primary" id="mtConnect">打开工作目录</button>
-        <div id="mtCheck">
-          <button type="button" id="testTerm">测试连接</button>
-          <button type="button" id="setupTerm" hidden>配置免密登录</button>
-          <button type="button" id="stopTerm" hidden>取消配置</button>
+        <div class="mt-submit">
+          <button class="primary" id="mtConnect">打开工作目录</button>
+          <div id="mtCheck">
+            <button type="button" id="testTerm">测试连接</button>
+            <button type="button" id="setupTerm" hidden>配置免密登录</button>
+            <button type="button" id="stopTerm" hidden>取消配置</button>
+          </div>
         </div>
         <p id="mtStatus" role="status"></p>
         <p id="mtError" role="alert"></p>
       </form>
-      <section class="mt-saved">
-        <h2>最近打开</h2><div id="mtRecent"></div>
-        <h2 id="mtProjectsTitle" hidden>从 MossLab 课题打开</h2><div id="mtProjects"></div>
+      <section class="mt-history">
+        <h2>最近工作空间</h2><div id="mtRecent"></div>
+        <details id="mtLinked" hidden>
+          <summary id="mtProjectsTitle">从 MossLab 课题打开</summary>
+          <div id="mtProjects"></div>
+        </details>
       </section>
     </div>
+    <div class="mt-foot">
+      <button type="button" id="mtAppearanceButton" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h1c2 0 3-2 2-3.5S15 14 17 14h1c5 0 4-11-6-11Z"/><path d="M7.2 11h.2m2.9-3.5h.2m4.4.1h.2"/></svg>外观
+      </button>
+      <button id="mtLab" type="button">返回 MossLab</button>
+    </div>
   </div>
+  <dialog id="mtAppearance" aria-labelledby="mtAppearanceTitle">
+    <div class="mt-dialog-heading">
+      <h2 id="mtAppearanceTitle">外观</h2>
+      <button id="mtAppearanceClose" type="button" aria-label="关闭外观设置">×</button>
+    </div>
+    <label for="mtTheme">本机主题</label>
+    <select id="mtTheme"></select>
+    <small>与 MossLab 共用主题。</small>
+    <label for="mtPattern">MossTerm 背景</label>
+    <select id="mtPattern">
+      <option value="off">无</option>
+      <option value="ridge">山脊</option>
+      <option value="wave">潮汐</option>
+    </select>
+    <label for="mtStrength">背景强度 <output id="mtPercentage" for="mtStrength"></output></label>
+    <input id="mtStrength" type="range" min="0" max="100" step="1">
+    <div id="mtAppearanceNotice" role="status"></div>
+  </dialog>
+  <dialog id="mtReadDialog" aria-labelledby="mtReadName">
+    <div class="mt-dialog-heading">
+      <h2 id="mtReadName" dir="auto"></h2>
+      <button id="mtReadClose" type="button" aria-label="关闭预览">×</button>
+    </div>
+    <div id="mtReadTools" hidden></div>
+    <div id="mtReadContent" tabindex="0"></div>
+    <div id="mtReadHint" role="status"></div>
+  </dialog>
 </main>
 <div id="mtWorkspace" hidden>
   <div id="mtBar">
-    <button type="button" id="mtTree" title="显示或收起文件树" aria-label="文件树" aria-controls="projectFiles">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16M6 9h1m-1 4h1"/></svg>
+    <strong><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 6 6-6 6M13 18h7"/></svg>MossTerm</strong>
+    <button type="button" id="mtSwitch" title="关闭工作空间并返回首页" aria-label="关闭工作空间并返回首页">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10 12 3l9 7v10H3zM9 20v-7h6v7"/></svg>
     </button>
-    <strong>MossTerm</strong><span id="mtKind"></span><span id="mtPath" dir="ltr"></span>
-    <button type="button" id="mtSearch" title="搜索文件" aria-label="搜索文件">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+    <div id="mtTabs" role="group" aria-label="工作空间"></div>
+    <button id="mtAdd" type="button" title="添加工作空间" aria-label="添加工作空间" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
     </button>
-    <button type="button" id="mtSwitch">切换目录</button>
-    <button type="button" id="mtDock">收回 MossLab</button>
+    <span id="mtDrag"></span>
+    <button type="button" id="mtLayout" title="工作空间与布局" aria-label="工作空间与布局" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg><span>布局</span>
+    </button>
+    <button type="button" id="mtDock" title="收回 MossLab">收回 MossLab</button>
     <div id="mtCaption" role="group" aria-label="窗口控制">
       <button type="button" id="mtMinimize" aria-label="最小化" title="最小化">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5h10"/></svg>
@@ -57,9 +109,59 @@
       </button>
     </div>
   </div>
-  <div id="mtBody">
-    <button type="button" id="mtShade" aria-label="关闭文件树抽屉" hidden></button>
+  <div id="mtStage">
+    <nav id="mtRail" aria-label="活动栏">
+      <button type="button" id="mtSpaces" title="工作空间" aria-label="工作空间" data-tool="spaces" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      </button>
+      <button type="button" id="mtTree" title="文件树" aria-label="文件树" aria-controls="projectFiles" data-tool="files">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/></svg>
+      </button>
+      <button type="button" id="mtSearch" title="搜索文件" aria-label="搜索文件" data-tool="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+      </button>
+      <button type="button" id="mtSessions" title="终端会话" aria-label="终端会话" data-tool="sessions">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>
+      </button>
+      <button type="button" id="mtStyle" title="主题与背景" aria-label="主题与背景" data-tool="appearance" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h1c2 0 3-2 2-3.5S15 14 17 14h1c5 0 4-11-6-11Z"/><path d="M7.2 11h.2m2.9-3.5h.2m4.4.1h.2"/></svg>
+      </button>
+      <button type="button" id="mtPreferences" title="设置" aria-label="设置" data-tool="settings" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h9m4 0h5"/><circle cx="10" cy="7" r="2.3"/><circle cx="14" cy="17" r="2.3"/></svg>
+      </button>
+    </nav>
+    <div id="mtBody">
+      <button type="button" id="mtShade" aria-label="关闭文件树抽屉" hidden></button>
+    </div>
+    <button id="mtScriptBack" type="button" title="返回脚本编辑器">返回脚本</button>
+    <button id="mtZenExit" type="button" hidden title="退出沉浸模式" aria-label="退出沉浸模式">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5"/></svg>
+    </button>
   </div>
+  <span id="mtLocation"><span id="mtKind" dir="auto"></span><span id="mtPath" dir="ltr"></span><span id="mtSessionName" dir="auto"></span></span>
+  <dialog id="mtOptions" aria-labelledby="mtOptionsTitle">
+    <div class="mt-options-head"><h2 id="mtOptionsTitle">工作空间与布局</h2><button type="button" id="mtDismiss" aria-label="关闭">×</button></div>
+    <div class="mt-options-head" id="mtPages" role="group" aria-label="布局类别">
+      <button type="button" data-page="spaces">工作空间</button>
+      <button type="button" data-page="rail">活动栏</button>
+      <button type="button" data-page="add">新建</button>
+    </div>
+    <div id="mtOptionsList"></div>
+    <form id="mtNew" hidden>
+      <label for="mtProtocol">连接方式</label>
+      <select id="mtProtocol"><option value="ssh">SSH 服务器</option><option value="local">本机</option></select>
+      <label id="mtNewHostLabel" for="mtNewHost">主机</label>
+      <input id="mtNewHost" autocomplete="off" spellcheck="false" placeholder="lab" maxlength="250">
+      <label for="mtNewRoot">工作目录</label>
+      <input id="mtNewRoot" required autocomplete="off" spellcheck="false" placeholder="/data" maxlength="4096">
+      <button class="primary" id="mtOpenSpace">打开工作空间</button>
+    </form>
+    <p id="mtOptionsHint" role="status"></p>
+    <div class="mt-options-head" id="mtLayoutActions">
+      <button type="button" id="mtReset">恢复默认布局</button>
+      <button type="button" id="mtImmersive">沉浸模式</button>
+    </div>
+  </dialog>
   <dialog id="mtFileMenu" aria-labelledby="mtMenuTitle">
     <div id="mtMenuTitle"></div><div id="mtChoices"></div>
   </dialog>
