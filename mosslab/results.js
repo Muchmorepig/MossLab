@@ -47,6 +47,7 @@ window.resultBook=(()=>{
     filter.value=questions.has(previous)?previous:'';
     render();
     projectHome.updateAgenda();
+    window.hypothesisHistory?.resultsChanged();
   }
   function row(r,compact){
     const b=btn('',()=>showRecord(r,b)), label=textNode('span','');
@@ -183,6 +184,13 @@ window.resultBook=(()=>{
     if(r.note)addLine('观察与取舍',r.note);
     detail.append(textNode('small','历史版本保留当时的来源记录。预览打开原位置的当前文件。'));
     const bar=textNode('div','');bar.className='actions';
+    if(dialog.ownerDocument===document && !$('hypothesisDialog').open){
+      const linked=textNode('div','');
+      linked.id='hypRelated';linked.dataset.result=String(r.id);detail.append(linked);
+      window.hypothesisHistory.related();
+      const link=btn('关联假设',()=>window.hypothesisHistory.fromResult(r,link));
+      link.id='resultHypothesis';bar.append(link);
+    }
     if(r.bound && authorized()){
       const check=btn('核对来源',async()=>{
         check.disabled=true;notify('正在核对指定文件…');
@@ -252,6 +260,10 @@ window.resultBook=(()=>{
       $('resultFile').append(textNode('strong',s.file.path),textNode('small',source(s.file.location)));
     }
     const choices=new Set(records.map(r=>r.question).filter(Boolean));
+    for(const item of window.hypothesisHistory?.items()||[]){
+      const title=item.versions[0].question;
+      if(title.length<=240)choices.add(title);
+    }
     for(const h of hypotheses){
       try{const q=JSON.parse(h).question;if(typeof q==='string' && q.length<=240)choices.add(q)}
       catch{/* Ignore damaged legacy notes. */}
@@ -330,5 +342,5 @@ window.resultBook=(()=>{
     }
   };
   const latest=()=>loadError?[]:Array.from(snapshots.values(),versions=>versions[0]);
-  return {capture,open,leave,refresh,latest,showRecord,editing:()=>!!(session?.dirty||session?.busy)};
+  return {capture,open,leave,refresh,latest,showRecord,versions:()=>loadError?[]:records,editing:()=>!!(session?.dirty||session?.busy)};
 })();

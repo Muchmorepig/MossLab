@@ -44,8 +44,8 @@ def check_overview(page):
     ]
     expect(buttons.locator(".nav-symbol svg")).to_have_count(6)
     try:
-        for width in (1280, 731, 730, 375, 320):
-            page.set_viewport_size({"width": width, "height": 690})
+        for width in (1366, 1280, 731, 730, 375, 320):
+            page.set_viewport_size({"width": width, "height": 768 if width == 1366 else 690})
             if width > 730:
                 expect(menu).to_be_hidden()
                 expect(sidebar).to_be_visible()
@@ -100,7 +100,7 @@ def check_overview(page):
         expect(mine).to_have_attribute("aria-pressed", "true")
     finally:
         page.set_viewport_size(original)
-    print("PASS project sidebar, compact menu, agenda, editing and workspace shortcuts at 320–1280 px")
+    print("PASS project sidebar, compact menu, agenda, editing and workspace shortcuts at 320–1366 px")
 
 
 def run(folder, python):

@@ -28,6 +28,12 @@ jobs:
           cargo test --locked --release --bin mosslab mossterm
       - name: Check existing database and local API
         run: python tests/native_smoke.py
+      - name: Reopen a figure after its sources change
+        run: python tests/phase1_acceptance.py
+      - name: Check hypothesis history and versions offline
+        run: python tests/hypothesis_history_smoke.py
+      - name: Check hypothesis migration in the compatibility server
+        run: python tests/hypothesis_history_smoke.py --python
       - name: Check local project folders, memory and recovery
         run: python tests/storage_smoke.py
       - name: Check Python compatibility for project archives
@@ -46,7 +52,10 @@ jobs:
           python -m venv "$RUNNER_TEMP/tree-browser"
           "$RUNNER_TEMP/tree-browser/bin/pip" install playwright==1.58.0
           "$RUNNER_TEMP/tree-browser/bin/python" tests/local_terminal_browser.py
-          MOSSLAB_OVERVIEW_SCREENSHOTS="$RUNNER_TEMP/overview" "$RUNNER_TEMP/tree-browser/bin/python" tests/tree_browser.py
+          export MOSSLAB_OVERVIEW_SCREENSHOTS="$RUNNER_TEMP/overview"
+          "$RUNNER_TEMP/tree-browser/bin/python" tests/hypothesis_browser.py
+          "$RUNNER_TEMP/tree-browser/bin/python" tests/hypothesis_browser.py --python
+          "$RUNNER_TEMP/tree-browser/bin/python" tests/tree_browser.py
       - name: Keep the project overview fixture for visual review
         if: runner.os == 'Linux' && always() && github.event_name == 'pull_request'
         uses: actions/upload-artifact@v4
@@ -76,6 +85,8 @@ jobs:
           python -m venv "$env:RUNNER_TEMP/tree-browser"
           $python = "$env:RUNNER_TEMP/tree-browser/Scripts/python.exe"
           & $python -m pip install playwright==1.58.0 asyncssh==2.22.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $python tests/hypothesis_browser.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $python tests/windows_tree.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -109,6 +120,17 @@ jobs:
           python3 tests/launcher_smoke.py
           python3 tests/local_terminal.py
           python3 tests/native_smoke.py
+          python3 tests/phase1_acceptance.py
+          python3 tests/hypothesis_history_smoke.py
+      - name: Exercise the overview and hypotheses on Apple Silicon
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mac-browser"
+          "$RUNNER_TEMP/mac-browser/bin/pip" install playwright==1.58.0
+          if [ ! -d "/Applications/Google Chrome.app" ]; then
+            "$RUNNER_TEMP/mac-browser/bin/playwright" install chrome
+          fi
+          "$RUNNER_TEMP/mac-browser/bin/python" tests/project_overview_browser.py
+          "$RUNNER_TEMP/mac-browser/bin/python" tests/hypothesis_browser.py
       - name: Bundle browser launchers with executable permissions
         run: |
           mkdir -p dist/MossLab/bin

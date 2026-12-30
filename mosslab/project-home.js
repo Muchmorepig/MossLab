@@ -70,9 +70,9 @@ const projectHome=(()=>{
   $('projectValidation').onclick=()=>{
     toggleMenu(false);
     choosePanel('research');
-    if($('savedIdeas').childElementCount){
+    if($('savedIdeas').childElementCount || $('hypothesisList').childElementCount){
       openResearchTab('exploreSavedTab');
-      $('savedCount').scrollIntoView({block:'center'});
+      $('hypothesisHeading').scrollIntoView({block:'center'});
     }else openResearchTab('exploreIdeasTab');
   };
   $('editProjectBrief').onclick=()=>{show('edit');focusBrief();$('direction').focus()};
@@ -83,7 +83,7 @@ const projectHome=(()=>{
   for(const [button,id] of Object.entries({openLibrary:'exploreLibraryTab',openQuestions:'exploreSavedTab',openNotes:'exploreSavedTab'})){
     $(button).onclick=()=>{
       choosePanel('research');openResearchTab(id);
-      if(button==='openQuestions')$('savedCount').scrollIntoView({block:'center'});
+      if(button==='openQuestions')$('hypothesisHeading').scrollIntoView({block:'center'});
     };
   }
   function snippet(id,value,empty){
@@ -149,7 +149,10 @@ const projectHome=(()=>{
       questions.set(r.question,{title:r.question,state:'已关联结果',version:'v'+r.version,
         text:r.path.split('/').at(-1),action:'查看结果',open:e=>window.resultBook.showRecord(r,e.currentTarget)});
     }
+    const tracked=window.hypothesisHistory?.items()||[];
+    const originals=new Set(tracked.map(h=>h.legacy_content));
     for(const raw of hypotheses){
+      if(originals.has(raw))continue;
       try{
         const idea=JSON.parse(raw),q=idea.question;
         if(typeof q!=='string'||!q.trim()||questions.has(q)||!Array.isArray(idea.sources))continue;
@@ -157,6 +160,14 @@ const projectHome=(()=>{
           action:'查看问题',open:()=>openIdea(q)});
       }catch{/* Skip unreadable legacy records, as in the research workspace. */}
     }
+    // Keep parallel explanations distinct even when they use the same title.
+    for(const item of tracked){
+      const v=item.versions[0],code=window.hypothesisHistory.code(item);
+      questions.set(item,{title:v.question,state:code+' · v'+v.version,
+        version:code+' · v'+v.version,text:v.prediction||v.test||'待补充预测',
+        action:'查看假设',open:e=>window.hypothesisHistory.view(item,e.currentTarget)});
+    }
+    stat('openQuestions',tracked.length?tracked.length+' 条假设':hypotheses.length+' 个问题');
     const pending=data.suggestions.find(item=>!snoozed.has(item.id));
     const recent=questions.values().next().value;
     if(pending){
@@ -233,7 +244,6 @@ const projectHome=(()=>{
     const memory=projectMemory.replace(/^#{1,6}\s+(.+)\n+(?=\S)/gm,'$1　');
     snippet('currentMemory',memory,'保留做出决定的理由、研究观察和已确认的结论。');
     stat('openLibrary',documents.length+' 篇文献');
-    stat('openQuestions',hypotheses.length+' 个问题');
     stat('openNotes',data.notes.length+' 条笔记');
     const papers=$('recentPapers');papers.replaceChildren();
     for(const d of documents.slice(0,2)){

@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="/project-home.css">
 <link rel="stylesheet" href="/results.css">
 <link rel="stylesheet" href="/research-workspace.css">
+<link rel="stylesheet" href="/hypothesis-history.css">
 <main id="landing" class="landing">
   <button id="homePersonal" type="button" class="personal-trigger" aria-haspopup="dialog" aria-label="个人空间" title="个人空间">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20a7.5 6 0 0 1 15 0"/></svg><span class="pc-count" hidden></span>
@@ -550,10 +551,21 @@
         </form>
         <p id="noteStatus" role="status"></p>
         <div id="researchNotes"></div>
-        <h2 class="saved-heading">已存问题与假设 <span class="research-count" id="savedCount">0</span></h2>
+        <section id="hypothesisSection" aria-labelledby="hypothesisHeading">
+          <div class="explore-heading saved-heading">
+            <h2 id="hypothesisHeading">研究假设 <span class="research-count" id="hypothesisCount">0</span></h2>
+            <div class="hyp-actions">
+              <button id="reloadHypotheses" type="button" class="subtle">刷新</button>
+              <button id="newHypothesis" type="button" class="primary" aria-haspopup="dialog">新建假设</button>
+            </div>
+          </div>
+          <p id="hypothesisStatus" class="hint" role="status"></p>
+          <div id="hypothesisList"></div>
+        </section>
+        <h2 class="saved-heading">研究探索原文 <span class="research-count" id="savedCount">0</span></h2>
         <p id="savedStatus" role="status"></p><div id="savedIdeas"></div>
         <div id="savedEmpty">
-          <p class="hint">暂无已存问题。可在研究探索中核对文献依据，保存问题和验证方法。</p>
+          <p class="hint">从研究探索保存的问题会在这里保留引文和原始验证方法。</p>
           <button id="goIdeas">前往研究探索</button>
         </div>
       </section>
@@ -724,6 +736,57 @@
 <p id="message" role="status" aria-live="polite"></p>
 <div class="topline"><h2>我的模板</h2><span id="count" class="hint"></span></div><section id="cards" aria-label="已保存模板"></section>
 </div></section></main>
+<dialog id="hypothesisDialog" aria-labelledby="hypTitle">
+  <div class="hyp-top">
+    <h2 id="hypTitle">研究假设</h2>
+    <button type="button" id="hypClose" aria-label="关闭假设" title="关闭 (Esc)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+    </button>
+  </div>
+  <div id="hypRead">
+    <div class="hyp-meta"><label for="hypVersion">版本记录</label><select id="hypVersion"></select></div>
+    <div id="hypView"></div>
+    <div class="hyp-foot">
+      <button id="hypParallel" type="button">添加并列解释</button>
+      <button id="hypRevise" type="button" class="primary">修订假设</button>
+    </div>
+  </div>
+  <form id="hypothesisForm" autocomplete="off" hidden>
+    <p id="hypContext" class="hint"></p>
+    <div id="hypTargetRow" hidden>
+      <label for="hypTarget">将这版成果关联到</label>
+      <select id="hypTarget"></select>
+    </div>
+    <label for="hypQuestion">研究问题</label>
+    <input id="hypQuestion" name="question" required maxlength="500" placeholder="想要解释哪一种观察？">
+    <label for="hypPrediction">可检验的预测</label>
+    <textarea id="hypPrediction" rows="2" name="prediction" required maxlength="4000" placeholder="在什么条件下，预期看到怎样的差异？"></textarea>
+    <div id="hypReasonRow">
+      <label for="hypReason">修订理由</label>
+      <textarea id="hypReason" rows="2" name="reason" maxlength="4000" placeholder="什么变化促使你修订预测或补充记录？"></textarea>
+    </div>
+    <div class="hyp-grid">
+      <label>适用范围<textarea name="scope" rows="1" maxlength="4000" placeholder="材料、阶段或处理条件"></textarea></label>
+      <label>记录人<input name="author" maxlength="120" placeholder="可留空"></label>
+      <label>判断依据<textarea name="rationale" rows="2" maxlength="4000"></textarea></label>
+      <label>其他可能的解释<textarea name="alternative" rows="2" maxlength="4000"></textarea></label>
+      <label>什么观察会削弱预测？<textarea name="counter" rows="2" maxlength="4000"></textarea></label>
+      <label>验证方式<textarea name="test" rows="2" maxlength="4000"></textarea></label>
+    </div>
+    <label for="hypResultPicker">关联成果版本</label>
+    <div class="hyp-meta">
+      <select id="hypResultPicker"></select>
+      <button id="hypPin" type="button">添加</button>
+    </div>
+    <div id="hypPins"></div>
+    <div id="hypConflict" hidden></div>
+    <div class="hyp-foot">
+      <span class="hint" role="status" id="hypMessage"></span>
+      <button type="button" id="hypCancel">取消</button>
+      <button type="submit" id="hypSave" class="primary" aria-keyshortcuts="Control+S Meta+S">保存假设</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="resultDialog" aria-labelledby="resultTitle" class="project-dialog">
   <div class="result-bar"><h2 id="resultTitle"></h2>
     <button type="button" id="closeResult" title="关闭" aria-label="关闭研究结果" class="result-icon">
@@ -1193,6 +1256,7 @@ async function request(path, body){
   const data=await res.json();
   if(!res.ok){
     const error=Error(data.error||'请求失败');
+    error.status=res.status;
     error.sshSetup=data.ssh_setup===true;
     throw error;
   }
@@ -1375,4 +1439,5 @@ draw();
 <script src="/research.js"></script>
 <script src="/results.js"></script>
 <script src="/project-home.js"></script>
+<script src="/hypothesis-history.js"></script>
 <script src="/research-workspace.js"></script><script src="/shortcuts.js"></script></html>
