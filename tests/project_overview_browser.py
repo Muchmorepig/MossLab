@@ -142,6 +142,7 @@ def run(folder, python):
         output = os.environ.get("MOSSLAB_OVERVIEW_SCREENSHOTS")
         if output and not python:
             expect(get("#recentResults")).to_contain_text("登记结果")
+            page.mouse.move(0, 0)
             page.evaluate("document.fonts.ready")
             page.screenshot(path=Path(output) / "overview.png", animations="disabled")
             page.set_viewport_size({"width": 390, "height": 760})

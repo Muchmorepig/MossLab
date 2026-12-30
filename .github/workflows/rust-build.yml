@@ -32,6 +32,14 @@ jobs:
         run: python tests/storage_smoke.py
       - name: Check Python compatibility for project archives
         run: python tests/storage_smoke.py --python
+      - name: Provide Chinese glyphs for overview screenshots
+        if: runner.os == 'Linux' && github.event_name == 'pull_request'
+        continue-on-error: true
+        run: |
+          if [ -z "$(fc-list :lang=zh)" ]; then
+            sudo apt-get -qq update
+            sudo apt-get -qq install -y --no-install-recommends fonts-noto-cjk
+          fi
       - name: Exercise project tree over SSH in Chrome
         if: runner.os == 'Linux'
         run: |
