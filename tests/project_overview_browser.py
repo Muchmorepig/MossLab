@@ -105,7 +105,8 @@ def check_overview(page):
 
 def run(folder, python):
     # macOS temporary directories can be reached through the /var symlink.
-    with serve(folder.resolve(), python) as (api, base), sync_playwright() as pw:
+    with serve(folder.resolve(), python, desktop=not python) as (api, url), sync_playwright() as pw:
+        base = url.partition("#")[0].rstrip("/")
         empty, saved = "空白课题", "地钱发育过程中的性别二态性"
         api("projects", name=empty)
         pid = api("projects", name=saved)["id"]
@@ -130,7 +131,7 @@ def run(folder, python):
         page.set_default_timeout(8000)
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto(base)
+        page.goto(url)
         get = page.locator
         projects = get("#savedProjects")
         projects.get_by_role("button", name=empty, exact=True).click()
