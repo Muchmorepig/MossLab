@@ -2,9 +2,9 @@ name: MossLab native build
 on:
   push:
     branches: [main]
-    paths: ['Cargo.*', 'build.rs', 'tools/prepare_web.py', 'src/**', 'mosslab/**', 'tests/*.py', '.github/workflows/rust-build.yml']
+    paths: ['Cargo.*', 'build.rs', 'tools/prepare_web.py', 'tools/macos/**', 'src/**', 'mosslab/**', 'tests/*.py', '.github/workflows/rust-build.yml']
   pull_request:
-    paths: ['Cargo.*', 'build.rs', 'tools/prepare_web.py', 'src/**', 'mosslab/**', 'tests/*.py', '.github/workflows/rust-build.yml']
+    paths: ['Cargo.*', 'build.rs', 'tools/prepare_web.py', 'tools/macos/**', 'src/**', 'mosslab/**', 'tests/*.py', '.github/workflows/rust-build.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,6 +19,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build release
         run: cargo build --locked --release
+      - name: Check both entry points
+        run: python tests/launcher_smoke.py
+      - name: Check local terminal and standalone targets
+        if: runner.os == 'Linux'
+        run: |
+          python3 tests/local_terminal.py
+          cargo test --locked --release --bin mosslab mossterm
       - name: Check existing database and local API
         run: python tests/native_smoke.py
       - name: Check local project folders, memory and recovery
@@ -30,6 +37,7 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/tree-browser"
           "$RUNNER_TEMP/tree-browser/bin/pip" install playwright==1.58.0
+          "$RUNNER_TEMP/tree-browser/bin/python" tests/local_terminal_browser.py
           "$RUNNER_TEMP/tree-browser/bin/python" tests/tree_browser.py
       - name: Exercise Windows desktop, SSH and HTTP compatibility mode
         if: runner.os == 'Windows'
@@ -54,18 +62,47 @@ jobs:
           & $python -m pip install playwright==1.58.0 asyncssh==2.22.0
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $python tests/windows_tree.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $python tests/mossterm_browser.py
       - name: Record size and checksum
         shell: python
         run: |
           import hashlib, os, pathlib
-          exe = pathlib.Path("target/release") / ("mosslab.exe" if os.name == "nt" else "mosslab")
-          data = exe.read_bytes()
-          line = f"{exe.name}: {len(data)} bytes ({len(data)/1048576:.2f} MiB), SHA256 {hashlib.sha256(data).hexdigest()}"
-          print(line)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
-              print(line, file=f)
+              for name in ("mosslab", "mossterm"):
+                  exe = pathlib.Path("target/release") / (name + (".exe" if os.name == "nt" else ""))
+                  data = exe.read_bytes()
+                  line = f"{exe.name}: {len(data)} bytes ({len(data)/1048576:.2f} MiB), SHA256 {hashlib.sha256(data).hexdigest()}"
+                  print(line)
+                  print(line, file=f)
       - uses: actions/upload-artifact@v4
         with:
           name: mosslab-${{ matrix.os }}
-          path: target/release/${{ runner.os == 'Windows' && 'mosslab.exe' || 'mosslab' }}
+          path: |
+            target/release/${{ runner.os == 'Windows' && 'mosslab.exe' || 'mosslab' }}
+            target/release/${{ runner.os == 'Windows' && 'mossterm.exe' || 'mossterm' }}
+          if-no-files-found: error
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Apple Silicon release and check both modes
+        run: |
+          test "$(uname -m)" = arm64
+          cargo build --locked --release
+          python3 tests/launcher_smoke.py
+          python3 tests/local_terminal.py
+          python3 tests/native_smoke.py
+      - name: Bundle browser launchers with executable permissions
+        run: |
+          mkdir -p dist/MossLab/bin
+          install -m 755 target/release/mosslab dist/MossLab/bin/
+          install -m 755 tools/macos/*.command dist/MossLab/
+          cd dist
+          /usr/bin/ditto -c -k --keepParent MossLab MossLab-macOS-arm64.zip
+          shasum -a 256 MossLab-macOS-arm64.zip >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mosslab-macos-arm64
+          path: dist/MossLab-macOS-arm64.zip
           if-no-files-found: error

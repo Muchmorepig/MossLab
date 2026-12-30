@@ -151,27 +151,34 @@ int main(void) {
     # Exercise the placeholder in the right pane with TUI mouse tracking active.
     # The draft comparison below also detects stray mouse reports sent to Codex.
     panel = page.locator("#figurePanel")
+    # Closing the top preview schedules a resize and then an xterm reflow.
+    # The text nodes have no pointer events. Measure their real screen cells
+    # only after the surface has regained its full height.
+    screen_rows = visible.locator(".xterm-rows > div")
+    full_height = screen_rows.count()
     for action in ("placeholder", "toolbar", "path"):
         if action == "toolbar":
             page.locator("#termFigure").click()
         else:
             direct = action == "path"
             text = "plot/test.pdf" if direct else "No preview available for this file"
-            target = visible.locator(".xterm-rows > div").filter(has_text=text)
+            target = screen_rows.filter(has_text=text)
             expect(target).to_be_visible()
-            box = target.bounding_box()
             if direct:
                 page.keyboard.down("Control")
             try:
+                target.scroll_into_view_if_needed()
+                box = target.bounding_box()
                 page.mouse.click(box["x"] + (30 if direct else 150), box["y"] + box["height"] / 2)
             finally:
                 if direct:
                     page.keyboard.up("Control")
-        expect(panel).to_be_visible()
+        expect(panel, f"Manual Codex PDF from {action}").to_be_visible()
         expect(page.locator("#figurePath")).to_have_value("plot/test.pdf")
         expect(page.locator("#figureStage canvas")).to_be_visible(timeout=15000)
         page.locator("#figureClose").click()
         expect(panel).to_be_hidden()
+        expect(screen_rows).to_have_count(full_height)
         expect(visible.locator("textarea")).to_be_focused()
     pasted = paste_png(page, visible, "attachment-ready")
     assert not output.exists()

@@ -90,10 +90,10 @@ pub(super) fn read_page(host: &str, root: &str, parts: &Value, offset: u64) -> R
     }
     let payload = STANDARD.encode(json!({"root":root,"parts":parts,"offset":offset}).to_string());
     let script = format!("{SCRIPT}\nrun('{payload}')\n");
-    let mut child = ssh_connection(host)
-        .arg("python3 -I -")
+    let local = super::mossterm::is_local(host);
+    let mut child = super::local_terminal::script(host)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
-        .spawn().map_err(|_| bad("无法启动本机 OpenSSH 客户端"))?;
+        .spawn().map_err(|_| bad(super::local_terminal::launch_error(host)))?;
 
     let mut input = child.stdin.take().expect("piped stdin");
     let output = child.stdout.take().expect("piped stdout");
@@ -126,6 +126,7 @@ pub(super) fn read_page(host: &str, root: &str, parts: &Value, offset: u64) -> R
         thread::sleep(Duration::from_millis(50));
     };
     if !status.success() {
+        if local { return Err(bad("本机目录读取失败。请检查本机 python3 版本和文件夹权限。")); }
         let stderr = diagnostics.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
         return Err(bad(ssh_failure(status.code(), &stderr)));
     }
@@ -135,6 +136,7 @@ pub(super) fn read_page(host: &str, root: &str, parts: &Value, offset: u64) -> R
         .map_err(|_| bad("服务器返回的目录数据格式异常。请检查非交互 SSH 登录时是否输出了额外文字。"))?;
     if value["entries"].is_array() { return Ok(value); }
     Err(bad(match value["error"].as_str() {
+        Some("python_version") if local => "请在本机使用 Python 3.7 或以上版本。",
         Some("python_version") => "服务器上的 python3 版本过低，请使用 Python 3.7 或以上版本。",
         Some("没有读取该目录的权限") => "没有读取该目录的权限",
         Some("目录不存在、已移动或是符号链接") => "目录不存在、已移动或是符号链接",
@@ -153,6 +155,11 @@ pub(super) fn verified_root(obj: &Value) -> Result<(&str,&str,Value)> {
     Ok((host,root,page))
 }
 
+pub(super) fn tree_page(host: &str, root: &str, obj: &Value) -> Result<Value> {
+    let offset = obj.get("offset").map_or(Some(0), Value::as_u64).ok_or_else(|| bad("无效的分页位置"))?;
+    read_page(host, root, &obj["parts"], offset)
+}
+
 pub(super) fn handle(db: &Connection, path: &str, obj: &Value) -> Result<Response> {
     let id = obj["project"].as_i64().ok_or_else(|| bad("请选择课题"))?;
     let result = if path == "/api/directory" {
@@ -168,14 +175,15 @@ pub(super) fn handle(db: &Connection, path: &str, obj: &Value) -> Result<Respons
         let (host, root): (String, String) = db.query_row(
             "SELECT host,root FROM project_directory WHERE project=?", [id], |r| Ok((r.get(0)?,r.get(1)?))
         ).optional()?.ok_or_else(|| bad("请先关联服务器目录"))?;
+        // The compatibility tree has no launch key and must never accept local targets.
+        if !valid_host(&host) { return Err(bad("无效的 SSH 主机")); }
         // A second window may have changed the project binding since this tree opened.
         if (obj.get("host").is_some() && obj["host"] != host)
             || (obj.get("root").is_some() && obj["root"] != root)
         {
             return Err(bad("服务器目录已更改，请重新打开课题"));
         }
-        let offset = obj.get("offset").map_or(Some(0), Value::as_u64).ok_or_else(|| bad("无效的分页位置"))?;
-        read_page(&host, &root, &obj["parts"], offset)?
+        tree_page(&host, &root, obj)?
     };
     Ok(json_response(StatusCode::OK, result))
 }

@@ -38,13 +38,16 @@ window.remoteFiles = (() => {
   const pathIcon = () => icon('M7 5h10a4 4 0 0 1 0 8H7a3 3 0 0 0 0 6h10M7 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0M21 19a2 2 0 1 1-4 0 2 2 0 1 1 4 0');
   const pathDialog = $('pathDialog'), pathStatus = $('pathStatus');
   let copyRequest = 0;
-  function showPaths(paths) {
-    $('pathSource').textContent = paths.host;
+  function showPaths(paths, doc=document) {
+    if (pathDialog.open) { pathDialog.ownerDocument.defaultView.focus(); return; }
+    window.mossTerm?.placeDialog(pathDialog, doc);
+    $('pathSource').textContent = paths.host==='@local'?'本机':paths.host;
     $('pathAbsolute').textContent = paths.absolute;
     $('pathRelative').textContent = paths.relative;
     $('copyAbsolute').disabled = $('copyRelative').disabled = paths.lossy;
     pathStatus.textContent = paths.lossy
       ? '文件或目录名包含无法用 UTF-8 显示的字符。路径仅供查看，已停用复制。'
+      : paths.host==='@local'?'相对路径以当前本机目录为起点。'
       : paths.local ? '相对路径以当前课题的本地文件夹为起点。'
       : '相对路径以课题关联的 '+(paths.nas?'NAS':'SSH')+' 根目录为起点，点号（.）表示根目录本身。';
     pathDialog.showModal();
@@ -54,7 +57,7 @@ window.remoteFiles = (() => {
       // A directory's path button lives inside its expandable summary.
       event.preventDefault();
       event.stopPropagation();
-      showPaths(paths);
+      showPaths(paths,b.ownerDocument);
     },'查看路径 '+label);
     b.className = 'remote-path';
     b.setAttribute('aria-haspopup','dialog');
@@ -63,17 +66,17 @@ window.remoteFiles = (() => {
     return b;
   }
   async function copyPath(field, label) {
-    const request = ++copyRequest;
+    const request = ++copyRequest, doc = field.ownerDocument;
     try {
-      await navigator.clipboard.writeText(field.textContent);
+      await doc.defaultView.navigator.clipboard.writeText(field.textContent);
       if (request===copyRequest) pathStatus.textContent = '已复制'+label;
     } catch {
-      if (request!==copyRequest || !pathDialog.open) return;
+      if (request!==copyRequest || !pathDialog.open || field.ownerDocument!==doc) return;
       // The clipboard API may be unavailable in a browser or WebView.
       field.focus();
-      const range = document.createRange();
+      const range = doc.createRange();
       range.selectNodeContents(field);
-      const selection = window.getSelection();
+      const selection = doc.getSelection();
       selection.removeAllRanges();
       selection.addRange(range);
       pathStatus.textContent = '已选中'+label+'，请按 '+(navigator.platform.startsWith('Mac')?'⌘':'Ctrl')+'+C 手动复制。';
@@ -161,7 +164,7 @@ window.remoteFiles = (() => {
   }
   function message(text, error=false) {
     clearTimeout(noticeTimer);
-    (quickDialog.open ? quickDialog : document.body).append(notice);
+    (quickDialog.open ? quickDialog : server.ownerDocument.body).append(notice);
     notice.hidden = false;
     notice.classList.toggle('failed',error);
     notice.querySelector('span').textContent = text;
@@ -232,6 +235,7 @@ window.remoteFiles = (() => {
     if (restore) treeToggle.focus({preventScroll:true});
   }
   function toggleTree() {
+    if(window.mossTerm?.mounted)return window.mossTerm.toggleTree();
     const current=treePreview.active();
     if (!current || quickDialog.open) return;
     if (compactTree.matches) {
@@ -297,7 +301,7 @@ window.remoteFiles = (() => {
     if (!saved) return;
     const {focus,left,top}=saved;
     saved=null;
-    if (quickDialog.contains(notice)) document.body.append(notice);
+    if (quickDialog.contains(notice)) server.ownerDocument.body.append(notice);
     quickPane.remove();
     placeholder.replaceWith(pane);
     quickDialog.close();
@@ -325,7 +329,7 @@ window.remoteFiles = (() => {
     let current;
     downloadButton.prepend(down());
     field('filePath').prepend(pathIcon());
-    field('filePath').onclick = () => { if (current) showPaths(current.file.paths); };
+    field('filePath').onclick = () => { if (current) showPaths(current.file.paths,field('filePath').ownerDocument); };
     field('fileSearchAgain').hidden=!key;
     field('fileTreeToggle').hidden=quick;
     field('fileClose').onclick = () => close(true);
@@ -394,14 +398,14 @@ window.remoteFiles = (() => {
       }
       if (!quick) origin.setAttribute('aria-current','true');
       field('fileTitle').textContent = field('fileTitle').title = file.name;
-      field('filePathText').textContent = (quick?(file.body.local?'本地 · ':'服务器 · '):'')+file.paths.relative;
+      field('filePathText').textContent = (quick?(file.body.local||file.body.host==='@local'?'本地 · ':'服务器 · '):'')+file.paths.relative;
       downloadButton.lastChild.textContent=file.body.local?'另存为':'下载原文件';
       field('filePath').title = file.paths.absolute;
       field('fileBadge').textContent = /^[a-z0-9]{1,5}$/.test(file.ext) ? file.ext.toUpperCase() : 'FILE';
       field('fileBadge').dataset.format = file.ext;
       view.className='file-empty';
       view.setAttribute('aria-busy','true');
-      view.append(node('span',file.body.local?'正在读取本地文件…':file.body.nas?'正在读取 NAS 文件…':'正在通过 SSH 读取文件…'));
+      view.append(node('span',file.body.local||file.body.host==='@local'?'正在读取本地文件…':file.body.nas?'正在读取 NAS 文件…':'正在通过 SSH 读取文件…'));
       pane.hidden = false;
       if (quick) showQuick(origin);
       else {

@@ -1,7 +1,7 @@
 //! Read-only, project-bound local, SSH and NAS files. Never put an SSH key, a remote path
 //! or a user-supplied local destination in a download URL.
 use super::{
-    bad, directory, internal, json_response, response, terminal, workbook::Workbook, App, Result,
+    bad, internal, json_response, response, terminal, workbook::Workbook, App, Result,
 };
 use axum::{
     body::Body,
@@ -200,14 +200,13 @@ async fn ssh_request(host: &str, request: Value) -> Result<(Child, BufReader<Chi
 
 async fn ssh_script(host: &str, script: &str, request: Value) -> Result<(Child, BufReader<ChildStdout>)> {
     let payload = STANDARD.encode(request.to_string());
-    let mut child = Command::from(directory::ssh_connection(host))
-        .arg("python3 -I -")
+    let mut child = Command::from(super::local_terminal::script(host))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|_| bad("无法启动本机 OpenSSH 客户端。"))?;
+        .map_err(|_| bad(super::local_terminal::launch_error(host)))?;
     let mut input = child.stdin.take().ok_or_else(|| bad(LOST))?;
     let output = BufReader::new(child.stdout.take().ok_or_else(|| bad(LOST))?);
     let script = format!("{script}\nrun('{payload}')\n");
@@ -249,27 +248,31 @@ pub(super) async fn search(app: App, body: &[u8]) -> Result<Response> {
 
 async fn search_ssh(host: &str, root: &str, query: &str) -> Result<Response> {
     const LIMIT: u64 = 512 * 1024;
-    const FAILED: &str = "无法搜索课题目录，请检查 SSH 连接、目录权限和远端 Python 3。";
+    let failed = if super::mossterm::is_local(host) {
+        "无法搜索本机目录，请检查文件夹权限和 python3。"
+    } else {
+        "无法搜索课题目录，请检查 SSH 连接、目录权限和远端 Python 3。"
+    };
     let request = json!({"root":root,"query":query});
     let (mut child, output) = ssh_script(host, SEARCH_SCRIPT, request).await?;
     let mut bytes = Vec::new();
-    output.take(LIMIT + 1).read_to_end(&mut bytes).await.map_err(|_| bad(FAILED))?;
-    if bytes.len() as u64 > LIMIT || !child.wait().await.map_err(|_| bad(FAILED))?.success() {
-        return Err(bad(FAILED));
+    output.take(LIMIT + 1).read_to_end(&mut bytes).await.map_err(|_| bad(failed))?;
+    if bytes.len() as u64 > LIMIT || !child.wait().await.map_err(|_| bad(failed))?.success() {
+        return Err(bad(failed));
     }
     // Only expose validated components. The server cannot supply an unrelated
     // display path or change the project, host or root of a later preview.
-    let data: Value = serde_json::from_slice(&bytes).map_err(|_| bad(FAILED))?;
-    let matches = data["matches"].as_array().filter(|a| a.len() <= 60).ok_or_else(|| bad(FAILED))?;
-    let truncated = data["truncated"].as_bool().ok_or_else(|| bad(FAILED))?;
-    let scanned = data["scanned"].as_u64().filter(|&n| n <= 250_000).ok_or_else(|| bad(FAILED))?;
-    let skipped = data["skipped"].as_u64().ok_or_else(|| bad(FAILED))?;
+    let data: Value = serde_json::from_slice(&bytes).map_err(|_| bad(failed))?;
+    let matches = data["matches"].as_array().filter(|a| a.len() <= 60).ok_or_else(|| bad(failed))?;
+    let truncated = data["truncated"].as_bool().ok_or_else(|| bad(failed))?;
+    let scanned = data["scanned"].as_u64().filter(|&n| n <= 250_000).ok_or_else(|| bad(failed))?;
+    let skipped = data["skipped"].as_u64().ok_or_else(|| bad(failed))?;
     let mut results = Vec::with_capacity(matches.len());
     for parts in matches {
         basename(parts)?;
         let mut names = Vec::new();
-        for part in parts.as_array().ok_or_else(|| bad(FAILED))? {
-            let raw = STANDARD.decode(part.as_str().ok_or_else(|| bad(FAILED))?).map_err(|_| bad(FAILED))?;
+        for part in parts.as_array().ok_or_else(|| bad(failed))? {
+            let raw = STANDARD.decode(part.as_str().ok_or_else(|| bad(failed))?).map_err(|_| bad(failed))?;
             names.push(String::from_utf8_lossy(&raw).into_owned());
         }
         results.push(json!({"parts":parts,"names":names}));

@@ -16,7 +16,7 @@ const TRANSPORT: &str = include_str!("../mosslab/wechat_ilink.py");
 const TASKS: &str = include_str!("../mosslab/wechat_tasks.py");
 const SOCKET: &str = include_str!("../mosslab/codex_socket.py");
 const FAILED: &str = "远端设置失败，请检查 SSH、Python 3.8+、SQLite 和主目录权限。";
-static SAVE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static SAVE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Default)]
 pub(super) struct Settings {
@@ -37,6 +37,15 @@ pub(super) fn settings(path: &Path, v: &Value, create: bool) -> Result<Settings>
     let id = v["project"].as_i64().ok_or_else(|| bad("课题无效"))?;
     let host = v["host"].as_str().ok_or_else(|| bad("主机无效"))?;
     let root = v["root"].as_str().ok_or_else(|| bad("目录无效"))?;
+    // Both the session center and the mobile relay are remote-only.
+    if !directory::valid_host(host) { return Err(bad("此项功能仅支持 SSH 连接。")); }
+    if id < 0 {
+        return db.query_row(
+            "SELECT slot,persistent,wechat FROM mossterm_target WHERE id=-? AND host=? AND root=?",
+            params![id,host,root],
+            |r| Ok(Settings {slot:r.get(0)?, persistent:r.get(1)?, wechat:r.get(2)?}),
+        ).optional()?.ok_or_else(|| bad("独立连接已移除，请重新连接。"));
+    }
     if create {
         db.execute("INSERT OR IGNORE INTO mobile_terminal(project,host,root,slot)
                     VALUES(?,?,?,lower(hex(randomblob(16))))", params![id,host,root])?;
@@ -122,11 +131,18 @@ pub(super) async fn handle(app: App, body: &[u8]) -> Result<Response> {
         return tokio::task::spawn_blocking(move || {
             let db = connection(&app.db)?;
             if action == "unbind" {
-                db.execute("UPDATE mobile_terminal SET wechat=0 WHERE host=?", [&host])?;
+                let tx = db.unchecked_transaction()?;
+                tx.execute("UPDATE mobile_terminal SET wechat=0 WHERE host=?", [&host])?;
+                tx.execute("UPDATE mossterm_target SET wechat=0 WHERE host=?", [&host])?;
+                tx.commit()?;
                 return Ok(json_response(StatusCode::OK, json!({"ok":true})));
             }
-            db.execute("UPDATE mobile_terminal SET persistent=?,wechat=? WHERE slot=?",
-                       params![persistent,wechat,prefs.slot])?;
+            let update = if v["project"].as_i64().is_some_and(|id| id < 0) {
+                "UPDATE mossterm_target SET persistent=?,wechat=? WHERE slot=?"
+            } else {
+                "UPDATE mobile_terminal SET persistent=?,wechat=? WHERE slot=?"
+            };
+            db.execute(update, params![persistent,wechat,prefs.slot])?;
             Ok(json_response(StatusCode::OK, json!({"persistent":persistent,"wechat":wechat})))
         }).await.map_err(internal)?;
     }

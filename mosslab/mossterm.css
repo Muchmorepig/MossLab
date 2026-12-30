@@ -1,0 +1,94 @@
+/* One terminal and one tree, with an optional standalone host. */
+#mtLaunch,#mtDetachStart {display:inline-flex;align-items:center;justify-content:center;gap:8px;color:var(--ml-accent);background:transparent;border:1px solid var(--ml-line);border-radius:9px}
+#mtLaunch {width:100%;margin-top:12px;font-weight:600;padding:12px}
+#mtLaunch svg,#mtDetachStart svg,#mtBar svg {width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#mtLaunch:hover,#mtDetachStart:hover,#mtBar button:hover,#mtHome button:not(.primary):hover {background:var(--ml-hover)}
+#mtHome {min-height:100dvh;max-width:none;padding:28px 22px;display:grid;place-items:center;background:var(--ml-base,#f6f6ef);color:var(--ml-ink)}
+.mt-card {width:min(830px,100%);border:1px solid var(--ml-line);border-radius:18px;background:var(--ml-paper);box-shadow:0 16px 60px #152e2410;min-width:0}
+.mt-head,#mtBar,.mt-row,.mt-tabs {display:flex;align-items:center;gap:10px}
+.mt-head {padding:22px 28px;border-bottom:1px solid var(--ml-line)}
+.mt-mark {width:40px;height:40px;flex:none;fill:var(--ml-primary,#27563e)}
+.mt-mark path {fill:none;stroke:var(--ml-on-primary,#e1f6da);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+#mtBrand {font:650 24px/1.15 system-ui;letter-spacing:-.05em;margin:0}
+#mtLab {margin-left:auto}
+.mt-content {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+#mtForm,.mt-saved {min-width:0;padding:28px}
+.mt-saved {background:var(--ml-soft);border-radius:0 0 18px;border-left:1px solid var(--ml-line);max-height:60dvh;overflow:auto}
+#mtHome h2 {font-size:14px;color:var(--ml-muted);margin:0 0 12px}
+#mtHome #mtProjectsTitle {margin-top:24px}
+#mtHome p {margin:10px 0;font-size:13px;line-height:1.65;overflow-wrap:anywhere;color:var(--ml-muted)}
+#mtHome #mtError {color:var(--ml-error,#a33624)}
+#mtHome button:not(.primary),#mtBar button {font-size:13px;color:var(--ml-accent);background:transparent;border:0;border-radius:7px;padding:8px 10px}
+#mtHome button:disabled {opacity:.6;cursor:wait}
+.mt-tabs {border-radius:9px;padding:4px;background:var(--ml-soft);gap:4px}
+.mt-tabs button {flex:1;font-weight:600}
+#mtHome .mt-tabs button[aria-pressed=true] {background:var(--ml-paper);box-shadow:0 1px 3px #0002;color:var(--ml-ink)}
+#mtForm input {background:var(--ml-paper);color:var(--ml-ink);border-color:var(--ml-line);padding:11px}
+#mtForm label {margin:18px 0 7px;font-size:13px}
+#mtConnect {width:100%;margin-top:16px;font-weight:600;padding:12px}
+#mtCheck {text-align:center;margin-top:6px}
+.mt-row {gap:2px;border-bottom:1px solid var(--ml-line)}
+#mtHome .mt-row .mt-recent {flex:1;min-width:0;text-align:left;padding:11px 8px}
+.mt-row strong,.mt-row small {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mt-row small,#mtPath {font:13px/1.5 ui-monospace,Consolas,monospace;color:var(--ml-muted);direction:ltr}
+.mt-row strong {font-size:14px;margin-bottom:4px;color:var(--ml-ink)}
+#mtHome .mt-row .mt-forget {font-size:19px;color:var(--ml-muted)}
+#mtWorkspace {display:flex;height:100dvh;min-height:0;flex-direction:column;background:var(--ml-base,#f6f6ef);color:var(--ml-ink)}
+#mtBar {flex:none;padding:6px 10px;border-bottom:1px solid var(--ml-line);background:var(--ml-paper);gap:8px}
+#mtBar button {display:flex;padding:7px;align-items:center;white-space:nowrap}
+#mtBar strong {font:650 16px system-ui;letter-spacing:-.04em;margin-right:6px}
+#mtKind {color:var(--ml-accent);font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:25%}
+#mtPath {min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#mtBody {flex:1;min-height:0;display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:minmax(0,1fr);position:relative}
+#mtBody #terminal {grid-area:1/2;min-width:0;--term-gutter:0px}
+#mtBody #terminal #termLive:not(.expanded) {margin:0;border-radius:0}
+#mtBody #server {display:contents}
+#mtBody #server #projectFiles {grid-area:1/1;margin:0;width:clamp(220px,20vw,340px);padding:0 8px;border:0;border-right:1px solid var(--ml-line);border-radius:0;background:var(--ml-paper);display:flex;flex-direction:column;overflow:hidden}
+#mtBody #server .files-head {padding:9px 0;gap:0;flex-wrap:nowrap}
+#mtBody #server .file-actions {display:flex;flex:none}
+#mtBody #server #tree {flex:1;min-height:0;max-height:none;overflow:auto;padding-block:5px}
+#mtBody #server .branches {margin-left:4px;padding-left:6px}
+#mtBody #server .remote-row {grid-template-columns:minmax(0,1fr) auto;gap:2px;padding:0}
+#mtBody #server .remote-open {padding:7px 5px}
+#mtBody #server summary .remote-path {right:0}
+#mtBody #server :is(.file-type,.remote-save,#fileSource,#projectFileSearch,#linkDirectory,#fileTreeShade,#fileTreeDismiss,#fileTreeToggle),
+#mtWorkspace #terminal :is(#mtDetachLive,#mtDetachStart,#termMinimize,#terminalShareContext),#mtBody #server :is(#linkNas,#unlinkNas) {display:none}
+#mtBody #server #fileSource:has(#useNas[aria-pressed=true]) {display:flex}
+#mtBody #server #fileSource button {font-size:11px;padding:5px}
+#mtBody #remotePreview {grid-area:1/3;width:clamp(340px,36vw,730px);border:0;border-radius:0;border-left:1px solid var(--ml-line)}
+#mtBody #server #remotePreview .file-heading {padding:9px;gap:8px}
+#mtBody #fileBadge {display:none}
+#mtBody #fileDownload {font-size:12px;padding:6px}
+#mtBody #fileTools {padding:8px}
+#mtWorkspace.mt-tree-off #server #projectFiles {display:none}
+#mtWorkspace.mt-tree-on #mtTree {background:var(--ml-hover)}
+#mtBody #termStart {max-width:100%}
+#mtBody #termStart .term-launch {gap:7px}
+#mtBody .term-launch button {padding:8px 12px}
+#mtBody #server #treeHost {display:none}
+#mtBody #server #treeLocation {min-width:0;flex:1}
+#mtBody #server .tree-path {min-width:0}
+#mtBody #server #treeParent {display:none}
+#mtBody #server #treeFolder {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mt-only #desk > :not(#mtWorkspace) {display:none!important}
+.mt-only #desk:has(#mtWorkspace) {height:100dvh;min-height:0}
+:is(.mt-only,.mt-detached) #appSettings :is([data-pref=models],[data-pref=context],#toChat,#defaultFolderForm) {display:none}
+.mt-local #termMobile {display:none}
+@media(max-width:1100px){
+  #mtBody #remotePreview {position:absolute;grid-area:auto;inset:0 0 0 auto;z-index:4;width:min(100%,500px);box-shadow:-5px 0 25px #0002}
+}
+@media(max-width:760px){
+  #mtBody #server #projectFiles {position:absolute;inset:0 auto 0 0;z-index:3;width:min(310px,85vw);box-shadow:5px 0 18px #0002}
+  #mtBar {padding:5px;gap:4px}
+  #mtBar strong {display:none}
+  #mtBody #server #remotePreview {width:100%;max-width:100%}
+}
+@media(max-width:640px){
+  #mtHome {padding:12px}
+  .mt-head {padding:16px;gap:7px}
+  #mtBrand {font-size:20px}
+  #mtHome #mtLab {padding:5px}
+  .mt-content {grid-template-columns:minmax(0,1fr)}
+  #mtForm,.mt-saved {padding:17px}
+  .mt-saved {border-left:0;border-top:1px solid var(--ml-line);border-radius:0 0 18px 18px;max-height:none}
+}

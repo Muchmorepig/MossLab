@@ -1,0 +1,179 @@
+"""Exercise both Windows entry points against the existing disposable OpenSSH peer."""
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from urllib.parse import urlsplit
+
+import asyncssh
+from playwright.sync_api import expect, sync_playwright
+import windows_tree as fixture
+
+
+@contextmanager
+def loopback(tmp):
+    for name in ("client", "host"):
+        key = asyncssh.generate_private_key("ssh-ed25519")
+        key.write_private_key(tmp / name)
+        key.write_public_key(tmp / (name + ".pub"))
+    account = subprocess.check_output(["whoami"], text=True).strip()
+    identity = tmp / "client"
+    subprocess.run(["icacls", identity, "/inheritance:r", "/grant:r", f"{account}:F"], check=True)
+    subprocess.run(["icacls", identity, "/remove:g", "*S-1-3-4"], check=True)
+    with fixture.running([sys.executable, fixture.__file__, "--serve", str(tmp)]) as server:
+        port = int(fixture.startup_line(server))
+        known = tmp / "known"
+        known.write_bytes(f"[127.0.0.1]:{port} ".encode() + (tmp / "host.pub").read_bytes())
+        config = tmp / "SSH config"
+        config.write_text(f'Host test-lab\n HostName 127.0.0.1\n Port {port}\n User research\n'
+                          f' IdentitiesOnly yes\n IdentityFile "{identity.as_posix()}"\n'
+                          f' UserKnownHostsFile "{known.as_posix()}"\n', encoding="utf-8")
+        yield dict(os.environ, MOSSLAB_DATA_DIR=str(tmp / "data"), MOSSLAB_SSH_CONFIG=str(config))
+
+
+def finish_shell(page, tmp):
+    # The peer expects a synthetic clipboard probe before accepting the exit signal.
+    # A successful reply after re-docking proves that the original socket is usable.
+    assert page.locator("#termScreen .xterm textarea").evaluate("""(input, png) => {
+        input.focus();
+        const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+        const clipboardData = new DataTransfer();
+        clipboardData.items.add(new File([bytes], 'fixture.png', {type:'image/png'}));
+        return !input.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles:true, cancelable:true}));
+    }""", fixture.WINDOWS_PASTE_PNG)
+    expect(page.locator("#termScreen .xterm-rows")).to_contain_text("shell-paste-ok", timeout=15000)
+    marker = tmp / "finish-shells"
+    marker.touch()
+    expect(page.locator(".shell-tab [data-state=closed]")).to_have_count(1, timeout=25000)
+    marker.unlink()
+    page.locator("#termShellTabs .shell-close").click()
+    expect(page.locator("#termScreen .xterm")).to_have_count(0)
+
+
+def check_browser(page, link, base, tmp):
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    for action in ("list", "connect", "forget"):
+        result = page.request.post(base + "/api/mossterm", data={"action": action}, headers={"Origin": base})
+        assert result.status == 403
+    page.goto(link)
+    expect(page.locator("#mtHome")).to_be_visible()
+    assert not urlsplit(page.url).fragment
+    page.locator("#mtHost").fill("test-lab")
+    page.locator("#mtRoot").fill(fixture.REMOTE_ROOT)
+    page.locator("#mtConnect").click()
+    tree = page.locator("#mtWorkspace #server #tree")
+    expect(tree).to_contain_text("review.md", timeout=45000)
+    tree.get_by_role("button", name="review.md", exact=True).click()
+    expect(page.locator("#fileView")).to_contain_text("Approval test", timeout=15000)
+    page.locator("#fileClose").click()
+    page.locator("#mtWorkspace #terminal #termShell").click()
+    rows = page.locator("#termScreen .xterm-rows")
+    expect(rows).to_contain_text("shell-ready", timeout=25000)
+    finish_shell(page, tmp)
+    page.locator("#mtSwitch").click()
+    expect(page.locator("#mtHome .mt-recent").first).to_be_visible()
+    assert page.request.get(base + "/api/workspace").json()["projects"] == []
+    page.locator("#mtLab").click()
+    expect(page.locator("#landing")).to_be_visible()
+    print("PASS standalone SSH, file preview and Shell without creating a research project")
+
+    page.locator("#createStart").click()
+    page.locator("#name").fill("MossTerm integration")
+    page.locator("#newLocation").fill(str(tmp / "projects"))
+    page.locator("#registerServer summary").click()
+    page.locator("#attachHost").fill("test-lab")
+    page.locator("#attachRoot").fill(fixture.REMOTE_ROOT)
+    page.locator("#createProject").click()
+    page.locator("#terminalTab").click(timeout=45000)
+    sockets = []
+    page.on("websocket", lambda socket: sockets.append(socket))
+    page.locator("#termShell").click()
+    expect(rows).to_contain_text("shell-ready", timeout=25000)
+    page.evaluate("window.originalTerminal = document.querySelector('#termScreen .xterm'); void 0")
+    with page.expect_popup() as opened:
+        page.locator("#mtDetachLive").click()
+    popup = opened.value
+    popup.on("pageerror", lambda error: errors.append(str(error)))
+    expect(popup.locator("#mtWorkspace #termScreen .xterm-rows")).to_contain_text("shell-ready")
+    assert popup.url == base + "/mossterm-window.html"
+    assert popup.evaluate("document.querySelector('#termScreen .xterm') === opener.originalTerminal")
+    expect(page.locator("#termScreen .xterm")).to_have_count(0)
+    expect(page.locator("#tabs [aria-current=page]")).to_have_count(1)
+    popup.locator("#mtSearch").click()
+    expect(popup.locator("#fileSearchDialog")).to_be_visible()
+    popup.locator("#fileSearchClose").click()
+    popup.locator("#termSettings").click()
+    expect(popup.locator("#pref-ssh")).to_be_visible()
+    popup.locator("#closeSettings").click()
+    page.locator("#deskSettings").click()
+    expect(page.locator("#pref-general")).to_be_visible()
+    page.locator("#closeSettings").click()
+    popup.locator("#mtDock").click()
+    expect(rows).to_contain_text("shell-ready")
+    with page.expect_popup() as reopened:
+        page.locator("#mtDetachLive").click()
+    other = reopened.value
+    expect(other.locator("#mtWorkspace #termScreen .xterm-rows")).to_contain_text("shell-ready")
+    other.evaluate("window.close()")
+    expect(rows).to_contain_text("shell-ready")
+    assert page.evaluate("document.querySelector('#termScreen .xterm') === window.originalTerminal")
+    assert len(sockets) == 1 and not sockets[0].is_closed()
+    finish_shell(page, tmp)
+    print("PASS live popup and re-dock preserved one xterm instance and a working SSH socket")
+
+    # The same server path also has a separate recent-directory entry.
+    # Choosing the project must reuse its positive ID and support docking.
+    page.locator("#backHome").click()
+    page.locator("#mtLaunch").click()
+    expect(page.locator("#mtRecent .mt-recent")).to_have_count(1)
+    page.locator("#mtProjects .mt-recent").click()
+    expect(page.locator("#mtWorkspace #termShell")).to_be_visible()
+    assert page.evaluate("currentProject().id > 0 && currentProject().id === active")
+    expect(page.locator("#mtSwitch")).to_be_hidden()
+    page.locator("#mtDock").click()
+    expect(page.locator("#terminalTab")).to_have_attribute("aria-current", "page")
+    assert len(page.request.get(base + "/api/workspace").json()["projects"]) == 1
+    assert not errors, [ascii(message) for message in errors]
+    print("PASS saved project in MossTerm reuses the original project without creating a copy")
+
+
+def check_native(playwright, env):
+    port = fixture.available_port()
+    env = dict(env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=(
+        f"--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"))
+    with fixture.running([fixture.EXE], env=env, stdout=subprocess.DEVNULL) as app:
+        page = fixture.desktop_page(playwright, app, port)
+        page.locator("#projectList").get_by_role("button", name="MossTerm integration").click()
+        page.locator("#terminalTab").click()
+        page.locator("#mtDetachStart").click()
+        # WebView2's secondary window may not be exposed as a Playwright page.
+        page.wait_for_function("""() => {
+            if (!window.mossTerm?.floating) return false;
+            const button = window.mossTerm.element('mtDock');
+            return button && button.ownerDocument !== document &&
+              button.ownerDocument.location.pathname === '/mossterm-window.html' &&
+              button.getBoundingClientRect().width > 0;
+        }""")
+        page.evaluate("window.mossTerm.element('mtDock').click()")
+        expect(page.locator("#terminal #termShell")).to_be_visible()
+        fixture.close_window(app)
+        assert app.wait(timeout=15) == 0
+    print("PASS Windows WebView2 native popup and return to the embedded terminal")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="MossTerm test ", ignore_cleanup_errors=True) as folder:
+        tmp = Path(folder)
+        with loopback(tmp) as env, sync_playwright() as pw:
+            with fixture.running([fixture.EXE, "--mossterm", "--port", "0"], env=env) as app:
+                base = fixture.startup_line(app).split()[-1]
+                link = fixture.startup_line(app).split()[-1]
+                browser = pw.chromium.launch(channel="chrome", args=["--no-sandbox"])
+                try:
+                    check_browser(browser.new_page(viewport={"width": 1440, "height": 900}), link, base, tmp)
+                finally:
+                    browser.close()
+            check_native(pw, env)

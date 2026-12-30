@@ -65,7 +65,7 @@ window.projectTerminal = (() => {
   const bar = $('termStatusBar'), details = $('termDetails'), connection = $('termConnection');
   const settings = $('appSettings'), settingsAuto = $('settingsAutoCollapse');
   const divider = $('termDivider'), pin = $('termPin'), alert = $('termAlert');
-  const onPage = () => $('terminalTab').hasAttribute('aria-current');
+  const onPage = () => window.mossTerm?.mounted || $('terminalTab').hasAttribute('aria-current');
   let previous = 'overview', split = false, pinned = false, ratio = 35;
   let returnFocus = null, returnToBar = false;
   // A deliberate close keeps only the launch choice in this project. Never
@@ -97,7 +97,7 @@ window.projectTerminal = (() => {
   });
   function notifyProject() {
     const p=currentProject();
-    if (!key || !p?.root || sameTarget(binding,p)) return;
+    if (!key || !p?.root || p.local_shell || sameTarget(binding,p)) return;
     const target=binding={id:p.id,host:p.host,root:p.root};
     laneNames=[];
     // The initial choosePanel call runs before #desk is made visible.
@@ -163,7 +163,10 @@ window.projectTerminal = (() => {
   function reflectProbe() {
     const p=currentProject(), enabled=!!(key && p?.root);
     const state=sameTarget(probe,p)?probe.state:'checking';
-    const note={
+    const note=p?.local_shell ? ({
+      checking:'正在检测本机 Codex…', ready:'本机可以使用 Codex',
+      missing:'本机 PATH 中没有找到 Codex。仍可使用 Shell。', failed:'无法检测本机 Codex，请检查 Python 3 和终端环境。'
+    })[state] : {
       checking:'正在检测当前 SSH 账号的 Codex…',
       ready:'当前 SSH 账号可使用 Codex',
       missing:'当前 SSH 账号的 PATH 中没有找到 Codex。仍可使用 Shell。',
@@ -174,9 +177,10 @@ window.projectTerminal = (() => {
     $('termProbeSettings').hidden=!enabled;
     $('termProbeStatus').textContent=$('termProbeResult').textContent=note;
     $('termProbeRetry').disabled=$('termRecheckCodex').disabled=state==='checking';
+    const source=p?.local_shell?'本机':'远端';
     for (const mode of ['codex','resume']) {
       launchButtons[mode].disabled=blocked;
-      launchButtons[mode].title=blocked?note:mode==='resume'?'从远端 Codex 的会话列表中选择':'启动 Codex ('+keys.label('terminalCodex')+')';
+      launchButtons[mode].title=blocked?note:mode==='resume'?'从'+source+' Codex 的会话列表中选择':'启动 Codex ('+keys.label('terminalCodex')+')';
     }
     if (enabled && !session?.collapsed) $('termTip').textContent=launchHint(blocked);
     const cli=codex(), full=sessions.length>=maxSessions;
@@ -185,7 +189,9 @@ window.projectTerminal = (() => {
       codexTab.disabled=$('termTabResume').disabled=full || blocked;
       const reason=full?limitMessage:blocked?note+' 可在终端设置重新检测。':'';
       codexTab.title=reason || '启动 Codex ('+keys.label('terminalCodex')+')，保留已打开的 Shell';
-      $('termTabResume').title=reason || '继续远端 Codex 会话';
+      const resumeLabel='继续'+source+' Codex 会话';
+      $('termTabResume').title=reason || resumeLabel;
+      $('termTabResume').setAttribute('aria-label',resumeLabel);
     }
     notifyTabs();
   }
@@ -426,7 +432,11 @@ window.projectTerminal = (() => {
     const pending = pendingSession(), target = pending || session;
     const report = program(target), activeReport = program();
     pasteImage.hidden = !session?.ready;
-    if (!pasteImage.hidden) pasteImage.title = '粘贴图片到 Codex，并保存在 '+session.host+' 的课题目录 .mosslab/images/ (Ctrl+V)';
+    if (!pasteImage.hidden) {
+      const dest=session.host==='@local'?'本机':session.host;
+      pasteImage.setAttribute('aria-label','粘贴图片到'+(session.host==='@local'?'本机':'远端')+' Codex');
+      pasteImage.title='粘贴图片到 Codex，并保存在 '+dest+' 的工作目录 .mosslab/images/ (Ctrl+V)';
+    }
     review?.sync(!live.hidden,!!session && canAttach(session),displayed!==session);
     $('terminalTab').classList.toggle('live', connected());
     $('terminalTab').classList.toggle('attention', !!pending);
@@ -440,7 +450,7 @@ window.projectTerminal = (() => {
     const p = currentProject();
     const label = $('termPeekLabel'), indicator = $('termPeekState');
     const action = $('termAction'), hint = $('termPeekKey');
-    label.textContent = target ? target.name+' · '+target.host : p?.host ? 'SSH · ' + p.host : 'SSH 终端';
+    label.textContent = p?.local_shell ? (target ? target.name+' · 本机' : '本机终端') : target ? target.name+' · '+target.host : p?.host ? 'SSH · ' + p.host : 'SSH 终端';
     label.title = label.textContent;
     $('termCount').hidden = sessions.length<2;
     $('termCycleHint').hidden = scrollTabs().length<2;
@@ -479,7 +489,7 @@ window.projectTerminal = (() => {
 
   function attention(s) {
     if (!present(s) || s.ended || s.attention || program(s)?.blocked) return;
-    if (visible(s) && document.hasFocus() && s.surface.contains(document.activeElement) && latest.hidden) return;
+    if (visible(s) && panel.ownerDocument.hasFocus() && s.surface.contains(panel.ownerDocument.activeElement) && latest.hidden) return;
     s.attention = true;
     updateStatus();
   }
@@ -550,7 +560,8 @@ window.projectTerminal = (() => {
   const settingsProject=()=>$('desk').hidden ? null : currentProject();
   function prepareSettings() {
     const project=settingsProject(), bound=!!(key && project?.root);
-    $('sshProjectName').textContent=project?.name || '';
+    $('sshProjectName').textContent=project?.id<0?project.root:project?.name || '';
+    $('pref-ssh').querySelector('h3').textContent=project?.id<0?'所有终端':'所有课题';
     const hint=$('sshProjectHint');
     hint.hidden=bound;
     hint.textContent=bound?'':project?'请先为当前课题关联 SSH 服务器目录。':'打开已关联 SSH 服务器的课题后，可配置以下选项。';
@@ -558,11 +569,19 @@ window.projectTerminal = (() => {
     $('termProbeSettings').hidden=!bound;
     settingsAuto.checked=!!project?.terminal_auto_collapse;
     settingsAuto.disabled=!bound || autoCollapse.disabled;
-    $('termMobile').disabled=!bound || loadingMobile;
+    $('termMobile').disabled=!bound || loadingMobile || !!project?.local_shell;
+    const heading=project?.local_shell?'本机终端':'SSH 终端';
+    $('pref-ssh').querySelector('h2').textContent=heading;
+    settings.querySelector('[data-pref=ssh]').textContent=heading;
+    $('sshProjectName').parentNode.firstChild.textContent=project?.id<0?'当前目录':'当前课题';
     if(bound)checkCodex();
   }
   function applyFigureLayout(value) {
     review?.setLayout(value);
+  }
+  function saveOptions(project,changes) {
+    return project.id<0 ? window.mossTerm.command('settings',project,changes)
+      : request('/api/research/terminal-settings',{project:project.id,...changes});
   }
   async function changeFigureLayout(value) {
     const project=currentProject(), setting=$('termFigureLayout');
@@ -573,7 +592,7 @@ window.projectTerminal = (() => {
     try {
       // A browser may only allow a popup in the original user gesture.
       review?.setLayout(value);
-      const result=await request('/api/research/terminal-settings',{project:project.id,figure_layout:value});
+      const result=await saveOptions(project,{figure_layout:value});
       window.mossSettings.syncFigureLayout(result.figure_layout);
     } catch {
       const text='文件预览布局未保存，请重试。';
@@ -607,8 +626,8 @@ window.projectTerminal = (() => {
   };
   settings.addEventListener('close',()=>{
     if ($('desk').hidden || settings.open) return;
-    const focus=document.activeElement;
-    if (focus!==$('termSettings') && focus!==document.body) return;
+    const focus=panel.ownerDocument.activeElement;
+    if (settings.ownerDocument!==panel.ownerDocument || (focus!==$('termSettings') && focus!==panel.ownerDocument.body)) return;
     if (!live.hidden) focusTerminal();
     else if (!onPage()) restoreWorkFocus();
     else $('termStartSettings').focus({preventScroll:true});
@@ -617,12 +636,12 @@ window.projectTerminal = (() => {
   // Restore it only for the current, visible lane after the last modal closes.
   document.addEventListener('close',e=>{
     if (e.target.id==='codexCenter' && !e.target.open && !live.hidden &&
-        session && displayed===session && !document.querySelector('dialog:modal'))
+        session && displayed===session && !panel.ownerDocument.querySelector('dialog:modal'))
       review?.sync(true,canAttach(session),false);
   },true);
 
   function focusTerminal(reveal = false) {
-    if (live.hidden || document.querySelector('dialog:modal')) return;
+    if (live.hidden || panel.ownerDocument.querySelector('dialog:modal')) return;
     const term = session?.term;
     if (reveal && (session?.attention || program()?.blocked)) {
       // Only explicit navigation to a notification can jump past scrollback.
@@ -649,6 +668,7 @@ window.projectTerminal = (() => {
     dest.focus({preventScroll:true});
   }
   function minimize(restore=true) {
+    if(window.mossTerm?.mounted){ window.mossTerm.toggleTree();return; }
     split = pinned = returnToBar = false;
     expand(false);
     if (onPage()) choosePanel(previous);
@@ -711,11 +731,11 @@ window.projectTerminal = (() => {
 
   // Reserve only the workbench shortcuts. All other keys, including Escape
   // and Ctrl+C, still belong to the focused terminal application.
-  document.addEventListener('keydown', e => {
+  function terminalShortcut(e) {
     if ($('desk').hidden || !keys.usable(e)) return;
     const id = keys.action(e);
     const fixed = e.ctrlKey && e.altKey && !e.shiftKey;
-    if ((!id && !fixed) || document.querySelector('dialog:modal')) return;
+    if ((!id && !fixed) || e.target.ownerDocument?.querySelector('dialog:modal')) return;
     const available = session && !session.collapsed;
     let action;
     if ((id==='terminalShell' || id==='terminalCodex') && key && currentProject()?.root) {
@@ -761,7 +781,8 @@ window.projectTerminal = (() => {
     e.preventDefault();
     e.stopPropagation();
     if (!e.repeat) action();
-  }, true);
+  }
+  document.addEventListener('keydown',terminalShortcut,true);
 
   function show(section) {
     notifyProject();
@@ -780,11 +801,14 @@ window.projectTerminal = (() => {
     }
     const p = currentProject();
     const bound = !!p?.root;
-    $('termHost').textContent = p?.host || '';
+    $('termStart').querySelector('h1').textContent = p?.local_shell?'本机终端':'SSH 终端';
+    $('terminal').setAttribute('aria-label',p?.local_shell?'本机终端':'SSH 终端');
+    $('termPreference').title=(p?.id<0?'仅对这个目录生效。':'仅对本课题生效。')+'遇到错误或正在回看输出时，终端会保持展开。';
+    $('termHost').textContent = p?.local_shell?'本机':p?.host || '';
     $('termPath').textContent = p?.root || '';
     $('termDestination').hidden = !bound;
     $('termBind').hidden = bound;
-    $('terminalShareContext').hidden = !bound || !key;
+    $('terminalShareContext').hidden = !bound || !key || p.id<0;
     $('termLast').hidden = !session?.collapsed;
     $('termPreference').hidden = !bound || !key;
     autoCollapse.checked = !!p?.terminal_auto_collapse;
@@ -794,6 +818,7 @@ window.projectTerminal = (() => {
     }
     $('termIntro').textContent = !bound
       ? '关联服务器上的课题目录，即可打开 Shell。'
+      : p.local_shell ? 'Shell 和 Codex 在这台电脑上运行。要粘贴截图，请使用「启动 Codex」。'
       : closedMode && closedPersistent ? '已断开终端。重新连接 Codex 可接回仍在运行的 tmux 会话。'
       : closedMode ? '会话已关闭。重新连接将在当前课题目录中开启新会话。'
       : session?.collapsed ? '可回看上次输出，或在当前课题目录中开启新会话。'
@@ -812,7 +837,7 @@ window.projectTerminal = (() => {
     autoCollapse.disabled = settingsAuto.disabled = true;
     $('termError').textContent = $('termSettingsError').textContent = '';
     try {
-      await request('/api/research/terminal-settings', {project:project.id, auto_collapse:value});
+      await saveOptions(project,{auto_collapse:value});
       if (settingsProject()?.id === project.id) currentProject().terminal_auto_collapse = value;
     } catch {
       if (settingsProject()?.id === project.id) {
@@ -828,6 +853,7 @@ window.projectTerminal = (() => {
 
   function connected() { return sessions.some(s => !s.ended); }
   function disconnectNotice() {
+    if(currentProject()?.local_shell)return '本机终端会关闭，正在运行的程序可能停止。';
     const kept=codices().filter(s=>s.persistent && s.ready).length;
     if (!kept) return '所有 SSH 会话都会断开，远端程序可能停止。';
     return 'SSH 连接将断开，'+kept+' 个 Codex 会话将保留在服务器的 tmux 中。' +
@@ -891,8 +917,8 @@ window.projectTerminal = (() => {
     $('termFocus').setAttribute('aria-label', label);
     $('termFocus').querySelector('path').setAttribute('d', on
       ? 'M4 9h5V4m6 0v5h5m0 6h-5v5m-6 0v-5H4' : 'M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5');
-    work.inert = on;
-    document.querySelector('.desk-top').inert = on;
+    work.inert = on && !window.mossTerm?.floating;
+    document.querySelector('.desk-top').inert = work.inert;
     divider.hidden = pin.hidden = on || panel.dataset.mode !== 'split';
   }
 
@@ -910,8 +936,8 @@ window.projectTerminal = (() => {
     closedMode = closedRequest = null;
     if (focus && !onPage()) split = true;
     $('termLast').hidden = true;
-    $('termLabel').textContent = next.host;
-    $('termLabel').title = next.host+' · '+next.root;
+    $('termLabel').textContent = next.host==='@local'?'本机':next.host;
+    $('termLabel').title = $('termLabel').textContent+' · '+next.root;
     $('termRoot').textContent = $('termRoot').title = next.root;
     $('termState').dataset.state = next.state;
     $('termState').textContent = $('termState').title = next.message;
@@ -994,8 +1020,8 @@ window.projectTerminal = (() => {
     if (!present(s)) return false;
     const prompt = s.persistent
       ? '断开 '+tabName(s)+' 会清空本地输出，此会话将保留在服务器的 tmux 中。要结束会话，请返回 Codex 输入 /exit。确定断开？'
-      : '关闭 '+tabName(s)+' 将清空本次输出，远程前台程序可能停止。确定关闭？';
-    if (s.ready && !confirm(prompt)) {
+      : '关闭 '+tabName(s)+' 将清空本次输出，前台程序可能停止。确定关闭？';
+    if (s.ready && !panel.ownerDocument.defaultView.confirm(prompt)) {
       focusTerminal();
       return false;
     }
@@ -1022,7 +1048,7 @@ window.projectTerminal = (() => {
 
   function collapse() {
     if (!session?.ended || session.collapsed) return;
-    const moveFocus = live.contains(document.activeElement);
+    const moveFocus = live.contains(panel.ownerDocument.activeElement);
     if(panes.split() && panes.find(session)){
       const neighbor=panes.remove(session);
       activate(neighbor,moveFocus);
@@ -1099,7 +1125,7 @@ window.projectTerminal = (() => {
 
   function canAttach(s) {
     return visible(s) && s.ready && sameTarget(s) && !program(s)?.blocked &&
-      s.socket.readyState===WebSocket.OPEN && !document.querySelector('dialog:modal');
+      s.socket.readyState===WebSocket.OPEN && !panel.ownerDocument.querySelector('dialog:modal');
   }
 
   function uploadImage(s,file,context='') {
@@ -1124,7 +1150,7 @@ window.projectTerminal = (() => {
   }
 
   function stillTarget(s,job) {
-    return canAttach(s) && job.visit===s.visited && s.surface.contains(document.activeElement);
+    return canAttach(s) && job.visit===s.visited && s.surface.contains(panel.ownerDocument.activeElement);
   }
   async function sendImage(s,job) {
     job.phase='upload';
@@ -1197,11 +1223,13 @@ window.projectTerminal = (() => {
   // Ctrl+Shift+V and the toolbar button use the asynchronous clipboard API.
   // For mixed spreadsheet content, the normal shortcuts prefer plain text.
   async function readClipboard(s,imageOnly=false) {
-    const visit = s.visited;
-    const active = () => visible(s) && s.ready && s.visited===visit && s.surface.contains(document.activeElement);
+    const visit = s.visited, doc = s.surface.ownerDocument;
+    const active = () => visible(s) && s.ready && s.visited===visit &&
+      s.surface.ownerDocument===doc && s.surface.contains(doc.activeElement);
     try {
-      if (navigator.clipboard.read) {
-        const items = await navigator.clipboard.read();
+      const clipboard = doc.defaultView.navigator.clipboard;
+      if (clipboard.read) {
+        const items = await clipboard.read();
         const text = items.find(item=>item.types.includes('text/plain'));
         if (!imageOnly && text) {
           const value = await (await text.getType('text/plain')).text();
@@ -1218,7 +1246,7 @@ window.projectTerminal = (() => {
         return;
       }
       if (imageOnly) return imageNotice('请在 Codex 输入框中按 Ctrl+V 粘贴截图。',true);
-      const text = await navigator.clipboard.readText();
+      const text = await clipboard.readText();
       if (active()) s.term.paste(text);
     } catch {
       if (active()) imageNotice('无法读取剪贴板，请在终端中按 Ctrl+V 粘贴。',true);
@@ -1253,7 +1281,7 @@ window.projectTerminal = (() => {
     resetCopy();
     const request=copyRequest;
     let failed=false;
-    try { await navigator.clipboard.writeText(text); }
+    try { await s.surface.ownerDocument.defaultView.navigator.clipboard.writeText(text); }
     catch { failed=true; }
     if (request!==copyRequest || !visible(s) || s.historyView!==view) return;
     copyStatus.textContent=!failed ? '已复制' : automatic
@@ -1275,15 +1303,23 @@ window.projectTerminal = (() => {
                (s.term.modes.mouseTrackingMode!=='none' && !e.shiftKey)) return;
     gesture={s,view,x:e.clientX,y:e.clientY,word:e.detail>1};
   },true);
-  window.addEventListener('blur',resetCopy);
-  window.addEventListener('mouseup',e=>{
-    if (!gesture || e.button!==0 || !e.isTrusted) return;
+  function finishCopy(e) {
+    if (!gesture || e.button!==0 || !e.isTrusted || e.currentTarget!==screen.ownerDocument.defaultView) return;
     const {s,view,x,y,word}=gesture;
     gesture=null;
-    if (!visible(s) || s.historyView!==view || document.querySelector('dialog:modal') ||
+    if (!visible(s) || s.historyView!==view || panel.ownerDocument.querySelector('dialog:modal') ||
         (!word && Math.hypot(e.clientX-x,e.clientY-y)<3)) return;
     copySelection(s,true);
-  },true);
+  }
+  function blurCopy(e) {
+    if (e.currentTarget===screen.ownerDocument.defaultView) resetCopy();
+  }
+  // A drag may end outside the terminal but never bubbles across windows.
+  function attachCopyListeners(win) {
+    win.addEventListener('blur',blurCopy);
+    win.addEventListener('mouseup',finishCopy,true);
+  }
+  attachCopyListeners(window);
 
   function shortcut(s, e) {
     if (session !== s) return false;
@@ -1350,7 +1386,7 @@ window.projectTerminal = (() => {
     else fetchHistory();
   }
   function historySelection(view) {
-    const selection=window.getSelection();
+    const selection=view.ownerDocument.getSelection();
     if (!selection?.rangeCount || selection.isCollapsed ||
         !view.contains(selection.anchorNode) || !view.contains(selection.focusNode)) return '';
     // Check full lines, not just the selected substring: a selection may start
@@ -1378,11 +1414,11 @@ window.projectTerminal = (() => {
     return result || selected;
   }
   function openOutputFile(s,path,line,endLine) {
-    if (!visible(s) || !sameTarget(s) || document.querySelector('dialog:modal')) return;
+    if (!visible(s) || !sameTarget(s) || panel.ownerDocument.querySelector('dialog:modal')) return;
     const visit=s.visited, request=++previewRequest;
     const show=()=>{
       if (request===previewRequest && visible(s) && visit===s.visited && sameTarget(s) &&
-          !document.querySelector('dialog:modal')) review.show(path,line,endLine);
+          !panel.ownerDocument.querySelector('dialog:modal')) review.show(path,line,endLine);
     };
     if (review) return show();
     loadReview().then(show).catch(()=>{
@@ -1470,7 +1506,7 @@ window.projectTerminal = (() => {
     const job=s.historyRequest;
     if (!job || job.id!==reply.id) return;
     cancelHistory(s);
-    if (!shown(s) || !s.ready || document.querySelector('dialog:modal')) return;
+    if (!shown(s) || !s.ready || panel.ownerDocument.querySelector('dialog:modal')) return;
     if (reply.error || typeof reply.text!=='string') {
       if(visible(s))imageNotice('无法读取当前 tmux 会话的历史，请稍后重试。',true);
       return;
@@ -1488,13 +1524,13 @@ window.projectTerminal = (() => {
       if(visible(s))imageNotice('当前会话还没有更早的终端输出。');
       return;
     }
-    const focused=s.surface.contains(document.activeElement);
+    const focused=s.surface.contains(panel.ownerDocument.activeElement);
     s.historyView=view;
     s.term.element.inert=true;
     view.scrollTop=Math.max(0,bottom-Math.max(20,job.distance));
     view.onscroll=()=>{
       if (s.historyView===view && view.clientHeight && view.scrollTop+view.clientHeight>=view.scrollHeight-1)
-        leaveHistory(s,view.contains(document.activeElement));
+        leaveHistory(s,view.contains(panel.ownerDocument.activeElement));
     };
     view.oncopy=e=>{
       const text=historySelection(view);
@@ -1671,7 +1707,7 @@ window.projectTerminal = (() => {
     term.onWriteParsed(() => markPosition(s, true));
     if(shown(s))fitScreen();
     if (visible(s)) {
-      if (onPage() || panel.contains(document.activeElement) || document.activeElement===document.body) focusTerminal();
+      if (onPage() || panel.contains(panel.ownerDocument.activeElement) || panel.ownerDocument.activeElement===document.body) focusTerminal();
     }
   }
 
@@ -1762,8 +1798,8 @@ window.projectTerminal = (() => {
           s.term.options.disableStdin = false;
           send(s, JSON.stringify({cols:s.term.cols, rows:s.term.rows}));
           state(s,'ready', s.persistent ? '已连接 · tmux' : '已连接');
-          if (visible(s) && (panel.contains(document.activeElement) ||
-              document.activeElement === document.body)) focusTerminal();
+          if (visible(s) && (panel.contains(panel.ownerDocument.activeElement) ||
+              panel.ownerDocument.activeElement === document.body)) focusTerminal();
         } else if (result.error) end(s, 'error', result.error, true);
         else if (result.exit === 0) end(s, 'closed', '会话已结束');
         else end(s, 'error', '会话已结束，退出码 ' + result.exit);
@@ -1814,5 +1850,6 @@ window.projectTerminal = (() => {
     },
     close:lane=>validLane(lane) && snapshot().bound && closeSession(codex(lane)),
   };
-  return {show, leave, connected, layout, disconnectNotice, prepareSettings, changeFigureLayout, applyFigureLayout, center};
+  return {show, leave, connected, layout, terminalShortcut, focusTerminal, attachCopyListeners,
+    disconnectNotice, prepareSettings, changeFigureLayout, applyFigureLayout, center};
 })();

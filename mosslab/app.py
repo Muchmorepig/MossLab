@@ -145,7 +145,7 @@ class Handler(BaseHTTPRequestHandler):
             launch = f'<script>window.mossContextCompat="{CONTEXT_KEY}";document.currentScript.remove()</script>'
             page = (ROOT / "index.html").read_bytes().replace(b"<!--context-compat-->", launch.encode())
             return self.send_bytes(200, page, "text/html; charset=utf-8")
-        local_assets = {"/context-share.js", "/context-share.css", "/research.js", "/research-workspace.js", "/research-workspace.css",
+        local_assets = {"/file-tree.js", "/context-share.js", "/context-share.css", "/research.js", "/research-workspace.js", "/research-workspace.css",
                         "/project-home.js", "/project-home.css", "/project-suggestions.js",
                         "/workbench.css", "/chat.js", "/chat.css", "/chat-view.js",
                         "/chat-markdown.js", "/keybindings.js", "/shortcuts.js", "/shortcuts.css",

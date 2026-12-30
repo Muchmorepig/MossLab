@@ -404,8 +404,9 @@ window.mossSettings = (() => {
   }
   for(const b of dialog.querySelectorAll('[data-pref]'))b.onclick=()=>panel(b.dataset.pref);
   let opening=0;
-  async function openSettings(section='general'){
-    if(dialog.open)return;
+  async function openSettings(section='general',owner=document){
+    if(dialog.open){dialog.ownerDocument.defaultView.focus();return}
+    window.mossTerm?.placeDialog(dialog,owner);
     const generation=++opening;
     closeMenu();
     $('toChat').hidden=!active;
@@ -440,7 +441,7 @@ window.mossSettings = (() => {
   }
   for(const button of [$('termStartSettings'),$('termSettings')]){
     button.hidden=false;
-    button.onclick=()=>openSettings('ssh');
+    button.onclick=()=>openSettings('ssh',button.ownerDocument);
   }
   const label = t => choices(t.service_id).find(m=>m.model===t.model)?.label;
   async function saveShortcuts(shortcuts){

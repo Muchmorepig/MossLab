@@ -72,6 +72,11 @@ pub(super) async fn handle(app: App, body: &[u8]) -> Result<Response> {
         let (host, root) = terminal::target(&path, &v).map_err(bad)?;
         let prefs = mobile::settings(&path, &v, action != "names")?;
         let db = connection(&path)?;
+        let table = if v["project"].as_i64().is_some_and(|id| id < 0) {
+            "mossterm_terminal_names"
+        } else {
+            "codex_terminal_names"
+        };
         if action == "rename" {
             let lane = v["lane"].as_u64().filter(|n| *n < TERMINAL_LIMIT as u64)
                 .ok_or_else(|| bad("无效的会话编号"))? as i64;
@@ -79,15 +84,15 @@ pub(super) async fn handle(app: App, body: &[u8]) -> Result<Response> {
                 .filter(|s| s.chars().count() <= 24 && !s.chars().any(char::is_control))
                 .ok_or_else(|| bad("名称最多 24 个字符"))?;
             if name.is_empty() {
-                db.execute("DELETE FROM codex_terminal_names WHERE slot=? AND lane=?", params![prefs.slot,lane])?;
+                db.execute(&format!("DELETE FROM {table} WHERE slot=? AND lane=?"), params![prefs.slot,lane])?;
             } else {
-                db.execute("INSERT INTO codex_terminal_names(slot,lane,name) VALUES(?,?,?)
-                            ON CONFLICT(slot,lane) DO UPDATE SET name=excluded.name",
+                db.execute(&format!("INSERT INTO {table}(slot,lane,name) VALUES(?,?,?)
+                            ON CONFLICT(slot,lane) DO UPDATE SET name=excluded.name"),
                     params![prefs.slot,lane,name])?;
             }
         }
         let mut names = vec![String::new(); TERMINAL_LIMIT];
-        let mut stmt = db.prepare("SELECT lane,name FROM codex_terminal_names WHERE slot=?")?;
+        let mut stmt = db.prepare(&format!("SELECT lane,name FROM {table} WHERE slot=?"))?;
         let mut rows = stmt.query([&prefs.slot])?;
         while let Some(row) = rows.next()? {
             if let Some(name) = names.get_mut(row.get::<_, i64>(0)? as usize) {

@@ -42,7 +42,7 @@ def check_browser(url, project_path, tmp):
         page.goto(url)
         saved = page.locator("#savedProjects")
         expect(saved).to_be_hidden()
-        expect(page.locator("#landing").get_by_role("button")).to_have_count(4 if "#terminal=" in url else 3)
+        expect(page.locator("#landing").get_by_role("button")).to_have_count(5 if "#terminal=" in url else 3)
         expect(page.locator("#homePersonal")).to_have_accessible_name("个人空间")
         help_button = page.locator("#landingShortcuts")
         expect(help_button).to_have_accessible_name("查看快捷键")

@@ -265,8 +265,8 @@ window.createTerminalPanes = function({screen, sessions, active, activate, launc
     }
     menu.showPopover();
     const r=trigger.getBoundingClientRect();
-    menu.style.left=Math.max(6,Math.min(innerWidth-menu.offsetWidth-6,r.right-menu.offsetWidth))+'px';
-    menu.style.top=Math.max(6,Math.min(innerHeight-menu.offsetHeight-6,r.bottom+5))+'px';
+    menu.style.left=Math.max(6,Math.min(menu.ownerDocument.defaultView.innerWidth-menu.offsetWidth-6,r.right-menu.offsetWidth))+'px';
+    menu.style.top=Math.max(6,Math.min(menu.ownerDocument.defaultView.innerHeight-menu.offsetHeight-6,r.bottom+5))+'px';
     menu.querySelector('button:enabled')?.focus({preventScroll:true});
   }
   menu.onbeforetoggle=e=>trigger.setAttribute('aria-expanded',String(e.newState==='open'));

@@ -1,4 +1,4 @@
-"""Bounded Linux directory search, sent over stdin by the native SSH client."""
+"""Bounded directory search for Unix local folders and Linux SSH connections."""
 import base64
 import bisect
 import json
@@ -22,10 +22,12 @@ def project_fd(root):
     parts = [p for p in root.encode("utf-8").split(b"/") if p not in (b"", b".")]
     if b".." in parts:
         raise ValueError("invalid project root")
-    fd = os.open(b"/", DIRECTORY | os.O_PATH)
+    # macOS has no Linux O_PATH. Keep O_NOFOLLOW on every component.
+    flags = DIRECTORY | getattr(os, "O_PATH", os.O_RDONLY)
+    fd = os.open(b"/", flags)
     try:
         for part in parts:
-            child = os.open(part, DIRECTORY | os.O_PATH, dir_fd=fd)
+            child = os.open(part, flags, dir_fd=fd)
             os.close(fd)
             fd = child
         return os.open(b".", DIRECTORY | os.O_RDONLY, dir_fd=fd)
