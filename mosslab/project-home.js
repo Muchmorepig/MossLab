@@ -108,10 +108,12 @@ const projectHome=(()=>{
   const snoozed=new Set();
   function editPlan(line){
     show('edit');focusBrief();
-    const field=$('plan'),pos=line?field.value.indexOf(line):-1;
+    const field=$('plan');
     field.focus();
-    if(pos>=0)field.setSelectionRange(pos,pos+line.length);
-    else field.setSelectionRange(field.value.length,field.value.length);
+    // A draft may have been edited or reordered since the saved agenda was drawn.
+    if(line&&field.value===brief.plan.replace(/\r\n?/g,'\n')){
+      field.setSelectionRange(line.start,line.start+line.title.length);
+    }else field.setSelectionRange(field.value.length,field.value.length);
   }
   function openIdea(question){
     choosePanel('research');openResearchTab('exploreSavedTab');
@@ -134,7 +136,12 @@ const projectHome=(()=>{
   }
   function updateAgenda(){
     if(!data||!active)return;
-    const plans=(brief.plan||'').split('\n').map(line=>line.trim()).filter(Boolean);
+    const plans=[];
+    const plan=(brief.plan||'').replace(/\r\n?/g,'\n');
+    for(const match of plan.matchAll(/[^\n]+/g)){
+      const title=match[0].trim();
+      if(title)plans.push({title,start:match.index+match[0].indexOf(title)});
+    }
     const results=window.resultBook.latest().filter(r=>r.project===active);
     const questions=new Map();
     for(const r of results){
@@ -158,7 +165,7 @@ const projectHome=(()=>{
     }else if(recent){
       focusCard('继续研究',recent.version,recent.title,recent.text,recent.action,recent.open);
     }else if(plans.length){
-      focusCard('当前研究计划','v'+brief.revision,plans[0],plans[1]||'打开研究计划，查看或调整下一步安排。',
+      focusCard('当前研究计划','v'+brief.revision,plans[0].title,plans[1]?.title||'打开研究计划，查看或调整下一步安排。',
         '查看计划',()=>editPlan(plans[0]));
     }else{
       focusCard('研究方向',brief.revision?'v'+brief.revision:'',brief.direction||'这项研究想回答什么问题？',
@@ -175,7 +182,7 @@ const projectHome=(()=>{
       }
     }else{
       for(const line of plans){
-        if(!questions.has(line))rows.push({title:line,state:'研究计划',open:()=>editPlan(line)});
+        if(!questions.has(line.title))rows.push({title:line.title,state:'研究计划',open:()=>editPlan(line)});
       }
       for(const q of questions.values())rows.push(q);
     }

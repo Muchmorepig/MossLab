@@ -201,7 +201,7 @@
   color:var(--sub); font-size:15px; line-height:1.6; margin:6px 0 0;
   overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
 }
-#projectSummary :is(.overview-tools button,.agenda-controls button,.agenda-more,#focusLater) {
+#projectSummary :is(.overview-tools button,.agenda-controls button,.agenda-more),#projectSummary #focusLater {
   border:none; color:var(--sub); border-radius:7px; font-size:14px; line-height:1.5;
   display:inline-flex; justify-content:center; align-items:center; gap:6px;
   background:transparent; min-height:32px; padding:5px 8px;

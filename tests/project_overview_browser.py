@@ -108,7 +108,7 @@ def run(folder, python):
         empty, saved = "空白课题", "地钱发育过程中的性别二态性"
         api("projects", name=empty)
         pid = api("projects", name=saved)["id"]
-        plan = "比较不同峰集下的发育轨迹\n核对样本名称与分组信息\n整理组会图表与分析依据"
+        plan = "比较不同峰集下的发育轨迹\n核对样本名称与分组信息\n整理组会图表与分析依据\n  分组信息"
         api("brief", pid, revision=0, direction="Marchantia polymorpha", plan=plan, datasets="Bulk RNA-seq · ATAC-seq")
         text = "ABA 响应差异能归因于性别吗？"
         item = dict(id="pending-plan", kind="hypothesis", text=text, source="示例笔记 · 核对性别和遗传背景能否独立比较",
@@ -166,6 +166,16 @@ def run(folder, python):
         get("#agendaList .agenda-row").filter(has_text="核对样本名称").click()
         expect(get("#plan")).to_have_value(plan)
         expect(get("#plan")).to_be_focused()
+        get("#backToSummary").click()
+        # The last line is also a substring of the second line.
+        get("#agendaList .agenda-row").last.click()
+        selected = get("#plan").evaluate("el => [el.selectionStart, el.selectionEnd]")
+        assert selected == [plan.rindex("分组信息"), len(plan)]
+        get("#plan").fill("分组信息已写入草稿")
+        get("#backToSummary").click()
+        get("#agendaList .agenda-row").last.click()
+        assert get("#plan").evaluate("el => el.selectionStart === el.selectionEnd")
+        get("#plan").fill(plan)
         get("#backToSummary").click()
         get("#backHome").click()
         projects.get_by_role("button", name=empty, exact=True).click()
