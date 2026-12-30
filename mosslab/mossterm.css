@@ -134,3 +134,27 @@
   #mtBody #mtShade:not([hidden]) {display:block;position:absolute;inset:0;z-index:6;
     background:#09181245;border:0;border-radius:0;padding:0}
 }
+
+/* A single application bar in the detached Windows host. */
+#mtCaption {display:none}
+.mt-native #mtBar {height:44px;box-sizing:border-box;padding-block:0;padding-right:0;user-select:none}
+.mt-native #mtCaption {display:flex;align-self:stretch;flex:none}
+.mt-native #mtCaption button {width:44px;justify-content:center;border-radius:0;color:var(--ml-ink)}
+.mt-native #mtCaption svg {width:16px;height:16px;stroke-width:1.1;stroke-linecap:butt}
+.mt-native #mtWindowClose:hover {background:#c42b1c;color:white}
+html:not(.mt-maximized) #mtMaximize path,.mt-maximized #mtMaximize rect {display:none}
+.mt-native #termLive.expanded {top:44px}
+.mt-native .mt-edge {position:fixed;z-index:1000;user-select:none}
+.mt-maximized .mt-edge {display:none}
+.mt-n,.mt-s {left:8px;right:8px;height:4px}
+.mt-e,.mt-w {top:8px;bottom:8px;width:4px}
+.mt-ne,.mt-nw,.mt-sw,.mt-se {width:8px;height:8px}
+.mt-n,.mt-ne,.mt-nw {top:0}
+.mt-s,.mt-se,.mt-sw {bottom:0}
+.mt-e,.mt-ne,.mt-se {right:0}
+.mt-w,.mt-nw,.mt-sw {left:0}
+@media(max-width:560px){
+  .mt-native #mtCaption button {width:35px}
+  .mt-native #mtPath {display:none}
+  .mt-native #mtKind {flex:1;max-width:none}
+}

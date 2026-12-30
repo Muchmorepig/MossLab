@@ -269,7 +269,7 @@ window.remoteFiles = (() => {
   document.addEventListener('keydown', e => {
     if (!treePreview.active() || server.hidden || e.isComposing || e.defaultPrevented ||
         document.querySelector('dialog:modal') || $('terminal').contains(e.target)) return;
-    if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.code==='KeyB' &&
+    if (!window.mossTerm?.mounted && e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.code==='KeyB' &&
         !e.target.closest('input,textarea,select,[contenteditable]')) {
       e.preventDefault();
       if (!e.repeat) toggleTree();

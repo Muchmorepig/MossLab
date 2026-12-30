@@ -13,7 +13,7 @@ window.mossTerm=(()=>{
   const title=document.title, defaults={local:'',ssh:''};
   const moves=new Map();
   let target=null, popup=null, pending=null, local=false, version=0;
-  let syncStyle, busy=false;
+  let syncStyle, caption, busy=false;
   const fields=serverCheck(host,root,'Term',$('mtStatus'),$('mtError'),
     [$('mtConnect'),$('mtLab'),$('mtSsh'),$('mtLocal')]);
   const error=err=>{$('mtError').textContent=err.message};
@@ -179,6 +179,49 @@ window.mossTerm=(()=>{
     });
     doc.defaultView.addEventListener('pagehide',()=>{if(popup===doc)dock(false)},{once:true});
   }
+  // The Windows WebView owns an undecorated frame. In browser mode the browser
+  // continues to draw and operate its own window controls.
+  function closeDetached(win){
+    if(!win || win.closed)return;
+    try{
+      if(win.ipc?.postMessage){win.ipc.postMessage('close');return}
+    }catch{}
+    win.close();
+  }
+  function installCaption(doc){
+    const win=doc.defaultView;
+    if(!win.ipc?.postMessage)return;
+    const send=action=>{if(popup===doc)win.ipc.postMessage(action)};
+    doc.body.classList.add('mt-native');
+    const bar=doc.getElementById('mtBar');
+    const listeners=new AbortController(), options={signal:listeners.signal};
+    doc.getElementById('mtMinimize').addEventListener('click',()=>send('minimize'),options);
+    doc.getElementById('mtMaximize').addEventListener('click',()=>send('maximize'),options);
+    doc.getElementById('mtWindowClose').addEventListener('click',()=>dock(),options);
+    let origin;
+    bar.addEventListener('mousedown',e=>{
+      origin=e.button===0&&!e.target.closest('button,#mtCaption')?[e.clientX,e.clientY]:null;
+    },options);
+    bar.addEventListener('mousemove',e=>{
+      if(!origin||e.buttons!==1){origin=null;return}
+      if(Math.hypot(e.clientX-origin[0],e.clientY-origin[1])<3)return;
+      origin=null;send('drag');
+    },options);
+    bar.addEventListener('dblclick',e=>{
+      if(e.button===0&&!e.target.closest('button,#mtCaption'))send('maximize');
+    },options);
+    for(const edge of ['n','e','s','w','ne','nw','se','sw']){
+      const handle=doc.createElement('div');
+      handle.className='mt-edge mt-'+edge;
+      handle.style.cursor=edge+'-resize';
+      handle.setAttribute('aria-hidden','true');
+      handle.addEventListener('mousedown',e=>{
+        if(e.button===0){e.preventDefault();send('resize-'+edge)}
+      },options);
+      doc.body.append(handle);
+    }
+    return listeners;
+  }
   function mount(page,doc){
     const p=currentProject();
     if(!p?.root||mounted())return;
@@ -190,6 +233,7 @@ window.mossTerm=(()=>{
       doc.body.classList.add('mt-detached');
       linkWindow(doc);
       move(frame,doc.body);
+      caption=installCaption(doc);
     }else{
       document.body.classList.add('mt-only');
       move(frame,$('desk'));
@@ -214,10 +258,11 @@ window.mossTerm=(()=>{
     win.requestAnimationFrame(()=>projectTerminal.layout());
   }
   function unmount(close=true){
-    if(pending){pending.close();pending=null}
+    if(pending){closeDetached(pending);pending=null}
     if(!mounted())return;
     const win=popup?.defaultView;
     if($('termLive').classList.contains('expanded'))$('termFocus').click();
+    caption?.abort();caption=null;
     sidebar.unmount();
     syncStyle?.disconnect();
     if(popup)popup.querySelectorAll('dialog[open]').forEach(d=>d.close());
@@ -226,7 +271,7 @@ window.mossTerm=(()=>{
     document.body.classList.remove('mt-only','mt-local');
     frame.hidden=server.hidden=true;
     document.title=title;
-    if(close && win && !win.closed)win.close();
+    if(close)closeDetached(win);
   }
   function dock(close=true){
     unmount(close);choosePanel('terminal');
@@ -243,16 +288,16 @@ window.mossTerm=(()=>{
     function ready(){
       if(child!==pending)return;
       if(!child||child.closed||attempts++>150){
-        pending=null;child?.close();
+        pending=null;closeDetached(child);
         alert('未能打开 MossTerm 窗口，请允许本机弹出窗口后重试。');return;
       }
       try{
         if(child.location.href===location.origin+'/mossterm-window.html' && child.document.body){
           pending=null;
-          if(currentProject()!==p||$('desk').hidden){child.close();return}
+          if(currentProject()!==p||$('desk').hidden){closeDetached(child);return}
           mount(null,child.document);return;
         }
-      }catch{pending=null;child.close();return}
+      }catch{pending=null;closeDetached(child);return}
       setTimeout(ready,30);
     }
     ready();
@@ -303,6 +348,7 @@ function mosstermRelative(root,path){
 function mosstermSidebar(frame,command){
   const files=$('projectFiles'), list=$('tree'), menu=$('mtFileMenu'), button=$('mtTree');
   list.before($('mtFileTools').content);
+  const close=$('mtTreeDone');
   const grip=$('mtGrip'), shade=$('mtShade'), follow=$('mtFollow'), note=$('mtTreeNote');
   let ctx, writes=Promise.resolve(), locating=0, hideTimer, followTimer;
   function message(text=''){
@@ -329,8 +375,12 @@ function mosstermSidebar(frame,command){
     const label=(show?'收起':'展开')+'文件树';
     button.setAttribute('aria-expanded',String(show));
     button.setAttribute('aria-label',label);
-    button.setAttribute('aria-keyshortcuts',mossKeys.aria('terminalTree'));
-    button.title=label+' ('+mossKeys.label('terminalTree')+')';
+    const shortcuts=['terminalTreeQuick','terminalTree'].filter(id=>mossKeys.aria(id));
+    const hint=' ('+shortcuts.map(mossKeys.label).join(' / ')+')';
+    button.setAttribute('aria-keyshortcuts',shortcuts.map(mossKeys.aria).join(' '));
+    button.title=label+hint;
+    close.title='收起文件树'+hint;
+    if(show)close.setAttribute('aria-keyshortcuts',button.getAttribute('aria-keyshortcuts'));
     shade.hidden=!drawer;
     if(!show){
       ++locating;
@@ -344,21 +394,30 @@ function mosstermSidebar(frame,command){
     if(!ctx)return;
     if(!ctx.compact.matches)update({visible:on});
     display(on);
-    if(on&&ctx.compact.matches)$('mtTreeDone').focus({preventScroll:true});
+    if(on&&ctx.compact.matches)close.focus({preventScroll:true});
   }
   function toggle(){show(frame.classList.contains('mt-tree-off'))}
   function resize(){display(!ctx.compact.matches&&ctx.layout.visible)}
   button.onclick=toggle;
-  shade.onclick=$('mtTreeDone').onclick=()=>{show(false);button.focus({preventScroll:true})};
+  shade.onclick=close.onclick=()=>{show(false);button.focus({preventScroll:true})};
   list.addEventListener('click',e=>{
     if(ctx?.compact.matches&&e.target.closest('.remote-open'))show(false);
   });
   function shortcut(e){
-    if(!ctx||e.defaultPrevented||e.isComposing||ctx.doc.querySelector('dialog:modal'))return;
+    if(!ctx||e.defaultPrevented||e.isComposing||e.keyCode===229||ctx.doc.querySelector('dialog:modal'))return;
     const drawer=e.key==='Escape'&&!shade.hidden;
-    if(!drawer&&!mossKeys.match(e,'terminalTree'))return;
+    const action=mossKeys.action(e);
+    if(!drawer&&action!=='terminalTree'&&action!=='terminalTreeQuick')return;
+    // xterm uses a hidden textarea. Capture the shortcut before it can become
+    // a PTY byte, but keep editing commands in actual text inputs untouched.
+    const terminal=e.target.closest?.('#termScreen .xterm textarea');
+    if(!drawer&&!terminal&&e.target.closest?.('input,textarea,select,[contenteditable]'))return;
     e.preventDefault();e.stopPropagation();
-    if(!e.repeat)toggle();
+    if(e.repeat)return;
+    const restore=!shade.hidden&&ctx.returnFocus;
+    ctx.returnFocus=ctx.compact.matches&&shade.hidden?terminal:null;
+    toggle();
+    if(restore?.isConnected)restore.focus({preventScroll:true});
   }
   window.addEventListener('mosskeyschange',()=>{
     if(ctx)display(frame.classList.contains('mt-tree-on'));

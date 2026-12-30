@@ -247,7 +247,7 @@ Windows 桌面版打开课题后，选择 **终端**。已关联服务器目录�
 
 通过 **启动 Codex** 或 **继续会话** 进入时，MossLab 会检查远端 `codex --help`。未启用微信任务时，若支持 `--no-daemon`，则明确使用内嵌模式，避免临时通知参数引发共享后台服务警告。旧版 CLI 或检测超时时沿用原启动方式，这时仍可能看到该警告。
 
-MossTerm 用 **Ctrl+Alt+B** 切换文件树。拖动边缘调宽，右键可收藏或将文件路径插入 Codex 草稿。参见[文件树和目录跟随](docs/mossterm-tree.md)。
+MossTerm 用 **Ctrl+B**（Mac 用 **⌘B**）或 **Ctrl+Alt+B** 切换文件树。拖动边缘调宽，右键可收藏或将文件路径插入 Codex 草稿。参见[文件树和目录跟随](docs/mossterm-tree.md)。
 
 ### Codex 会话中心
 

@@ -45,6 +45,17 @@
     </button>
     <button type="button" id="mtSwitch">切换目录</button>
     <button type="button" id="mtDock">收回 MossLab</button>
+    <div id="mtCaption" role="group" aria-label="窗口控制">
+      <button type="button" id="mtMinimize" aria-label="最小化" title="最小化">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5h10"/></svg>
+      </button>
+      <button type="button" id="mtMaximize" aria-label="最大化或还原" title="最大化或还原">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9"/><path d="M5.5 5.5v-3h8v8h-3m-8-5h8v8h-8z"/></svg>
+      </button>
+      <button type="button" id="mtWindowClose" aria-label="关闭独立窗口并收回终端" title="关闭独立窗口并收回终端">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg>
+      </button>
+    </div>
   </div>
   <div id="mtBody">
     <button type="button" id="mtShade" aria-label="关闭文件树抽屉" hidden></button>
