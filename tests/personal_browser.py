@@ -246,6 +246,70 @@ def check_backup(page):
     page.locator("#pcClose").click()
 
 
+def check_chat_resize(page, calls):
+    original = page.viewport_size
+    scroll = page.locator("#chatScroll")
+    sidebar = page.locator("#chatThreads")
+    divider = page.locator("#chatThreadDivider")
+    draft = page.locator("#chatInput")
+    latest = page.locator("#chatLatest")
+
+    def resize(width, height):
+        page.set_viewport_size(dict(width=width, height=height))
+        # Let media queries, ResizeObserver and scroll events settle before reading geometry.
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        assert page.locator("#chatSend").evaluate("""button => {
+            const r = button.getBoundingClientRect(), doc = document.documentElement;
+            return doc.scrollWidth <= innerWidth + 1 && doc.scrollHeight <= innerHeight + 1 &&
+                r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth &&
+                button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+        }"""), (width, height)
+
+    try:
+        resize(1280, 760)
+        send(page, calls, "标记阅读位置")
+        assert scroll.evaluate("s => s.scrollHeight > 2 * s.clientHeight")
+        width = sidebar.bounding_box()["width"]
+        divider.press("ArrowRight")
+        expect(sidebar).to_be_visible()
+        assert sidebar.bounding_box()["width"] > width
+        divider.dblclick()
+        assert abs(sidebar.bounding_box()["width"] - width) < 2
+
+        text = "比较不同样本的表达量和组间差异。Sample A and B. " * 5
+        draft.fill(text)
+        wide = draft.bounding_box()["height"]
+        for w, h in ((405, 760), (360, 320), (1280, 760)):
+            resize(w, h)
+            expect(draft).to_have_value(text)
+            assert scroll.evaluate("s => s.clientHeight > 0 && s.scrollHeight - s.clientHeight - s.scrollTop < 2")
+            if w == 405:
+                expect(sidebar).to_be_hidden()
+                assert draft.bounding_box()["height"] > wide
+        expect(sidebar).to_be_visible()
+        assert abs(draft.bounding_box()["height"] - wide) < 2
+
+        # Reflow a long answer above a known message while reading away from the end.
+        page.locator("#chatThreadsToggle").click()
+        marker = page.locator(".question").last
+        marker.evaluate("el => el.scrollIntoView({block:'start'})")
+        expect(latest).to_be_visible()
+        for w in (510, 1080):
+            resize(w, 660)
+            expect(sidebar).to_be_hidden()
+            assert marker.evaluate("""el => {
+                const top = document.querySelector('#chatScroll').getBoundingClientRect().top;
+                return Math.abs(el.getBoundingClientRect().top - top) < 2 * el.offsetHeight;
+            }"""), w
+        latest.click()
+        expect(latest).to_be_hidden()
+        page.locator("#chatThreadsToggle").click()
+        expect(sidebar).to_be_visible()
+    finally:
+        page.set_viewport_size(original)
+    print("PASS responsive chat, wrapped draft, sidebar preference and reading position")
+
+
 def check_threads(page, calls):
     original = page.locator("#chatThreadList [data-conversation]").get_attribute("data-conversation")
     original_turns = page.locator(".chat-turn").count()
@@ -270,6 +334,7 @@ def check_threads(page, calls):
     expect(only).to_have_count(1)
     only.click()
     expect(page.locator(".chat-turn")).to_have_count(1)
+    check_chat_resize(page, calls)
     page.once("dialog", lambda d: d.accept())
     page.locator("#chatDelete").click()
     expect(page.locator(".chat-turn")).to_have_count(original_turns)
@@ -279,6 +344,8 @@ def check_threads(page, calls):
 
 def run(folder, python):
     streams = {q: [ECHO] for q in ("本地引用", "外部引用", "另一个课题")}
+    for q in ("独立话题首问", "标记阅读位置"):
+        streams[q] = ["Sample A and B. 比较各阶段的表达差异。" * 90]
     with serve(folder, python) as (api, base), model_server(streams) as (url, calls), sync_playwright() as pw:
         first = api("projects", name="地钱")["id"]
         second = api("projects", name="水蕨")["id"]

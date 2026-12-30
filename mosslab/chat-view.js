@@ -47,14 +47,57 @@ async function readChatCompletion(response,signal,append){
 }
 
 function createChatView(scroller,log,nearLatest,scrollToLatest){
+  // Keep the same line in view across text reflow. Reusing a single caret
+  // throughout a resize drag avoids accumulating a line of drift each frame.
+  let reading=null, lastTop=0;
+  function remember(refresh=false){
+    const top=scroller.scrollTop;
+    if(lastTop===null || !scroller.clientHeight || !log.childElementCount)return;
+    // A wider/taller viewport can temporarily clamp the offset to the end.
+    // Keep the original line available if the window shrinks again.
+    if(!refresh && (top===lastTop || (reading && top<lastTop && nearLatest())))return;
+    lastTop=top;
+    if(nearLatest()){reading=null;return;}
+    const box=scroller.getBoundingClientRect();
+    const x=box.left+box.width/2, y=box.top+Math.min(12,box.height/2);
+    const caret=document.caretPositionFromPoint?.(x,y) || document.caretRangeFromPoint?.(x,y);
+    const node=caret?.offsetNode || caret?.startContainer;
+    reading={top};
+    if(top && node?.nodeType===Node.TEXT_NODE && log.contains(node)){
+      const range=document.createRange();
+      range.setStart(node,caret.offset??caret.startOffset);
+      range.collapse(true);
+      reading={range,offset:range.getBoundingClientRect().top-box.top};
+    }
+  }
+  scroller.addEventListener('scroll',()=>remember(),{passive:true});
+  function resize(){
+    if(!scroller.clientHeight || !log.childElementCount)return;
+    remember();
+    if(!reading)scrollToLatest();
+    else if(reading.range){
+      const rect=reading.range.getBoundingClientRect();
+      if(rect.height)scroller.scrollTop+=rect.top-scroller.getBoundingClientRect().top-reading.offset;
+      else remember(true);
+    }else scroller.scrollTop=reading.top;
+    lastTop=scroller.scrollTop;
+  }
+
   // Keep the viewport stable when an older reply finishes formatting.
   function change(node,mutate){
-    const follow=nearLatest();
-    const above=!follow && node.getBoundingClientRect().bottom<=scroller.getBoundingClientRect().top;
-    const previous=above?scroller.scrollHeight:0;
+    if(!scroller.clientHeight){mutate();return;}
+    remember();
+    if(!reading){mutate();scrollToLatest();return;}
+    const box=node.getBoundingClientRect(), top=scroller.getBoundingClientRect().top;
+    const fraction=Math.min(1,Math.max(0,(top-box.top)/Math.max(1,box.height)));
+    const previous=fraction?scroller.scrollHeight:0, y=scroller.scrollTop;
     mutate();
-    if(follow)scrollToLatest();
-    else if(above)scroller.scrollTop+=scroller.scrollHeight-previous;
+    // Markdown rendering replaces the anchored text. Retain the approximate
+    // place within that answer, then anchor to its newly laid-out text.
+    if(box.bottom<=top || (reading.range && reading.range.startContainer.nodeType!==Node.TEXT_NODE)){
+      if(fraction)scroller.scrollTop=y+fraction*(scroller.scrollHeight-previous);
+      remember(true);
+    }
   }
 
   // While the model is writing, append only the new text. Seal the previous
@@ -133,6 +176,8 @@ function createChatView(scroller,log,nearLatest,scrollToLatest){
   },{root:scroller,rootMargin:'600px 0px'});
 
   function reset(){
+    // A hidden scroller can retain a different project's offset until shown.
+    reading=null;lastTop=scroller.clientHeight?0:null;
     clearTimeout(deadline);
     worker?.terminate();worker=active=null;
     waiting.clear();visible.clear();observer.disconnect();
@@ -207,5 +252,5 @@ function createChatView(scroller,log,nearLatest,scrollToLatest){
     waiting.set(node,text);
     observer.observe(node);
   }
-  return {change,live,render,reset};
+  return {change,live,render,reset,resize};
 }

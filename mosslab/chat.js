@@ -24,7 +24,7 @@ const projectChat = (() => {
     input.focus({preventScroll:true});
   };
   scroller.addEventListener('scroll',updateLatest,{passive:true});
-  const sizes=new ResizeObserver(updateLatest);
+  const sizes=new ResizeObserver(()=>{replies.resize();updateLatest()});
   sizes.observe(scroller);
   sizes.observe(log);
   const status = message => stat('chatStatus',message);
@@ -43,7 +43,9 @@ const projectChat = (() => {
   let wideDrawer=true;
   function showDrawer(show){
     if(!compact.matches)wideDrawer=show;
+    if(!show && drawer.contains(document.activeElement))toggle.focus({preventScroll:true});
     drawer.hidden=!show;
+    scroller.parentElement.inert=show && compact.matches;
     toggle.setAttribute('aria-expanded',String(show));
     toggle.title=show?'收起对话列表':'展开对话列表';
     toggle.setAttribute('aria-label',toggle.title);
@@ -62,6 +64,39 @@ const projectChat = (() => {
     if(e.key==='Escape' && !e.isComposing && !search.value){
       e.preventDefault();showDrawer(false);toggle.focus();
     }
+  };
+  // Remember the requested width while this window is open. A temporary
+  // constraint on the available space must not replace that preference.
+  const chat=$('chat'), divider=$('chatThreadDivider');
+  const minRail=204, maxRail=380;
+  let limit=maxRail, offset=0;
+  const trackWidth=new ResizeObserver(()=>{
+    if(compact.matches || drawer.hidden || !chat.clientWidth)return;
+    limit=Math.max(minRail,Math.min(maxRail,Math.round(chat.clientWidth*.36)));
+    divider.setAttribute('aria-valuemax',limit);
+    divider.setAttribute('aria-valuenow',drawer.offsetWidth);
+  });
+  divider.setAttribute('aria-valuemin',minRail);
+  trackWidth.observe(chat);
+  trackWidth.observe(drawer);
+  function setRail(width){
+    chat.style.setProperty('--thread-size',Math.max(minRail,Math.min(limit,Math.round(width)))+'px');
+  }
+  divider.onpointerdown=e=>{
+    if(e.button!==0 || !e.isPrimary)return;
+    e.preventDefault();
+    offset=e.clientX-drawer.offsetWidth;
+    divider.setPointerCapture(e.pointerId);
+    divider.focus({preventScroll:true});
+  };
+  divider.onpointermove=e=>{
+    if(divider.hasPointerCapture(e.pointerId))setRail(e.clientX-offset);
+  };
+  divider.ondblclick=()=>chat.style.removeProperty('--thread-size');
+  divider.onkeydown=e=>{
+    const next={ArrowLeft:drawer.offsetWidth-16,ArrowRight:drawer.offsetWidth+16,Home:minRail,End:limit};
+    if(!Object.hasOwn(next,e.key))return;
+    e.preventDefault();setRail(next[e.key]);
   };
   function saveDraft(s){
     if(!s.conversation)return;
@@ -148,9 +183,26 @@ const projectChat = (() => {
     }
     return messages;
   }
+  // Native content sizing also tracks line wrapping when the window or list
+  // changes width. Older WebView2 runtimes need an explicit measurement.
+  const autoSize=CSS.supports('field-sizing:content');
   function resize(){
+    if(autoSize)return;
+    // Measuring a one-line input must not temporarily grow the message pane
+    // and clamp its scroll offset before the wrapped height is known.
+    const form=input.form;
+    form.style.height=form.offsetHeight+'px';
     input.style.height='auto';
     if(input.scrollHeight)input.style.height=input.scrollHeight+'px';
+    form.style.removeProperty('height');
+  }
+  if(!autoSize){
+    let width=0;
+    new ResizeObserver(([entry])=>{
+      if(width===entry.contentRect.width)return;
+      width=entry.contentRect.width;
+      if(width)resize();
+    }).observe($('chatForm'));
   }
   function update(s){
     const pending=!!s.controller;
@@ -183,8 +235,11 @@ const projectChat = (() => {
     const count=history(s,sel.history).length/2;
     if(count)info.push('最近 '+count+' 轮');
     $('chatIncluded').textContent=$('chatIncluded').title=info.join(' · ');
-    $('chatDestination').textContent=c?'发送至 '+new URL(c.base_url).host+
-      (info.length?' · 可在「引用资料」中预览':' · 仅发送当前问题'):'';
+    const destination=$('chatDestination');
+    destination.hidden=!c;
+    $('chatTarget').textContent=c?'发送至 '+new URL(c.base_url).host:'';
+    $('chatTargetNote').textContent=c?(info.length?' · 可在「引用资料」中预览':' · 仅发送当前问题'):'';
+    destination.title=destination.textContent;
     input.readOnly=!!s.loading;
     input.placeholder=pending?'可以先写下一条问题，当前回复结束后再发送':'输入问题，Shift + Enter 换行';
     updateLatest();
@@ -601,5 +656,5 @@ const projectChat = (() => {
     historyLimit=limit;
     if(session)update(session);
   }
-  return {open,leave,sourceSaved,scrollToLatest,setModel,setHistory,checkBase};
+  return {open,leave,sourceSaved,restore:replies.resize,setModel,setHistory,checkBase};
 })();

@@ -133,10 +133,6 @@
     <div id="modelMenu" role="group" aria-label="切换模型" hidden></div>
     </div>
     <strong id="chatThreadTitle" aria-live="polite"></strong>
-    <button id="chatLatest" aria-controls="chatScroll" aria-label="回到最新消息" title="回到最新消息" hidden>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-7-7 7 7 7-7"/></svg>
-      <span>最新消息</span>
-    </button>
     <button id="chatPersonal" type="button" class="personal-trigger" aria-label="个人空间" title="个人空间" aria-haspopup="dialog">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20a7.5 6 0 0 1 15 0"/></svg><span>个人空间</span><span class="pc-count" hidden></span>
     </button>
@@ -154,6 +150,8 @@
     <div class="chat-list-heading">本课题的对话<span id="chatThreadCount"></span></div>
     <div id="chatThreadList"></div>
     <small id="chatThreadEmpty" role="status" hidden>没有匹配的对话</small>
+    <div id="chatThreadDivider" role="separator" aria-orientation="vertical" tabindex="0"
+         aria-controls="chatThreadList" aria-label="调整对话列表宽度" title="拖动或按左右方向键调整，双击恢复默认宽度"></div>
   </aside>
   <div class="chat-room">
   <div id="chatScroll">
@@ -195,6 +193,9 @@
     </button>
   </template>
   <div class="chat-bottom">
+    <button id="chatLatest" type="button" aria-controls="chatScroll" aria-label="回到最新消息" title="回到最新消息" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-7-7 7 7 7-7"/></svg>
+    </button>
     <div id="chatStatus" role="status"></div>
     <form id="chatForm">
       <textarea id="chatInput" rows="1" maxlength="12000" aria-label="向模型提问" placeholder="输入问题，Shift + Enter 换行"></textarea>
@@ -208,7 +209,7 @@
         <button id="chatStop" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg>停止</button>
       </div>
     </form>
-    <small id="chatDestination"></small>
+    <small id="chatDestination" hidden><span id="chatTarget"></span><span id="chatTargetNote"></span></small>
   </div>
   </div>
   </div>

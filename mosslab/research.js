@@ -41,7 +41,7 @@ function choosePanel(section,view){
     if(window.nasPanel)window.nasPanel.show();else renderTree();
   }
   if(section==='templates')cards();
-  if(section==='chat')projectChat.scrollToLatest();
+  if(section==='chat')projectChat.restore();
 }
 // Workspace navigation. Keep the key numbers stable even in clients without SSH.
 const navSlots=['overview','chat','research','memory','explore','server','terminal','templates'];
