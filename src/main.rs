@@ -263,7 +263,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
         // page and every download still reject all ancestors. No launch token
         // is included in the HTML, frame URL or browsing history.
         let csp = if nested {
-            page.headers_mut().insert("X-Frame-Options", header::HeaderValue::from_static("SAMEORIGIN"));
+            page.headers_mut().insert(header::X_FRAME_OPTIONS, header::HeaderValue::from_static("SAMEORIGIN"));
             csp.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
         } else {
             let host = request.headers()[header::HOST].to_str().unwrap();

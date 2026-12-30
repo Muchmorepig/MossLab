@@ -20,8 +20,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
   const options = $('mtOptions'), list = $('mtOptionsList'), hint = $('mtOptionsHint');
   const form = $('mtNew'), protocol = $('mtProtocol'), host = $('mtNewHost'), root = $('mtNewRoot');
   const tools = new Map([...rail.children].map(node => [node.dataset.tool, node]));
-  const labels = ['工作空间','文件树','搜索文件','终端会话','主题与背景','设置'];
-  const names = new Map([...tools.keys()].map((name,i) => [name, labels[i]]));
+  const names = new Map([...tools].map(([id,tool])=>[id,tool.title]));
   let prefs = {}, primary = null, active = null, standalone = false, page, recent = [];
   let generation = 0, busy = false, saves = Promise.resolve(), drag = null;
   const spaces = new Map();
@@ -49,6 +48,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
     kind.title = primary.local_shell ? '本机终端' : 'SSH · '+d.host;
     path.title = path.textContent = d.cwd || d.root;
     $('mtLocation').dataset.state = d.ready ? 'ready' : d.state;
+    $('mtSessionName').textContent = d.name || '';
   }
   window.addEventListener('mosslab:terminal-status',e=>onStatus(e.detail));
 
@@ -146,6 +146,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
   function activate(id){
     const s=spaces.get(id);
     if(!s?.ready)return;
+    frame.classList.toggle('mt-child-zen',!!s.zen);
     active=id;
     stage.hidden=!!s.view;
     for(const item of contexts())item.view.hidden=item!==s;
@@ -154,12 +155,20 @@ function createTermWorkspace({frame, command, display, child, key}) {
     const w=win(s);
     const surface=s.view?w:owner();
     surface.focus();refit(w);
-    if(surface.document.getElementById('termLive')?.hidden===false)w.projectTerminal.focusTerminal();
+    const editor=surface.document.querySelector('.mt-script-source');
+    if(editor?.getClientRects().length)editor.focus({preventScroll:true});
+    else if(surface.document.getElementById('termLive')?.hidden===false)w.projectTerminal.focusTerminal();
     if(!window.mossTerm.floating)document.title='MossTerm · '+name(s.target);
   }
   // Each additional directory owns a private instance of the existing
   // terminal, tree, preview and editor. Never move an already loaded iframe:
   // reparenting it would discard the PTY and any unsaved changes.
+  function forwardTransfer(ticket,data) {
+    const recipient=contexts().find(s=>s.download===ticket);
+    if(!recipient)return;
+    if(data.done)delete recipient.download;
+    win(recipient).remoteFiles.transfer(ticket,data);
+  }
   function takeSpace(source) {
     if(child || !standalone)return null;
     const s=[...spaces.values()].find(item=>item.view?.contentWindow===source);
@@ -193,7 +202,15 @@ function createTermWorkspace({frame, command, display, child, key}) {
           activate(id);resolve();
         },
         options:openOptions,order:reorder,
-        zen(on){if(active===id)frame.classList.toggle('mt-child-zen',on)},
+        // Windows sends completion events to the top WebView. Keep ownership
+        // by ticket even when that workspace is no longer in front.
+        transfer:window.ipc?.postMessage ? (action,ticket)=>{
+          if(!s.ready || spaces.get(id)!==s || !/^[a-zA-Z0-9_-]{32}$/.test(ticket))return;
+          if(action==='save-remote')s.download=ticket;
+          else if(action!=='cancel-remote' || ticket!==s.download)return;
+          window.ipc.postMessage(JSON.stringify({action,ticket}));
+        } : null,
+        zen(on){s.zen=on;if(active===id)frame.classList.toggle('mt-child-zen',on)},
         appearance(){refreshAppearance(s)}
       };
       view.className='mt-child';
@@ -220,7 +237,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
     if(!w.remoteFiles.canLeave())return;
     if((w.projectTerminal.connected()||w.remoteFiles.busy())&&
        !owner().confirm('关闭「'+name(s.target)+'」？该工作空间的普通终端及下载会中断。'))return;
-    w.remoteFiles.closePreview(true);w.projectTerminal.leave();
+    w.remoteFiles.cancelTransfer();w.remoteFiles.closePreview(true);w.projectTerminal.leave();
     spaces.delete(s.target.id);
     s.view.remove();
     if(active===s.target.id)activate(primary.id);
@@ -347,6 +364,8 @@ function createTermWorkspace({frame, command, display, child, key}) {
   for(const [id,node] of tools)sortable(node,'tools',id);
   function mount(p,detached){
     primary=p;active=p.id;standalone=p.id<0&&!child&&!detached;
+    $('termFocus').setAttribute('aria-label','沉浸模式');
+    $('termFocus').title='沉浸模式 ('+mossKeys.label('terminalFocus')+')';
     spaces.set(p.id,{target:p,ready:true});
     $('mtAdd').hidden=!standalone;
     frame.classList.toggle('mt-inside',!!child);
@@ -362,17 +381,20 @@ function createTermWorkspace({frame, command, display, child, key}) {
   }
   function unmount(){
     exitZen();
+    $('termFocus').setAttribute('aria-label','专注模式');
+    $('termFocus').title='专注模式 ('+mossKeys.label('terminalFocus')+')';
     generation++;
     if(options.open)options.close();
     frame.ownerDocument.removeEventListener('keydown',shortcut);
     for(const s of spaces.values())if(s.view){
       clearTimeout(s.timer);
-      if(s.ready){win(s).remoteFiles.closePreview(true);win(s).projectTerminal.leave()}
+      if(s.ready){win(s).remoteFiles.cancelTransfer();win(s).remoteFiles.closePreview(true);win(s).projectTerminal.leave()}
       s.view.remove();
     }
-    stage.hidden=false;spaces.clear();primary=active=null;standalone=false;
+    stage.hidden=false;
+    spaces.clear();primary=active=null;standalone=false;
     recent=[];form.reset();tabs.replaceChildren();
     frame.classList.remove('mt-child-zen');
   }
-  return {mount,unmount,canLeave,otherWork,applyDisplay,toggleZen,exitZen,takeSpace};
+  return {mount,unmount,canLeave,otherWork,applyDisplay,toggleZen,exitZen,takeSpace,forwardTransfer};
 }

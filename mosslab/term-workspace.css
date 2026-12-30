@@ -92,3 +92,28 @@
 @media(max-width:760px) {
   #mtBody #server #projectFiles {grid-column:1/-1}
 }
+#mtBody #termStatusBar #termPeek {flex:0 1 auto}
+#mtBody #termPeek :is(#termPeekLabel,svg:first-child,#termPeekKey) {display:none}
+#mtBody:has(#termStatusBar:not([hidden])) #termDestination {display:none}
+#mtSessionName {font:12px ui-monospace,Consolas,monospace;max-width:30%;white-space:nowrap;
+  text-overflow:ellipsis;overflow:hidden;color:var(--term-subtle,#c5d7cd)}
+@media(max-width:620px) {
+  #mtWorkspace:not(.mt-zen) #mtSessionName {display:none}
+}
+
+/* Reserve a spot for the return action outside the pane title hit areas. */
+#mtWorkspace.mt-zen #termStatusBar {padding-right:45px}
+#mtStage:has(#termStatusBar:not([hidden])) #mtZenExit {
+  inset:auto 6px 1px auto;width:30px;height:29px;background:transparent
+}
+#mtWorkspace.mt-zen:has(#termStatusBar[hidden]) .pane-heading {padding-right:48px}
+#mtScriptBack {display:none}
+@media(max-width:1100px) {
+  #mtWorkspace.mt-output #remotePreview {display:none}
+  #mtWorkspace.mt-output:not(.mt-zen) #mtScriptBack {
+    position:absolute;display:block;z-index:5;inset:auto 5px 2px auto;
+    border:0;border-radius:5px;font-size:12px;padding:5px 8px;
+    color:var(--term-accent,#cbefb9);background:var(--term-surface,#28483b)
+  }
+  #mtWorkspace.mt-output:not(.mt-zen) #termStatusBar {padding-right:78px}
+}

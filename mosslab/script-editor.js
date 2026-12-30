@@ -127,7 +127,10 @@ window.mossScriptEditor = (() => {
         }
         if (run && bound()) {
           await window.projectTerminal.runScript({project,host,root,parts,revision,fingerprint:s.fingerprint});
-          if (isCurrent()) notice('请在新终端查看运行结果。');
+          if (isCurrent()) {
+            window.mossTerm?.scriptOutput?.(true);
+            notice('请在新终端查看运行结果。');
+          }
         }
       } catch (error) {
         if (isCurrent()) notice(error.message || '操作中断，请先核对文件版本。',true);
@@ -148,6 +151,7 @@ window.mossScriptEditor = (() => {
     // Only discard after all navigation guards have agreed and cleanup begins.
     s.discard=()=>drafts.delete(id);
     s.dispose=()=>{
+      window.mossTerm?.scriptOutput?.(false);
       hint.classList.remove('mt-script-error');
       ui.resultButton.disabled=false;
     };

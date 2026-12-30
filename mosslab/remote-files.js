@@ -10,7 +10,8 @@ window.remoteFiles = (() => {
   quickDialog.setAttribute('aria-labelledby','fileTitle');
   document.body.append(quickDialog);
   const {renderMarkdown} = window.fileContent;
-  const native = !!window.ipc?.postMessage;
+  const requestTransfer = window.mossSpace?.transfer || (window.ipc?.postMessage
+    ? (action,ticket)=>window.ipc.postMessage(JSON.stringify({action,ticket})) : null);
   let transferJob, noticeTimer;
 
   function node(tag, text='', cls='') {
@@ -191,7 +192,7 @@ window.remoteFiles = (() => {
     if (!transferJob) noticeTimer=setTimeout(()=>{notice.hidden=true;}, error?10000:5000);
   }
   function transfer(ticket, data) {
-    if (!transferJob || transferJob.ticket!==ticket) return;
+    if (!transferJob || transferJob.ticket!==ticket) return window.mossTerm?.forwardTransfer?.(ticket,data);
     const name = transferJob.name;
     if (!data.done) {
       message('正在下载 '+name+' · '+formatSize(data.bytes)+' / '+formatSize(data.total));
@@ -200,11 +201,12 @@ window.remoteFiles = (() => {
     transferJob = null;
     message(data.error || (data.canceled ? '已取消下载' : '已保存 '+name),!!data.error);
   }
-  notice.querySelector('button').onclick = ()=>{
+  function cancelTransfer(){
     if (!transferJob) {notice.hidden=true;return;}
-    if (transferJob.ticket) window.ipc.postMessage(JSON.stringify({action:'cancel-remote',ticket:transferJob.ticket}));
+    if (transferJob.ticket) requestTransfer('cancel-remote',transferJob.ticket);
     else transferJob.controller.abort();
-  };
+  }
+  notice.querySelector('button').onclick=cancelTransfer;
   async function download(file) {
     if (transferJob) {message('正在下载 '+transferJob.name+'，请稍后再试。');return;}
     const controller = new AbortController();
@@ -213,10 +215,10 @@ window.remoteFiles = (() => {
     try {
       const res = await fetchFile(file,'prepare',controller.signal);
       const {ticket,name,size} = await res.json();
-      if (native) {
+      if (requestTransfer) {
         transferJob.ticket = ticket;
         message('正在下载 '+name+' · '+formatSize(size));
-        window.ipc.postMessage(JSON.stringify({action:'save-remote',ticket}));
+        requestTransfer('save-remote',ticket);
       } else {
         const a = node('a');
         a.href = '/api/remote/download/'+encodeURIComponent(ticket);
@@ -608,5 +610,5 @@ window.remoteFiles = (() => {
   function openMatch(location,match,focus,line=null,endLine=null){
     return quickPreview.preview(fileAt(location,match,{line,endLine}),focus);
   }
-  return {row,canLeave,hasDraft,figureFile,openTerminal,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing:()=>!!treePreview.active(),busy:()=>!!transferJob,nasRequest,search,openMatch,openResult,checkResult,authorized:!!key};
+  return {row,cancelTransfer,canLeave,hasDraft,figureFile,openTerminal,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing:()=>!!treePreview.active(),busy:()=>!!transferJob,nasRequest,search,openMatch,openResult,checkResult,authorized:!!key};
 })();

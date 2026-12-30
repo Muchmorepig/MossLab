@@ -133,6 +133,7 @@ window.mossTerm=(()=>{
     if(!spaces.canLeave()||!remoteFiles.canLeave())return;
     if(projectTerminal.connected()&&!confirm(projectTerminal.disconnectNotice()+'确定切换目录？'))return;
     if(remoteFiles.busy()&&!confirm('下载还在进行。确定切换工作目录？'))return;
+    remoteFiles.cancelTransfer();
     remoteFiles.closePreview(true);projectTerminal.leave();unmount();showHome();
   };
   function move(node,destination){
@@ -148,6 +149,13 @@ window.mossTerm=(()=>{
     if(popup && !node.open && node.ownerDocument!==doc)move(node,doc.body);
   }
   const sidebar=mosstermSidebar(frame,command);
+  function scriptOutput(show){
+    frame.classList.toggle('mt-output',show);
+  }
+  $('mtScriptBack').onclick=()=>{
+    scriptOutput(false);
+    $('fileView').querySelector('.mt-script-source')?.focus({preventScroll:true});
+  };
   $('mtSearch').onclick=()=>window.openMossTermSearch($('mtSearch').ownerDocument);
   // Copy static styles and mirror lazy xterm/figure stylesheet loads only.
   // No application scripts, capability, terminal data or API keys are copied.
@@ -350,7 +358,7 @@ window.mossTerm=(()=>{
     $('landing').hidden=true;
     document.addEventListener('DOMContentLoaded',showHome,{once:true});
   }
-  return {command,display,element,route,takeSpace:spaces.takeSpace,toggleZen:spaces.toggleZen,
+  return {command,display,element,route,scriptOutput,takeSpace:spaces.takeSpace,forwardTransfer:spaces.forwardTransfer,toggleZen:spaces.toggleZen,
     exitZen:spaces.exitZen,applyDisplay:spaces.applyDisplay,otherWork:spaces.otherWork,toggleTree:sidebar.toggle,previewPath:sidebar.previewPath,unmount,placeDialog,get target(){return target},
     get foreground(){return !mounted() || (!$('mtStage').hidden && !window.frameElement?.hidden)},
     get mounted(){return mounted()},get floating(){return !!popup}};
@@ -419,7 +427,10 @@ function mosstermSidebar(frame,command){
     display(on);
     if(on&&ctx.compact.matches)close.focus({preventScroll:true});
   }
-  function toggle(){show(frame.classList.contains('mt-tree-off'))}
+  function toggle(){
+    if(frame.classList.contains('mt-zen')){window.mossTerm.exitZen();show(true);return}
+    show(frame.classList.contains('mt-tree-off'));
+  }
   function resize(){display(!ctx.compact.matches&&ctx.layout.visible)}
   button.onclick=toggle;
   shade.onclick=close.onclick=()=>{show(false);button.focus({preventScroll:true})};
@@ -427,8 +438,9 @@ function mosstermSidebar(frame,command){
     if(ctx?.compact.matches&&e.target.closest('.remote-open'))show(false);
   });
   function shortcut(e){
-    if(!ctx||e.defaultPrevented||e.isComposing||e.keyCode===229||ctx.doc.querySelector('dialog:modal'))return;
-    const drawer=e.key==='Escape'&&!shade.hidden;
+    if(!ctx||window.mossTerm?.foreground===false||e.defaultPrevented||e.isComposing||e.keyCode===229||ctx.doc.querySelector('dialog:modal'))return;
+    const immersive=frame.classList.contains('mt-zen');
+    const drawer=!immersive&&e.key==='Escape'&&!shade.hidden;
     const action=mossKeys.action(e);
     if(!drawer&&action!=='terminalTree'&&action!=='terminalTreeQuick')return;
     // xterm uses a hidden textarea. Capture the shortcut before it can become
@@ -437,6 +449,11 @@ function mosstermSidebar(frame,command){
     if(!drawer&&!terminal&&e.target.closest?.('input,textarea,select,[contenteditable]'))return;
     e.preventDefault();e.stopPropagation();
     if(e.repeat)return;
+    if(immersive){
+      window.mossTerm.exitZen();
+      show(true);
+      return;
+    }
     const restore=!shade.hidden&&ctx.returnFocus;
     ctx.returnFocus=ctx.compact.matches&&shade.hidden?terminal:null;
     toggle();
@@ -524,6 +541,7 @@ function mosstermSidebar(frame,command){
     const info=treeEntries.get(item);
     if(automatic&&!info.expand)return;
     if(info.expand)info.expand();
+    treeEntries.get(item.closest('details'))?.showLocation();
     highlight(item.matches('details')?item.firstElementChild:item);
   }
   $('mtLocate').onclick=()=>{
@@ -621,7 +639,7 @@ function mosstermSidebar(frame,command){
   function mount(project){
     const doc=frame.ownerDocument, win=doc.defaultView;
     const {id,host,root}=project;
-    const state=ctx={doc,win,compact:win.matchMedia('(max-width:760px)'),target:{id,host,root},
+    const state=ctx={doc,win,compact:win.matchMedia('(max-width:760px)'),target:{id,host,root,local_shell:project.local_shell},
       layout:{visible:true,width:null,follow:false,favorites:[]},dirty:{}};
     message();resize();updateFollow();
     state.compact.addEventListener('change',resize);

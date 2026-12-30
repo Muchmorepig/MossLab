@@ -939,7 +939,7 @@ window.projectTerminal = (() => {
     $('termLive').classList.toggle('expanded', on);
     $('termFocusShortcuts').hidden = !on || !window.mossShortcuts;
     $('termFocus').setAttribute('aria-pressed', String(on));
-    const label = on ? '退出专注模式' : '专注模式';
+    const label = on ? '退出专注模式' : window.mossTerm?.mounted ? '沉浸模式' : '专注模式';
     $('termFocusHint').textContent = on ? '退出专注' : '专注';
     $('termFocus').title = label+' ('+keys.label('terminalFocus')+')';
     $('termFocus').setAttribute('aria-label', label);

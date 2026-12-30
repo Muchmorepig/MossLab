@@ -43,8 +43,12 @@ def check(page, link, folder):
         dialog.accept()
 
     page.once("dialog", accept)
+    page.set_viewport_size({"width": 670, "height": 720})
     source.press("Control+Enter")
     expect(get("#termScreen")).to_contain_text("SCRIPT_MARKER", timeout=15000)
+    expect(source).to_be_hidden()
+    get("#mtScriptBack").click()
+    expect(source).to_be_focused()
     assert "本机" in prompts[0] and str(path) in prompts[0]
     assert path.read_bytes() == b'\xef\xbb\xbfprint("SCRIPT_MARKER")\r\n'
     source.fill('print("stale")')

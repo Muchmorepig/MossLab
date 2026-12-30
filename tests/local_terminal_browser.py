@@ -156,6 +156,7 @@ def check(page, link, folder):
     get("#mtFavorites").click()
     get("#mtChoices").get_by_role("button", name="results/qc/summary.md").click()
     expect(get("#tree [data-mt-current]")).to_contain_text("summary.md")
+    expect(get("#treeFolder")).to_have_text("qc")
     expect(get("#termCodex")).to_be_enabled(timeout=15000)
     get("#termCodex").click()
     expect(get("#termScreen .xterm-rows")).to_contain_text("MOCK_CODEX", timeout=15000)

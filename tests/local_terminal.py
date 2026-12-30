@@ -1,5 +1,6 @@
 """Local Unix integration test. No network services, sshd, or real Codex required."""
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import socket
 import subprocess
 import tempfile
 from urllib.parse import parse_qs, urlsplit
+from urllib.request import Request, urlopen
 
 from native_smoke import EXE, request
 
@@ -45,7 +47,7 @@ def session(base, key, target, mode):
                 event = json.loads(data)
                 if event.get("ready"):
                     assert "persistent" not in event
-                    if mode == "shell":
+                    if mode == "shell" and "script" not in target:
                         send(b"cat report.txt; exit\r", 2)
                 else:
                     assert event == {"exit": 0}, (event, output)
@@ -60,6 +62,15 @@ def check(base, key, folder):
         assert code == status, (path, code, raw)
         return json.loads(raw) if status == 200 else None
 
+    for route, frame_policy in [("/", "DENY"), ("/mossterm-space.html", "SAMEORIGIN")]:
+        with urlopen(base + route, timeout=8) as page:
+            assert page.headers["X-Frame-Options"] == frame_policy
+            assert (b"/term-child.js" in page.read()) == (route != "/")
+    assert request(base, "/api/remote/save-script", {}, {"Origin": base})[0] == 403
+    assert request(base, "/api/remote/save-script", {}, {"X-MossLab-SSH": key})[0] == 403
+    assert api("mossterm", dict(action="display", layout={"rail": False}))["rail"] is False
+    assert api("mossterm", dict(action="display", layout={"top": True}))["rail"] is False
+    api("mossterm", dict(action="display", layout={"tools": ["invalid"]}), 400)
     local = dict(action="local", root=str(folder))
     assert request(base, "/api/mossterm", local, {"Origin": base})[0] == 403
     assert request(base, "/api/mossterm", local, {"X-MossLab-SSH": key})[0] == 403
@@ -87,6 +98,24 @@ def check(base, key, folder):
     assert b"LOCAL_MARKER" in session(base, key, target, "shell")
     assert b"MOCK_CODEX" in session(base, key, target, "codex")
     assert b"MOCK_RESUME" in session(base, key, target, "resume")
+    script = folder / "run.py"
+    script.write_text("print(1)\n", encoding="utf-8")
+    parts = [base64.b64encode(script.name.encode()).decode()]
+    preview = Request(base + "/api/remote/preview",
+                      data=json.dumps(dict(target, parts=parts)).encode(),
+                      headers={**headers, "Content-Type": "application/json"})
+    with urlopen(preview, timeout=12) as result:
+        assert result.read() == script.read_bytes()
+        spec = dict(parts=parts, revision=result.headers["X-File-Revision"],
+                    fingerprint=result.headers["X-File-Fingerprint"])
+    body = dict(target, **spec, text='print("RUN_FROM_SNAPSHOT")\n')
+    api("remote/save-script", dict(body, root="/"), 400)
+    saved = api("remote/save-script", body)
+    api("remote/save-script", dict(body, text="stale"), 400)
+    assert script.read_text() == body["text"]
+    assert saved["fingerprint"] == "sha256:" + hashlib.sha256(script.read_bytes()).hexdigest()
+    run = dict(parts=parts, revision=saved["revision"], fingerprint=saved["fingerprint"])
+    assert b"RUN_FROM_SNAPSHOT" in session(base, key, dict(target, script=run), "shell")
     assert not api("mossterm", dict(target, action="forget"))["targets"]
     api("remote/preview", query, 400)
     assert api("mossterm", local)["target"]["id"] != rec["id"]
