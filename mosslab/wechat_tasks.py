@@ -3,22 +3,19 @@
 The pane owns its private app-server. We never enter keystrokes, interpret
 prompts as shell, or steer an in-progress turn. Codex owns the actual queue.
 """
-import hashlib
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
-import signal
-import stat
-import subprocess
 import sys
-import tempfile
+import sqlite3
 import time
 import uuid
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 import approval as a
-from codex_socket import CodexSocket
+from codex_socket import CodexSocket, NoTarget, active_thread, app_server, safe_socket, split_args
 
 TARGET = "task_target"
 PANE = "task_pane"
@@ -29,46 +26,109 @@ USAGE = "发送「任务 具体要求」提交一条消息。「任务状态」�
 COMMAND = re.compile(r"任务(?: +|[：:] *)(.+)")
 
 
-def configure(db, slot, enable):
+# Keep only opaque correlation IDs and terminal states, never user prompts,
+# assistant responses, commands, outputs or filenames. A missing queue item,
+# idle thread or empty page cannot prove a successful turn.
+TRACKING = "task_receipts"
+RESULTS = {"completed": "本轮已完成", "failed": "本轮失败", "interrupted": "本轮已中断"}
+NOTIFY = "task_notifications"
+
+
+def record_submission(db, tid, mid, pane):
+    if a.read(db, NOTIFY) != pane["slot"]:
+        return
+    entries = a.read(db, TRACKING, [])
+    entries.append(dict(thread=tid, mid=mid, since=pane["since"], state="queued"))
+    a.put(db, TRACKING, entries[-80:])
+
+
+def receipt_summary(db, tid, pane):
+    if a.read(db, NOTIFY) != pane["slot"]:
+        return ""
+    entries = [row for row in a.read(db, TRACKING, [])
+               if row["thread"] == tid and row["since"] == pane["since"]]
+    return "".join("\n#" + row["mid"][:8] + " " + RESULTS.get(row["state"], "待确认进度")
+                   for row in entries[-5:])
+
+
+def finished_tasks(db, epoch):
+    from codex_socket import latest_turns
+    pane = a.read(db, PANE)
+    if (not pane or not epoch or a.read(db, "epoch") != epoch or a.read(db, "expired")
+            or a.read(db, NOTIFY) != pane["slot"] or not connected(db, pane)):
+        return
+    pending = [r for r in a.read(db, TRACKING, []) if r["state"]=="queued" and r["since"]==pane["since"]]
+    if not pending:
+        return
+    with CodexSocket(pane["socket"]) as rpc:
+        tid = active_thread(rpc, pane["root"])["id"]
+        targets = {r["mid"] for r in pending if r["thread"] == tid}
+        if not targets:
+            return
+        turns = latest_turns(rpc, tid, limit=12)
+    results = {}
+    for turn in turns:
+        for item in turn.get("items", []):
+            mid = item.get("clientId")
+            if item.get("type") == "userMessage" and mid in targets:
+                # Conflicting or duplicate correlations are never guessed.
+                results[mid] = turn.get("status") if mid not in results else None
+    if not results:
+        return
+    with a.transaction(db):
+        if (a.read(db, PANE) != pane or a.read(db, NOTIFY) != pane["slot"] or not connected(db, pane)
+                or epoch != a.read(db, "epoch") or a.read(db, "expired")):
+            return
+        entries = a.read(db, TRACKING, [])
+        updates = []
+        for row in entries:
+            result = results.get(row["mid"])
+            if (result in RESULTS and row["thread"] == tid and row["state"] == "queued"
+                    and row["since"] == pane["since"]):
+                row["state"] = result
+                updates.append("#" + row["mid"][:8] + " " + RESULTS[result])
+        if updates:
+            a.put(db, TRACKING, entries)
+            return pane, "MossTerm · 微信任务\n" + "\n".join(updates) + "\n仅代表 Codex 本轮状态，后台作业请另行核对。"
+
+
+def monitor(epoch):
+    # A stalled socket must never delay approvals, receipt matching or polling.
+    db = a.connect()
+    try:
+        while True:
+            time.sleep(15)
+            try:
+                if epoch != a.read(db, "epoch") or a.read(db, "expired"):
+                    return
+                result = finished_tasks(db, epoch)
+                if result:
+                    pane, text = result
+                    a.deliver(db, epoch, a.read(db, "account"), None, text, task=pane)
+            except (OSError, ValueError, TypeError, KeyError, NoTarget, sqlite3.Error):
+                # Silently degrade on old CLI versions. Never replay a send.
+                continue
+    finally:
+        db.close()
+
+
+def configure(db, slot, enable, notify=False):
     target = a.read(db, TARGET)
     if enable:
         if target and target != slot:
             return {"error": "另一个课题正在接收微信任务。请先在原课题关闭「接收微信任务」。"}
         a.put(db, TARGET, slot)
+        if notify:
+            a.put(db, NOTIFY, slot)
+        else:
+            db.execute("DELETE FROM state WHERE key IN (?,?)", (NOTIFY, TRACKING))
     elif target == slot:
         clear(db)
     return None
 
 
 def clear(db):
-    db.execute("DELETE FROM state WHERE key IN (?,?,?)", (TARGET, PANE, RECENT))
-
-
-def safe_socket(address):
-    # Only the private socket created by run_pane, never an endpoint in a message.
-    if not isinstance(address, str) or not re.fullmatch(r"/tmp/mosslab-[A-Za-z0-9_-]+/codex\.sock", address):
-        return False
-    try:
-        uid = os.geteuid()
-        def private(path):
-            parent = os.lstat(path)
-            return stat.S_ISDIR(parent.st_mode) and parent.st_uid == uid and not parent.st_mode & 0o077
-        directory = os.path.dirname(address)
-        if not private(directory):
-            return False
-        sock = os.lstat(address)
-        if stat.S_ISLNK(sock.st_mode):
-            # Codex 0.180 places the physical socket in a private per-UID
-            # directory. Accept only its exact, path-specific rendezvous link.
-            canonical = os.path.join(os.path.realpath(directory), "codex.sock")
-            protected = os.path.join(os.path.realpath("/tmp"), f"codex-daemon-{uid}")
-            target = os.path.join(protected, hashlib.sha256(os.fsencode(canonical)).hexdigest())
-            if sock.st_uid != uid or os.readlink(address) != target or not private(protected):
-                return False
-            sock = os.lstat(target)
-        return stat.S_ISSOCK(sock.st_mode) and sock.st_uid == uid and not sock.st_mode & 0o077
-    except OSError:
-        return False
+    db.execute("DELETE FROM state WHERE key IN (?,?,?,?,?)", (TARGET, PANE, RECENT, NOTIFY, TRACKING))
 
 
 def connected(db, pane):
@@ -118,35 +178,6 @@ def prepare(db, msg):
     return Action(pane, "add", prompt)
 
 
-class NoTarget(Exception):
-    pass
-
-
-def active_thread(rpc, root):
-    # A dedicated socket still contains helper/subagent threads. A TUI /new
-    # can leave multiple user threads loaded. Never guess which is in focus.
-    listing = rpc.call("thread/loaded/list", {"limit": 32})
-    if listing.get("nextCursor") or len(listing["data"]) > 32:
-        raise NoTarget
-    users = []
-    for tid in listing["data"]:
-        thread = rpc.call("thread/read", {"threadId": tid, "includeTurns": False})["thread"]
-        if (thread["id"] != tid or thread.get("ephemeral") is not False
-                or thread.get("threadSource") != "user" or thread.get("parentThreadId")
-                or thread.get("attachedToThreadId")):
-            continue
-        users.append(thread)
-    if len(users) != 1:
-        raise NoTarget
-    thread = users[0]
-    if (thread.get("canAcceptDirectInput") is not True or thread.get("cwd") != root
-            or thread.get("status", {}).get("type") not in ("active", "idle")
-            or any(e.get("environmentId") != "local" or e.get("cwd") != root
-                   for e in thread.get("environments") or [])):
-        raise NoTarget
-    return thread
-
-
 def dispatch(db, epoch, action):
     # Only after message deduplication and cursor advancement are durable.
     # Recheck the live grant at the actual handoff. Never retry an uncertain write.
@@ -175,12 +206,17 @@ def dispatch(db, epoch, action):
                     state = "忙碌" if busy else "空闲"
                     if "waitingOnApproval" in thread["status"].get("activeFlags", []):
                         state = "等待审批"
-                    return f"MossLab · {label} · Codex {state}\n排队 {len(items)} 条，其中微信任务 {len(own)} 条。"
+                    return f"MossLab · {label} · Codex {state}\n排队 {len(items)} 条，其中微信任务 {len(own)} 条。" + receipt_summary(db, tid, pane)
                 if action.kind == "cancel":
                     if not own:
                         return "没有可撤回的微信待办。正在运行的任务不会中断。"
                     uncertain = True
                     result = rpc.call("thread/queue/delete", {"threadId": tid, "queuedSubmissionId": own[-1]})
+                    if result["deleted"]:
+                        mid = next(q.get("clientUserMessageId") for q in items if q["id"] == own[-1])
+                        entries = a.read(db, TRACKING, [])
+                        if entries:
+                            a.put(db, TRACKING, [r for r in entries if r["mid"] != mid])
                     return "已撤回最后一条排队中的微信任务。" if result["deleted"] else "未撤回，请在 Codex 中查看队列。"
                 if len(own) >= 10:
                     return "已有 10 条微信任务排队，请稍后再提交。"
@@ -193,35 +229,15 @@ def dispatch(db, epoch, action):
                 if not item.get("id") or item.get("clientUserMessageId") != mid:
                     raise ValueError
                 a.put(db, RECENT, (previous + [[tid, item["id"], mid]])[-100:])
+                record_submission(db, tid, mid, pane)
                 note = "当前任务结束后按顺序处理。" if busy or items else "已提交给当前会话。"
-                return f"MossLab · {label} · Codex 已接收。{note}\n发「任务状态」查看队列。"
+                return f"MossLab · {label} · Codex 已接收 #{mid[:8]}。{note}\n发「任务状态」查看队列。"
     except NoTarget:
         return "无法唯一确定本课题的 Codex 会话，未处理。请 /exit 后用「继续会话」只打开目标会话。"
     except Exception:
         if uncertain:
             return "未确认操作结果。请先发「任务状态」并核对终端，避免重复提交。"
         return "未连接到 Codex 队列，请确认会话已启动且版本支持微信任务。"
-
-
-def split_args(args):
-    server, tui = [], []
-    parts = iter(args)
-    for part in parts:
-        if part == "-c":
-            server.extend([part, next(parts)])
-        elif part != "--no-daemon":
-            tui.append(part)
-    return server, tui
-
-
-def stop(child):
-    if child and child.poll() is None:
-        child.terminate()
-        try:
-            child.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            child.kill()
-            child.wait()
 
 
 def run_pane(args):
@@ -235,38 +251,28 @@ def run_pane(args):
     if (not os.environ.get("TMUX") or os.getcwd() != root or a.read(db, TARGET) != slot
             or not db.execute("SELECT 1 FROM projects WHERE slot=? AND root=?", (slot, root)).fetchone()):
         os.execvp("codex", ["codex", *args])
-    overrides, tui = split_args(args)
-    # Keep socket paths short even on servers with long network-mounted homes.
-    with tempfile.TemporaryDirectory(prefix="mosslab-", dir="/tmp") as directory:
-        path = os.path.join(directory, "codex.sock")
-        url = "unix://" + path
-        pane = dict(slot=slot, root=root, socket=path, since=int(time.time()*1000))
-        child = server = None
-        try:
-            def close(*_):
-                raise SystemExit(1)
-            for sig in (signal.SIGHUP, signal.SIGTERM):
-                signal.signal(sig, close)
-            server = subprocess.Popen(["codex", "app-server", *overrides, "--listen", url],
-                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                      stderr=subprocess.DEVNULL, start_new_session=True)
-            until = time.monotonic() + 12
-            while not safe_socket(path):
-                if server.poll() is not None or time.monotonic() >= until:
-                    print("MossLab 未能开启本机 Codex 任务接口。请升级 Codex 或关闭「接收微信任务」。", file=sys.stderr)
-                    return 1
-                time.sleep(.05)
-            child = subprocess.Popen(["codex", "--remote", url, *tui])
-            with a.transaction(db):
-                if a.read(db, TARGET) == slot:
-                    a.put(db, PANE, pane)
-            return child.wait()
-        finally:
-            stop(child)
-            stop(server)
-            with a.transaction(db):
-                if a.read(db, PANE) == pane:
-                    db.execute("DELETE FROM state WHERE key=?", (PANE,))
+    try:
+        with app_server(args) as (path, child):
+            pane = dict(slot=slot, root=root, socket=path, since=int(time.time()*1000))
+            with task_pane(db, pane):
+                return child.wait()
+    except OSError:
+        print("MossLab 未能开启本机 Codex 任务接口。请升级 Codex 或关闭「接收微信任务」。", file=sys.stderr)
+        return 1
+
+
+@contextmanager
+def task_pane(db, pane):
+    """Share only the opted-in primary pane. Recheck the grant after startup."""
+    with a.transaction(db):
+        if connected(db, pane):
+            a.put(db, PANE, pane)
+    try:
+        yield
+    finally:
+        with a.transaction(db):
+            if a.read(db, PANE) == pane:
+                db.execute("DELETE FROM state WHERE key=?", (PANE,))
 
 
 if __name__ == "__main__":

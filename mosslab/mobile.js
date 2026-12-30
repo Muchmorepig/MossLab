@@ -5,6 +5,8 @@
 window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
   const dialog = $('mobileDialog');
   const persistent = $('mobilePersistent'), wechat = $('mobileWechat');
+  const receipts = $('mobileReceipts');
+  let savedReceipts=false;
   const native = $('mobileNative'), tasks = $('mobileTasks');
   const scan = $('mobilePair'), verify = $('mobileVerify'), code = $('mobileCode');
   const note = $('mobileNote'), error = $('mobileError'), status = $('mobileStatus');
@@ -19,10 +21,12 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     const busy = !!active || !!nonce, locked = busy || !prefs;
     const bound = server?.bound && !server.expired;
     const changed = prefs && (persistent.checked !== prefs.persistent || wechat.checked !== prefs.wechat ||
-      (wechat.checked && (native.checked !== savedNative || tasks.checked !== savedTasks)));
+      (wechat.checked && (native.checked !== savedNative || tasks.checked !== savedTasks || receipts.checked !== savedReceipts)));
     persistent.disabled = locked || (!persistent.checked && !server?.tmux);
     wechat.disabled = locked || (!wechat.checked && !(persistent.checked && bound && server.tmux));
     $('mobileNativeRow').hidden = $('mobileTasksRow').hidden = !wechat.checked;
+    $('mobileReceiptRow').hidden = !wechat.checked || !tasks.checked;
+    receipts.disabled = locked || !wechat.checked || !bound || !tasks.checked;
     $('mobileTaskHint').hidden = !wechat.checked || !tasks.checked;
     native.disabled = tasks.disabled = locked || !wechat.checked || !bound || !server.tmux;
     $('mobileSave').disabled = locked || !changed ||
@@ -112,7 +116,7 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     for (const row of rows) {
       const item = document.createElement('li');
       const label = document.createElement('small');
-      label.textContent = [row.code || row.id, row.decision, row.delivery, row.time].filter(Boolean).join(' · ');
+      label.textContent = [Number.isInteger(row.lane)?("Codex "+(row.lane+1)):"", row.code || row.id, row.decision, row.delivery, row.time].filter(Boolean).join(' · ');
       const command = document.createElement('code');
       command.textContent = row.command;
       item.append(label, command);
@@ -154,6 +158,7 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
       wechat.checked = prefs.wechat;
       native.checked = savedNative = false;
       tasks.checked = savedTasks = false;
+      receipts.checked = savedReceipts = false;
     }
     server = null;
     status.textContent = '正在检查服务器…';
@@ -172,12 +177,16 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
       wechat.checked = prefs.wechat = false;
       native.checked = savedNative = false;
       tasks.checked = savedTasks = false;
+      receipts.checked = savedReceipts = false;
     } else {
       // A manual status refresh must preserve each unsaved switch independently.
       const editedNative = native.checked !== savedNative, editedTasks = tasks.checked !== savedTasks;
       const enabled = prefs.wechat && server.enabled === true;
       savedNative = enabled && server.native === true;
       savedTasks = enabled && server.tasks === true;
+      const editedReceipts=receipts.checked!==savedReceipts;
+      savedReceipts=savedTasks && server.notifications===true;
+      if(!editedReceipts || !savedTasks && !editedTasks)receipts.checked=savedReceipts;
       if (!editedNative) native.checked = wechat.checked && savedNative;
       if (!editedTasks) tasks.checked = wechat.checked && savedTasks;
     }
@@ -282,30 +291,33 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
   $('mobileSave').onclick = () => run(wechat.checked && needsUpdate()
     ? '正在更新微信服务并保存，可能需要几十秒…' : '正在保存…', async api => {
     const requested = wechat.checked && native.checked, receiveTasks = wechat.checked && tasks.checked;
-    const enablingTasks = receiveTasks && !savedTasks;
-    prefs = await api('save',{persistent:persistent.checked,wechat:wechat.checked,native:requested,tasks:receiveTasks});
+    const enablingTasks = receiveTasks && !savedTasks, notify=receiveTasks && receipts.checked;
+    prefs = await api('save',{persistent:persistent.checked,wechat:wechat.checked,native:requested,tasks:receiveTasks,notifications:notify});
     persistent.checked = prefs.persistent;
     wechat.checked = prefs.wechat;
     native.checked = savedNative = requested;
     tasks.checked = savedTasks = receiveTasks;
+    receipts.checked = savedReceipts = notify;
     await refresh(api);
     if (prefs.wechat && needsUpdate()) throw Error('设置已保存，连续审批服务尚未就绪。请点「修复微信连接」。');
     if (requested !== savedNative) throw Error('服务器未确认转发范围，请刷新状态或修复微信连接。');
     if (receiveTasks !== savedTasks) throw Error('服务器未确认微信任务设置，请刷新状态或修复微信连接。');
+    if (notify !== savedReceipts) throw Error('服务器未确认任务通知设置，请刷新或修复微信连接。');
     if (enablingTasks) return '已保存。请等当前工作结束后输入 /exit，从「继续会话」选回原会话，用 /hooks 核对钩子。';
     if (prefs.wechat) return '已保存。已有会话请先 /exit，重新启动 Codex 并用 /hooks 核对和信任钩子。';
     return prefs.persistent ? '已保存。下次启动 Codex 将使用 tmux。' : '已保存。已有 tmux 会话需手动退出。';
   });
   persistent.onchange = () => {
-    if (!persistent.checked) wechat.checked = native.checked = tasks.checked = false;
+    if (!persistent.checked) wechat.checked = native.checked = tasks.checked = receipts.checked = false;
     render();
   };
   wechat.onchange = () => {
-    if (!wechat.checked) native.checked = tasks.checked = false;
+    if (!wechat.checked) native.checked = tasks.checked = receipts.checked = false;
     $('mobileSetup').open = wechat.checked && !prefs.wechat;
     render();
   };
-  native.onchange = tasks.onchange = render;
+  tasks.onchange=()=>{if(!tasks.checked)receipts.checked=false;render()};
+  native.onchange = receipts.onchange = render;
   $('mobileClose').onclick = () => dialog.close();
   dialog.onclose = () => {
     window.removeEventListener('pagehide',dialog.onclose);
@@ -322,7 +334,7 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
 
   $('mobileProject').querySelector('strong').textContent = name+' · '+host;
   $('mobileProject').querySelector('small').textContent = root;
-  persistent.checked = wechat.checked = native.checked = tasks.checked = false;
+  persistent.checked = wechat.checked = native.checked = tasks.checked = receipts.checked = false;
   $('mobileActivity').hidden = $('mobileSetup').hidden = $('mobileHistory').hidden = true;
   diagnostics.querySelector('details').open = $('mobileSetup').open = $('mobileHistory').open = false;
   status.textContent = '读取课题设置…';

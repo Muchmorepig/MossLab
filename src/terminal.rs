@@ -248,7 +248,11 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
     })
         .await
         .map_err(|_| INVALID)??;
-    if intent == "attach" { prefs.persistent = true; }
+    let managed = v.get("managed").and_then(Value::as_bool).unwrap_or(false);
+    if managed && (mode == "shell" || intent != "new" || super::mossterm::is_local(&host)) {
+        return Err(INVALID);
+    }
+    if intent == "attach" || managed { prefs.persistent = true; }
     if let Some(id) = &thread {
         super::codex_sessions::check_thread(&host, &root, &prefs.slot, id, mode == "fork").await?;
         tokio::task::spawn_blocking(move || target(&app.db, &v)).await.map_err(|_| INVALID)??;
@@ -265,9 +269,13 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
         .map_err(|_| super::local_terminal::launch_error(&host))?;
     let mut tx = child.stdin.take().ok_or(CONNECTION)?;
     let mut rx = child.stdout.take().ok_or(CONNECTION)?;
-    let config = json!({"mode":mode,"root":root,"rows":rows,"cols":cols,
+    let mut config = json!({"mode":mode,"root":root,"rows":rows,"cols":cols,
         "lane":lane,"intent":intent,"thread":thread,
         "slot":prefs.slot,"persistent":prefs.persistent,"wechat":prefs.wechat});
+    if managed {
+        config["managed"] = json!(true);
+        config["managedScript"] = json!(super::codex_sessions::AGENT);
+    }
     let init = async {
         tx.write_all(PTY).await?;
         tx.write_all(format!("{config}\n").as_bytes()).await?;
@@ -288,6 +296,7 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
         _ => return Err("服务器启动信息干扰了终端，请检查非交互式 Shell 的输出。"),
     }
     let mut ready = json!({"ready":true});
+    if managed { ready["managed"] = json!(true); }
     if prefs.persistent {
         ready["persistent"] = json!(true);
         ready["wechat"] = json!(prefs.wechat);

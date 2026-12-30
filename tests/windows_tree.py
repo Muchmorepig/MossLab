@@ -78,6 +78,9 @@ async def serve(tmp):
                 return
             assert enrolled and process.command == "python3 -I -"
         if process.command and process.command.endswith(" codex-sessions"):
+            agent = b"".join((ROOT / "mosslab" / name).read_bytes()+b"\n"
+                             for name in ("codex_socket.py", "managed_codex.py"))
+            assert await process.stdin.readexactly(len(agent)) == agent
             source = (ROOT / "mosslab/codex_sessions.py").read_bytes()
             assert await process.stdin.readexactly(len(source)) == source
             query = json.loads(await process.stdin.readline())

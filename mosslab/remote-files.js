@@ -377,6 +377,7 @@ window.remoteFiles = (() => {
     }
     async function preview(file,origin,history=[],restore) {
       cleanup();
+      window.mossTerm?.previewPath(file.paths);
       const s = current = {file, origin, controller:new AbortController(),sourceMode:restore?.sourceMode,
         readingTop:restore?.top};
       s.reload=()=>preview(file,origin,history,restore);

@@ -136,3 +136,68 @@
   #codexCenter footer { align-items:flex-start; }
 }
 @media(max-height:450px) { #codexCenter footer { display:none; } }
+
+/* Keep the same controls in the project window, MossTerm and a detached tab. */
+#codexCenter [hidden] { display:none!important; }
+#codexCenter #centerLive .cc-actions { max-width:58%; justify-content:flex-end; }
+#codexCenter #centerLive .cc-route { color:var(--ml-accent); white-space:normal; }
+#codexCenter .cc-actions button[aria-expanded=true] { border-color:var(--ml-accent); color:var(--ml-accent); }
+#codexCenter #centerManaged:enabled { color:var(--ml-accent); border-color:var(--ml-accent); }
+#codexCenter #centerTools {
+  min-width:0; padding:13px; background:var(--ml-soft);
+  border:1px solid var(--ml-line); border-radius:10px; margin-block:12px;
+  overflow-wrap:anywhere;
+}
+#codexCenter #centerTools .cc-heading { margin:0; flex-wrap:wrap; gap:6px; }
+#codexCenter #ccTitle { flex:1 1 116px; min-width:0; }
+#codexCenter #centerTools button { font-size:13px; padding:5px 9px; }
+#codexCenter #ccTabs { justify-content:flex-start; }
+#codexCenter #ccTabs button:not([aria-pressed=true]) { border-color:transparent; }
+#codexCenter #ccDisplay {
+  max-height:min(245px,34dvh); overflow:auto; overscroll-behavior:contain;
+  margin-block:9px; padding:8px 12px; background:var(--ml-paper); border-radius:7px;
+  border:1px solid var(--ml-line); scrollbar-width:thin;
+}
+#codexCenter #ccDisplay:empty,#codexCenter #ccMessage:empty { display:none; }
+#codexCenter #ccDisplay p { margin:4px 0; }
+#codexCenter #ccDisplay pre,#codexCenter #ccDisplay code {
+  margin:0; padding:0; color:var(--ml-ink); background:transparent;
+  font:13px/1.6 ui-monospace,Consolas,monospace;
+  white-space:pre-wrap; overflow-wrap:anywhere; user-select:text;
+}
+#codexCenter #ccDisplay .cc-task { display:flex; align-items:center; gap:10px; padding:5px 0; }
+#codexCenter #ccDisplay .cc-task + .cc-task { border-top:1px solid var(--ml-line); }
+#codexCenter #ccDisplay .cc-task :is(span,code) { flex:1; min-width:0; white-space:pre-wrap; }
+#codexCenter #ccDisplay .cc-task small { flex:none; }
+#codexCenter #ccDisplay [data-action=preview] {
+  text-align:left; display:block; max-width:100%; color:var(--ml-accent); white-space:normal;
+  border:0; overflow-wrap:anywhere;
+}
+#codexCenter #ccDraft {
+  display:block; width:100%; min-height:54px; max-height:25dvh;
+  margin:10px 0 8px; color:var(--ml-ink); background:var(--ml-paper);
+  border:1px solid var(--ml-line); border-radius:7px; resize:vertical;
+}
+#codexCenter #ccDraft::placeholder { color:var(--ml-muted); }
+#codexCenter #ccInterrupt { margin-left:auto; }
+#codexCenter #ccInterrupt:enabled:hover,#codexCenter .cc-error { color:var(--ml-error,#a33624); }
+#codexCenter #centerHandoff:not(.cc-error),#codexCenter #ccMessage:not(.cc-error) { color:var(--ml-accent); }
+@media(max-width:820px) {
+  #codexCenter #centerLive article { flex-wrap:wrap; gap:8px; }
+  #codexCenter #centerLive .cc-actions { width:100%; max-width:none; }
+}
+@media(max-width:680px) {
+  #codexCenter .cc-top { flex-wrap:wrap; }
+  #codexCenter .cc-identity { flex:1 1 calc(100% - 42px); }
+  #codexCenter :is(#centerManaged,#centerNew,#centerRefresh) { order:1; font-size:13px; padding:6px 8px; }
+  #codexCenter .cc-heading { flex-wrap:wrap; }
+  #codexCenter #centerTools { padding:10px; }
+  #codexCenter #centerTools button { padding:5px 7px; }
+  #codexCenter #centerHistory .cc-actions { width:100%; }
+}
+@media(max-width:360px) {
+  #codexCenter #centerRefresh svg { display:none; }
+  #codexCenter .cc-top #centerNew { flex:auto; }
+  #codexCenter #centerTools .cc-actions { justify-content:flex-start; }
+  #codexCenter #ccInterrupt { margin-left:0; }
+}

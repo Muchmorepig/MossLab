@@ -1,5 +1,7 @@
 'use strict';
 // Shared SSH, local and NAS directory browser. The host supplies a verified root.
+// Only rows returned by the verified listing can be targeted by MossTerm.
+const treeEntries=new WeakMap();
 function entryPaths(project, names, parts){
   const windows=(project.nas||project.local) && /^(?:[a-zA-Z]:[\\/]|\\\\)/.test(project.root);
   const path=windows ? project.root.replaceAll('/','\\') : project.root;
@@ -56,7 +58,16 @@ function folderNode(project, label, parts, names, initial){
   const children=document.createElement('div');
   children.className='branches';
   node.append(summary,children);
-  let started=false;
+  let started=false, loading=null, next=null;
+  const info={paths:entryPaths(project,names,parts),get loaded(){return started},
+    expand(){
+      if(!node.open)node.open=true;
+      if(!started){started=true;loading=loadPage(0,initial)}
+      return loading;
+    },
+    more(){return next && next()}
+  };
+  treeEntries.set(node,info);
   async function loadPage(offset, page){
     const pending=textNode('span','正在读取…');
     pending.className='tree-note';pending.setAttribute('role','status');children.append(pending);
@@ -72,7 +83,9 @@ function folderNode(project, label, parts, names, initial){
         if(entry.kind==='dir'){
           children.append(folderNode(project,entry.name,[...parts,entry.key],[...names,entry.name]));
         }else if(entry.kind==='file' && window.remoteFiles){
-          children.append(window.remoteFiles.row(project,entry,parts,names));
+          const row=window.remoteFiles.row(project,entry,parts,names);
+          treeEntries.set(row,{paths:entryPaths(project,[...names,entry.name],[...parts,entry.key])});
+          children.append(row);
         }else{
           const leaf=textNode('div',entry.name);
           leaf.className='leaf';
@@ -84,20 +97,22 @@ function folderNode(project, label, parts, names, initial){
       if(!data.entries.length && !offset)children.append(textNode('small','空目录'));
       if(data.next!==null){
         const more=textNode('button','显示更多');
-        more.onclick=()=>{more.remove();loadPage(data.next)};
+        more.onclick=next=()=>{
+          next=null;more.remove();loading=loadPage(data.next);return loading;
+        };
         children.append(more);
       }
     }catch(err){
       pending.textContent=err.message+' ';
       const retry=textNode('button','重试');
-      retry.onclick=()=>{pending.remove();loadPage(offset)};
+      retry.onclick=()=>{pending.remove();loading=loadPage(offset)};
       pending.append(retry);
     }
   }
   node.ontoggle=()=>{
     if(!node.isConnected || !node.open)return;
     locationText(project,names,parts);
-    if(!started){started=true;loadPage(0,initial)}
+    info.expand();
   };
   summary.onclick=()=>{
     if(node.open)locationText(project,names.slice(0,-1),parts.slice(0,-1));

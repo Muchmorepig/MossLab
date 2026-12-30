@@ -176,6 +176,7 @@ def check_center(page, url, project, tmp):
         expect(row).to_have_attribute("data-locked", "false", timeout=20000)
         page.locator("#centerClose").click()
         expect(center).to_be_hidden()
+        check_managed_center(page, center)
         print("PASS SSH session diagnostics, scoped history, writer lock and release")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
@@ -183,6 +184,118 @@ def check_center(page, url, project, tmp):
         page.context.clear_permissions()
         check_tmux_scrollback(page, base, headers, body, home)
     print("PASS independent Codex PTYs, locked thread fork, rename, focus, Shell and close")
+
+
+def check_managed_center(page, center):
+    """Exercise controls without a real agent, secrets, phone or model requests."""
+    endpoint = "**" + ENDPOINT
+    generation = "fixture-generation"
+    tid = str(uuid.uuid4())
+    turn = str(uuid.uuid4())
+    writes = []
+    queue = [dict(id="queued-1", text="<em>queued</em>")]
+    lanes = [
+        dict(lane=0, attached=True, wechat=True, managed=True, instance="main", generation=generation),
+        dict(lane=1, attached=False, wechat=True, managed=True, instance="other", generation="second"),
+    ]
+
+    def fixture(route):
+        req = route.request.post_data_json
+        action = req["action"]
+        if action == "inspect":
+            return route.fulfill(json=dict(names=["", "", "", "", ""], history=[], tmux=True,
+                                           wechat=True, persistent=True, lanes=lanes))
+        if action == "peek":
+            assert req["instance"] == "other" and req["lane"] == 1
+            return route.fulfill(json=dict(text="<em>read-only snapshot</em>"))
+        if action == "summary":
+            other = req["lane"] == 1
+            return route.fulfill(json=dict(managed=True, generation="second" if other else generation,
+                                           threadId=tid, turnId=turn, state="approval" if other else "running",
+                                           queueCount=len(queue)))
+        if action == "status":
+            other = req["lane"] == 1
+            return route.fulfill(json=dict(
+                managed=True, generation="second" if other else generation, threadId=tid, turnId=turn,
+                state="approval" if other else "running", queue=queue, canQueue=True,
+                canSteer=not other, canInterrupt=True, plan="Check the report", diff="+ <b>test</b>",
+                context="Example model", commands=[dict(command="du -sh results", exitCode=0)],
+                results=["notes.md", "../outside.txt"]))
+        assert req["lane"] == 0 and req["threadId"] == tid and req["generation"] == generation
+        writes.append(req)
+        if action == "cancel":
+            assert req["queueId"] == "queued-1"
+            queue.clear()
+        elif action == "add":
+            return route.fulfill(status=400, json=dict(error="操作结果未确认。"))
+        else:
+            assert action in ("interrupt", "steer") and req["turnId"] == turn
+        return route.fulfill(json=dict(managed=True, generation=generation, threadId=tid, message="已接收"))
+
+    page.route(endpoint, fixture)
+    # Do not register the mock lanes for ongoing notifications after this dialog closes.
+    page.evaluate("""() => {
+        const api=window.projectTerminal.center;
+        window.originalObserve=api.observe;
+        api.observe=()=>{};
+    }""")
+    try:
+        page.locator("#termCenterStart").click()
+        expect(center.locator("#centerManaged")).to_be_enabled(timeout=20000)
+        primary = center.locator("#centerLive [data-lane='0']")
+        other = center.locator("#centerLive [data-lane='1']")
+        expect(center.locator("#centerLive article").first).to_have_attribute("data-lane", "1")
+        expect(other).to_contain_text("待审批")
+        expect(other).to_contain_text("微信")
+        other.locator("[data-action=peek]").click()
+        output = center.locator("#ccDisplay")
+        expect(output).to_have_text("<em>read-only snapshot</em>")
+        expect(output.locator("em")).to_have_count(0)
+        expect(center.locator("#ccCompose")).to_be_hidden()
+        primary.locator("[data-action=status]").click()
+        expect(output).to_contain_text("<em>queued</em>")
+        expect(output.locator("em")).to_have_count(0)
+        for tab, expected in (("plan", "Check the report"), ("commands", "退出码 0"),
+                              ("context", "Example model"), ("diff", "+ <b>test</b>"), ("results", "notes.md")):
+            center.locator(f"#ccTabs [data-action={tab}]").click()
+            expect(output).to_contain_text(expected)
+        expect(output.locator("[data-action=preview]")).to_have_count(1)
+        check_center_layout(page, center)
+        center.locator("#ccTabs [data-action=queue]").click()
+        page.once("dialog", lambda d: d.accept())
+        output.locator("[data-action=cancel]").click()
+        expect(output).to_contain_text("暂无排队任务")
+        draft = center.locator("#ccDraft")
+        draft.fill("只修改图例")
+        center.locator("#ccSteer").click()
+        expect(draft).to_have_value("")
+        page.once("dialog", lambda d: d.accept())
+        center.locator("#ccInterrupt").click()
+        expect(center.locator("#ccReload")).to_be_enabled()
+        draft.fill("保留原始数据")
+        center.locator("#ccAdd").click()
+        expect(center.locator("#ccMessage")).to_contain_text("操作结果未确认")
+        expect(draft).to_have_value("保留原始数据")
+        # An in-flight draft must never follow the next turn or a replacement thread.
+        turn = str(uuid.uuid4())
+        center.locator("#ccReload").click()
+        expect(center.locator("#ccReload")).to_be_enabled()
+        expect(center.locator("#ccSteer")).to_be_disabled()
+        tid = str(uuid.uuid4())
+        center.locator("#ccReload").click()
+        expect(center.locator("#ccSummary")).to_contain_text("已停止控制")
+        expect(center.locator("#ccAdd")).to_be_disabled()
+        assert [w["action"] for w in writes] == ["cancel", "steer", "interrupt", "add"]
+        draft.fill("")
+        center.locator("#centerClose").click()
+        expect(center).to_be_hidden()
+    finally:
+        page.unroute(endpoint, fixture)
+        page.evaluate("""() => {
+            window.projectTerminal.center.observe=window.originalObserve;
+            delete window.originalObserve;
+        }""")
+    print("PASS managed task controls, read-only snapshot, safe content and stale identity checks")
 
 
 def check_parallel(page, center, row, thread):

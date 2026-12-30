@@ -5,6 +5,7 @@
 window.mossKeys=(()=>{
   const commands={
     fileSearch:['搜索课题文件并预览','Ctrl+Alt+P'],
+    terminalTree:['展开或收起 MossTerm 文件树','Ctrl+Alt+B'],
     help:['查看或关闭快捷键','Ctrl+Shift+/'],
     codexCenter:['Codex 会话中心','Ctrl+Alt+M'],
     terminalToggle:['展开或收起终端','Ctrl+`'],
@@ -78,6 +79,7 @@ window.mossKeys=(()=>{
     const buttons={
       help:'[aria-controls="shortcutDialog"]',
       fileSearch:'#deskFileSearch,#projectFileSearch,#fileSearchAgain,#figureSearch',
+      terminalTree:'#mtTree',
       codexCenter:'#termCenterStart,#termCenter',
       terminalShell:'#termShell,#termNewShell',terminalToggle:'#termMinimize',
       terminalSplit:'#termSplit',terminalFocus:'#termFocus',terminalCodex:'#termCodex',terminalJump:'#termAlert'

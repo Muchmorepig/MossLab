@@ -92,3 +92,45 @@
   #mtForm,.mt-saved {padding:17px}
   .mt-saved {border-left:0;border-top:1px solid var(--ml-line);border-radius:0 0 18px 18px;max-height:none}
 }
+
+/* The sidebar has one persistent width per binding. A compact drawer never
+   overwrites it or competes with the terminal/preview for layout space. */
+#mtBody #server #projectFiles {
+  position:relative;
+  width:clamp(190px,var(--mt-width,clamp(220px,20vw,340px)),min(42vw,560px));
+}
+#mtBar #mtTree[aria-expanded=true] {color:var(--ml-primary)}
+#mtTreeTools,#mtTreeNote,#mtGrip {display:none}
+#mtBody #mtTreeTools {display:flex;gap:2px;align-items:center;padding:0 0 5px;justify-content:space-between}
+#mtBody #mtTreeTools button {display:grid;place-items:center;width:30px;height:29px;padding:0;border:0;
+  border-radius:6px;color:var(--ml-muted);background:transparent}
+#mtTreeTools svg {width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.75;
+  stroke-linecap:round;stroke-linejoin:round}
+#mtBody #mtTreeTools button:is(:hover,:focus-visible,[aria-pressed=true]) {
+  color:var(--ml-accent);background:var(--ml-hover)
+}
+#mtBody #mtTreeNote:not([hidden]) {display:block;color:var(--ml-muted);font-size:12px;padding:3px 4px 6px;overflow-wrap:anywhere}
+#mtBody #mtGrip {display:grid;place-items:center;position:absolute;inset:0 0 0 auto;
+  width:7px;cursor:col-resize;touch-action:none;user-select:none}
+#mtGrip::before {content:"";width:3px;height:30px;background:var(--ml-line);border-radius:4px}
+#mtGrip:is(:hover,:focus-visible)::before {height:100%;background:var(--ml-accent)}
+#mtBody #server [data-mt-current] {background:var(--ml-hover);box-shadow:inset 2px 0 var(--ml-accent)}
+#mtFileMenu {margin:0;position:fixed;inset:auto;padding:5px;width:min(245px,95vw);
+  border:1px solid var(--ml-line);border-radius:10px;box-shadow:0 10px 32px #091e1726;
+  color:var(--ml-ink);background:var(--ml-paper);max-height:min(70dvh,490px);overflow:auto}
+#mtFileMenu::backdrop {background:transparent}
+#mtMenuTitle {color:var(--ml-muted);font-size:12px;overflow-wrap:anywhere;padding:6px 9px;
+  border-bottom:1px solid var(--ml-line)}
+#mtChoices {display:grid;grid-template-columns:minmax(0,1fr);align-items:center}
+#mtChoices button {width:100%;border:0;padding:8px 9px;border-radius:6px;text-align:left;
+  font-size:13px;overflow-wrap:anywhere;background:transparent;color:var(--ml-ink)}
+#mtChoices button:hover {background:var(--ml-hover)}
+#mtFileMenu.mt-stars {width:min(360px,95vw)}
+#mtFileMenu.mt-stars #mtChoices {grid-template-columns:minmax(0,1fr) auto}
+#mtFileMenu.mt-stars button:nth-child(even) {font-size:12px;color:var(--ml-muted)}
+@media(max-width:760px){
+  #mtBody #mtGrip {display:none}
+  #mtBody #server #projectFiles {position:absolute;inset:0 auto 0 0;z-index:7;width:min(310px,85vw)}
+  #mtBody #mtShade:not([hidden]) {display:block;position:absolute;inset:0;z-index:6;
+    background:#09181245;border:0;border-radius:0;padding:0}
+}

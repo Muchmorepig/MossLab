@@ -67,6 +67,7 @@ window.mossShortcuts = (() => {
     );
     if(window.projectTerminal) rows.push(
       binding('terminal','terminalToggle'),
+      binding('terminal','terminalTree','工作目录 文件树 侧栏'),
       binding('terminal','codexCenter','并行 新建 历史 占用 诊断 分支'),
       binding('terminal','terminalCodex'),
       ['terminal','切换到 Codex 主会话','Ctrl+Alt+0'],

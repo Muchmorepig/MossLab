@@ -60,6 +60,11 @@ CREATE TABLE IF NOT EXISTS requests (
  created INTEGER NOT NULL, expires INTEGER NOT NULL, state TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS processed (id TEXT PRIMARY KEY);
 -- Keep the requests table compatible with already running hooks and old databases.
+CREATE TABLE IF NOT EXISTS approval_lanes (id TEXT PRIMARY KEY, lane INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS discard_approval_lane AFTER DELETE ON requests
+ BEGIN
+   DELETE FROM approval_lanes WHERE id=OLD.id;
+ END;
 CREATE TABLE IF NOT EXISTS approval_codes (id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE);
 CREATE TABLE IF NOT EXISTS approval_receipts (mid TEXT PRIMARY KEY, request_id TEXT);
 CREATE TABLE IF NOT EXISTS approval_delivery (id TEXT PRIMARY KEY, label TEXT NOT NULL);
@@ -266,10 +271,12 @@ def status(db, slot):
     with transaction(db):
         expire(db)
         pending, history = [], []
-        for row in db.execute("""SELECT r.*, c.code, d.label FROM requests r LEFT JOIN approval_codes c USING(id)
+        for row in db.execute("""SELECT r.*, c.code, d.label, l.lane FROM requests r LEFT JOIN approval_lanes l USING(id) LEFT JOIN approval_codes c USING(id)
                               LEFT JOIN approval_delivery d USING(id)
                               WHERE slot=? ORDER BY r.rowid DESC LIMIT 50""", (slot,)):
             item = {"id": row["id"], "command": row["command"]}
+            if row["lane"] is not None:
+                item["lane"] = row["lane"]
             if row["label"]:
                 item["delivery"] = row["label"]
             if row["code"]:
@@ -307,7 +314,7 @@ def describe(row, original):
 
 
 def notices(db, ident=None, included=None):
-    rows = db.execute("""SELECT r.*, p.root, c.code FROM requests r JOIN projects p ON p.slot=r.slot
+    rows = db.execute("""SELECT r.*, p.root, c.code, l.lane FROM requests r LEFT JOIN approval_lanes l USING(id) JOIN projects p ON p.slot=r.slot
         LEFT JOIN approval_codes c ON c.id=r.id
         WHERE r.state='pending' AND r.epoch=? AND r.expires>? AND (? IS NULL OR r.id=?) ORDER BY r.rowid LIMIT 11""",
         (read(db, "epoch"), time.time(), ident, ident))
@@ -316,7 +323,9 @@ def notices(db, ident=None, included=None):
     for row in rows:
         # Server/project identifiers never contain formatting controls or multiline text.
         label = socket.gethostname().split(".")[0][:32] + " / " + Path(row["root"]).name[:40]
-        text = describe(dict(row, label=re.sub(r"[^\w. -]", "_", label)), ident is not None)
+        if row["lane"] is not None:
+            label += " · Codex " + str(row["lane"] + 1)
+        text = describe(dict(row, label=re.sub(r"[^\w. ·-]", "_", label)), ident is not None)
         size += len(text.encode("utf-8")) + 2
         if lines and (size > 3700 or len(lines) == 10):
             lines.append("还有其他申请，处理后请再发「待审批」。")
@@ -449,7 +458,7 @@ def send_slot(db):
         yield
 
 
-def deliver(db, epoch, account, context, text, ident=None, parent=None, deadline=None, ack_for=None, source=None):
+def deliver(db, epoch, account, context, text, ident=None, parent=None, deadline=None, ack_for=None, source=None, task=None):
     import wechat_ilink as wx
     # Serialize pushes and replies across SSH sessions. No sleep or network
     # call inside a SQLite transaction. Revalidate the request on every retry.
@@ -467,6 +476,16 @@ def deliver(db, epoch, account, context, text, ident=None, parent=None, deadline
                     context = read(db, "context")
                     text = notices(db, ident)
                     if not context or not text:
+                        return False
+                elif task is not None:
+                    # Recheck the opt-in and the exact running pane after any rate-limit wait.
+                    # A human decision takes precedence over an optional completion notice.
+                    import wechat_tasks as tasks
+                    context = read(db, "context")
+                    if (not context or task != read(db, tasks.PANE) or not tasks.connected(db, task)
+                            or read(db, tasks.NOTIFY) != task["slot"] or db.execute(
+                                "SELECT 1 FROM requests WHERE epoch=? AND state='pending' LIMIT 1",
+                                (epoch,)).fetchone()):
                         return False
                 elif text is PENDING_QUERY:
                     text = notices(db, included=listed)
@@ -566,6 +585,11 @@ def listen(db):
             put(db, "paced_worker", epoch)
             put(db, "queue_worker", epoch)
             put(db, "fast_worker", epoch)
+            put(db, "receipt_worker", epoch)
+        if (HOME / "wechat_tasks.py").is_file():
+            import wechat_tasks
+            if hasattr(wechat_tasks, "monitor"):
+                threading.Thread(target=wechat_tasks.monitor, args=(epoch,), daemon=True).start()
         outbox = queue.Queue(maxsize=32)
         threading.Thread(target=send_replies, args=(outbox,), daemon=True).start()
         delay = 1
@@ -781,6 +805,9 @@ def request(db, event, slot, root, parent, route):
         db.execute("INSERT INTO requests VALUES(?,?,?,?,?,?,?,?,'pending')",
                    (ident, epoch, slot, event["session_id"], event["turn_id"],
                     display, now, now + TTL))
+        lane = os.environ.get("MOSSLAB_LANE", "")
+        if re.fullmatch("[0-4]", lane):
+            db.execute("INSERT INTO approval_lanes VALUES(?,?)", (ident, int(lane)))
         if code:
             db.execute("INSERT INTO approval_codes VALUES(?,?)", (ident, code))
         db.execute("INSERT INTO approval_delivery VALUES(?, '等待发送')", (ident,))

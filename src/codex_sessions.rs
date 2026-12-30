@@ -1,4 +1,5 @@
-//! Read-only remote snapshots. Only user-assigned terminal names are kept locally.
+//! Project-scoped session inspection and explicit control of managed threads.
+//! Only user-assigned terminal names are kept locally.
 use super::{bad, connection, directory, internal, json_response, mobile, terminal, App, Response,
             Result, StatusCode, TERMINAL_LIMIT};
 use rusqlite::params;
@@ -7,6 +8,10 @@ use std::{process::Stdio, time::Duration};
 use tokio::{io::{AsyncReadExt, AsyncWriteExt}, process::Command, time::timeout};
 
 const SCRIPT: &[u8] = include_bytes!("../mosslab/codex_sessions.py");
+pub(super) const AGENT: &str = concat!(
+    include_str!("../mosslab/codex_socket.py"), "\n",
+    include_str!("../mosslab/managed_codex.py"), "\n"
+);
 const FAILED: &str = "无法读取会话，请检查 SSH、远端 Python 和课题目录权限。";
 
 pub(super) fn valid_thread(s: &str) -> bool {
@@ -16,16 +21,18 @@ pub(super) fn valid_thread(s: &str) -> bool {
     })
 }
 
-async fn inspect(host: &str, root: &str, slot: &str) -> std::result::Result<Value, &'static str> {
+async fn remote(host: &str, payload: Value) -> std::result::Result<Value, &'static str> {
     let mut child = Command::from(directory::ssh_connection(host))
-        .arg(format!("python3 -I -u -c 'import sys;exec(sys.stdin.buffer.read({}))' codex-sessions", SCRIPT.len()))
+        // Neither the remote command nor the executable source contains user input.
+        .arg(format!("python3 -I -u -c 'import sys;agent=dict(__name__=\"mosslab_agent\");exec(sys.stdin.buffer.read({}),agent);exec(sys.stdin.buffer.read({}))' codex-sessions", AGENT.len(), SCRIPT.len()))
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
         .kill_on_drop(true).spawn().map_err(|_| FAILED)?;
     let mut tx = child.stdin.take().ok_or(FAILED)?;
     let mut rx = child.stdout.take().ok_or(FAILED)?.take(262145);
     let mut data = Vec::new();
-    let payload = json!({"root":root,"slot":slot});
+
     let status = timeout(Duration::from_secs(15), async {
+        tx.write_all(AGENT.as_bytes()).await?;
         tx.write_all(SCRIPT).await?;
         tx.write_all(format!("{payload}\n").as_bytes()).await?;
         drop(tx);
@@ -35,6 +42,12 @@ async fn inspect(host: &str, root: &str, slot: &str) -> std::result::Result<Valu
     }).await.map_err(|_| "会话诊断超时，请检查 SSH 后重试。")?.map_err(|_| FAILED)?;
     if !status.success() { return Err(FAILED); }
     let result: Value = serde_json::from_slice(&data).map_err(|_| FAILED)?;
+    if !result.is_object() { return Err(FAILED); }
+    Ok(result)
+}
+
+async fn inspect(host: &str, root: &str, slot: &str) -> std::result::Result<Value, &'static str> {
+    let result = remote(host, json!({"root":root,"slot":slot})).await?;
     let lanes = result["lanes"].as_array().ok_or(FAILED)?;
     let history = result["history"].as_array().ok_or(FAILED)?;
     if lanes.len() > TERMINAL_LIMIT || history.len() > 60 ||
@@ -58,12 +71,44 @@ pub(super) async fn check_thread(host: &str, root: &str, slot: &str, thread: &st
     Ok(())
 }
 
+// Never accept script, slot, socket or SSH target overrides from the renderer.
+fn control_payload(action: &str, v: &Value, root: &str, slot: &str) -> Result<Value> {
+    let lane = v["lane"].as_u64().filter(|n| *n < TERMINAL_LIMIT as u64)
+        .ok_or_else(|| bad("无效的会话编号"))?;
+    let mut req = json!({"root":root, "slot":slot, "lane":lane, "action":action});
+    let identifier = |key: &str| v[key].as_str().filter(|t| !t.is_empty() && t.len() <= 160 &&
+        t.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b)))
+        .map(str::to_owned).ok_or_else(|| bad("请刷新会话后再试。"));
+    if action == "peek" {
+        req["instance"] = json!(identifier("instance")?);
+    } else if !matches!(action, "status" | "summary") {
+        req["generation"] = json!(identifier("generation")?);
+        req["threadId"] = json!(identifier("threadId")?);
+        if matches!(action, "steer" | "interrupt") { req["turnId"] = json!(identifier("turnId")?); }
+        if action == "cancel" { req["queueId"] = json!(identifier("queueId")?); }
+        if matches!(action, "steer" | "add") {
+            let text = v["text"].as_str().filter(|t| !t.trim().is_empty() && t.len() <= 6000 &&
+                !t.chars().any(|c| c.is_control() && !matches!(c,'\t'|'\n'|'\r')))
+                .ok_or_else(|| bad("请输入 1 至 6000 字节的文字。"))?;
+            req["text"] = json!(text);
+        }
+    }
+    Ok(req)
+}
+
 pub(super) async fn handle(app: App, body: &[u8]) -> Result<Response> {
     let v: Value = serde_json::from_slice(body).map_err(|_| bad("会话请求无效"))?;
     let action = match v.get("action").map(Value::as_str) {
         None | Some(Some("inspect")) => "inspect",
         Some(Some("names")) => "names",
         Some(Some("rename")) => "rename",
+        Some(Some("peek")) => "peek",
+        Some(Some("status")) => "status",
+        Some(Some("summary")) => "summary",
+        Some(Some("add")) => "add",
+        Some(Some("cancel")) => "cancel",
+        Some(Some("interrupt")) => "interrupt",
+        Some(Some("steer")) => "steer",
         _ => return Err(bad("未知的会话操作")),
     };
     let _permit = app.slots.clone().try_acquire_owned().map_err(|_| bad("请稍后重试"))?;
@@ -101,6 +146,16 @@ pub(super) async fn handle(app: App, body: &[u8]) -> Result<Response> {
         }
         Ok::<_, super::Problem>((host, root, prefs, names, v))
     }).await.map_err(internal)??;
+    if !matches!(action, "inspect" | "names" | "rename") {
+        let req = control_payload(action, &v, &root, &prefs.slot)?;
+        let write = !matches!(action, "peek" | "status" | "summary");
+        let unknown = "操作结果未确认。请刷新任务与终端核对，不要重复提交。";
+        let reply = remote(&host, req).await.map_err(|err| bad(if write { unknown } else { err }))?;
+        tokio::task::spawn_blocking(move || terminal::target(&app.db, &v))
+            .await.map_err(internal)?.map_err(|err| bad(if write { unknown } else { err }))?;
+        let status = if reply.get("error").is_some() { StatusCode::BAD_REQUEST } else { StatusCode::OK };
+        return Ok(json_response(status, reply));
+    }
     let mut data = if action == "inspect" {
         let snap = inspect(&host, &root, &prefs.slot).await.map_err(bad)?;
         tokio::task::spawn_blocking(move || terminal::target(&app.db, &v))

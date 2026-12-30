@@ -892,6 +892,10 @@
       <span>接收微信任务<small>本人私聊「任务 具体要求」即可让主会话按现有权限执行，忙时排队。每个服务器账号仅限一个课题。</small></span>
       <input id="mobileTasks" type="checkbox" role="switch" disabled>
     </label>
+    <label id="mobileReceiptRow" for="mobileReceipts" hidden>
+      <span>微信任务完成通知<small>仅为开启后从微信提交的任务发送编号和本轮完成、失败或中断状态。不会发送对话内容或文件。后台作业需另行核对。</small></span>
+      <input id="mobileReceipts" type="checkbox" role="switch" disabled>
+    </label>
     <small id="mobileTaskHint" hidden>首次开启后，等当前工作结束再输入 <code>/exit</code>，从「继续会话」选回原会话以保留上下文。微信可发「任务状态」或「取消排队」。</small>
     <div class="mobile-row">
       <small id="mobileAccount"></small>

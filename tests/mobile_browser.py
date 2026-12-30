@@ -59,7 +59,7 @@ def check_mobile(page):
                     return
                 state.update(persistent=body["persistent"], wechat=body["wechat"])
                 host.update(enabled=body["wechat"], native=body["native"], nativeAvailable=True,
-                            quickReplies=True, pacedDelivery=True, queuedDelivery=True, tasks=body["tasks"])
+                            quickReplies=True, pacedDelivery=True, queuedDelivery=True, tasks=body["tasks"], notifications=body["notifications"])
             result = state
         route.fulfill(json=result)
 
@@ -217,6 +217,10 @@ def check_mobile(page):
         expect(loc("#mobileDiagnosticsHint")).to_contain_text("修复微信连接")
         expect(quick).to_be_hidden()
         tasks.check()
+        receipts = loc("#mobileReceipts")
+        expect(receipts).to_be_visible()
+        expect(receipts).not_to_be_checked()
+        receipts.check()
         expect(loc("#mobileTaskHint")).to_contain_text("任务状态")
         expect(loc("#mobileNote")).to_contain_text("自动更新")
         loc("#mobileRefresh").click()
@@ -232,7 +236,7 @@ def check_mobile(page):
         host["pending"][0]["code"] = "0394"
         save.click()
         expect(loc("#mobileNote")).to_contain_text("继续会话")
-        assert calls[-2]["tasks"] and calls[-2]["native"] and calls[-1]["action"] == "status"
+        assert calls[-2]["notifications"] and calls[-2]["tasks"] and calls[-2]["native"] and calls[-1]["action"] == "status"
         expect(quick).to_be_visible()
         expect(loc("#mobilePending")).to_contain_text("0394")
         expect(loc("#mobilePending")).not_to_contain_text("DEMO")
@@ -258,6 +262,8 @@ def check_mobile(page):
         expect(loc("#mobileSetup ol")).to_be_hidden()
         expect(quick).to_be_visible()
         tasks.uncheck()
+        expect(receipts).to_be_hidden()
+        expect(receipts).not_to_be_checked()
         loc("#mobileRefresh").click()
         expect(save).to_be_enabled()
         expect(tasks).not_to_be_checked()

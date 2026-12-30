@@ -98,6 +98,12 @@ def check_browser(page, link, base, tmp):
     popup = opened.value
     popup.on("pageerror", lambda error: errors.append(str(error)))
     expect(popup.locator("#mtWorkspace #termScreen .xterm-rows")).to_contain_text("shell-ready")
+    expect(popup.locator("#mtFavorites")).to_be_enabled()
+    popup.locator("#mtTree").click()
+    expect(popup.locator("#mtWorkspace #projectFiles")).to_be_hidden()
+    popup.locator("#termScreen .xterm textarea").focus()
+    popup.keyboard.press("Control+Alt+b")
+    expect(popup.locator("#mtWorkspace #projectFiles")).to_be_visible()
     assert popup.url == base + "/mossterm-window.html"
     assert popup.evaluate("document.querySelector('#termScreen .xterm') === opener.originalTerminal")
     expect(page.locator("#termScreen .xterm")).to_have_count(0)

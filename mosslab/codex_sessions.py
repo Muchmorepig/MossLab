@@ -23,7 +23,7 @@ def owned(path, test):
     return meta
 
 
-def tmux_sessions(root, slot):
+def tmux_sessions(root, slot, only=None, detail=False):
     # Use an absolute PATH entry, never a program relative to the project.
     path = os.pathsep.join(p for p in os.get_exec_path() if os.path.isabs(p))
     tmux = shutil.which("tmux", path=path)
@@ -40,20 +40,30 @@ def tmux_sessions(root, slot):
     key = os.fsencode(root) + b"\0" + slot.encode("ascii")
     result, partial = [], False
     for lane in LANES:
+        if only is not None and only != lane:
+            continue
         suffix = b"\0" + str(lane).encode("ascii") if lane else b""
         name = "mosslab-" + hashlib.sha256(key + suffix).hexdigest()[:24]
         sock = folder / name
         try:
             # Never probe a default tmux server or create a directory/socket.
-            owned(sock, stat.S_ISSOCK)
+            meta = owned(sock, stat.S_ISSOCK)
             args = [tmux, "-S", str(sock), "display-message", "-p", "-t", "=" + name + ":",
-                    "#{session_name} #{session_attached} #{pane_pid} #{session_created}"]
+                    "#{session_name} #{session_attached} #{pane_pid} #{session_created} #{MOSSLAB_WECHAT}"]
             reply = subprocess.run(args, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                    stderr=subprocess.DEVNULL, timeout=0.65, check=True)
-            label, attached, pid, created = reply.stdout.decode("ascii").split()
+            label, attached, pid, created, *flag = reply.stdout.decode("ascii").split()
             if label != name or not all(s.isdigit() for s in (attached, pid, created)):
                 raise ValueError("Invalid tmux response")
-            result.append(dict(lane=lane, attached=bool(int(attached)), pid=int(pid), created=int(created)))
+            pane = dict(lane=lane, attached=bool(int(attached)), pid=int(pid), created=int(created))
+            if detail:
+                pane.update(instance=f"{meta.st_dev}-{meta.st_ino}-{pid}-{created}",
+                            clients=int(attached), wechat=flag == ["1"], managed=False)
+                if "agent" in globals():
+                    info = agent["managed_lane"](root, slot, lane)
+                    if info:
+                        pane.update(managed=True, generation=info["generation"])
+            result.append(pane)
         except FileNotFoundError:
             continue
         except (OSError, ValueError, subprocess.SubprocessError):
@@ -271,6 +281,26 @@ def diagnose(rows, folder, slot):
     return available
 
 
+def peek(root, slot, lane, instance):
+    # Capture only the original tty, never attach, send input or resize.
+    def check():
+        _, lanes, _ = tmux_sessions(root, slot, only=lane, detail=True)
+        if not lanes or lanes[0]["instance"] != instance:
+            raise ValueError("session changed")
+    check()
+    suffix = b"\0" + str(lane).encode("ascii") if lane else b""
+    name = "mosslab-" + hashlib.sha256(os.fsencode(root) + b"\0" + slot.encode("ascii") + suffix).hexdigest()[:24]
+    folder = Path(os.environ.get("TMUX_TMPDIR") or "/tmp") / ("tmux-%d" % os.getuid())
+    path = os.pathsep.join(p for p in os.get_exec_path() if os.path.isabs(p))
+    command = [shutil.which("tmux", path=path), "-S", str(folder / name),
+               "capture-pane", "-p", "-S", "-200", "-t", "=" + name + ":"]
+    result = subprocess.run(command, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, timeout=2, check=True)
+    check()
+    text = result.stdout[-80000:].decode("utf8", "replace")
+    return {"text": "".join(c for c in text if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cf")).rstrip()}
+
+
 def inspect_sessions(request):
     slot, root = request["slot"], request["root"]
     if not re.fullmatch(r"[0-9a-f]{16,32}", slot) or not os.path.isabs(root):
@@ -278,7 +308,23 @@ def inspect_sessions(request):
     # Match the PTY's chdir exactly, including aliases in the SSH binding.
     os.chdir(root.encode("utf-8"))
     canonical = os.getcwd()
-    tmux, lanes, partial = tmux_sessions(canonical, slot)
+    action = request.get("action", "inspect")
+    if action != "inspect":
+        lane = request.get("lane")
+        if type(lane) is not int or lane not in LANES:
+            raise ValueError("Invalid lane")
+        if action == "peek":
+            try:
+                return peek(canonical, slot, lane, request["instance"])
+            except (ValueError, OSError, subprocess.SubprocessError):
+                return {"error": "无法读取原会话。请刷新会话列表后重试。"}
+        if action == "summary":
+            reply = agent["managed_request"](dict(request, root=canonical, action="status", brief=True))
+            return {k: reply.get(k) for k in ("managed", "generation", "threadId", "turnId", "state", "queueCount")}
+        if action not in ("status", "add", "cancel", "steer", "interrupt"):
+            raise ValueError("Invalid action")
+        return agent["managed_request"](dict(request, root=canonical))
+    tmux, lanes, partial = tmux_sessions(canonical, slot, detail="agent" in globals())
     home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
     rows, diagnostics = [], False
     try:
@@ -296,4 +342,4 @@ def inspect_sessions(request):
 
 
 if __name__ == "__main__":
-    print(json.dumps(inspect_sessions(json.loads(sys.stdin.buffer.readline(65536))), separators=(",", ":")))
+    print(json.dumps(inspect_sessions(json.loads(sys.stdin.buffer.readline(65536))), ensure_ascii=False, separators=(",", ":")))
