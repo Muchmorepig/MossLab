@@ -73,6 +73,7 @@
     </svg>
     <svg class="home-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
   </button>
+  <span class="desk-brand">MossLab</span>
   <strong id="deskName"></strong>
 </div>
 <nav id="tabs" aria-label="课题工作区">
@@ -240,28 +241,76 @@
   </dialog>
 </section>
 <section id="overview" class="panel" aria-label="课题">
-  <div id="projectTabs" role="tablist" aria-label="课题视图">
-    <button id="projectSummaryTab" role="tab" aria-controls="projectSummary" aria-selected="true">课题主页</button>
-    <button id="projectMemoryTab" role="tab" aria-controls="memory" tabindex="-1" aria-selected="false" aria-keyshortcuts="Alt+4">课题记忆</button>
-    <button id="projectReviewTab" role="tab" aria-controls="projectReview" tabindex="-1" aria-selected="false">待确认 <span id="pendingCount" hidden></span></button>
-    <button id="projectHistoryTab" role="tab" aria-controls="projectHistory" tabindex="-1" aria-selected="false">研究历程</button>
-  </div>
-  <div id="projectStatus" role="status"></div>
-  <div id="projectSummary" class="project-page" role="tabpanel" aria-labelledby="projectSummaryTab">
-    <div class="project-intro">
-      <div><h1 id="projectName"></h1><small id="projectUpdated"></small></div>
-      <button id="shareContext" type="button" aria-haspopup="dialog" aria-controls="contextShare" title="预览并发布到当前课题的 Linux 服务器">共享给 Codex</button>
-      <button id="editProjectBrief" class="primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12a2.83 2.83 0 0 1 4 4L8 20l-5 1zM14 6l4 4"/></svg><span>编辑概况</span></button>
+  <button type="button" id="projectMenuToggle" aria-expanded="false" aria-controls="projectSidebar">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+    <span>概览</span>
+  </button>
+  <aside id="projectSidebar" aria-label="课题导航">
+    <div id="projectTabs" role="tablist" aria-label="课题视图" aria-orientation="vertical">
+      <span class="project-group" aria-hidden="true">当前课题</span>
+      <button id="projectSummaryTab" data-view="summary" role="tab" aria-controls="projectSummary" aria-selected="true">概览</button>
+      <button id="projectHistoryTab" data-view="history" role="tab" aria-controls="projectHistory" tabindex="-1" aria-selected="false">研究历程</button>
+      <button id="projectMemoryTab" data-view="memory" role="tab" aria-controls="memory" tabindex="-1" aria-selected="false" aria-keyshortcuts="Alt+4">记忆与权限</button>
+      <span class="project-group" aria-hidden="true">研究助理</span>
+      <button id="projectReviewTab" data-view="review" role="tab" aria-controls="projectReview" tabindex="-1" aria-selected="false" title="查看判断变化与待确认的更新"><span>判断变化</span><span id="pendingCount" hidden></span></button>
     </div>
-    <div class="project-columns">
-      <div>
-        <section id="resultHome" aria-labelledby="homeResultLabel">
-          <div class="result-bar">
-            <h2 id="homeResultLabel">研究结果</h2>
-            <button type="button" id="allResults" class="result-link">查看全部</button>
+    <button id="projectExperience" type="button" aria-haspopup="dialog" title="打开个人空间中当前课题的研究经验">研究经验</button>
+    <button id="projectValidation" type="button" title="在研究工作区查看验证方案">验证方案</button>
+    <button id="projectPersonal" type="button" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>个人空间
+    </button>
+  </aside>
+  <div class="project-content">
+    <div id="projectStatus" role="status"></div>
+    <div id="projectSummary" class="project-page" role="tabpanel" aria-labelledby="projectSummaryTab">
+      <div class="project-intro">
+        <div>
+          <h1 id="projectName"></h1>
+          <p id="overviewMeta"></p>
+        </div>
+        <div class="overview-tools">
+          <button id="editProjectBrief" title="编辑概况"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12a2.83 2.83 0 0 1 4 4L8 20l-5 1zM14 6l4 4"/></svg><span>编辑概况</span></button>
+          <button id="shareContext" type="button" aria-haspopup="dialog" aria-controls="contextShare" aria-label="共享给 Codex" title="共享给 Codex · 预览并发布到当前课题的 Linux 服务器">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-5 5 5-5 5 5M5 12H3v8h18v-8h-2"/></svg>
+          </button>
+        </div>
+      </div>
+      <section id="projectFocus" aria-labelledby="focusTitle">
+        <div class="project-title"><span id="focusLabel"></span><small id="focusVersion"></small></div>
+        <h2 id="focusTitle"></h2>
+        <p id="focusText"></p>
+        <div class="focus-actions">
+          <button id="focusOpen" type="button" class="primary"></button>
+          <button id="focusLater" type="button" title="本次打开课题期间暂缓提醒，仍可在 MossLab 关注中核对">暂缓提醒</button>
+        </div>
+      </section>
+      <section id="projectAgenda" aria-labelledby="agendaHeading">
+        <div class="project-title">
+          <h2 id="agendaHeading">研究议程</h2>
+          <div class="agenda-controls" role="group" aria-label="议程来源">
+            <button type="button" id="agendaMine" aria-pressed="true" aria-controls="agendaList">我的计划</button>
+            <button type="button" id="agendaWatch" aria-pressed="false" aria-controls="agendaList">MossLab 关注</button>
+            <button type="button" id="agendaAdd" aria-label="添加计划" title="添加计划"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/><path d="m9 6 6 6-6 6"/></svg></button>
           </div>
-          <div id="recentResults"></div>
-        </section>
+        </div>
+        <div id="agendaList"></div>
+      </section>
+      <section id="resultHome" aria-labelledby="homeResultLabel">
+        <div class="result-bar">
+          <h2 id="homeResultLabel">研究结果</h2>
+          <button type="button" id="allResults" class="result-link">查看全部</button>
+        </div>
+        <div id="recentResults"></div>
+      </section>
+      <section id="projectResources">
+        <div class="project-title">
+          <h2>研究资料</h2>
+          <div class="project-links"><button id="openLibrary"></button><button id="openQuestions"></button><button id="openNotes"></button></div>
+        </div>
+        <div id="recentPapers"></div>
+      </section>
+      <details id="projectDetails">
+        <summary>课题概况与记忆 <small id="projectUpdated"></small></summary>
         <section class="project-card" id="currentBrief" aria-label="已保存的课题概况">
           <div><h2>研究方向</h2><p id="currentDirection"></p></div>
           <div><h2>研究计划</h2><p id="currentPlan"></p></div>
@@ -271,28 +320,24 @@
           <div class="project-title"><h2>课题记忆</h2><button id="openMemory">查看与编辑</button></div>
           <p id="currentMemory"></p>
         </section>
-      </div>
-      <aside>
-        <section class="project-card" id="agentCard">
-          <div class="project-title"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21v-7M12 16C4 16 3 12 3 7c7 0 9 4 9 9Zm0-3c0-7 4-10 10-10 0 6-3 10-10 10Z"/></svg>更新建议</h2><button id="reviewUpdates">查看</button></div>
-          <div id="agentSummary"></div>
-          <button id="summarizeChat">整理近期对话</button>
-        </section>
-        <section class="project-card">
-          <div class="project-title"><h2>研究资料</h2></div>
-          <div class="project-links"><button id="openLibrary"></button><button id="openQuestions"></button><button id="openNotes"></button></div>
-          <div id="recentPapers"></div>
-        </section>
         <section class="project-card">
           <div class="project-title"><h2>最近变更</h2><button id="openHistory">查看历程</button></div>
           <div id="recentChanges"></div>
         </section>
-      </aside>
+        <section class="project-card">
+          <div class="project-title"><h2>更新建议</h2><button id="reviewUpdates">查看</button></div>
+          <div id="agentSummary"></div>
+          <button id="summarizeChat">整理近期对话</button>
+        </section>
+      </details>
     </div>
-  </div>
   <div id="projectReview" class="project-page" role="tabpanel" aria-labelledby="projectReviewTab" hidden>
     <div class="project-intro">
-      <h1>待确认的更新</h1><button id="reviewChat">整理近期对话</button>
+      <h1>判断变化</h1>
+    </div>
+    <p class="review-empty">暂无自动复评记录。下方是从对话或研究笔记中整理的建议，确认后才会写入课题。</p>
+    <div class="project-intro">
+      <h2>待确认的更新</h2><button id="reviewChat">整理近期对话</button>
     </div>
     <div class="project-setting">
       <label><input type="checkbox" id="autoSuggest"> 从新对话自动整理建议</label>
@@ -355,6 +400,7 @@
     <div class="memory-title">
       <h1><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="15" height="18" rx="2"/><path d="M3 8h4M3 16h4M12 3v9l2.5-2 2.5 2V3"/></svg>课题记忆</h1>
       <code title="保存时同步到课题文件夹">memory/MEMORY.md</code>
+      <button type="button" id="memoryShare" aria-haspopup="dialog" aria-controls="contextShare" title="管理共享给 Codex 的课题内容">共享权限</button>
       <button class="primary" id="saveMemory" type="submit" title="保存记忆 (Ctrl+S)" aria-keyshortcuts="Control+S Meta+S">保存记忆<kbd aria-hidden="true">Ctrl+S</kbd></button>
     </div>
     <div class="memory-paper">
@@ -384,6 +430,7 @@
     </p>
   </form>
 </section>
+  </div>
 </section>
 <dialog id="reviewDialog" class="project-dialog" aria-labelledby="reviewTitle">
   <form id="reviewForm">
@@ -1323,7 +1370,7 @@ draw();
 <script src="/personal-chat.js"></script>
 <script src="/chat-view.js"></script><script src="/chat.js"></script><script src="/keybindings.js"></script><!--context-compat--><script src="/context-share.js"></script>
 <script>
-  for(const id of ['shareContext','terminalShareContext'])$(id).onclick=()=>window.contextShare.open();
+  for(const id of ['shareContext','memoryShare','terminalShareContext'])$(id).onclick=()=>window.contextShare.open();
 </script><!--native-terminal--><script src="/project-suggestions.js"></script>
 <script src="/research.js"></script>
 <script src="/results.js"></script>

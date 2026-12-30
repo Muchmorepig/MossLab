@@ -38,7 +38,15 @@ jobs:
           python -m venv "$RUNNER_TEMP/tree-browser"
           "$RUNNER_TEMP/tree-browser/bin/pip" install playwright==1.58.0
           "$RUNNER_TEMP/tree-browser/bin/python" tests/local_terminal_browser.py
-          "$RUNNER_TEMP/tree-browser/bin/python" tests/tree_browser.py
+          MOSSLAB_OVERVIEW_SCREENSHOTS="$RUNNER_TEMP/overview" "$RUNNER_TEMP/tree-browser/bin/python" tests/tree_browser.py
+      - name: Keep the project overview fixture for visual review
+        if: runner.os == 'Linux' && always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mosslab-overview
+          path: ${{ runner.temp }}/overview/*.png
+          retention-days: 5
+          if-no-files-found: ignore
       - name: Exercise Windows desktop, SSH and HTTP compatibility mode
         if: runner.os == 'Windows'
         run: |

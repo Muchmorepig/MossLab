@@ -46,6 +46,7 @@ window.resultBook=(()=>{
     for(const [id,title] of questions)filter.add(new Option(title,id));
     filter.value=questions.has(previous)?previous:'';
     render();
+    projectHome.updateAgenda();
   }
   function row(r,compact){
     const b=btn('',()=>showRecord(r,b)), label=textNode('span','');
@@ -98,7 +99,7 @@ window.resultBook=(()=>{
       if(n!==serial || gen!==epoch)return;
       loadError='';showList(data.records);
     }catch(e){
-      if(n===serial && gen===epoch){loadError='研究结果读取失败。'+e.message;render()}
+      if(n===serial && gen===epoch){loadError='研究结果读取失败。'+e.message;render();projectHome.updateAgenda()}
     }
   }
   function open(){
@@ -328,5 +329,6 @@ window.resultBook=(()=>{
       s.busy=false;save.disabled=false;
     }
   };
-  return {capture,open,leave,refresh,editing:()=>!!(session?.dirty||session?.busy)};
+  const latest=()=>loadError?[]:Array.from(snapshots.values(),versions=>versions[0]);
+  return {capture,open,leave,refresh,latest,showRecord,editing:()=>!!(session?.dirty||session?.busy)};
 })();
