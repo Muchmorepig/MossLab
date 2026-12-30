@@ -429,7 +429,8 @@ window.personalSpace = (() => {
     project=projectId||null;
     selectOptions(at('Project'),{'':'全部范围',global:'全部课题通用'});
     projects(at('Project'));
-    jump(view==='pending'?'Review':'Profile');
+    if(view==='experience')jump('Memory','experience',String(project));
+    else jump(view==='pending'?'Review':'Profile');
     const layout=panel.querySelector('.pc-layout');
     layout.hidden=true;
     const loading=el('div','正在读取个人空间…','pc-loading');

@@ -49,6 +49,10 @@ def check_results(page, project):
 
         home.click()
         expect(get("#recentResults")).to_contain_text(question)
+        expect(get("#agendaList")).to_contain_text(question)
+        get("#agendaList .agenda-row").filter(has_text=question).click()
+        expect(get("#resultDetail")).to_contain_text(csv.name)
+        get("#closeResult").click()
         get("#recentResults button").filter(has_text=csv.name).click(timeout=8000)
         # Equal-length replacement exercises content hashes rather than size.
         script.write_bytes(new)

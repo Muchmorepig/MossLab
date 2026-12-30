@@ -1,15 +1,15 @@
-:is(#projectTabs,#researchTabs) {
+#researchTabs {
   display:flex; align-items:stretch; gap:18px; flex:none; min-width:0;
   border-bottom:1px solid var(--ml-line,#cedacb); margin-bottom:16px;
 }
-:is(#projectTabs,#researchTabs) [role=tab] {
+#researchTabs [role=tab] {
   display:flex; gap:5px; align-items:center; justify-content:center;
   background:none; color:var(--ml-muted,#546c5b); font-size:14px;
   padding:8px 4px 11px; border:none; border-radius:0;
   line-height:1.5; font-weight:500;
 }
-:is(#projectTabs,#researchTabs) [role=tab]:hover { color:var(--ml-accent,#255838); }
-:is(#projectTabs,#researchTabs) [role=tab][aria-selected=true] {
+#researchTabs [role=tab]:hover { color:var(--ml-accent,#255838); }
+#researchTabs [role=tab][aria-selected=true] {
   color:var(--ml-accent,#205738); box-shadow:inset 0 -2px currentColor; font-weight:650;
 }
 #pendingCount {
@@ -31,11 +31,8 @@
 .project-intro>div { flex:1; min-width:min(100%,190px); }
 #overview .project-intro h1 { white-space:normal; display:block; font-size:clamp(20px,2.1vw,26px); line-height:1.4; }
 #projectUpdated { display:block; margin-top:4px; }
-#shareContext,#editProjectBrief { font-size:14px; padding:9px 14px; border-radius:8px; }
 #backToSummary { padding:6px; display:grid; place-items:center; border:0; color:var(--accent); background:transparent; }
 #backToSummary:hover { background:var(--hover); }
-.project-columns { display:grid; grid-template-columns:minmax(0,1.65fr) minmax(275px,1fr); gap:18px; }
-.project-columns>* { min-width:0; }
 .project-card,.project-setting {
   background:var(--paper); border:1px solid var(--edge); border-radius:12px;
   padding:var(--pad); margin-bottom:15px;
@@ -57,8 +54,6 @@
 }
 .project-card button:enabled:hover,#openMemory:hover { background:var(--hover); }
 .project-card .project-more { display:block; margin-top:6px; }
-#agentCard { border-top:3px solid var(--accent); }
-#agentCard h2 { color:var(--accent); }
 #agentSummary { margin:9px 0 15px; }
 #agentSummary p { margin-top:4px; -webkit-line-clamp:3; }
 #summarizeChat,#reviewChat,#moreProjectHistory { font-size:13px; border-radius:7px; padding:7px 12px; }
@@ -104,14 +99,13 @@
 #digestChoices span { white-space:pre-wrap; overflow-wrap:anywhere; min-width:0; }
 #digestModel { flex:1; min-width:140px; }
 @media(max-width:730px){
-  .project-columns { display:block; }
   .project-change { gap:5px; padding:12px 4px; }
   .project-change b { display:none; }
   .project-change small { text-align:right; }
 }
 @media(max-width:480px){
-  :is(#projectTabs,#researchTabs) { gap:8px; justify-content:space-between; }
-  :is(#projectTabs,#researchTabs) [role=tab] { font-size:13px; padding-inline:0; gap:2px; }
+  #researchTabs { gap:8px; justify-content:space-between; }
+  #researchTabs [role=tab] { font-size:13px; padding-inline:0; gap:2px; }
   #overview .brief-title { gap:5px; }
   #overview .brief-title h1 { font-size:17px; }
   #saveBrief { padding-inline:8px; }
@@ -131,3 +125,178 @@
   background:var(--paper); border-top:1px solid var(--edge);
 }
 #reviewMode:disabled,#reviewMode:disabled+details { color:var(--sub); }
+
+/* Only the project workspace has a sidebar. Leave space for a docked
+   terminal in the same flex container as the other workspaces. */
+.desk-header .desk-brand { display:none; }
+@media(min-width:960px) {
+  #desk:has(#overview:not([hidden])) .desk-brand {
+    display:block; color:var(--ml-accent,#246147); font-size:20px;
+    font-weight:700; letter-spacing:-.035em;
+  }
+  #desk:has(#overview:not([hidden])) #deskName {
+    margin-left:8px; padding-left:12px; border-left:1px solid var(--ml-line,#d9dfd4);
+    font-size:13px; font-weight:400; color:var(--ml-muted,#5d7266);
+  }
+}
+#overview {
+  --inset:clamp(28px,4vw,62px);
+  --tint:var(--ml-active-tab,var(--ml-hover,#e9f1e5));
+  --side:var(--ml-base,#f4f5ee);
+  --rail:clamp(172px,18.8vw,232px);
+  position:relative; display:grid; grid-template-columns:var(--rail) minmax(0,1fr);
+  grid-template-rows:minmax(0,1fr); background:var(--paper);
+}
+#overview :focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+#overview button.primary:focus-visible { outline-offset:2px; }
+#projectSidebar {
+  min-height:0; display:flex; flex-direction:column; overflow:auto;
+  padding:clamp(18px,3.6vh,36px) clamp(12px,1.55vw,22px) 18px; gap:4px;
+  background:var(--side); color:inherit;
+}
+#projectTabs { display:flex; flex-direction:column; gap:4px; }
+#projectSidebar>* { flex:none; }
+#projectSidebar .project-group {
+  display:block; margin:0 0 6px; padding:0 13px; color:var(--sub);
+  line-height:1.65; font-size:13px; font-weight:500;
+}
+#projectTabs button+.project-group { margin-top:clamp(16px,4.6vh,42px); }
+#projectSidebar button,#projectMenuToggle {
+  display:flex; align-items:center; min-height:37px; padding:7px 13px;
+  gap:10px; border:none; border-radius:8px; text-align:left; line-height:1.5;
+  font-size:15px; color:inherit; background:none; flex-shrink:0;
+}
+#projectSidebar button:hover,#overview #projectMenuToggle:hover { background:var(--hover); }
+#projectSidebar button[aria-selected=true] {
+  background:var(--tint); color:var(--accent); font-weight:650;
+}
+#projectSidebar #pendingCount { margin-left:auto; font-variant-numeric:tabular-nums; }
+#projectSidebar #projectPersonal { margin-top:auto; font-weight:600; color:var(--sub); }
+#projectSidebar #projectValidation { margin-bottom:18px; }
+#overview #projectMenuToggle { display:none; }
+#overview .project-content {
+  display:flex; flex-direction:column; min-width:0; min-height:0; overflow:auto;
+}
+#overview .project-content>:is(.project-page,#briefForm,#memory,#projectStatus) {
+  width:100%; max-width:calc(1000px + 2 * var(--inset)); margin:0 auto;
+  padding:clamp(22px,4.7vh,48px) var(--inset) 42px;
+}
+#overview .project-content>#projectStatus { flex:none; padding-block:12px 0; max-height:20%; overflow:auto; }
+#overview .project-content>#projectStatus:not(:empty)+.project-page { padding-top:16px; }
+#overview .project-content>.project-page { flex:1; }
+#overview .project-content>:is(#briefForm,#memory) { padding-block:clamp(12px,2.6vh,24px); }
+#memory .memory-title { flex-wrap:wrap; }
+#memory #memoryShare { font-size:13px; border:none; background:none; color:var(--accent); padding:6px; }
+#memory #memoryShare:hover { background:var(--hover); }
+#projectReview .review-empty { color:var(--sub); font-size:14px; line-height:1.65; margin:-6px 0 28px; }
+#projectReview h2 { margin:0; font-size:16px; }
+#projectSummary .project-intro { align-items:flex-start; gap:12px; margin:0 0 24px; flex-wrap:nowrap; }
+#projectSummary .project-intro>div:first-child { min-width:0; }
+#projectSummary .project-intro .overview-tools { flex:none; display:flex; min-width:0; gap:4px; }
+#overview #projectName {
+  font:700 clamp(24px,2.6vw,30px)/1.35 "DM Sans","Microsoft YaHei",system-ui,sans-serif;
+  letter-spacing:-.02em; text-wrap:pretty;
+}
+#overviewMeta {
+  color:var(--sub); font-size:15px; line-height:1.6; margin:6px 0 0;
+  overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+}
+#projectSummary :is(.overview-tools button,.agenda-controls button,.agenda-more),#projectSummary #focusLater {
+  border:none; color:var(--sub); border-radius:7px; font-size:14px; line-height:1.5;
+  display:inline-flex; justify-content:center; align-items:center; gap:6px;
+  background:transparent; min-height:32px; padding:5px 8px;
+}
+#projectSummary .overview-tools button { height:34px; min-width:34px; }
+#projectSummary :is(.overview-tools button,.agenda-controls button,.agenda-more):hover {
+  color:var(--accent); background:var(--hover);
+}
+#projectFocus {
+  background:var(--tint); border-radius:14px; padding:clamp(18px,2.25vw,28px);
+}
+#projectFocus .project-title { justify-content:space-between; color:var(--accent); }
+#focusLabel { font-size:14px; line-height:1.5; font-weight:650; }
+#focusVersion {
+  flex:none; color:inherit; font:13px/1.5 ui-monospace,Consolas,monospace;
+}
+#focusTitle,#focusText,.agenda-title {
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
+}
+#projectFocus #focusTitle { font-size:clamp(18px,1.9vw,22px); line-height:1.45; margin:8px 0 0; }
+#focusText { line-height:1.65; margin:5px 0 0; font-size:15px; }
+#focusText:empty { display:none; }
+.focus-actions { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-top:15px; }
+#overview #focusOpen {
+  padding:8px 17px; border:none; color:var(--ml-on-primary,white);
+  background:var(--ml-primary,#266148); font-weight:600; font-size:15px; line-height:1.5;
+}
+#overview #focusOpen:hover { background:var(--ml-primary-hover,#184c38); }
+#projectSummary #focusLater { color:var(--accent); }
+#projectSummary #focusLater:hover { text-decoration:underline; text-underline-offset:4px; }
+#projectSummary>:is(#projectAgenda,#resultHome,#projectResources,#projectDetails) { margin:28px 0 0; }
+#projectSummary .project-title { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; }
+#projectSummary :is(#agendaHeading,#homeResultLabel,#projectResources h2) {
+  font-size:18px; line-height:1.55; color:inherit; font-weight:650; margin:0;
+}
+.agenda-controls { display:flex; align-items:center; gap:3px; }
+#projectAgenda .project-title { margin-bottom:6px; }
+#projectSummary .agenda-controls button[aria-pressed=true] { font-weight:650; color:var(--accent); }
+#projectSummary #agendaAdd { padding:5px; width:32px; }
+#agendaAdd:not(.review-link) path:last-child,#agendaAdd.review-link path:first-child { display:none; }
+#agendaList .agenda-row {
+  width:100%; min-height:45px; display:grid; grid-template-columns:44px minmax(0,1fr) auto;
+  align-items:center; gap:12px; text-align:left; padding:10px 0; font-size:15px;
+  line-height:1.6; color:inherit; background:transparent; border:0;
+  border-radius:0; border-bottom:1px solid var(--edge);
+}
+#agendaList .agenda-row:hover { background:var(--ml-soft,#f3f6ef); }
+.agenda-status,.agenda-number { font-size:13px; color:var(--sub); }
+.agenda-number { font-variant-numeric:tabular-nums; }
+.agenda-empty { color:var(--sub); font-size:14px; line-height:1.7; margin:10px 0; }
+#projectSummary .agenda-more { margin-top:8px; padding-inline:0; color:var(--accent); }
+#projectSummary #resultHome { padding:0; border:0; border-radius:0; background:none; }
+#projectSummary .result-bar { margin-bottom:8px; }
+#projectSummary .project-links { margin:0; flex-wrap:wrap; }
+#projectDetails { padding-top:15px; border-top:1px solid var(--edge); }
+#projectDetails summary { cursor:pointer; color:var(--accent); font-weight:600; line-height:1.65; }
+#projectDetails summary small { font-weight:400; margin-left:10px; }
+#projectDetails .project-card {
+  margin:0; padding:18px 0; border:none; border-radius:0; border-bottom:1px solid var(--edge);
+}
+@media(max-width:950px) {
+  #projectSummary #editProjectBrief span { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
+  #memory .memory-title code { display:none; }
+}
+@media(max-width:730px) {
+  #overview {
+    --inset:clamp(14px,4.5vw,28px); grid-template-columns:minmax(0,1fr);
+    grid-template-rows:auto minmax(0,1fr);
+  }
+  #overview #projectMenuToggle { display:flex; width:100%; border-radius:0; padding:7px var(--inset); color:var(--accent); }
+  #projectSidebar {
+    display:none; position:absolute; z-index:5; left:0; top:37px; width:min(270px,92%);
+    max-height:calc(100% - 37px); padding:12px; border:1px solid var(--edge);
+    border-radius:0 12px 12px 0; box-shadow:0 12px 24px var(--ml-panel-shadow,#142c211a);
+  }
+  #projectMenuToggle[aria-expanded=true]+#projectSidebar { display:flex; }
+  #projectTabs button+.project-group { margin-top:14px; }
+  #overview .project-content>#projectSummary { padding-top:12px; }
+  #projectSummary .project-intro { margin-bottom:18px; }
+  #overview #projectName { font-size:22px; }
+  #overviewMeta { font-size:14px; }
+  #memory .memory-title { gap:6px; }
+  #memory #saveMemory { padding-inline:8px; }
+}
+@media(max-width:500px) {
+  #projectSummary .project-intro { gap:6px; }
+  #projectSummary .project-intro .overview-tools { gap:0; }
+  #projectSummary .overview-tools button { padding:5px; min-width:28px; }
+  #projectFocus { padding:16px; }
+  #focusVersion { font-size:12px; }
+  #agendaList .agenda-row { grid-template-columns:32px minmax(0,1fr) auto; gap:6px; font-size:14px; }
+  .agenda-status,.agenda-number { font-size:12px; }
+  #projectSummary .agenda-controls { gap:0; }
+  #projectSummary .agenda-controls button { padding-inline:5px; font-size:13px; }
+  #projectSummary .project-title { gap:4px; }
+  #projectSummary :is(#agendaHeading,#homeResultLabel,#projectResources h2) { font-size:16px; }
+  #projectDetails summary small { display:block; margin:4px 0; }
+}

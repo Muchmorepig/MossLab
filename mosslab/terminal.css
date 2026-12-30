@@ -93,6 +93,8 @@
 #termStatusBar button:disabled { cursor:default; opacity:1; }
 #termStatusBar button:focus-visible { outline-color:var(--term-accent,#d6ecca); }
 #termPeek, #termDetails { display:flex; align-items:center; gap:10px; min-width:0; flex:1; }
+/* Keep the nested action inside the compact bar even with tall CJK glyphs. */
+#termStatusBar #termPeek { height:100%; padding-block:0; }
 #termStatusBar #termSettings { flex:none; color:var(--term-subtle,#c5d7cd); padding:7px; }
 #termStatusBar svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-linecap:round; stroke-linejoin:round; stroke-width:1.8; flex:none; }
 #termPeekLabel,#termPeekState { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }

@@ -112,6 +112,8 @@ def check_browser(url, project_path, tmp):
             page.get_by_role("button", name="创建", exact=True).click()
         assert bind.value.ok, (bind.value.status, bind.value.text().encode("unicode_escape"))
         check_project_overview(page)
+        from project_overview_browser import check_overview
+        check_overview(page)
         if os.name != "nt" and "#terminal=" in url:
             from context_browser import check_context
             check_context(page, Path(project_path))
@@ -280,9 +282,10 @@ if __name__ == "__main__":
     from personal_browser import run as personal_browser
     from personal_store import run as personal_store
     from project_home_browser import run as project_home
+    from project_overview_browser import run as project_overview
     from project_state import run as project_state
     for backend in (False, True):
-        for case in (personal_store, personal_browser, project_state, project_home):
+        for case in (project_overview, personal_store, personal_browser, project_state, project_home):
             with tempfile.TemporaryDirectory() as folder:
                 case(Path(folder), backend)
     from codex_launch import check_launch
