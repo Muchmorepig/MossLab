@@ -1,0 +1,103 @@
+/* Evidence review stays within the project page's own scroll area. */
+#projectReview .project-intro { margin-bottom:8px; }
+.er-row,.er-tabs { display:flex; align-items:center; flex-wrap:wrap; gap:7px 12px; min-width:0; }
+.er-row>* { min-width:0; max-width:100%; }
+.er-tabs { gap:16px; border-bottom:1px solid var(--edge); margin-bottom:15px; }
+.er-tabs button {
+  background:transparent; padding:8px 2px 10px; color:var(--sub); font-size:14px;
+  border:0; border-radius:0; line-height:1.5;
+}
+.er-tabs button[aria-pressed=true] { color:var(--accent); box-shadow:inset 0 -2px currentColor; font-weight:650; }
+#projectReview .er-link,#erResultLinks .er-link {
+  background:transparent; border:none; padding:5px 4px; font-size:13px; line-height:1.5;
+  color:var(--ml-accent,#276344); font-weight:600; text-align:left; white-space:normal; overflow-wrap:anywhere;
+}
+#projectReview .er-link:enabled:hover,#erResultLinks .er-link:hover { background:var(--ml-hover,#e8f0e4); }
+#erTarget { display:block; max-width:100%; width:100%; margin:5px 0; text-overflow:ellipsis; }
+#erResultLinks:not(:empty) { margin-top:14px; }
+#erResultLinks .er-link { display:block; max-width:100%; }
+#erWorkspace { font-size:14px; line-height:1.6; container-type:inline-size; }
+#erWorkspace small,.er-hint,#erRecordedInfo,#erMessage { font-size:13px; color:var(--sub); }
+#erWorkspace p { margin:6px 0; white-space:pre-wrap; }
+#erWorkspace h3 { font-size:16px; line-height:1.5; margin:5px 0; }
+#erWorkspace .er-heading { margin:16px 0 9px; }
+#erWorkspace .er-heading h2 { font-size:16px; margin:0; }
+.er-heading .er-link,#erSave { margin-left:auto; }
+#erQuestion { flex:1 1 180px; }
+#overview #erWorkspace label { display:block; font-size:13px; font-weight:600; min-width:0; margin:0; }
+#erWorkspace input,#erWorkspace select,#erWorkspace textarea {
+  display:block; width:100%; min-width:0; height:auto; margin:5px 0 0; padding:7px 9px;
+  font-family:inherit; font-size:14px; font-weight:400; line-height:1.5;
+  border:1px solid var(--edge); border-radius:7px; background:var(--paper); color:inherit;
+}
+#erWorkspace textarea { flex:none; min-height:60px; resize:vertical; }
+#erWorkspace select { text-overflow:ellipsis; }
+#erWorkspace #erHyp { flex:1 1 180px; margin:0; font-weight:600; }
+.er-compare,.er-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.er-compare>div,.er-source,#erMaterialForm,#erConflict {
+  min-width:0; border:1px solid var(--edge); border-radius:11px; background:var(--paper);
+}
+.er-compare>div,#erMaterialForm,#erConflict { padding:12px 15px; }
+.er-compare .er-current {
+  background:var(--hover); background:color-mix(in srgb,var(--hover) 58%,var(--paper));
+  border-color:color-mix(in srgb,var(--accent) 36%,var(--edge));
+}
+#erRead strong,#erDraft label,#erRead small { color:var(--accent); }
+#erBefore small,#erRead small { display:block; white-space:pre-wrap; }
+#erMaterialForm { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; margin-bottom:12px; }
+#erMaterialForm .er-link { justify-self:start; }
+.er-actions { justify-content:flex-end; }
+#erPaperText,#erAddition,#erExisting {
+  white-space:pre-wrap; word-break:break-word; max-height:32vh; overflow:auto; user-select:text;
+  border-radius:7px; padding:12px; margin:8px 0; font-size:14px; line-height:1.7; border:1px solid var(--edge);
+}
+#erPaperText { -webkit-user-select:text; }
+#erMemoryDialog { max-height:90vh; overflow:auto; }
+#erMemoryDialog summary { color:var(--accent); cursor:pointer; font-size:14px; }
+#erAddition { background:var(--hover); }
+#erMaterialError,#erMemoryError { color:var(--ml-error,#a33624); font-size:13px; }
+#erMaterialError { flex:1 1 130px; }
+#erMaterialError:empty,#erMemoryError:empty { display:none; }
+.er-source { margin-bottom:8px; }
+.er-source summary { cursor:pointer; list-style:none; padding:10px 13px; }
+.er-source summary::-webkit-details-marker { display:none; }
+.er-source summary::before { content:"›"; font:600 19px/1 system-ui; color:var(--sub); }
+.er-source[open] summary::before { transform:rotate(90deg); }
+.er-source summary:hover { background:var(--hover); border-radius:10px; }
+.er-source-label { flex:1 1 140px; }
+.er-source-label em { margin-left:9px; color:var(--accent); font-size:12px; font-style:normal; }
+.er-source-label small { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.er-relation { font-size:13px; color:var(--sub); }
+.er-stance { padding:2px 8px; border-radius:6px; background:var(--hover); color:var(--sub); font-size:12px; font-weight:600; }
+.er-support { color:var(--ml-success,#21663e); }
+.er-refute { color:var(--ml-error,#a33624); }
+.er-limit { color:var(--ml-warning,#88500c); }
+.er-source>.er-hint { padding:0 14px 4px; }
+.er-evidence { padding:9px 14px; border-top:1px solid var(--edge); }
+.er-evidence blockquote { white-space:pre-wrap; color:var(--sub); border-left:3px solid var(--edge); margin:6px 0; padding-left:10px; }
+#overview #erOpenQuestions label { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:9px; }
+#erOpenQuestions input { margin:0; }
+#erOpenQuestions { grid-template-columns:minmax(0,2fr) minmax(0,1fr); margin:15px 0; }
+#erDecision,#erRecorded { padding-top:13px; border-top:1px solid var(--edge); margin-top:14px; }
+#erDecision button[aria-pressed=true] { background:var(--hover); border-color:var(--accent); color:var(--accent); font-weight:650; }
+#erDecision small,#overview #erWorkspace #erOpinionRow { display:block; margin-top:9px; }
+#erRecordedInfo { margin-right:auto; }
+#erConflict,#erMessage:not(:empty),#erEmpty { margin-top:14px; }
+#erConflict { border-color:var(--ml-warning,#88500c); }
+#erLog { padding-top:16px; }
+.er-log-entry { border-bottom:1px solid var(--edge); padding:12px 0; }
+.er-log-entry button { display:block; }
+@container (max-width:520px) {
+  .er-compare,.er-fields,#erOpenQuestions { grid-template-columns:minmax(0,1fr); }
+  #erWorkspace #erHyp { flex-basis:100%; }
+  .er-source-label { flex-basis:75%; }
+  .er-row { gap:6px; }
+  #erDecision strong { width:100%; }
+  #erDecision button { padding:7px 9px; font-size:13px; }
+}
+@media(max-width:680px) {
+  .er-compare,.er-fields,#erOpenQuestions { grid-template-columns:minmax(0,1fr); }
+  #erWorkspace #erHyp { flex-basis:100%; }
+  #erDecision .er-row { gap:6px; }
+  #erDecision strong { width:100%; }
+}
