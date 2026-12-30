@@ -205,33 +205,6 @@ window.createFigureReview = ({prepare,focus,attach,changed,detached=false}) => {
     },delay);
   }
 
-  function tiff(data,signal) {
-    return new Promise((resolve,reject)=>{
-      const worker=new Worker('/figure-tiff.js');
-      const fail=()=>finish(null);
-      const timer=setTimeout(fail,12000);
-      function finish(value) {
-        clearTimeout(timer);
-        worker.terminate();
-        signal.removeEventListener('abort',fail);
-        if (value) resolve(value);
-        else reject(Error('TIFF 首页过大或编码不受支持，请下载原文件。'));
-      }
-      worker.onmessage=({data})=>{
-        if (data.error) return fail();
-        try {
-          const canvas=document.createElement('canvas');
-          canvas.width=data.w; canvas.height=data.h;
-          canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(data.rgba),data.w,data.h),0,0);
-          finish(canvas);
-        } catch { fail(); }
-      };
-      worker.onerror=fail;
-      signal.addEventListener('abort',fail,{once:true});
-      worker.postMessage(data,[data]);
-    });
-  }
-
   async function decode(data,ext,signal) {
     if (ext==='pdf') {
       const pdf=await import('/pdf.mjs');
@@ -250,7 +223,7 @@ window.createFigureReview = ({prepare,focus,attach,changed,detached=false}) => {
         throw Error(err.name==='PasswordException'?'加密 PDF 请下载查看。':'PDF 尚未写完或无法解析。');
       } finally { signal.removeEventListener('abort',dispose); }
     }
-    if (/^tiff?$/.test(ext)) return {image:await tiff(data,signal),pages:1};
+    if (/^tiff?$/.test(ext)) return {image:await window.fileContent.tiff(data,signal),pages:1};
     // Never inject SVG markup into the application document.
     const mime={svg:'svg+xml',jpg:'jpeg'}[ext] || ext;
     const url=URL.createObjectURL(new Blob([data],{type:'image/'+mime}));

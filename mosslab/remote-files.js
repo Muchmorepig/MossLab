@@ -148,6 +148,8 @@ window.remoteFiles = (() => {
     }
     if(project!==currentProject()?.id || !focus.isConnected)return;
     const file=fileAt(source,relativeMatch(path));
+    // Only opt into the terminal's extended formats for explicit SSH results.
+    if(location.host && /^(svg|tiff?)$/.test(file.ext))file.body.figure=true;
     file.expected=expected;
     return quickPreview.preview(file,focus);
   }
@@ -558,17 +560,26 @@ window.remoteFiles = (() => {
       observer.observe(view);
     }
     async function imagePreview(s,data) {
-      const url=URL.createObjectURL(new Blob([data],{type:'image/'+(s.file.ext==='jpg'?'jpeg':s.file.ext)}));
-      s.dispose=()=>URL.revokeObjectURL(url);
-      const img=node('img');img.alt=s.file.name;img.src=url;
-      try {await img.decode();} catch {throw Error('图片损坏或无法解码。');}
+      const tiff=/^tiff?$/.test(s.file.ext);
+      let img;
+      if(tiff){
+        img=await window.fileContent.tiff(data,s.controller.signal);
+        img.setAttribute('aria-label',s.file.name+' · TIFF 首页');
+      }else{
+        const mime=({svg:'svg+xml',jpg:'jpeg'})[s.file.ext]||s.file.ext;
+        // Load SVG only as an image. Never inject it into the workbench DOM.
+        const url=URL.createObjectURL(new Blob([data],{type:'image/'+mime}));
+        s.dispose=()=>URL.revokeObjectURL(url);
+        img=node('img');img.alt=s.file.name;img.src=url;
+        try {await img.decode();} catch {throw Error('图片损坏或无法解码。');}
+      }
       if (s!==current) return;
       view.className='file-image';view.append(img);
       const buttonSize=button('原始大小',()=>{
         buttonSize.textContent=img.classList.toggle('original')?'适应窗口':'原始大小';
       });
       tools.append(buttonSize);tools.hidden=false;
-      hint.textContent=img.naturalWidth+' × '+img.naturalHeight+' px';
+      hint.textContent=tiff?'TIFF 首页 · '+img.width+' × '+img.height+' px':img.naturalWidth+' × '+img.naturalHeight+' px';
     }
     return {preview,close,active:()=>current};
   }

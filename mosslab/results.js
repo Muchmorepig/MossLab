@@ -213,7 +213,16 @@ window.resultBook=(()=>{
     else if(message)notify(message);
   }
   function capture(body,path,fingerprint,origin){
-    if(!active || body.project!==active || dialog.open)return;
+    if(!active || body.project!==active)return;
+    // The quick viewer can sit on top of a historical record. Reopen the
+    // editor above it, but never replace a draft in another window.
+    if(dialog.open){
+      if(!form.hidden || dialog.ownerDocument!==origin.ownerDocument){
+        dialog.ownerDocument.defaultView.focus();
+        return;
+      }
+      dialog.close();
+    }
     const {host,root,nas,local}=body;
     const location=nas?{nas}:local?{local}:{host,root};
     const file={location,path,fingerprint}, old=snapshots.get(identify(file))?.[0];
@@ -276,6 +285,7 @@ window.resultBook=(()=>{
     s.busy=true;save.disabled=true;notify('正在记录来源…');
     const inputs=[...form.querySelectorAll('input:not(:disabled),textarea,select')];
     try{
+      if(s.file?.path.includes('\\'))throw Error('文件名含反斜杠，无法无损记录此路径。');
       const r={action:'save',location:s.file?.location||s.locations[$('resultSource').value],
         path:pathValue(s.file?.path||$('resultPath').value),base:s.old?.id||0};
       const prev=snapshots.get(identify(r))?.[0];
