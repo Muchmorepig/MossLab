@@ -434,7 +434,7 @@ async function loadProjects(){
   }
 }
 loadProjects();
-function unsavedProject(){return dirty||memoryDirty||window.researchWorkspace?.dirty()||window.resultBook?.editing()||projectHome.editing()}
+function unsavedProject(){return dirty||memoryDirty||window.researchWorkspace?.dirty()||window.resultBook?.editing()||window.hypothesisHistory?.editing()||projectHome.editing()}
 $('backHome').onclick=()=>{
   if(unsavedProject()&&!confirm('课题还有未保存的修改。返回首页并放弃这些修改？'))return;
   if(window.projectTerminal?.connected()&&!confirm(window.projectTerminal.disconnectNotice()+'确定返回首页？'))return;
@@ -442,7 +442,7 @@ $('backHome').onclick=()=>{
   $('reader').close();
   window.remoteFiles?.closePreview();
   window.projectTerminal?.leave();
-  projectChat.leave();projectHome.leave();
+  projectChat.leave();projectHome.leave();window.hypothesisHistory?.leave();
   epoch++;active=0;dirty=memoryDirty=false;projectMemory='';$('memoryText').value='';memoryView(false);$('desk').hidden=true;$('landing').hidden=false;
   stat('startStatus');renderProjects(workspace.projects);$('createStart').focus();
 };
@@ -772,9 +772,16 @@ function showIdea(parent,idea,allowSave){
 }
 function renderSaved(){
   const box=$('savedIdeas');box.replaceChildren();
-  for(const item of hypotheses){try{showIdea(box,JSON.parse(item),false)}catch{/* Skip an unreadable historical record. */}}
+  const originals=new Map();
+  for(const item of hypotheses){
+    try{
+      showIdea(box,JSON.parse(item),false);
+      originals.set(item,box.lastElementChild);
+    }catch{/* Skip an unreadable historical record. */}
+  }
   stat('savedCount',String(box.childElementCount));
   $('savedEmpty').hidden=!!box.childElementCount;
+  window.hypothesisHistory?.load(originals);
 }
 function startIdeas(){const box=$('ideaResults');box.replaceChildren();return box}
 runButton($('evidenceQuestions'),'ideaStatus',async gen=>{

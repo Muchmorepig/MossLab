@@ -16,6 +16,7 @@ mod ssh_setup;
 mod nas;
 mod research;
 mod result_records;
+mod hypothesis_history;
 mod remote_files;
 mod workbook;
 mod storage;
@@ -271,6 +272,8 @@ async fn handle(app: App, request: Request) -> Result<Response> {
             "/project-home.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/project-home.js"))),
             "/results.js" => Some(("text/javascript; charset=utf-8",include_bytes!("../mosslab/results.js"))),
             "/results.css" => Some(("text/css; charset=utf-8",include_bytes!("../mosslab/results.css"))),
+            "/hypothesis-history.js" => Some(("text/javascript; charset=utf-8",include_bytes!("../mosslab/hypothesis-history.js"))),
+            "/hypothesis-history.css" => Some(("text/css; charset=utf-8",include_bytes!("../mosslab/hypothesis-history.css"))),
             "/project-home.css" => Some(("text/css; charset=utf-8",include_bytes!("../mosslab/project-home.css"))),
             "/project-suggestions.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/project-suggestions.js"))),
             "/research.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/research.js"))),
@@ -336,6 +339,9 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     if path == "/api/research/results" && !request.headers().contains_key(header::ORIGIN) {
         return Err(Problem(StatusCode::FORBIDDEN,"研究结果仅限本机工作台访问"));
     }
+    if path == "/api/research/hypothesis-history" && !request.headers().contains_key(header::ORIGIN) {
+        return Err(Problem(StatusCode::FORBIDDEN,"研究假设仅限本机工作台访问"));
+    }
     if path == "/api/directory/test" && !request.headers().contains_key(header::ORIGIN) {
         return Err(Problem(StatusCode::FORBIDDEN, "请从本机工作台测试连接"));
     }
@@ -381,6 +387,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
             Some(obj) if path == "/api/personal" => personal::handle(&db, &obj),
             Some(obj) if path == "/api/directory" || path == "/api/tree" => directory::handle(&db, &path, &obj),
             Some(obj) if path == "/api/research/results" => result_records::handle(&db, &obj),
+            Some(obj) if path == "/api/research/hypothesis-history" => hypothesis_history::handle(&db, &obj),
             Some(obj) if path.starts_with("/api/research/") => research::handle(&db,&path,&obj),
             Some(obj) => store_record(&db, &path, &obj),
             None if path == "/api/workspace" => Ok(json_response(StatusCode::OK,list_workspace(&db)?)),
@@ -443,6 +450,7 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     db.execute_batch(personal::SCHEMA)?;
     db.execute_batch(include_str!("../mosslab/research.sql"))?;
     db.execute_batch(include_str!("../mosslab/result_records.sql"))?;
+    db.execute_batch(include_str!("../mosslab/hypothesis_history.sql"))?;
     preferences::migrate(&db)?;
     models::migrate(&db)?;
     drop(db);

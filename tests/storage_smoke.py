@@ -15,7 +15,7 @@ from native_smoke import EXE, ROOT, request
 
 
 @contextmanager
-def serve(data, python):
+def serve(data, python, *, desktop=False):
     command = [sys.executable, "-B", str(ROOT / "mosslab/app.py")] if python else [str(EXE)]
     env = dict(os.environ, MOSSLAB_DATA_DIR=str(data), PYTHONIOENCODING="utf-8")
     proc = subprocess.Popen([*command, "--port", "0"], cwd=data, env=env,
@@ -31,7 +31,15 @@ def serve(data, python):
             assert (status >= 400 if reject else status in (200, 201)), (path, status, raw[:300])
             return json.loads(raw)
 
-        yield api, base
+        # The ordinary HTTP page intentionally hides native settings.
+        # Keep the private launch URL separate from the API origin.
+        if desktop:
+            assert not python
+            url = proc.stdout.readline().strip().split()[-1]
+            assert url.startswith(base + "/#terminal=")
+            yield api, url
+        else:
+            yield api, base
     finally:
         proc.terminate()
         proc.wait(timeout=10)
