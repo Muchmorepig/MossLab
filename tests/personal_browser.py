@@ -263,13 +263,12 @@ def check_chat_resize(page, calls):
         bounds = page.locator("#chatSend").evaluate("""button => {
             const r = button.getBoundingClientRect(), doc = document.documentElement;
             const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-            const beyond = [...document.querySelectorAll('#desk, #desk *')].filter(el => {
-                const b = el.getBoundingClientRect();
-                return b.right > innerWidth + 1 || b.bottom > innerHeight + 1;
-            }).slice(0, 6).map(el => el.id || el.className || el.tagName);
+            const peek = document.querySelector('#termPeek');
             return {width: doc.scrollWidth, height: doc.scrollHeight, button: r.toJSON(),
-                    clickable: button.contains(hit), hit: hit?.id || hit?.tagName, beyond};
+                    clickable: button.contains(hit), hit: hit?.id || hit?.tagName,
+                    terminalBottom: peek?.getBoundingClientRect().bottom || 0};
         }""")
+        assert bounds["terminalBottom"] <= height + 1, (width, height, bounds)
         assert bounds["width"] <= width + 1 and bounds["height"] <= height + 1, (width, height, bounds)
         rect = bounds["button"]
         assert rect["top"] >= 0 and rect["bottom"] <= height and rect["right"] <= width, bounds
