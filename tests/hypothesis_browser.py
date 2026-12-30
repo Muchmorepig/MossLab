@@ -113,7 +113,7 @@ def run(folder, python):
         expect(view).to_contain_text(first)
         # The latest figure is already v2. Opening the explicit v1 pin must
         # still display its own parameters, not the newest file's parameters.
-        view.locator(".hyp-result").click()
+        view.get_by_role("button", name="图表/发育轨迹.pdf · v1").click()
         expect(get("#resultDialog")).to_be_visible()
         expect(get("#resultVersion")).to_have_value(str(v1))
         expect(get("#resultDetail")).to_contain_text("peaks=all")
@@ -143,6 +143,12 @@ def run(folder, python):
         expect(view).to_contain_text(first)
         get("#hypClose").click()
         get("#tabs [data-panel=overview]").click()
+        # Same question, two explanations and a figure. Use the stable ID,
+        # not the agenda row number, after leaving and reopening the project.
+        get("#agendaList .agenda-row").filter(has_text=f"H{ident:02d} · v2").click()
+        expect(view).to_contain_text(revised)
+        expect(view).to_contain_text(rival)
+        get("#hypClose").click()
         get("#recentResults button").filter(has_text=question).click()
         expect(get("#resultVersion")).to_have_value(str(v2))
         get("#resultHypothesis").click()

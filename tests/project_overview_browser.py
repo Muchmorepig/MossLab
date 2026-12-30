@@ -104,7 +104,8 @@ def check_overview(page):
 
 
 def run(folder, python):
-    with serve(folder, python) as (api, base), sync_playwright() as pw:
+    # macOS temporary directories can be reached through the /var symlink.
+    with serve(folder.resolve(), python) as (api, base), sync_playwright() as pw:
         empty, saved = "空白课题", "地钱发育过程中的性别二态性"
         api("projects", name=empty)
         pid = api("projects", name=saved)["id"]
@@ -134,6 +135,17 @@ def run(folder, python):
         projects = get("#savedProjects")
         projects.get_by_role("button", name=empty, exact=True).click()
         check_overview(page)
+        if not python:
+            get("#deskSettings").click()
+            get("[data-pref=general]").click()
+            theme = get("#appTheme")
+            expect(theme).to_be_enabled()
+            original = theme.input_value()
+            theme.select_option("night-flat")
+            expect(get("html")).to_have_attribute("data-theme", "night-flat")
+            theme.select_option(original)
+            expect(get("html")).not_to_have_attribute("data-theme", "night-flat")
+            get("#closeSettings").click()
         get("#backHome").click()
         projects.get_by_role("button", name=saved, exact=True).click()
         expect(get("#agendaList")).to_contain_text("整理组会图表")
