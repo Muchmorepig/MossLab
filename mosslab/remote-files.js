@@ -164,7 +164,7 @@ window.remoteFiles = (() => {
   }
   function message(text, error=false) {
     clearTimeout(noticeTimer);
-    (quickDialog.open ? quickDialog : document.body).append(notice);
+    (quickDialog.open ? quickDialog : server.ownerDocument.body).append(notice);
     notice.hidden = false;
     notice.classList.toggle('failed',error);
     notice.querySelector('span').textContent = text;
@@ -301,7 +301,7 @@ window.remoteFiles = (() => {
     if (!saved) return;
     const {focus,left,top}=saved;
     saved=null;
-    if (quickDialog.contains(notice)) document.body.append(notice);
+    if (quickDialog.contains(notice)) server.ownerDocument.body.append(notice);
     quickPane.remove();
     placeholder.replaceWith(pane);
     quickDialog.close();

@@ -19,6 +19,9 @@ PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4
 
 
 def launch(exe, folder):
+    # Tests that start their own databases (e.g. model settings) may also
+    # get a temporary path under macOS's /var alias.
+    folder = Path(folder).resolve()
     return subprocess.Popen([str(exe), "--port", "0"], stdout=subprocess.PIPE,
                             env={**os.environ, "MOSSLAB_DATA_DIR": str(folder)}, text=True, encoding="utf-8")
 

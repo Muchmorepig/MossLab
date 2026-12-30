@@ -52,7 +52,7 @@
 #mtBody #server .remote-open {padding:7px 5px}
 #mtBody #server summary .remote-path {right:0}
 #mtBody #server :is(.file-type,.remote-save,#fileSource,#projectFileSearch,#linkDirectory,#fileTreeShade,#fileTreeDismiss,#fileTreeToggle),
-#mtWorkspace :is(#mtDetachLive,#mtDetachStart,#termMinimize,#terminalShareContext),#mtBody #server :is(#linkNas,#unlinkNas) {display:none}
+#mtWorkspace #terminal :is(#mtDetachLive,#mtDetachStart,#termMinimize,#terminalShareContext),#mtBody #server :is(#linkNas,#unlinkNas) {display:none}
 #mtBody #server #fileSource:has(#useNas[aria-pressed=true]) {display:flex}
 #mtBody #server #fileSource button {font-size:11px;padding:5px}
 #mtBody #remotePreview {grid-area:1/3;width:clamp(340px,36vw,730px);border:0;border-radius:0;border-left:1px solid var(--ml-line)}

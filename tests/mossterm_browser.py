@@ -122,8 +122,22 @@ def check_browser(page, link, base, tmp):
     assert page.evaluate("document.querySelector('#termScreen .xterm') === window.originalTerminal")
     assert len(sockets) == 1 and not sockets[0].is_closed()
     finish_shell(page, tmp)
-    assert not errors, [ascii(message) for message in errors]
     print("PASS live popup and re-dock preserved one xterm instance and a working SSH socket")
+
+    # The same server path also has a separate recent-directory entry.
+    # Choosing the project must reuse its positive ID and support docking.
+    page.locator("#backHome").click()
+    page.locator("#mtLaunch").click()
+    expect(page.locator("#mtRecent .mt-recent")).to_have_count(1)
+    page.locator("#mtProjects .mt-recent").click()
+    expect(page.locator("#mtWorkspace #termShell")).to_be_visible()
+    assert page.evaluate("currentProject().id > 0 && currentProject().id === active")
+    expect(page.locator("#mtSwitch")).to_be_hidden()
+    page.locator("#mtDock").click()
+    expect(page.locator("#terminalTab")).to_have_attribute("aria-current", "page")
+    assert len(page.request.get(base + "/api/workspace").json()["projects"]) == 1
+    assert not errors, [ascii(message) for message in errors]
+    print("PASS saved project in MossTerm reuses the original project without creating a copy")
 
 
 def check_native(playwright, env):

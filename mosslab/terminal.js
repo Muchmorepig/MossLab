@@ -177,9 +177,10 @@ window.projectTerminal = (() => {
     $('termProbeSettings').hidden=!enabled;
     $('termProbeStatus').textContent=$('termProbeResult').textContent=note;
     $('termProbeRetry').disabled=$('termRecheckCodex').disabled=state==='checking';
+    const source=p?.local_shell?'本机':'远端';
     for (const mode of ['codex','resume']) {
       launchButtons[mode].disabled=blocked;
-      launchButtons[mode].title=blocked?note:mode==='resume'?'从远端 Codex 的会话列表中选择':'启动 Codex ('+keys.label('terminalCodex')+')';
+      launchButtons[mode].title=blocked?note:mode==='resume'?'从'+source+' Codex 的会话列表中选择':'启动 Codex ('+keys.label('terminalCodex')+')';
     }
     if (enabled && !session?.collapsed) $('termTip').textContent=launchHint(blocked);
     const cli=codex(), full=sessions.length>=maxSessions;
@@ -188,7 +189,9 @@ window.projectTerminal = (() => {
       codexTab.disabled=$('termTabResume').disabled=full || blocked;
       const reason=full?limitMessage:blocked?note+' 可在终端设置重新检测。':'';
       codexTab.title=reason || '启动 Codex ('+keys.label('terminalCodex')+')，保留已打开的 Shell';
-      $('termTabResume').title=reason || '继续远端 Codex 会话';
+      const resumeLabel='继续'+source+' Codex 会话';
+      $('termTabResume').title=reason || resumeLabel;
+      $('termTabResume').setAttribute('aria-label',resumeLabel);
     }
     notifyTabs();
   }
@@ -429,7 +432,11 @@ window.projectTerminal = (() => {
     const pending = pendingSession(), target = pending || session;
     const report = program(target), activeReport = program();
     pasteImage.hidden = !session?.ready;
-    if (!pasteImage.hidden) pasteImage.title = '粘贴图片到 Codex，并保存在 '+session.host+' 的课题目录 .mosslab/images/ (Ctrl+V)';
+    if (!pasteImage.hidden) {
+      const dest=session.host==='@local'?'本机':session.host;
+      pasteImage.setAttribute('aria-label','粘贴图片到'+(session.host==='@local'?'本机':'远端')+' Codex');
+      pasteImage.title='粘贴图片到 Codex，并保存在 '+dest+' 的工作目录 .mosslab/images/ (Ctrl+V)';
+    }
     review?.sync(!live.hidden,!!session && canAttach(session),displayed!==session);
     $('terminalTab').classList.toggle('live', connected());
     $('terminalTab').classList.toggle('attention', !!pending);
@@ -553,7 +560,8 @@ window.projectTerminal = (() => {
   const settingsProject=()=>$('desk').hidden ? null : currentProject();
   function prepareSettings() {
     const project=settingsProject(), bound=!!(key && project?.root);
-    $('sshProjectName').textContent=project?.name || '';
+    $('sshProjectName').textContent=project?.id<0?project.root:project?.name || '';
+    $('pref-ssh').querySelector('h3').textContent=project?.id<0?'所有终端':'所有课题';
     const hint=$('sshProjectHint');
     hint.hidden=bound;
     hint.textContent=bound?'':project?'请先为当前课题关联 SSH 服务器目录。':'打开已关联 SSH 服务器的课题后，可配置以下选项。';
@@ -619,7 +627,7 @@ window.projectTerminal = (() => {
   settings.addEventListener('close',()=>{
     if ($('desk').hidden || settings.open) return;
     const focus=panel.ownerDocument.activeElement;
-    if (focus!==$('termSettings') && focus!==document.body) return;
+    if (settings.ownerDocument!==panel.ownerDocument || (focus!==$('termSettings') && focus!==panel.ownerDocument.body)) return;
     if (!live.hidden) focusTerminal();
     else if (!onPage()) restoreWorkFocus();
     else $('termStartSettings').focus({preventScroll:true});
@@ -810,7 +818,7 @@ window.projectTerminal = (() => {
     }
     $('termIntro').textContent = !bound
       ? '关联服务器上的课题目录，即可打开 Shell。'
-      : p.local_shell ? 'Shell 和 Codex 在这台电脑上运行，文件树从下方目录开始。'
+      : p.local_shell ? 'Shell 和 Codex 在这台电脑上运行。要粘贴截图，请使用「启动 Codex」。'
       : closedMode && closedPersistent ? '已断开终端。重新连接 Codex 可接回仍在运行的 tmux 会话。'
       : closedMode ? '会话已关闭。重新连接将在当前课题目录中开启新会话。'
       : session?.collapsed ? '可回看上次输出，或在当前课题目录中开启新会话。'
