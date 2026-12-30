@@ -32,12 +32,12 @@ function locationText(project, names, parts=[]){
   let end=path.length;
   while(end>0 && path[end-1]===separator)end--;
   const split=end ? path.lastIndexOf(separator,end-1)+1 : 0;
-  $('treeHost').textContent=paths.host;
+  $('treeHost').textContent=project.local_shell?'本机':paths.host;
   $('treeParent').firstElementChild.textContent=path.slice(0,split);
   $('treeFolder').textContent=path.slice(split);
   button.hidden=false;
   button.disabled=!window.remoteFiles;
-  button.title=paths.host+' · '+path+(button.disabled?'':'\n查看并复制路径');
+  button.title=$('treeHost').textContent+' · '+path+(button.disabled?'':'\n查看并复制路径');
   button.setAttribute('aria-label',(button.disabled?'当前目录 ':'查看当前目录路径 ')+path);
   if(!button.disabled){
     button.setAttribute('aria-haspopup','dialog');

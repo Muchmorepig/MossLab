@@ -70,7 +70,7 @@
 #mtBody #server #treeFolder {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mt-only #desk > :not(#mtWorkspace) {display:none!important}
 .mt-only #desk:has(#mtWorkspace) {height:100dvh;min-height:0}
-.mt-only #appSettings [data-pref=models],.mt-only #appSettings [data-pref=context],.mt-only #toChat {display:none}
+:is(.mt-only,.mt-detached) #appSettings :is([data-pref=models],[data-pref=context],#toChat,#defaultFolderForm) {display:none}
 .mt-local #termMobile {display:none}
 @media(max-width:1100px){
   #mtBody #remotePreview {position:absolute;grid-area:auto;inset:0 0 0 auto;z-index:4;width:min(100%,500px);box-shadow:-5px 0 25px #0002}

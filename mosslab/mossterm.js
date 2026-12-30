@@ -165,7 +165,10 @@ window.mossTerm=(()=>{
     }
     doc.addEventListener('keydown',projectTerminal.terminalShortcut,true);
     doc.addEventListener('keydown',e=>{
-      if(mossKeys.match(e,'fileSearch')){
+      if(doc.querySelector('dialog:modal'))return;
+      if(mossKeys.match(e,'codexCenter')&&!$('termCenter').hidden){
+        e.preventDefault();if(!e.repeat)$('termCenter').click();
+      }else if(mossKeys.match(e,'fileSearch')){
         e.preventDefault();if(!e.repeat)$('mtSearch').click();
       }
       if(e.key==='Escape'&&!doc.querySelector('dialog:modal')&&remoteFiles.previewing())$('fileClose').click();
@@ -183,6 +186,7 @@ window.mossTerm=(()=>{
     $('desk').hidden=false;
     if(doc){
       popup=doc;
+      doc.body.classList.add('mt-detached');
       linkWindow(doc);
       move(frame,doc.body);
     }else{
@@ -202,7 +206,11 @@ window.mossTerm=(()=>{
     resize=()=>tree(!compact.matches);
     compact.addEventListener('change',resize);resize();
     if(!remoteFiles.previewing() && (!server.querySelector('#tree details') || page || nasPanel?.selected()))renderTree(page);
-    if(doc)choosePanel('overview');
+    if(doc){
+      // Keep the project window usable while the original controls live in the popup.
+      if($('termLive').classList.contains('expanded'))$('termFocus').click();
+      choosePanel('overview');
+    }
     projectTerminal.show('terminal');
     win.requestAnimationFrame(()=>projectTerminal.layout());
   }

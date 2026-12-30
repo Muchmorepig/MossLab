@@ -1,0 +1,79 @@
+"""Browser regression for an offline, project-free workspace with a real local PTY."""
+from pathlib import Path
+import subprocess
+import tempfile
+from playwright.sync_api import expect, sync_playwright
+from local_terminal import EXE, fixture
+
+
+def check(page, link, folder):
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(link)
+    get = page.locator
+    expect(get("#mtLocal")).to_have_attribute("aria-pressed", "true")
+    expect(get("#mtHost")).to_be_hidden()
+    for width in (360, 1180):
+        page.set_viewport_size({"width": width, "height": 740})
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    get("#mtRoot").fill(str(folder))
+    get("#mtConnect").click()
+    expect(get("#mtKind")).to_have_text("本机")
+    expect(get("#termCenterStart")).to_be_hidden()
+    expect(get("#terminalShareContext")).to_be_hidden()
+    get("#tree .remote-open").first.click()
+    expect(get("#fileView")).to_contain_text("LOCAL_MARKER")
+    get("#fileClose").click()
+    get("#mtSearch").click()
+    get("#fileSearchInput").fill("report")
+    expect(get("#fileSearchResults [role=option]")).to_have_count(1)
+    get("#fileSearchClose").click()
+    get("#termShell").click()
+    expect(get("#termState")).to_have_text("已连接", timeout=15000)
+    get("#termScreen .xterm textarea").focus()
+    page.keyboard.type("cat report.txt")
+    page.keyboard.press("Enter")
+    expect(get("#termScreen .xterm-rows")).to_contain_text("LOCAL_MARKER")
+    page.set_viewport_size({"width": 390, "height": 580})
+    expect(get("#projectFiles")).to_be_hidden()
+    get("#mtTree").click()
+    expect(get("#projectFiles")).to_be_visible()
+    get("#mtTree").click()
+    page.set_viewport_size({"width": 1160, "height": 750})
+    expect(get("#projectFiles")).to_be_visible()
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    get("#mtSwitch").click()
+    expect(get("#termState")).to_have_text("已连接")
+    page.once("dialog", lambda dialog: dialog.accept())
+    get("#mtSwitch").click()
+    expect(get("#mtRecent .mt-recent")).to_have_count(1)
+    get("#mtRecent .mt-recent").click()
+    expect(get("#termCodex")).to_be_enabled(timeout=15000)
+    get("#termCodex").click()
+    expect(get("#termScreen .xterm-rows")).to_contain_text("MOCK_CODEX", timeout=15000)
+    expect(get("#termState")).to_have_text("会话已结束", timeout=15000)
+    get("#mtSwitch").click()
+    get("#mtLab").click()
+    expect(get("#landing")).to_be_visible()
+    expect(get("#savedProjects")).to_be_hidden()
+    assert not errors, errors
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
+        folder, env = fixture(Path(tmp).resolve())
+        with subprocess.Popen([EXE, "--mossterm", "--port", "0"], env=env,
+                              stdout=subprocess.PIPE, encoding="utf-8") as proc:
+            try:
+                proc.stdout.readline()
+                url = proc.stdout.readline().strip().split()[-1]
+                browser = pw.chromium.launch(channel="chrome", args=["--no-sandbox"])
+                try:
+                    check(browser.new_page(), url, folder)
+                finally:
+                    browser.close()
+                assert not (Path(tmp) / "unexpected-ssh").exists()
+            finally:
+                proc.terminate()
+                proc.wait(timeout=10)
+    print("PASS local MossTerm layout, search, interactive Shell, cancel switch, reopen and mock Codex")

@@ -443,7 +443,7 @@ window.projectTerminal = (() => {
     const p = currentProject();
     const label = $('termPeekLabel'), indicator = $('termPeekState');
     const action = $('termAction'), hint = $('termPeekKey');
-    label.textContent = target ? target.name+' · '+target.host : p?.host ? 'SSH · ' + p.host : 'SSH 终端';
+    label.textContent = p?.local_shell ? (target ? target.name+' · 本机' : '本机终端') : target ? target.name+' · '+target.host : p?.host ? 'SSH · ' + p.host : 'SSH 终端';
     label.title = label.textContent;
     $('termCount').hidden = sessions.length<2;
     $('termCycleHint').hidden = scrollTabs().length<2;
@@ -562,6 +562,10 @@ window.projectTerminal = (() => {
     settingsAuto.checked=!!project?.terminal_auto_collapse;
     settingsAuto.disabled=!bound || autoCollapse.disabled;
     $('termMobile').disabled=!bound || loadingMobile || !!project?.local_shell;
+    const heading=project?.local_shell?'本机终端':'SSH 终端';
+    $('pref-ssh').querySelector('h2').textContent=heading;
+    settings.querySelector('[data-pref=ssh]').textContent=heading;
+    $('sshProjectName').parentNode.firstChild.textContent=project?.id<0?'当前目录':'当前课题';
     if(bound)checkCodex();
   }
   function applyFigureLayout(value) {
@@ -790,6 +794,8 @@ window.projectTerminal = (() => {
     const p = currentProject();
     const bound = !!p?.root;
     $('termStart').querySelector('h1').textContent = p?.local_shell?'本机终端':'SSH 终端';
+    $('terminal').setAttribute('aria-label',p?.local_shell?'本机终端':'SSH 终端');
+    $('termPreference').title=(p?.id<0?'仅对这个目录生效。':'仅对本课题生效。')+'遇到错误或正在回看输出时，终端会保持展开。';
     $('termHost').textContent = p?.local_shell?'本机':p?.host || '';
     $('termPath').textContent = p?.root || '';
     $('termDestination').hidden = !bound;
@@ -923,7 +929,7 @@ window.projectTerminal = (() => {
     if (focus && !onPage()) split = true;
     $('termLast').hidden = true;
     $('termLabel').textContent = next.host==='@local'?'本机':next.host;
-    $('termLabel').title = next.host+' · '+next.root;
+    $('termLabel').title = $('termLabel').textContent+' · '+next.root;
     $('termRoot').textContent = $('termRoot').title = next.root;
     $('termState').dataset.state = next.state;
     $('termState').textContent = $('termState').title = next.message;

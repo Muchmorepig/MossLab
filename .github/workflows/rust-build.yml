@@ -37,6 +37,7 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/tree-browser"
           "$RUNNER_TEMP/tree-browser/bin/pip" install playwright==1.58.0
+          "$RUNNER_TEMP/tree-browser/bin/python" tests/local_terminal_browser.py
           "$RUNNER_TEMP/tree-browser/bin/python" tests/tree_browser.py
       - name: Exercise Windows desktop, SSH and HTTP compatibility mode
         if: runner.os == 'Windows'

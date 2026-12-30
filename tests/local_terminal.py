@@ -27,7 +27,7 @@ def session(base, key, target, mode):
         def send(data, opcode=1):
             mask = os.urandom(4)
             length = len(data)
-            header = bytes([length]) if length < 126 else b"\x7e" + length.to_bytes(2, "big")
+            header = bytes([128 | length]) if length < 126 else b"\xfe" + length.to_bytes(2, "big")
             sock.sendall(bytes([128 | opcode]) + header + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
 
         send(json.dumps(dict(target, mode=mode, rows=30, cols=100)).encode())
