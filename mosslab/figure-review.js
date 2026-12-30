@@ -7,6 +7,11 @@ window.createFigureReview = ({prepare,focus,attach,changed,detached=false}) => {
   const divider=$('figureDivider'), panes=$('termPanes'), narrow=matchMedia('(max-width:700px)');
   const view=$('figureView'), stage=$('figureStage'), hint=$('figureHint');
   const docView=$('reviewDocument'), docTools=$('reviewTools'), tabs=$('reviewTabs');
+  const register=$('figureResult');
+  register.onclick=()=>{
+    if(current?.doc && !register.hidden && !register.disabled)
+      window.resultBook.capture(current.file.body,current.file.relative,current.fingerprint,register);
+  };
   // Keep just the location of inactive files, never a second canvas, SSH
   // watcher or workbook. A project change closes the whole collection.
   const locations=new Map();
@@ -135,6 +140,8 @@ window.createFigureReview = ({prepare,focus,attach,changed,detached=false}) => {
     const locked=busy || crop.active();
     $('figureRefresh').disabled=!s || locked;
     $('figureDownload').disabled=!s;
+    register.hidden=detached || !window.resultBook || !s?.doc || !(s.file.body?.project>0);
+    register.disabled=locked;
     view.hidden=$('figureFollowLabel').hidden=!!s?.isDocument;
     docView.hidden=!s?.isDocument;
     $('figureTools').hidden=!s?.doc;
@@ -285,6 +292,7 @@ window.createFigureReview = ({prepare,focus,attach,changed,detached=false}) => {
       if (current!==s) return;
       s.doc?.dispose?.();
       s.doc=candidate;
+      s.fingerprint=res.headers.get('X-File-Fingerprint')||'';
       candidate=null;
       s.bytes=bytes;
       status(updated?'已更新 · ':'');

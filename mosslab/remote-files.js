@@ -134,6 +134,23 @@ window.remoteFiles = (() => {
     const parts = names.map(n => btoa(String.fromCharCode(...new TextEncoder().encode(n))));
     return {names,parts};
   }
+  async function checkResult(project,location,path,signal) {
+    const {parts}=relativeMatch(path);
+    const response=await fetchFile({body:{project,...location,parts,fingerprint:true}},'preview',signal);
+    return (await response.json()).fingerprint;
+  }
+  async function openResult(project,location,path,focus,expected) {
+    let source={project,...location};
+    if(location.nas){
+      const {location:mounted}=await nasRequest({project,action:'status'});
+      if(!mounted || mounted.binding!==location.nas)throw Error('原 NAS 目录已断开。');
+      source={...source,root:mounted.root,host:mounted.host?'NAS · '+mounted.host:'NAS'};
+    }
+    if(project!==currentProject()?.id || !focus.isConnected)return;
+    const file=fileAt(source,relativeMatch(path));
+    file.expected=expected;
+    return quickPreview.preview(file,focus);
+  }
   // Resolve terminal paths against SSH even when the tree is showing a NAS.
   function openTerminal({id,host,root},relative,line,endLine,focus) {
     const project=currentProject();
@@ -146,7 +163,7 @@ window.remoteFiles = (() => {
     const body = {project:id, host, root, parts, figure:true};
     const name = names.at(-1);
     return {
-      name, relative, ext:name.split('.').pop().toLowerCase(),
+      name, relative, body, ext:name.split('.').pop().toLowerCase(),
       read:signal => fetchFile({body},'preview',signal),
       sheet:(snapshot,index,signal)=>readSheet(body,snapshot,index,signal),
       releaseWorkbook,
@@ -326,6 +343,13 @@ window.remoteFiles = (() => {
     const field = id => pane.querySelector('#'+id);
     const view=field('fileView'), tools=field('fileTools'), hint=field('fileHint');
     const downloadButton=field('fileDownload');
+    const resultButton=field('fileResult');
+    resultButton.onclick=()=>{
+      if(!current || resultButton.hidden)return;
+      const {file,fingerprint}=current;
+      const path=file.paths.relative.split(file.paths.separator).join('/');
+      window.resultBook.capture(file.body,path,fingerprint,resultButton);
+    };
     let current;
     downloadButton.prepend(down());
     field('filePath').prepend(pathIcon());
@@ -351,6 +375,7 @@ window.remoteFiles = (() => {
     function cleanup() {
       const old = current;
       current = null;
+      resultButton.hidden=true;
       if (old) {
         if (!quick) old.origin.removeAttribute('aria-current');
         old.controller.abort();
@@ -401,6 +426,8 @@ window.remoteFiles = (() => {
       field('fileTitle').textContent = field('fileTitle').title = file.name;
       field('filePathText').textContent = (quick?(file.body.local||file.body.host==='@local'?'本地 · ':'服务器 · '):'')+file.paths.relative;
       downloadButton.lastChild.textContent=file.body.local?'另存为':'下载原文件';
+      downloadButton.title=downloadButton.lastChild.textContent;
+      downloadButton.setAttribute('aria-label',downloadButton.title);
       field('filePath').title = file.paths.absolute;
       field('fileBadge').textContent = /^[a-z0-9]{1,5}$/.test(file.ext) ? file.ext.toUpperCase() : 'FILE';
       field('fileBadge').dataset.format = file.ext;
@@ -424,6 +451,13 @@ window.remoteFiles = (() => {
           return;
         }
         field('fileSize').textContent = formatSize(size);
+        s.fingerprint=res.headers.get('X-File-Fingerprint')||'';
+        resultButton.hidden=!window.resultBook || file.paths.lossy || file.body.project<=0;
+        if(file.expected && file.expected!==s.fingerprint){
+          // Always identify a live file as such when it differs from a saved version.
+          field('fileTitle').textContent=(s.fingerprint?'已变化':'未核对')+' · '+file.name;
+          field('fileTitle').title='当前文件与所选版本不一定相同。请复核来源。';
+        }
         view.replaceChildren();
         view.className = '';
         if (kind==='pdf') await pdfPreview(s,data);
@@ -547,5 +581,5 @@ window.remoteFiles = (() => {
   function openMatch(location,match,focus,line=null,endLine=null){
     return quickPreview.preview(fileAt(location,match,{line,endLine}),focus);
   }
-  return {row,figureFile,openTerminal,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing:()=>!!treePreview.active(),busy:()=>!!transferJob,nasRequest,search,openMatch,authorized:!!key};
+  return {row,figureFile,openTerminal,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing:()=>!!treePreview.active(),busy:()=>!!transferJob,nasRequest,search,openMatch,openResult,checkResult,authorized:!!key};
 })();

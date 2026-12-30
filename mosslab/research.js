@@ -43,7 +43,7 @@ function choosePanel(section,view){
   if(section==='server' && !window.remoteFiles?.previewing()){
     if(window.nasPanel)window.nasPanel.show();else renderTree();
   }
-  if(section==='templates')cards();
+  if(section==='templates'){cards();window.resultBook?.refresh()}
   if(section==='chat')projectChat.restore();
 }
 // Workspace navigation. Keep the key numbers stable even in clients without SSH.
@@ -434,7 +434,7 @@ async function loadProjects(){
   }
 }
 loadProjects();
-function unsavedProject(){return dirty||memoryDirty||window.researchWorkspace?.dirty()||projectHome.editing()}
+function unsavedProject(){return dirty||memoryDirty||window.researchWorkspace?.dirty()||window.resultBook?.editing()||projectHome.editing()}
 $('backHome').onclick=()=>{
   if(unsavedProject()&&!confirm('课题还有未保存的修改。返回首页并放弃这些修改？'))return;
   if(window.projectTerminal?.connected()&&!confirm(window.projectTerminal.disconnectNotice()+'确定返回首页？'))return;

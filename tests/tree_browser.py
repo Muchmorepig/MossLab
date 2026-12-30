@@ -121,6 +121,9 @@ def check_browser(url, project_path, tmp):
             expect(page.locator("#fileSearchDialog")).to_be_hidden()
         first = project_folder(page)
         assert first.parent.samefile(local)
+        if os.name != "nt" and "#terminal=" in url:
+            from results_browser import check_results
+            check_results(page, first)
         page.locator("#tabs").get_by_role("button", name="文件", exact=True).click()
         sqanti = page.locator("summary", has_text="SQANTI3")
         sqanti.click()

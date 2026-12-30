@@ -6,7 +6,7 @@ from remote_files_browser import check_file_toolbar, workbook, tiny_pdf
 
 WORKSPACE_TABS = (
     ("overview", "课题", 1), ("chat", "对话", 2), ("research", "研究", 3),
-    ("server", "文件", 6), ("terminal", "终端", 7), ("templates", "图表", 8),
+    ("server", "文件", 6), ("templates", "成果", 8), ("terminal", "终端", 7),
 )
 
 
@@ -25,6 +25,9 @@ def check_navigation(page, has_settings, *, has_terminal=True):
     original = page.viewport_size
     tabs = page.locator("#tabs button[data-panel]")
     expect(tabs).to_have_count(len(WORKSPACE_TABS))
+    expect(page.locator("#backHome")).to_have_accessible_name("返回开始页")
+    expect(page.locator("#storageButton")).to_have_accessible_name("课题文件夹")
+    assert not page.locator("#storageButton").inner_text().strip()
     for index, (panel, label, digit) in enumerate(WORKSPACE_TABS):
         tab = tabs.nth(index)
         expect(tab).to_have_attribute("data-panel", panel)
@@ -34,7 +37,12 @@ def check_navigation(page, has_settings, *, has_terminal=True):
         expect(tab).to_have_accessible_name(label)
         expect(tab).to_have_attribute("aria-keyshortcuts", f"Alt+{digit}")
         expect(tab.locator(".nav-symbol")).to_have_attribute("data-key", str(digit))
-        expect(tab.locator(".nav-label")).to_be_visible()
+        expect(tab.locator(".nav-symbol svg")).to_be_visible()
+        assert tab.get_attribute("title").startswith(f"{label} · Alt+{digit}")
+        if panel in ("server", "templates", "terminal"):
+            expect(tab.locator(".nav-label")).to_be_hidden()
+        else:
+            expect(tab.locator(".nav-label")).to_be_visible()
     title = page.locator('#deskName')
     previous = title.inner_text()
     title.evaluate("n => n.textContent = '地钱发育与环境响应 · Mpoly '.repeat(18)")
@@ -61,6 +69,8 @@ def check_navigation(page, has_settings, *, has_terminal=True):
                     singleRow: [...fixed,...tabs].every(onRow),
                     withinWindow: top.scrollWidth<=innerWidth+1,
                     buttonsFit: tabs.every(b=>b.scrollWidth<=b.clientWidth+1),
+                    labelCount: top.querySelectorAll('.nav-label').length === 6 &&
+                        tabs.filter(b=>b.querySelector('.nav-label').offsetWidth>0).length === (innerWidth<767 ? 0 : 3),
                     accessible: fixed.every(reachable) && tabs.every(reachable),
                     longName: innerWidth<947 || (onRow(heading) && heading.scrollWidth>heading.clientWidth),
                     oneCurrent: top.querySelectorAll('#tabs [aria-current=page]').length===1

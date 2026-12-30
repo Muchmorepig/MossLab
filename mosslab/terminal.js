@@ -526,6 +526,7 @@ window.projectTerminal = (() => {
     pin.title = pinned ? '取消固定' : '固定终端，切换工作区时保持展开';
     updateStatus();
     const next = live.hidden ? null : session;
+    excerpt.hidden=!next || next.id<=0 || !!window.mossTerm?.target;
     updateHistoryMode(next?.historyView);
     if (displayed && next!==displayed) {
       resetCopy();
@@ -1278,9 +1279,41 @@ window.projectTerminal = (() => {
     clearTimeout(copyTimer);
     copyStatus.hidden=true;
   }
+  function selectionText(s) {
+    return s.historyView ? historySelection(s.historyView) : s.term.getSelection();
+  }
+  function copyNotice(text,failed) {
+    copyStatus.textContent=text;
+    copyStatus.classList.toggle('failed',failed);
+    copyStatus.hidden=false;
+    copyTimer=setTimeout(()=>{ copyStatus.hidden=true; },failed ? 4500 : 1400);
+  }
+  const excerpt=document.createElement('button');
+  excerpt.type='button';
+  excerpt.onclick=()=>{
+    const s=session;
+    if(excerpt.hidden || !s?.term || !visible(s) || !shown(s) || !sameTarget(s) ||
+       window.mossTerm?.target || document.querySelector('dialog:modal') ||
+       panel.ownerDocument.querySelector('dialog:modal'))return;
+    resetCopy();
+    // Use the live selection, never the clipboard or another pane's buffer.
+    const label=defaultName(s)+(s.historyView?' · tmux 历史':'');
+    const error=projectChat.appendExcerpt(s.id,label,selectionText(s));
+    if(error)copyNotice(error,true);
+    else if(window.mossTerm?.floating)window.focus();
+  };
+  excerpt.id='termExcerpt';
+  excerpt.hidden=true;
+  excerpt.title='将当前窗格选中的文字加入对话草稿，不会发送';
+  excerpt.setAttribute('aria-label','摘录到对话草稿');
+  excerpt.setAttribute('aria-controls','chatInput');
+  excerpt.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-6 3v-3a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2Z"/><path d="M10 8q-2 1-2 4h2v-1H8m8-3q-2 1-2 4h2v-1h-2"/></svg>';
+  // Focusing the toolbar on mouse down would clear the browser's tmux range.
+  excerpt.onmousedown=e=>e.preventDefault();
+  $('termFigure').before(excerpt);
   async function copySelection(s,automatic=false) {
     const view=s.historyView;
-    const text=view ? historySelection(view) : s.term.getSelection();
+    const text=selectionText(s);
     if (!text || (automatic && !text.trim())) return;
     resetCopy();
     const request=copyRequest;
@@ -1288,12 +1321,9 @@ window.projectTerminal = (() => {
     try { await s.surface.ownerDocument.defaultView.navigator.clipboard.writeText(text); }
     catch { failed=true; }
     if (request!==copyRequest || !visible(s) || s.historyView!==view) return;
-    copyStatus.textContent=!failed ? '已复制' : automatic
+    copyNotice(!failed ? '已复制' : automatic
       ? '自动复制失败，请按 '+(view ? 'Ctrl+C' : 'Ctrl+Shift+C')+' 手动复制。'
-      : '复制失败，请检查剪贴板权限。';
-    copyStatus.classList.toggle('failed',failed);
-    copyStatus.hidden=false;
-    copyTimer=setTimeout(()=>{ copyStatus.hidden=true; },failed ? 4500 : 1400);
+      : '复制失败，请检查剪贴板权限。',failed);
   }
   screen.addEventListener('mousedown',e=>{
     gesture=null;

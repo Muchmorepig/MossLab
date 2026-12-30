@@ -111,11 +111,11 @@ body{background:#f6f6ef}
 }
 .panel h1{font-size:clamp(29px,4vw,41px);letter-spacing:-.03em}.paper{background:#fffefa;border:1px solid #cdd5c8;border-radius:12px;padding:clamp(18px,3vw,30px);max-width:900px;margin:16px 0}.paper>label:first-child{margin-top:0}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.toolbar select{width:auto}.records{margin-top:14px}.record,.idea{border-bottom:1px solid #cfdbce;padding:14px 0}.record h3,.idea h3{margin:0 0 7px;font-size:16px}.record p,.idea p{margin:6px 0;overflow-wrap:anywhere;white-space:pre-wrap}.record button,.record a,.idea button{margin:5px 8px 0 0}button:disabled{opacity:.55;cursor:wait}dialog{width:min(620px,94vw);max-width:94vw;max-height:86vh;overflow:auto}dialog summary{cursor:pointer;color:#315740;font-weight:600;padding:10px 0}dialog form>button,.closeDialog{margin-top:14px}#reader{width:800px}#readBody{white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.8 system-ui;max-height:55vh;overflow:auto}.pick{display:flex;align-items:baseline;gap:8px;font-weight:400}.pick input{width:auto}.paper .hint{margin-top:6px}.idea blockquote{border-left:3px solid #9bb598;padding:5px 12px;margin:10px 0;white-space:pre-wrap}.error{color:#903420}a{color:#285e42}[role=status]{white-space:pre-line;overflow-wrap:anywhere}
 
-/* One steady row. Equal side columns keep the workspace tabs centred even
-   when the project name changes or the local folder label is abbreviated. */
+/* Keep the three research spaces and the three tools centred independently
+   of the project name. Use a single logo as the route back to the launcher. */
 .desk-top {
-  --row:55px; --tab-pad:11px; --tab-gap:6px; --symbol:17px; --font:14px;
-  --gutter:18px; --side-gap:14px; --action:36px; --divider-gap:10px;
+  --row:55px; --tab-pad:12px; --tab-gap:5px; --symbol:18px; --font:14px;
+  --gutter:18px; --side-gap:14px; --action:36px; --divider-gap:14px;
   flex:none; background:#fffefa; border-bottom:1px solid #d7e0d6;
 }
 .desk-header {
@@ -138,16 +138,26 @@ body{background:#f6f6ef}
 }
 .desk-project svg,.desk-actions svg { width:19px; height:19px; }
 #backHome,#storageButton,#deskShortcuts { width:var(--action); height:var(--action); }
+#backHome .moss-mark {
+  width:min(var(--action),30px); height:auto; fill:var(--ml-accent,#20573b); stroke:none;
+}
+#backHome .moss-mark path + path { opacity:.57; }
+#backHome:not(:is(:hover,:focus-visible)) .home-arrow,
+#backHome:is(:hover,:focus-visible) .moss-mark { display:none; }
+@media (forced-colors:active) { #backHome .moss-mark { fill:ButtonText; } }
 #deskName {
   min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
-  font:650 19px/1.3 "DM Sans","Microsoft YaHei",system-ui,sans-serif; color:#1b392b;
+  font:600 16px/1.4 "DM Sans","Microsoft YaHei",system-ui,sans-serif; color:#1b392b;
 }
-#storageButton span { display:none; }
 #tabs { justify-content:center; }
 #tabs button {
-  position:relative; height:calc(var(--row) - 15px); padding:0 var(--tab-pad);
+  position:relative; height:var(--action); padding:0 var(--tab-pad);
   font-weight:500; gap:var(--item-gap,6px);
 }
+#tabs button.tool-tab { width:var(--icon-width,42px); padding-inline:0; }
+#tabs .tool-tab .nav-label { display:none; }
+#tabs .tool-tab svg { width:var(--icon-size,19px); height:var(--icon-size,19px); }
+#tabs button:focus-visible { outline-offset:0; }
 #tabs .nav-symbol { position:relative; display:inline-flex; flex:none; }
 #tabs .group-start { margin-left:var(--divider-gap); }
 #tabs .group-start::before {
@@ -164,16 +174,12 @@ body{background:#f6f6ef}
 }
 #tabs.show-keys .nav-symbol svg { visibility:hidden; }
 #desk > main { padding-top:0; }
-@media(min-width:1230px) {
-  :root:not([data-nav-icons=true]) #storageButton { width:auto; padding-inline:10px; }
-  :root:not([data-nav-icons=true]) #storageButton span { display:inline; }
-}
 @media(max-width:1109px) {
   .desk-top { --row:51px; --tab-pad:8px; --tab-gap:4px; --divider-gap:6px; --side-gap:9px; --gutter:12px; }
 }
 @media(max-width:940px) {
   .desk-top { --row:47px; --tab-pad:6px; --tab-gap:3px; --font:13px; --item-gap:4px; --symbol:16px; --action:32px; }
-  #deskName { font-size:17px; }
+  #deskName { font-size:15px; }
 }
 @media(max-width:810px) {
   .desk-top { --tab-pad:4px; --tab-gap:2px; --side-gap:5px; --divider-gap:0px; --gutter:8px; }
@@ -192,7 +198,6 @@ body{background:#f6f6ef}
 }
 @media(max-width:540px) {
   .desk-top { --icon-width:clamp(25px,6.5vw,32px); --icon-size:16px; --action:29px; --tab-gap:1px; --gutter:5px; --side-gap:2px; }
-  #deskName { font-size:15px; }
 }
 @media(max-width:440px) {
   .desk-header { grid-template-columns:auto minmax(0,1fr) auto; }

@@ -97,7 +97,7 @@ pub(super) fn handle(db: &Connection, obj: &Value) -> Result<Response> {
     }
     if obj.get("theme").is_some() {
         let theme = field(obj, "theme", 16, false)?;
-        if !matches!(theme, "auto" | "light" | "dark" | "one-dark-pro" | "night-flat" | "clear-light") {
+        if !matches!(theme, "auto" | "light" | "dark" | "mist" | "one-dark-pro" | "night-flat" | "clear-light") {
             return Err(bad("不支持的外观设置"));
         }
         tx.execute(

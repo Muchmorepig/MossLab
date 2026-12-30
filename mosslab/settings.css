@@ -3,7 +3,7 @@
   --ml-muted:#536d5d; --ml-accent:#246141; --ml-hover:#e7f0e3;
 }
 /* Keep the original light palette, including its tinted dialog shadows. */
-:root:is([data-theme=dark],[data-theme=one-dark-pro],[data-theme=night-flat],[data-theme=clear-light]) {
+:root:is([data-theme=dark],[data-theme=one-dark-pro],[data-theme=night-flat],[data-theme=clear-light],[data-theme=mist]) {
   --ml-panel-shadow:color-mix(in srgb,var(--ml-backdrop) 40%,transparent);
   & .pref-mark { background:var(--ml-hover); color:var(--ml-accent); }
   & .pref-mark.ollama { background:color-mix(in srgb,currentColor 12%,var(--ml-paper)); color:var(--ml-success); }

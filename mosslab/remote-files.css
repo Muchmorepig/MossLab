@@ -233,7 +233,7 @@ body:has(#terminal:not([hidden])) #fileTransfer { bottom:auto; top:110px; }
     & #fileTools button[aria-pressed=true] {
       background:var(--ml-paper); color:var(--ml-accent); font-weight:600; box-shadow:0 1px 3px #172a2330;
     }
-    & #fileDownload { grid-area:1/4; }
+    & .file-actions-end { grid-area:1/4; }
     & #fileClose { grid-area:1/5; margin-right:6px; }
     & #fileView,& #fileFoot { grid-column:1/-1; align-self:stretch; }
     & #fileView { border-top:1px solid var(--ml-line); }

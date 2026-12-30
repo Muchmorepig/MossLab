@@ -137,6 +137,7 @@ const projectHome=(()=>{
     if(!data.suggestions.length)stat('suggestionList',available?'暂无待确认的更新。可以从近期对话、研究问题或笔记中整理。':'读取失败，请重新打开课题。');
   }
   function open(snapshot){
+    window.resultBook.open();
     view='summary';queue=Promise.resolve();review=version=null;
     revision=snapshot.revision;data=snapshot.data||initials();history=snapshot.history||[];
     available=!snapshot.error;
@@ -147,6 +148,7 @@ const projectHome=(()=>{
     for(const id of ['projectSummary','projectHistory','projectReview'])$(id).scrollTop=0;
   }
   function leave(){
+    window.resultBook.leave();
     stopAuto();stopDigest();
     review=version=data=history=null;available=false;
     for(const id of ['reviewText','reviewTarget','reviewMode'])$(id).value='';

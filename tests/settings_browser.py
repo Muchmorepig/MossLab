@@ -110,7 +110,7 @@ def check_settings(page, url):
     expect(settings.locator("#pref-general")).to_be_visible()
     html = page.locator("html")
     for theme, color in (("one-dark-pro", "#282c34"), ("night-flat", "#16191d"),
-                         ("clear-light", "#f4f6fa"), ("dark", "#151c1e")):
+                         ("clear-light", "#f4f6fa"), ("mist", "#f2f3f5"), ("dark", "#151c1e")):
         page.locator("#appTheme").select_option(theme)
         expect(html).to_have_attribute("data-theme", theme)
         assert html.evaluate("el => getComputedStyle(el).getPropertyValue('--ml-base').trim().toLowerCase()") == color
@@ -175,7 +175,7 @@ def check_settings(page, url):
         expect(page.locator("#tabs [data-panel=chat]")).to_have_attribute("aria-current", "page")
     icons.uncheck()
     expect(icons).to_be_enabled()
-    expect(labels).to_have_count(len(WORKSPACE_TABS))
+    expect(labels).to_have_text(["课题", "对话", "研究"])
     print("PASS icon-only navigation, saved preference and workspace shortcuts")
     page.locator("[data-pref=ssh]").click()
     expect(settings.locator("#termMobile")).to_be_enabled()
