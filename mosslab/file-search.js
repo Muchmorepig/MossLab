@@ -1,6 +1,6 @@
 'use strict';
-// The only data sent to SSH are the bound project coordinates and a search
-// string. Each source has an independent request and a bounded result list.
+// A project may have both a local archive and an SSH directory. Standalone
+// search uses only the current directory, including a local Unix workspace.
 (() => {
   if (!window.remoteFiles?.authorized) return;
   const dialog=document.createElement('dialog');
@@ -27,8 +27,10 @@
     <div class="lookup-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 预览</span><span><kbd>Esc</kbd> 关闭</span></div>`;
   document.body.append(dialog);
   const input=$('fileSearchInput'), list=$('fileSearchResults'), status=$('fileSearchStatus');
-  const filters=[...dialog.querySelectorAll('[data-file-scope]')];
+  const filterBar=dialog.querySelector('.lookup-filter');
+  const filters=[...filterBar.querySelectorAll('[data-file-scope]')];
   const labels={local:'本地',ssh:'服务器'};
+  const quick=$('fileQuickPreview');
   let owner, sources, scope, focus, work, rows=[], selected=-1, openFigure;
   function valid() {
     const p=currentProject();
@@ -69,7 +71,7 @@
   function render(){
     const keep=rows[selected];
     rows=[];
-    const fragment=document.createDocumentFragment();
+    const doc=dialog.ownerDocument, fragment=doc.createDocumentFragment();
     const waiting=[], warnings=[];
     for(const source of work.targets){
       const result=work.outputs.get(source);
@@ -79,12 +81,12 @@
       for(const match of result.results){
         const index=rows.length;
         rows.push({source,match});
-        const option=document.createElement('div'), names=match.names;
+        const option=doc.createElement('div'), names=match.names;
         option.id='fileMatch-'+index;
         option.setAttribute('role','option');
         option.setAttribute('aria-selected','false');
         option.dataset.source=source;
-        const title=textNode('strong',names.at(-1)), path=textNode('bdi',names.slice(0,-1).join('/')||'课题根目录');
+        const title=textNode('strong',names.at(-1)), path=textNode('bdi',names.slice(0,-1).join('/')||(owner<0?'工作目录':'课题根目录'));
         option.append(textNode('span',labels[source]),title,path);
         option.title=labels[source]+' · '+names.join('/');
         option.onmousedown=e=>e.preventDefault();
@@ -133,24 +135,38 @@
       button.disabled=name==='all' ? Object.keys(sources).length<2 : !sources[name];
       button.setAttribute('aria-pressed',String(name===scope));
     }
-    $('fileSearchHint').textContent=scope==='local'?'仅查找当前课题的本地文件夹，包括文献原件和笔记。':
+    $('fileSearchHint').textContent=owner<0
+      ? currentProject().local_shell?'仅在本机搜索当前工作目录，不连接服务器。'
+        :'仅在 '+sources.ssh.host+' 的当前工作目录中搜索。'
+      : scope==='local'?'仅查找当前课题的本地文件夹，包括文献原件和笔记。':
       sources.ssh?'搜索词将发送到 '+sources.ssh.host+'，仅查找已关联的课题目录。':'';
     input.focus({preventScroll:true});
     schedule();
   }
-  function open(localOnly=false,display=null){
+  function open(localOnly=false,display=null,doc=document){
     const project=currentProject();
     if(!project||(project.id>0 && project.id!==active)||$('desk').hidden||
-       document.querySelector('dialog:modal:not(#fileQuickPreview)'))return;
+       doc.querySelector('dialog:modal:not(#fileQuickPreview)'))return;
+    // One search and one preview are shared by both windows. Don't reparent
+    // an open modal, which would discard its focus and interrupt reading.
+    const visible=dialog.open?dialog:quick.open?quick:null;
+    if(visible && visible.ownerDocument!==doc){
+      visible.ownerDocument.defaultView.focus();
+      return;
+    }
+    window.mossTerm?.placeDialog(dialog,doc);
+    if(!quick.open)window.mossTerm?.placeDialog(quick,doc);
     window.mossSettings?.closeMenu();
     openFigure=display;
-    focus=document.activeElement;
+    focus=doc.activeElement;
     owner=project.id;
+    filterBar.hidden=owner<0;
+    list.setAttribute('aria-label',owner<0?'匹配的文件':'匹配的课题文件');
     labels.ssh=project.local_shell?'本机':'服务器';
     filters.find(b=>b.dataset.fileScope==='ssh').textContent=labels.ssh;
     sources={};
     if(owner>0&&projectFolder)sources.local={project:owner,local:projectFolder};
-    if(project.root && project.host && (!localOnly || sources.local))
+    if(project.root && project.host && (owner<0 || !localOnly || sources.local))
       sources.ssh={project:owner,root:project.root,host:project.host};
     $('fileSearchProject').textContent=project.name;
     $('fileSearchHeading').textContent=display?'选择预览文件':owner<0?'搜索文件':'搜索课题文件';
@@ -158,6 +174,14 @@
     dialog.showModal();
     choose(localOnly && sources.local?'local':sources.local&&sources.ssh?'all':sources.local?'local':'ssh');
   }
+  // Popups have their own event chain. A quick preview can open another
+  // search without first closing the file it was displaying.
+  for(const modal of [dialog,quick])modal.addEventListener('keydown',e=>{
+    const doc=modal.ownerDocument;
+    if(doc===document||!window.mossKeys.match(e,'fileSearch'))return;
+    e.preventDefault();e.stopPropagation();
+    if(!e.repeat){if(modal===dialog)dialog.close();else open(false,null,doc)}
+  });
   input.oncompositionstart=()=>reset();
   input.oncompositionend=schedule;
   input.oninput=e=>{if(!e.isComposing)schedule()};
@@ -171,7 +195,8 @@
   };
   for(const button of filters)button.onclick=()=>choose(button.dataset.fileScope);
   dialog.onclose=()=>{if(!dialog.open){reset();input.value='';sources=focus=openFigure=null;}};
-  window.searchForFigure=display=>open(false,display);
+  window.openMossTermSearch=doc=>open(false,null,doc);
+  window.searchForFigure=display=>open(false,display,$('figureSearch').ownerDocument);
   $('fileSearchClose').onclick=()=>dialog.close();
   for(const id of ['deskFileSearch','projectFileSearch','localFileSearch'])$(id).hidden=false;
   $('deskFileSearch').onclick=()=>open();
@@ -187,6 +212,6 @@
     if(!window.mossKeys.match(e,'fileSearch')||$('desk').hidden||
        document.querySelector('dialog:modal:not(#fileSearchDialog,#fileQuickPreview)'))return;
     e.preventDefault();e.stopPropagation();
-    if(!e.repeat){if(dialog.open)dialog.close();else open()}
+    if(!e.repeat){if(dialog.open && dialog.ownerDocument===document)dialog.close();else open()}
   },true);
 })();

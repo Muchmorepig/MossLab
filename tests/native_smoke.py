@@ -101,6 +101,9 @@ def check_nas(base, headers, tmp, project):
 
 def run():
     with tempfile.TemporaryDirectory() as folder:
+        # On macOS, tempfile typically lives under the /var -> /private/var alias.
+        # The managed storage API requires a path with no symlink components.
+        folder = str(Path(folder).resolve())
         path = Path(folder) / "workspace.sqlite3"
         with sqlite3.connect(path) as db:
             db.executescript("""
@@ -228,7 +231,7 @@ def run():
                 assert request(base, "/api/projects", {"name": "unsafe"}, {"Origin": "https://example.org"})[0] == 403
                 assert request(base, "/", headers={"Host": "example.org"})[0] == 403
                 status, result = request(base, "/api/projects", {"name": "new"})
-                assert status == 201
+                assert status == 201, (status, result)
                 project = json.loads(result)["id"]
                 assert json.loads(request(base, "/api/workspace")[1])["figure_layout"] == "side"
                 status, result = request(base, pref, dict(project=project, figure_layout="window", status_bar=False))

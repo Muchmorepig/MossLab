@@ -81,7 +81,8 @@ window.mossTerm=(()=>{
         forget.title='从最近打开中移除 '+open.title;
         forget.setAttribute('aria-label',forget.title);
         forget.onclick=()=>run(async()=>{
-          if(!confirm('移除 '+open.title+' 的连接记录？不会删除目录或文件。'))return;
+          const notice=p.local_shell?'':' 若启用了 tmux，移除后将无法用该记录接回会话。';
+          if(!confirm('移除 '+open.title+' 的连接记录？不会删除目录或文件。'+notice))return;
           recentList(list,(await command('forget',p)).targets,false);
         });
         row.append(forget);
@@ -100,7 +101,7 @@ window.mossTerm=(()=>{
       workspace=lab;
       $('mtLocal').hidden=!data.local_supported;
       if(data.local_supported && !defaults.local)defaults.local=data.home;
-      if(!local && !root.value)select(data.local_supported && !data.targets.some(p=>!p.local_shell));
+      if(!local && !root.value)select(data.local_supported && (data.targets[0]?.local_shell ?? true));
       recentList($('mtRecent'),data.targets,false);
       const linked=lab.projects.filter(p=>p.host && p.root).reverse();
       $('mtProjectsTitle').hidden=!linked.length;
@@ -129,9 +130,15 @@ window.mossTerm=(()=>{
   };
   function move(node,destination){
     if(!node)return;
-    const mark=document.createComment('MossTerm');
-    node.before(mark);moves.set(node,mark);
+    if(!moves.has(node)){
+      const mark=document.createComment('MossTerm');
+      node.before(mark);moves.set(node,mark);
+    }
     destination.append(node);
+  }
+  // Shared dialogs should open in the window where the action originated.
+  function placeDialog(node,doc){
+    if(popup && !node.open && node.ownerDocument!==doc)move(node,doc.body);
   }
   function tree(show){
     frame.classList.toggle('mt-tree-off',!show);
@@ -140,7 +147,7 @@ window.mossTerm=(()=>{
   }
   function toggleTree(){tree(frame.classList.contains('mt-tree-off'))}
   $('mtTree').onclick=toggleTree;
-  $('mtSearch').onclick=()=>$('deskFileSearch').click();
+  $('mtSearch').onclick=()=>window.openMossTermSearch($('mtSearch').ownerDocument);
   body.addEventListener('click',e=>{
     if(compact?.matches && e.target.closest('.remote-open,#termLive,#termStart'))tree(false);
   });
@@ -160,13 +167,16 @@ window.mossTerm=(()=>{
     syncStyle.observe(document.head,{childList:true});
     syncStyle.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
     for(const id of ['termSessionsDialog','termRenameDialog','mobileDialog','codexCenter','termLimitNotice',
-        'pathDialog','fileQuickPreview','fileSearchDialog','fileTransfer','appSettings','shortcutDialog','shortcutEditor']){
+        'fileTransfer']){
       move($(id),doc.body);
     }
+    projectTerminal.attachCopyListeners(doc.defaultView);
     doc.addEventListener('keydown',projectTerminal.terminalShortcut,true);
     doc.addEventListener('keydown',e=>{
       if(doc.querySelector('dialog:modal'))return;
-      if(mossKeys.match(e,'codexCenter')&&!$('termCenter').hidden){
+      if(mossKeys.match(e,'help')){
+        e.preventDefault();if(!e.repeat)mossShortcuts.open('terminal',doc);
+      }else if(mossKeys.match(e,'codexCenter')&&!$('termCenter').hidden){
         e.preventDefault();if(!e.repeat)$('termCenter').click();
       }else if(mossKeys.match(e,'fileSearch')){
         e.preventDefault();if(!e.repeat)$('mtSearch').click();
@@ -285,6 +295,6 @@ window.mossTerm=(()=>{
     $('landing').hidden=true;
     document.addEventListener('DOMContentLoaded',showHome,{once:true});
   }
-  return {command,element,route,toggleTree,unmount,get target(){return target},
+  return {command,element,route,toggleTree,unmount,placeDialog,get target(){return target},
     get mounted(){return mounted()},get floating(){return !!popup}};
 })();

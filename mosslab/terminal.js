@@ -1215,11 +1215,13 @@ window.projectTerminal = (() => {
   // Ctrl+Shift+V and the toolbar button use the asynchronous clipboard API.
   // For mixed spreadsheet content, the normal shortcuts prefer plain text.
   async function readClipboard(s,imageOnly=false) {
-    const visit = s.visited;
-    const active = () => visible(s) && s.ready && s.visited===visit && s.surface.contains(panel.ownerDocument.activeElement);
+    const visit = s.visited, doc = s.surface.ownerDocument;
+    const active = () => visible(s) && s.ready && s.visited===visit &&
+      s.surface.ownerDocument===doc && s.surface.contains(doc.activeElement);
     try {
-      if (navigator.clipboard.read) {
-        const items = await navigator.clipboard.read();
+      const clipboard = doc.defaultView.navigator.clipboard;
+      if (clipboard.read) {
+        const items = await clipboard.read();
         const text = items.find(item=>item.types.includes('text/plain'));
         if (!imageOnly && text) {
           const value = await (await text.getType('text/plain')).text();
@@ -1236,7 +1238,7 @@ window.projectTerminal = (() => {
         return;
       }
       if (imageOnly) return imageNotice('请在 Codex 输入框中按 Ctrl+V 粘贴截图。',true);
-      const text = await navigator.clipboard.readText();
+      const text = await clipboard.readText();
       if (active()) s.term.paste(text);
     } catch {
       if (active()) imageNotice('无法读取剪贴板，请在终端中按 Ctrl+V 粘贴。',true);
@@ -1271,7 +1273,7 @@ window.projectTerminal = (() => {
     resetCopy();
     const request=copyRequest;
     let failed=false;
-    try { await navigator.clipboard.writeText(text); }
+    try { await s.surface.ownerDocument.defaultView.navigator.clipboard.writeText(text); }
     catch { failed=true; }
     if (request!==copyRequest || !visible(s) || s.historyView!==view) return;
     copyStatus.textContent=!failed ? '已复制' : automatic
@@ -1293,15 +1295,23 @@ window.projectTerminal = (() => {
                (s.term.modes.mouseTrackingMode!=='none' && !e.shiftKey)) return;
     gesture={s,view,x:e.clientX,y:e.clientY,word:e.detail>1};
   },true);
-  window.addEventListener('blur',resetCopy);
-  window.addEventListener('mouseup',e=>{
-    if (!gesture || e.button!==0 || !e.isTrusted) return;
+  function finishCopy(e) {
+    if (!gesture || e.button!==0 || !e.isTrusted || e.currentTarget!==screen.ownerDocument.defaultView) return;
     const {s,view,x,y,word}=gesture;
     gesture=null;
     if (!visible(s) || s.historyView!==view || panel.ownerDocument.querySelector('dialog:modal') ||
         (!word && Math.hypot(e.clientX-x,e.clientY-y)<3)) return;
     copySelection(s,true);
-  },true);
+  }
+  function blurCopy(e) {
+    if (e.currentTarget===screen.ownerDocument.defaultView) resetCopy();
+  }
+  // A drag may end outside the terminal but never bubbles across windows.
+  function attachCopyListeners(win) {
+    win.addEventListener('blur',blurCopy);
+    win.addEventListener('mouseup',finishCopy,true);
+  }
+  attachCopyListeners(window);
 
   function shortcut(s, e) {
     if (session !== s) return false;
@@ -1368,7 +1378,7 @@ window.projectTerminal = (() => {
     else fetchHistory();
   }
   function historySelection(view) {
-    const selection=window.getSelection();
+    const selection=view.ownerDocument.getSelection();
     if (!selection?.rangeCount || selection.isCollapsed ||
         !view.contains(selection.anchorNode) || !view.contains(selection.focusNode)) return '';
     // Check full lines, not just the selected substring: a selection may start
@@ -1832,5 +1842,6 @@ window.projectTerminal = (() => {
     },
     close:lane=>validLane(lane) && snapshot().bound && closeSession(codex(lane)),
   };
-  return {show, leave, connected, layout, terminalShortcut, focusTerminal, disconnectNotice, prepareSettings, changeFigureLayout, applyFigureLayout, center};
+  return {show, leave, connected, layout, terminalShortcut, focusTerminal, attachCopyListeners,
+    disconnectNotice, prepareSettings, changeFigureLayout, applyFigureLayout, center};
 })();

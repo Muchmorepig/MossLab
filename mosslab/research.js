@@ -34,8 +34,9 @@ function choosePanel(section,view){
   if ($('reader').open) $('reader').hidden=$('reader').dataset.owner!==section;
   for(const b of panels){
     const selected=b.dataset.panel===section;
-    if(window.mossTerm?.floating && ['server','terminal'].includes(b.dataset.panel))continue;
-    $(b.dataset.panel).hidden=!selected;
+    if(!window.mossTerm?.floating || !['server','terminal'].includes(b.dataset.panel)){
+      $(b.dataset.panel).hidden=!selected;
+    }
     if(selected)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
   }
   if(!window.mossTerm?.floating)window.projectTerminal?.show(section);
@@ -60,7 +61,7 @@ panels.forEach(button=>{
 function hideNavKeys(){ $('tabs').classList.remove('show-keys') }
 document.addEventListener('keydown',e=>{
   if(e.key!=='Alt')hideNavKeys();
-  if(window.mossTerm?.mounted || $('desk').hidden || e.defaultPrevented || e.isComposing || !e.altKey ||
+  if((window.mossTerm?.mounted && !window.mossTerm.floating) || $('desk').hidden || e.defaultPrevented || e.isComposing || !e.altKey ||
      e.ctrlKey || e.shiftKey || e.metaKey || e.getModifierState('AltGraph') ||
      document.querySelector('dialog:modal'))return;
   if(e.key==='Alt'){

@@ -4,6 +4,12 @@
 
 苔序把一个植物研究课题的文献、实验设计和数据分析放在同一个项目中。研究者提供问题或数据，苔序交付能回到原文的证据、可检验的假设，以及能在服务器上复现的分析结果。
 
+## MossLab 与 MossTerm
+
+每个平台共用一个发行包。MossLab 从课题开始，MossTerm 从工作目录开始。Windows 完整解压后，双击 `mossterm.exe` 可直接连接 SSH。Apple 芯片 Mac 双击 `MossTerm.command` 可打开本机目录或连接 SSH。两个入口也可以在首页切换。
+
+在课题的终端页点击「独立窗口」，可以把终端和文件树移到另一个窗口。点击「收回 MossLab」继续原来的会话。参见[启动方式、本机模式与窗口切换](docs/mossterm.md)。
+
 ## 从课题开始
 
 首次启动时，在首页点击 **新建课题**。新建时只需填写课题名称。已有课题会列在按钮下方，按新建时间从新到旧排列，点击名称即可打开。首页只读取本机记录。
@@ -139,11 +145,11 @@ One Dark Pro 和 Night Flat 参考 [Binaryify/OneDark-Pro](https://github.com/Bi
 cargo build --locked --release
 ```
 
-从源码构建后，Windows 双击 `target\release\mosslab.exe` 即可。Linux 运行 `./target/release/mosslab`，然后打开终端显示的本机地址，默认是 `http://127.0.0.1:8765`。编译 SQLite 需要 C 编译工具。已经取得对应平台二进制时可直接启动，无需安装 Rust 或 Python。仅在运行导出的点图脚本时需要 Python 和 Matplotlib 3.7+。
+从源码构建后，Windows 双击 `target\release\mosslab.exe` 即可。Linux 运行 `./target/release/mosslab`，然后打开终端显示的本机地址，默认是 `http://127.0.0.1:8765`。编译 SQLite 需要 C 编译工具。使用构建包无需安装 Rust。Mac 和 Linux 的本机终端及目录功能需要本机 Python 3.7+，SSH 功能需要远端 Python 3。运行导出的点图脚本还需要 Matplotlib 3.7+。
 
 课题和参考图继续使用用户目录的 `.mosslab/workspace.sqlite3`，支持通过 `MOSSLAB_DATA_DIR` 指定原有数据库目录。Windows 桌面版自动选择空闲端口。需要通过 HTTP 接入时，可显式传入 `--port 8766`，仅启动本机服务，地址为 `http://127.0.0.1:8766`。应用只监听 IPv4 回环地址，校验 Host 和请求来源，限制请求体和图片大小。应用默认禁止 unsafe，仅在 Windows 凭据管理器的系统调用封装中局部允许。SQLite 和第三方依赖具有各自的实现和安全边界。当前参考图与备注供研究者解读，自动读图和服务器任务提交仍在研发计划中。
 
-Release 使用 LTO、体积优化和符号剥离。仓库的原生构建任务在 Ubuntu 与 Windows 上编译、运行旧数据库兼容性、目录分配与恢复、文献归档、记忆隔离测试，记录实际字节数与 SHA-256，并将单个可执行文件打包供下载。仓库中的 Cargo.lock 锁定构建依赖。
+Release 使用 LTO、体积优化和符号剥离。仓库的原生构建任务在 Ubuntu 与 Windows 上编译、运行旧数据库兼容性、目录分配与恢复、文献归档、记忆隔离测试，记录实际字节数与 SHA-256，并将主程序和 MossTerm 启动器一起打包。macOS arm64 构建会打包本机核心和两个浏览器启动脚本。仓库中的 Cargo.lock 锁定构建依赖。
 
 ## 浏览服务器上的课题文件
 

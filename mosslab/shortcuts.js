@@ -170,7 +170,10 @@ window.mossShortcuts = (() => {
     render();
     list.scrollTop=position;
   });
-  function open(key='all'){
+  function open(key='all',owner=document){
+    if(dialog.open && dialog.ownerDocument!==owner){dialog.ownerDocument.defaultView.focus();return}
+    window.mossTerm?.placeDialog(dialog,owner);
+    window.mossTerm?.placeDialog(editor,owner);
     feedback.textContent='点击带铅笔的按键即可修改';
     updateEntries();
     filter.querySelector('[data-shortcut-group=terminal]').hidden=!window.projectTerminal;
@@ -189,7 +192,7 @@ window.mossShortcuts = (() => {
     button.onmousedown=e=>{if(e.button===0)e.preventDefault()};
     button.onclick=()=>{
       window.mossSettings?.closeMenu();
-      open(button.id==='termFocusShortcuts'?'terminal':'all');
+      open(button.id==='termFocusShortcuts'?'terminal':'all',button.ownerDocument);
     };
   }
   // Capture before the workbench and xterm. Ordinary slash, Ctrl+/ and

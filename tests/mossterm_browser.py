@@ -89,7 +89,7 @@ def check_browser(page, link, base, tmp):
     page.locator("#createProject").click()
     page.locator("#terminalTab").click(timeout=45000)
     sockets = []
-    page.on("websocket", sockets.append)
+    page.on("websocket", lambda socket: sockets.append(socket))
     page.locator("#termShell").click()
     expect(rows).to_contain_text("shell-ready", timeout=25000)
     page.evaluate("window.originalTerminal = document.querySelector('#termScreen .xterm'); void 0")
@@ -101,7 +101,23 @@ def check_browser(page, link, base, tmp):
     assert popup.url == base + "/mossterm-window.html"
     assert popup.evaluate("document.querySelector('#termScreen .xterm') === opener.originalTerminal")
     expect(page.locator("#termScreen .xterm")).to_have_count(0)
+    expect(page.locator("#tabs [aria-current=page]")).to_have_count(1)
+    popup.locator("#mtSearch").click()
+    expect(popup.locator("#fileSearchDialog")).to_be_visible()
+    popup.locator("#fileSearchClose").click()
+    popup.locator("#termSettings").click()
+    expect(popup.locator("#pref-ssh")).to_be_visible()
+    popup.locator("#closeSettings").click()
+    page.locator("#deskSettings").click()
+    expect(page.locator("#pref-general")).to_be_visible()
+    page.locator("#closeSettings").click()
     popup.locator("#mtDock").click()
+    expect(rows).to_contain_text("shell-ready")
+    with page.expect_popup() as reopened:
+        page.locator("#mtDetachLive").click()
+    other = reopened.value
+    expect(other.locator("#mtWorkspace #termScreen .xterm-rows")).to_contain_text("shell-ready")
+    other.evaluate("window.close()")
     expect(rows).to_contain_text("shell-ready")
     assert page.evaluate("document.querySelector('#termScreen .xterm') === window.originalTerminal")
     assert len(sockets) == 1 and not sockets[0].is_closed()

@@ -38,7 +38,9 @@ window.remoteFiles = (() => {
   const pathIcon = () => icon('M7 5h10a4 4 0 0 1 0 8H7a3 3 0 0 0 0 6h10M7 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0M21 19a2 2 0 1 1-4 0 2 2 0 1 1 4 0');
   const pathDialog = $('pathDialog'), pathStatus = $('pathStatus');
   let copyRequest = 0;
-  function showPaths(paths) {
+  function showPaths(paths, doc=document) {
+    if (pathDialog.open) { pathDialog.ownerDocument.defaultView.focus(); return; }
+    window.mossTerm?.placeDialog(pathDialog, doc);
     $('pathSource').textContent = paths.host==='@local'?'本机':paths.host;
     $('pathAbsolute').textContent = paths.absolute;
     $('pathRelative').textContent = paths.relative;
@@ -55,7 +57,7 @@ window.remoteFiles = (() => {
       // A directory's path button lives inside its expandable summary.
       event.preventDefault();
       event.stopPropagation();
-      showPaths(paths);
+      showPaths(paths,b.ownerDocument);
     },'查看路径 '+label);
     b.className = 'remote-path';
     b.setAttribute('aria-haspopup','dialog');
@@ -64,17 +66,17 @@ window.remoteFiles = (() => {
     return b;
   }
   async function copyPath(field, label) {
-    const request = ++copyRequest;
+    const request = ++copyRequest, doc = field.ownerDocument;
     try {
-      await navigator.clipboard.writeText(field.textContent);
+      await doc.defaultView.navigator.clipboard.writeText(field.textContent);
       if (request===copyRequest) pathStatus.textContent = '已复制'+label;
     } catch {
-      if (request!==copyRequest || !pathDialog.open) return;
+      if (request!==copyRequest || !pathDialog.open || field.ownerDocument!==doc) return;
       // The clipboard API may be unavailable in a browser or WebView.
       field.focus();
-      const range = document.createRange();
+      const range = doc.createRange();
       range.selectNodeContents(field);
-      const selection = window.getSelection();
+      const selection = doc.getSelection();
       selection.removeAllRanges();
       selection.addRange(range);
       pathStatus.textContent = '已选中'+label+'，请按 '+(navigator.platform.startsWith('Mac')?'⌘':'Ctrl')+'+C 手动复制。';
@@ -327,7 +329,7 @@ window.remoteFiles = (() => {
     let current;
     downloadButton.prepend(down());
     field('filePath').prepend(pathIcon());
-    field('filePath').onclick = () => { if (current) showPaths(current.file.paths); };
+    field('filePath').onclick = () => { if (current) showPaths(current.file.paths,field('filePath').ownerDocument); };
     field('fileSearchAgain').hidden=!key;
     field('fileTreeToggle').hidden=quick;
     field('fileClose').onclick = () => close(true);

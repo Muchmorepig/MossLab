@@ -42,7 +42,7 @@ function locationText(project, names, parts=[]){
   if(!button.disabled){
     button.setAttribute('aria-haspopup','dialog');
     button.setAttribute('aria-controls','pathDialog');
-    button.onclick=()=>window.remoteFiles.showPaths(paths);
+    button.onclick=()=>window.remoteFiles.showPaths(paths,button.ownerDocument);
   }
 }
 function directoryAction(button,bound,label){
