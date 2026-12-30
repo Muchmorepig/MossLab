@@ -66,7 +66,7 @@ THE SOFTWARE.
   & #appTheme { background:var(--ml-soft); }
   & #termStatusBar { color:var(--ml-muted); }
 }
-:root[data-theme=clear-light] {
+:root:is([data-theme=clear-light],[data-theme=mist]) {
   color-scheme:light;
   --ml-base:#f4f6fa; --ml-paper:#ffffff; --ml-soft:#eef2f8; --ml-line:#d4dce8;
   --ml-ink:#263447; --ml-muted:#526478; --ml-accent:#255ca4; --ml-hover:#e0ebfb;
@@ -77,11 +77,20 @@ THE SOFTWARE.
   --term-ansi:#273243 #b43648 #267043 #865113 #235ea5 #813f9e #146877 #5d6b79;
   --term-bright:#617081 #b82941 #15773d #855007 #1f64ba #8d3aa3 #036b7e #364559;
 }
+/* Mist uses a neutral, cool surface and keeps Clear Light's readable ANSI colours. */
+:root[data-theme=mist] {
+  --ml-base:#f2f3f5; --ml-paper:#fdfdfe; --ml-soft:#ebeef1; --ml-line:#d5d9df;
+  --ml-ink:#252c35; --ml-muted:#55616e; --ml-accent:#365f81; --ml-hover:#e3eaf1;
+  --ml-active-tab:#dde7f1; --ml-input:#fff;
+  --ml-primary:#3b6284; --ml-primary-hover:#304f6a;
+  --ml-media:#e0e4e9; --ml-backdrop:#1f29354d; --ml-code:#5f507e;
+  --term-bg:#fafbfc; --term-fg:#29303a; --term-cursor:#365f81; --term-selection:#d3e2ef;
+}
 
 :root:is([data-theme=dark],[data-theme=one-dark-pro],[data-theme=night-flat]) .start img {
   mix-blend-mode:normal; filter:contrast(.65) brightness(2.35);
 }
-:root:is([data-theme=dark],[data-theme=one-dark-pro],[data-theme=night-flat],[data-theme=clear-light]) {
+:root:is([data-theme=dark],[data-theme=one-dark-pro],[data-theme=night-flat],[data-theme=clear-light],[data-theme=mist]) {
   color:var(--ml-ink);
   background:var(--ml-base);
   accent-color:var(--ml-accent);

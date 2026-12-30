@@ -14,6 +14,7 @@ import re
 import sqlite3
 import remote_tree
 import research_store
+import result_records
 import storage
 from contextlib import closing
 from datetime import datetime, timezone
@@ -146,7 +147,7 @@ class Handler(BaseHTTPRequestHandler):
             page = (ROOT / "index.html").read_bytes().replace(b"<!--context-compat-->", launch.encode())
             return self.send_bytes(200, page, "text/html; charset=utf-8")
         local_assets = {"/file-tree.js", "/context-share.js", "/context-share.css", "/research.js", "/research-workspace.js", "/research-workspace.css",
-                        "/project-home.js", "/project-home.css", "/project-suggestions.js",
+                        "/project-home.js", "/project-home.css", "/project-suggestions.js", "/results.js", "/results.css",
                         "/workbench.css", "/chat.js", "/chat.css", "/chat-view.js",
                         "/chat-markdown.js", "/keybindings.js", "/shortcuts.js", "/shortcuts.css",
                         "/personal-core.js", "/personal-space.js", "/personal-chat.js", "/personal.css"}
@@ -184,6 +185,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {"error":"请从本次启动的工作台打开共享窗口。"})
         if self.path == "/api/personal" and not origin:
             return self.reply(403, {"error":"个人空间仅限本机工作台访问"})
+        if self.path == "/api/research/results" and not origin:
+            return self.reply(403, {"error":"研究结果仅限本机工作台访问"})
         if self.path == "/api/directory/test" and not origin:
             return self.reply(403, {"error":"请从本机工作台测试连接"})
         if self.headers.get_content_type() != "application/json":
@@ -212,6 +215,10 @@ class Handler(BaseHTTPRequestHandler):
                     status, result = personal_store.run(db, obj)
                     db.commit()
                     return self.reply(status, result)
+                if self.path == "/api/research/results":
+                    result = result_records.run(db, obj)
+                    db.commit()
+                    return self.reply(200, result)
                 if self.path.startswith("/api/research/"):
                     result = research_store.run(db, self.path, obj, field)
                     db.commit()
@@ -285,6 +292,7 @@ if __name__ == "__main__":
         db.executescript(personal_store.SCHEMA)
         db.execute(remote_tree.SCHEMA)
         db.executescript((ROOT / "research.sql").read_text(encoding="utf-8"))
+        db.executescript((ROOT / "result_records.sql").read_text(encoding="utf-8"))
         db.commit()
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print(f"苔序已启动：http://127.0.0.1:{server.server_port}\n项目数据库：{DATA / 'workspace.sqlite3'}", flush=True)

@@ -1,5 +1,6 @@
 """Sent to the selected Linux host over OpenSSH. Only standard library is needed."""
 import base64
+import hashlib
 import json
 import os
 import stat
@@ -85,6 +86,24 @@ def run(payload):
             return
         except (OSError, ValueError, TypeError, KeyError):
             out.write(b"INVALID\n")
+            return
+        if query.get("fingerprint"):
+            # Never stream the data back over SSH for a provenance check.
+            if info.st_size > 64 * 1024**2:
+                value = "stat:" + revision(info)
+            else:
+                digest = hashlib.sha256()
+                left = info.st_size
+                while left:
+                    block = os.read(fd, min(131072, left))
+                    if not block:
+                        sys.exit(2)
+                    digest.update(block)
+                    left -= len(block)
+                if revision(os.fstat(fd)) != revision(info):
+                    sys.exit(2)
+                value = "sha256:" + digest.hexdigest()
+            out.write((value + "\n").encode("ascii"))
             return
         size, limit = info.st_size, query["limit"]
         if query.get("versioned"):

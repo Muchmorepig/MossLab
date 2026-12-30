@@ -171,6 +171,7 @@ def check_figure(page, visible, project):
     for name, background in (("one-dark-pro", "rgb(40, 44, 52)"),
                              ("night-flat", "rgb(22, 25, 29)"),
                              ("clear-light", "rgb(248, 250, 253)"),
+                             ("mist", "rgb(250, 251, 252)"),
                              ("dark", "rgb(16, 22, 24)"),
                              ("light", "rgb(17, 30, 28)")):
         theme.select_option(name)
@@ -185,7 +186,7 @@ def check_figure(page, visible, project):
     expect(theme).to_be_enabled()
     page.locator("#closeSettings").click()
     popup.bring_to_front()
-    print("PASS five workspace and terminal palettes, detached theme sync, original PDF pixels")
+    print("PASS six workspace and terminal palettes, detached theme sync, original PDF pixels")
     # Downloads stay with the main page, which owns the SSH file capability.
     with page.expect_download() as result:
         popup.locator("#figureDownload").click()

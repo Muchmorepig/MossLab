@@ -13,6 +13,7 @@ use base64::{
     Engine,
 };
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     io,
@@ -320,22 +321,82 @@ async fn watch(app: &App, obj: &Value) -> Result<Response> {
     Err(bad(LOST))
 }
 
+async fn resolve_target(app: &App, obj: &Value) -> Result<super::nas::Target> {
+    use super::nas::{self, Target};
+    let target = if obj.get("local").is_some() {
+        let db = app.db.clone();
+        let query = obj.clone();
+        nas::blocking(app, move || nas::local_target(&db, &query)).await?
+    } else if obj.get("nas").is_some() {
+        let db = app.db.clone();
+        let query = obj.clone();
+        nas::blocking(app, move || nas::target(&db, &query)).await?
+    } else {
+        let (host, root) = ssh_target(app, obj).await?;
+        Target::Ssh(host, root)
+    };
+    Ok(target)
+}
+
+fn digest_string(hash: Sha256) -> String {
+    let hex: String = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("sha256:{hex}")
+}
+
+// Reuse the preview capability and binding checks, even for files that do
+// not have a viewer. A large source gets a clearly labelled metadata stamp.
+async fn fingerprint(app: &App, obj: &Value) -> Result<Response> {
+    use super::nas::Target;
+    let _permit = transfer_slot(app)?;
+    let value = match resolve_target(app, obj).await? {
+        Target::Ssh(host, root) => {
+            let request = json!({"root":root, "parts":obj["parts"], "fingerprint":true});
+            let (mut child, output) = ssh_request(&host, request).await?;
+            let mut text = String::new();
+            timed(output.take(180).read_to_string(&mut text)).await?;
+            if !timed(child.wait()).await?.success() || text.len() >= 180 {
+                return Err(bad(LOST));
+            }
+            let stamp = text.trim_end();
+            let digest = stamp.strip_prefix("sha256:")
+                .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+            if !digest && !stamp.strip_prefix("stat:").is_some_and(valid_revision) {
+                return Err(bad(DENIED));
+            }
+            stamp.to_owned()
+        }
+        Target::Share(file, meta) => {
+            let modified = meta.modified().map_err(|_| bad(LOST))?;
+            if meta.len() > 64 * MIB {
+                let ns = modified.duration_since(std::time::UNIX_EPOCH).map_err(|_| bad(LOST))?.as_nanos();
+                format!("stat:{}:{ns}", meta.len())
+            } else {
+                let mut file = tokio::fs::File::from_std(file);
+                let mut hash = Sha256::new();
+                let mut buffer = vec![0; 128 * 1024];
+                let mut left = meta.len();
+                while left > 0 {
+                    let n = left.min(buffer.len() as u64) as usize;
+                    timed(file.read_exact(&mut buffer[..n])).await?;
+                    hash.update(&buffer[..n]);
+                    left -= n as u64;
+                }
+                let after = timed(file.metadata()).await?;
+                if after.len() != meta.len() || after.modified().ok() != Some(modified) {
+                    return Err(bad(LOST));
+                }
+                digest_string(hash)
+            }
+        }
+    };
+    Ok(json_response(StatusCode::OK, json!({"fingerprint":value})))
+}
+
 impl Source {
     async fn open(app: &App, obj: &Value, name: String, limit: u64, prefix: bool) -> Result<Self> {
         let permit = transfer_slot(app)?;
-        use super::nas::{self, Target};
-        let target = if obj.get("local").is_some() {
-            let db = app.db.clone();
-            let query = obj.clone();
-            nas::blocking(app, move || nas::local_target(&db, &query)).await?
-        } else if obj.get("nas").is_some() {
-            let db = app.db.clone();
-            let query = obj.clone();
-            nas::blocking(app, move || nas::target(&db, &query)).await?
-        } else {
-            let (host, root) = ssh_target(app, obj).await?;
-            Target::Ssh(host, root)
-        };
+        use super::nas::Target;
+        let target = resolve_target(app, obj).await?;
         let (reader, size) = match target {
             Target::Ssh(host, root) => Self::ssh(&host, &root, obj, limit, prefix).await?,
             Target::Share(handle, meta) => {
@@ -437,6 +498,9 @@ pub(super) async fn handle(app: App, body: &[u8], download: bool) -> Result<Resp
         return Err(bad("请只选择一个文件来源。"));
     }
     let name = basename(&obj["parts"])?;
+    if !download && obj["fingerprint"] == true {
+        return fingerprint(&app, &obj).await;
+    }
     if download {
         let source = Source::open(&app, &obj, name, 0, false).await?;
         let id = ticket()?;
@@ -466,6 +530,13 @@ pub(super) async fn handle(app: App, body: &[u8], download: bool) -> Result<Resp
     while let Some(part) = file.next().await? {
         bytes.extend_from_slice(&part)
     }
+    // Bind a record to the bytes actually displayed, not a later re-read.
+    // A truncated text preview cannot attest to the whole file.
+    let digest = (bytes.len() as u64 == file.size).then(|| {
+        let mut hash = Sha256::new();
+        hash.update(&bytes);
+        digest_string(hash)
+    });
     let mut result = if kind == "xlsx" {
         let book = tokio::task::spawn_blocking(move || Workbook::open(bytes))
             .await
@@ -481,6 +552,9 @@ pub(super) async fn handle(app: App, body: &[u8], download: bool) -> Result<Resp
         result
             .headers_mut()
             .insert("X-File-Revision", revision.parse().map_err(internal)?);
+    }
+    if let Some(value) = digest {
+        result.headers_mut().insert("X-File-Fingerprint", value.parse().map_err(internal)?);
     }
     result.headers_mut().insert("X-File-Size", file.size.into());
     result

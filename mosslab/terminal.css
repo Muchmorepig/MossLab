@@ -1,6 +1,6 @@
 /* The original light workspace intentionally keeps its dark green PTY.
    Other themes share their chrome with the detached figure window. */
-:root:is([data-theme=dark],[data-theme=one-dark-pro],[data-theme=night-flat],[data-theme=clear-light]) {
+:root:is([data-theme=dark],[data-theme=one-dark-pro],[data-theme=night-flat],[data-theme=clear-light],[data-theme=mist]) {
   --term-bar:var(--ml-paper);
   --term-surface:var(--ml-soft);
   --term-border:var(--ml-line);
@@ -33,7 +33,7 @@
   --term-info:#79bff5;
   --term-flag:#e5c07b;
 }
-:root[data-theme=clear-light] {
+:root:is([data-theme=clear-light],[data-theme=mist]) {
   --term-ready:#196644;
   --term-pending:#89510c;
   --term-error:#ad3041;

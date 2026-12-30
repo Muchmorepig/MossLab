@@ -345,5 +345,32 @@ window.fileContent = (() => {
       } else show(data);
     }
   }
-  return {render,renderMarkdown};
+  function tiff(data,signal) {
+    return new Promise((resolve,reject)=>{
+      const worker=new Worker('/figure-tiff.js');
+      const fail=()=>finish(null);
+      const timer=setTimeout(fail,12000);
+      function finish(value) {
+        clearTimeout(timer);
+        worker.terminate();
+        signal.removeEventListener('abort',fail);
+        if (value) resolve(value);
+        else reject(Error('TIFF 首页过大或编码不受支持，请下载原文件。'));
+      }
+      worker.onmessage=({data})=>{
+        if (data.error) return fail();
+        try {
+          const canvas=document.createElement('canvas');
+          canvas.width=data.w; canvas.height=data.h;
+          canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(data.rgba),data.w,data.h),0,0);
+          finish(canvas);
+        } catch { fail(); }
+      };
+      worker.onerror=fail;
+      signal.addEventListener('abort',fail,{once:true});
+      worker.postMessage(data,[data]);
+    });
+  }
+
+  return {render,renderMarkdown,tiff};
 })();

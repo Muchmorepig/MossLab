@@ -12,6 +12,7 @@ import urllib.request
 import zipfile
 
 from model_settings import check_models
+from result_records_smoke import check_fingerprints, run as check_result_records
 
 ROOT = Path(__file__).resolve().parents[1]
 EXE = ROOT / "target/release" / ("mosslab.exe" if os.name == "nt" else "mosslab")
@@ -171,7 +172,7 @@ def run():
                         assert preferences(figure_layout=layout) == dict(updated, figure_layout=layout)
                         assert json.loads(request(base, "/api/workspace")[1])["figure_layout"] == layout
                     print("PASS shared preview preferences without a project, validation and rollback")
-                    for theme in ("clear-light", "one-dark-pro", "night-flat"):
+                    for theme in ("mist", "clear-light", "one-dark-pro", "night-flat"):
                         assert preferences(theme=theme) == dict(updated, theme=theme)
                         assert preferences()["theme"] == theme
                     assert request(base, "/api/preferences", {"theme": "unknown"}, headers)[0] == 400
@@ -242,6 +243,7 @@ def run():
                 after_project = preferences()
                 assert after_project["figure_layout"] == "window" and not after_project["status_bar"]
                 check_conversations(base,project,headers)
+                check_fingerprints(base, headers, project, request)
                 check_nas(base,headers,Path(folder),project)
                 assert request(base, "/api/projects", {"name": "new"})[0] == 409
                 template = dict(project=project, title="Demo", source="Fig 2", color="#223344",
@@ -267,3 +269,4 @@ def run():
 
 if __name__ == "__main__":
     run()
+    check_result_records()

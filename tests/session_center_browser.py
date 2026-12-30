@@ -326,6 +326,22 @@ def check_managed_center(page, center):
     print("PASS managed task controls, read-only snapshot, safe content and stale identity checks")
 
 
+def check_excerpt(page, selection, source):
+    draft = page.locator("#chatInput")
+    before = draft.input_value()
+    panel = page.locator("#termExcerpt")
+    expect(panel).to_have_accessible_name("摘录到对话草稿")
+    panel.click()
+    expect(draft).to_be_focused()
+    after = draft.input_value()
+    assert after.startswith(before)
+    appended = after[len(before):].strip()
+    assert appended.startswith("终端摘录 · " + source + "\n```text\n")
+    assert appended.split("\n", 2)[2].removesuffix("\n```").strip() == selection
+    draft.fill(before)
+    page.locator("#terminalTab").click()
+
+
 def check_parallel(page, center, row, thread):
     visible = page.locator("#termScreen .term-surface:not([hidden])")
     rows = visible.locator(".xterm-rows")
@@ -350,6 +366,7 @@ def check_parallel(page, center, row, thread):
         expect(page.locator("#termCopyStatus")).to_have_text("已复制")
         assert page.evaluate("navigator.clipboard.readText()").strip() == marker
         page.evaluate("navigator.clipboard.writeText('unchanged')")
+        check_excerpt(page, marker, "Codex 2" if marker == "received-beta" else "Shell 1")
         page.mouse.click(x, y)
         assert page.evaluate("navigator.clipboard.readText()") == "unchanged"
 
@@ -445,6 +462,7 @@ def check_history_copy(page, history, base):
     expect(page.locator("#termCopyStatus")).to_be_visible()
     expect(page.locator("#termCopyStatus")).to_have_text("已复制")
     assert page.evaluate("navigator.clipboard.readText()") == "Group A > 0\nreport.md"
+    check_excerpt(page, "Group A > 0\nreport.md", "Codex · tmux 历史")
     expect(history).to_be_visible()
     before = history.evaluate("el=>el.scrollTop")
     mode.click()

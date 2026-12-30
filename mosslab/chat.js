@@ -537,6 +537,33 @@ const projectChat = (() => {
       status((kind==='memory'?'课题记忆':'课题概况')+'已更新，如需使用最新内容，请重新选择引用资料。');
     }
   }
+  // Append only to an already loaded thread. Never queue terminal text for a
+  // future conversation, and never replace a pending or partially typed draft.
+  function appendExcerpt(project,label,text){
+    const s=session;
+    if(!s?.conversation || s.project!==project || s.loading || input.readOnly)
+      return '当前课题的对话尚未就绪，请先打开对话。';
+    if(s.controller)return '请在当前回答结束后再摘录。';
+    text=text.replace(/\r\n?/g,'\n');
+    if(!text.trim())return '请先在当前窗格中选中文字。';
+    const draft=input.value;
+    const tooLong='加入摘录后会超过 12,000 字符，请缩短选区或精简草稿。';
+    if(draft.length+text.length>input.maxLength)return tooLong;
+    // The memory extractors skip fenced content. Use a longer fence if the
+    // selected output contains its own Markdown (common in Codex responses).
+    let width=3;
+    for(const match of text.matchAll(/`+/g))width=Math.max(width,match[0].length+1);
+    const fence='`'.repeat(width);
+    const separator=draft ? (draft.endsWith('\n')?'\n':'\n\n') : '';
+    const addition=separator+'终端摘录 · '+label+'\n'+fence+'text\n'+text+
+      (text.endsWith('\n')?'':'\n')+fence+'\n';
+    if(draft.length+addition.length>input.maxLength)return tooLong;
+    choosePanel('chat');
+    if(compact.matches)showDrawer(false);
+    input.setRangeText(addition,draft.length,draft.length,'end');
+    if(!$('chatStatus').textContent)status('已加入当前对话草稿，尚未发送。请先检查是否含有敏感信息。');
+    resize();input.focus();input.scrollTop=input.scrollHeight;
+  }
   document.querySelectorAll('.questions button').forEach(b=>b.onclick=()=>{
     if(input.readOnly)return;
     const draft=input.value, addition=(draft && !draft.endsWith('\n')?'\n':'')+b.dataset.prompt;
@@ -550,7 +577,7 @@ const projectChat = (() => {
   input.onkeydown=e=>{
     if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){
       e.preventDefault();
-      if(!input.readOnly && !session?.controller)$('chatForm').requestSubmit();
+      if(!e.repeat && !input.readOnly && !session?.controller)$('chatForm').requestSubmit();
     }
   };
   $('chatStop').onclick=()=>session.controller?.abort();
@@ -656,5 +683,5 @@ const projectChat = (() => {
     historyLimit=limit;
     if(session)update(session);
   }
-  return {open,leave,sourceSaved,restore:replies.resize,setModel,setHistory,checkBase};
+  return {open,leave,sourceSaved,appendExcerpt,restore:replies.resize,setModel,setHistory,checkBase};
 })();

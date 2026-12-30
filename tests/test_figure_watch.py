@@ -1,5 +1,6 @@
 """Exercise the isolated SSH helper locally with deterministic sample times."""
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -51,6 +52,18 @@ run('{payload}')
         self.assertEqual((protocol, int(size)), (b"MLFILE2", len(content)))
         self.assertEqual(len(token.split(b":")), 5)
         return token.decode()
+
+    def test_result_check_returns_only_the_digest_or_a_large_file_stamp(self):
+        expected = b"sha256:" + hashlib.sha256(self.figure.read_bytes()).hexdigest().encode() + b"\n"
+        self.assertEqual(self.invoke(fingerprint=True), expected)
+        self.figure.write_bytes(b"another")
+        self.assertNotEqual(self.invoke(fingerprint=True), expected)
+        with self.figure.open("wb") as stream:
+            stream.truncate(64 * 1024**2 + 1)
+        self.assertTrue(self.invoke(fingerprint=True).startswith(b"stat:"))
+        link = self.figure.with_suffix(".link")
+        link.symlink_to(self.figure)
+        self.assertEqual(self.invoke(path=link, fingerprint=True), b"INVALID\n")
 
     def test_no_transfer_when_unchanged(self):
         token = self.revision()
