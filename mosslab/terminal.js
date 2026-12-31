@@ -37,10 +37,15 @@ window.projectTerminal = (() => {
   const hotkey = s => s.mode==='shell' ? 'Ctrl+Alt+'+s.slot : s.lane===0 ? 'Ctrl+Alt+0' : keys.label('terminalCycle');
   const launchHint = blocked => keys.label('terminalShell')+' 新建 Shell'+(blocked ? '' : ' · '+keys.label('terminalCodex')+' 启动 Codex');
   const shellTabs = $('termShellTabs'), codexTab = $('termTabCodex');
+  // The mixed workspace controls geometry only. Keep transport, launch
+  // options and xterm buffers private to the original session controller.
+  const dockHost = () => window.mtDock?.enabled ? window.mtDock : null;
+  const dockId = s => s.mode==='shell' ? 's'+s.slot : 'c'+s.lane;
+  const byDockId = id => sessions.find(s=>dockId(s)===id);
   // A hidden workspace keeps its PTYs alive but must not claim shortcuts,
   // focus or a pending clipboard operation from another workspace.
   const foreground = () => window.mossTerm?.foreground!==false;
-  const visible = s => s === session && !live.hidden && foreground();
+  const visible = s => s === session && !live.hidden && foreground() && (!dockHost() || !s.surface.hidden);
   const shown = s => present(s) && !s.surface.hidden && !live.hidden && foreground();
 
   let assets, linkAssets, review, reviewAssets, mobileAssets, previewRequest=0;
@@ -87,6 +92,7 @@ window.projectTerminal = (() => {
   const displayName=lane=>laneNames[lane] || laneName(lane);
   const panes=window.createTerminalPanes({
     screen, sessions, active:()=>session, activate, capacity:maxSessions, focus:focusTerminal,
+    dock:dockHost, dockId,
     title:tabName, status:s=>program(s)?.label || (s.attention?'待查看':s.message),
     redraw:layout, canLaunchCodex:()=>!codexBlocked(),
     launch(mode,placement) {
@@ -307,11 +313,7 @@ window.projectTerminal = (() => {
     if (shell) s.close.classList.add('shell-close');
     else if (primary) s.close.id = 'termCloseCodex';
     s.close.onclick = () => closeSession(s);
-    s.retry.onclick = () => {
-      if (!present(s) || !s.ended) return;
-      const req=reconnect(s);
-      start(req.mode,s,req);
-    };
+    s.retry.onclick = () => retrySlot(s);
     panes.bindTab(s);
     labelTab(s);
   }
@@ -332,6 +334,7 @@ window.projectTerminal = (() => {
     s.retry.title = '重新连接 '+label+'，清空上次输出';
     s.close.setAttribute('aria-label','关闭 '+label);
     s.close.title = '关闭 '+label;
+    if(s.reopen)s.reopen.textContent=(s.mode==='shell'?'连接 ':'启动 ')+s.name;
   }
   function rebuildTabs() {
     const list = orderedTabs(), cli = codex(), firstShell=shells()[0];
@@ -507,6 +510,7 @@ window.projectTerminal = (() => {
         (s.backgroundOutput ? ' · 有新输出' : '')+' · '+hotkey(s)+' · 双击重命名 · 拖动或聚焦后 Alt+Shift+←/→ 排序 · 拖至窗格边缘分屏';
     }
     panes.refresh();
+    dockHost()?.refresh?.();
     notifyStatus();
     notifyTabs();
   }
@@ -540,7 +544,17 @@ window.projectTerminal = (() => {
     // status visible in the toolbar without duplicating live regions.
     const target = bar.hidden ? $('termInline') : details;
     if (connection.parentElement !== target) target.prepend(connection);
-    panes.render(!live.hidden);
+    const host=dockHost();
+    if(host){
+      // A MossLab terminal can already be split when its workspace opens.
+      // Mixed panes reuse the same surfaces without their legacy titles.
+      if(panes.find(session)||panes.split())panes.reset();
+      for(const s of sessions)if(s.heading)s.heading.bar.hidden=true;
+      host.render();
+    }else{
+      if(session&&!panes.find(session))panes.select(session);
+      panes.render(!live.hidden);
+    }
     for(const s of sessions)if(shown(s))s.backgroundOutput=false;
     peek.setAttribute('aria-expanded', String(!live.hidden));
     divider.hidden = pin.hidden = mode !== 'split' || !available || live.classList.contains('expanded');
@@ -667,6 +681,7 @@ window.projectTerminal = (() => {
 
   function focusTerminal(reveal = false) {
     if (!foreground() || live.hidden || panel.ownerDocument.querySelector('dialog:modal')) return;
+    if (dockHost() && session?.surface.hidden) return;
     const term = session?.term;
     if (reveal && (session?.attention || program()?.blocked)) {
       // Only explicit navigation to a notification can jump past scrollback.
@@ -950,14 +965,16 @@ window.projectTerminal = (() => {
     divider.hidden = pin.hidden = on || panel.dataset.mode !== 'split';
   }
 
-  function activate(next, focus=true, placement=null) {
+  function activate(next, focus=true, placement=null, restoring=false) {
     if (!present(next)) return;
+    const host=dockHost();
     if (next===session) {
       if (next.collapsed) $('termRestore').click();
+      if(host){host.select(dockId(next));layout()}
       if (focus) openSplit();
       return;
     }
-    panes.select(next,session,placement);
+    if(!host)panes.select(next,session,placement);
     session = next;
     window.dispatchEvent(new Event('mossdirectorychange'));
     next.visited = ++visit;
@@ -972,6 +989,7 @@ window.projectTerminal = (() => {
     $('termState').textContent = $('termState').title = next.message;
     $('termCollapse').hidden = !next.ended;
     latest.hidden = true;
+    if(host && !restoring)host.select(dockId(next));
     layout();
     if (next.term) {
       markPosition(next);
@@ -1044,6 +1062,11 @@ window.projectTerminal = (() => {
     if (s.mode==='fork') return {lane,mode:'resume',intent:'new'};
     return {lane,mode:s.mode,thread:s.thread,intent:s.intent};
   }
+  function retrySlot(s) {
+    if(!present(s) || !s.ended)return false;
+    const req=reconnect(s);
+    return start(req.mode,s,req);
+  }
   function reconnectLabel() {
     return closedRequest?.lane>0 ? '重新连接 '+displayName(closedRequest.lane) : reconnectLabels[closedMode];
   }
@@ -1056,8 +1079,10 @@ window.projectTerminal = (() => {
       focusTerminal();
       return false;
     }
-    const neighbor=panes.remove(s);
+    const host=dockHost();
+    let neighbor=host ? null : panes.remove(s);
     dispose(s);
+    if(host)neighbor=byDockId(host.close(dockId(s)));
     if (sessions.length) {
       rebuildTabs();
       if (!session) activate(neighbor||recentSession());
@@ -1790,6 +1815,34 @@ window.projectTerminal = (() => {
     }
   }
 
+  // Building a slot has no side effects on the server. In particular,
+  // restoring the layout is not authorization to launch a shell or agent.
+  function addSlot({id,host,root},options,index,dormant=false) {
+    const surface=document.createElement('div');
+    surface.className='term-surface';
+    if(options.mode!=='shell')surface.dataset.lane=options.lane;
+    screen.append(surface);
+    const s={id,host,root,...options,surface,ready:false,collapsed:false,scrollFrame:0,unread:false,
+      dormant,ended:dormant,state:dormant?'closed':'pending',message:dormant?'待连接':'正在连接…'};
+    function selectPane(){
+      if(!shown(s))return;
+      if(session!==s)activate(s,false);
+      else dockHost()?.select(dockId(s));
+    }
+    surface.addEventListener('pointerdown',selectPane,true);
+    surface.addEventListener('focusin',selectPane,true);
+    if(dormant){
+      const reopen=s.reopen=btn('',()=>retrySlot(s));
+      reopen.className='mt-dormant';
+      Object.assign(reopen.style,{position:'absolute',left:'50%',top:'50%',transform:'translate(-50%,-50%)',
+        padding:'8px 14px',background:'var(--term-active,#395548)',borderRadius:'6px'});
+      surface.append(reopen);
+    }
+    makeTab(s);
+    sessions.splice(index,0,s);
+    return s;
+  }
+
   async function start(mode, retry=null, request={}) {
     const project=settingsProject();
     if (!key || !project?.root || (retry && !present(retry))) return false;
@@ -1825,22 +1878,10 @@ window.projectTerminal = (() => {
     let slot = shell ? old?.slot ?? 1 : null;
     if (shell) while (sessions.some(t => t.slot===slot)) slot++;
     const name = shell ? old?.name || 'Shell '+slot : displayName(lane);
-    const surface = document.createElement('div');
-    surface.className = 'term-surface';
-    if (!shell) surface.dataset.lane=lane;
-    screen.append(surface);
     autoCollapse.checked = !!currentProject().terminal_auto_collapse;
-    const s = {id, mode, host, root, name, slot, lane, intent, thread:mode==='resume'?thread:null,
-      surface, state:'pending', message:'正在连接…',script:!!request.script,
-      ready:false, ended:false, collapsed:false, scrollFrame:0, unread:false};
+    const s = addSlot(project,{mode,name,slot,lane,intent,thread:mode==='resume'?thread:null,
+      script:!!request.script},index);
     if(slotToRestore)slotToRestore.item=s;
-    function selectPane(){
-      if(shown(s) && session!==s)activate(s,false);
-    }
-    surface.addEventListener('pointerdown',selectPane,true);
-    surface.addEventListener('focusin',selectPane,true);
-    makeTab(s);
-    sessions.splice(index,0,s);
     $('termError').textContent = '';
     rebuildTabs();
     activate(s,true,request.placement);
@@ -2087,7 +2128,55 @@ window.projectTerminal = (() => {
     },
     close:lane=>validLane(lane) && snapshot().bound && closeSession(codex(lane)),
   };
-  return {show, leave, connected, layout, terminalShortcut, focusTerminal, attachCopyListeners,
+  // Persisted data is limited to enumerated shell slots and Codex lanes.
+  // Never recover thread IDs, shell input, script paths or PTY output.
+  function restoreSlots(ids,selectedId) {
+    const project=settingsProject();
+    if(!dockHost() || !key || !project?.root || sessions.length || !Array.isArray(ids))return [];
+    for(const id of ids.slice(0,maxSessions)){
+      if(typeof id!=='string' || !/^[sc][0-9]$/.test(id) || byDockId(id))continue;
+      const shell=id[0]==='s', n=Number(id[1]);
+      if(!validLane(shell?n-1:n))continue;
+      addSlot(project,{mode:shell?'shell':'codex',slot:shell?n:null,lane:shell?null:n,
+        name:shell?'Shell '+n:displayName(n),intent:!shell&&n?'new':'auto',thread:null,script:false},
+        sessions.length,true);
+    }
+    if(sessions.length){
+      rebuildTabs();
+      activate(byDockId(selectedId)||sessions[0],false,null,true);
+    }
+    return sessions.map(dockId);
+  }
+  const dock={
+    list:()=>sessions.map(s=>({
+      id:dockId(s),name:s.name,label:tabName(s),kind:s.mode==='shell'?'shell':'codex',
+      ended:s.ended,ready:s.ready,dormant:s.dormant,state:s.state,message:s.message,
+      surface:s.surface,tab:s.tab,button:s.button
+    })),
+    active:()=>session?dockId(session):null,
+    activate:(id,focus=true)=>activate(byDockId(id),focus),
+    retry:id=>retrySlot(byDockId(id)),
+    rename:id=>renameTab(byDockId(id)),
+    close:id=>closeSession(byDockId(id)),
+    restore:restoreSlots,
+    reorder(ids){
+      if(ids.length!==sessions.length||new Set(ids).size!==ids.length)return;
+      const next=ids.map(byDockId);
+      if(!next.every(present)||next.every((s,i)=>sessions[i]===s))return;
+      sessions.splice(0,sessions.length,...next);
+      rebuildTabs();
+    },
+    fit:fitScreen,
+    launch(mode){
+      if(!dockHost() || !foreground())return false;
+      if(mode==='shell')return start(mode);
+      if(mode!=='codex')return false;
+      const lane=Array.from({length:maxSessions},(_,i)=>i).find(i=>!codex(i));
+      if(lane==null){showLimit();return false}
+      return start(mode,null,{lane,intent:lane?'new':'auto'});
+    }
+  };
+  return {show, leave, connected, layout, terminalShortcut, focusTerminal, attachCopyListeners, dock,
     disconnectNotice, prepareSettings, changeFigureLayout, applyFigureLayout, center,activeDirectory,insertTreePath,
     status,runScript};
 })();

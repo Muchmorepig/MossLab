@@ -109,7 +109,10 @@ window.remoteFiles = (() => {
       {names:[...names,entry.name],parts:[...parts,entry.key]});
     const {ext}=file;
     const line = node('div','','remote-row');
-    const open = button(entry.name,() => treePreview.preview({...file},open));
+    const open = button(entry.name,() => {
+      if(window.mtDock?.accepts(file))return window.mtDock.open({...file},open);
+      return treePreview.preview({...file},open);
+    });
     open.title = '预览 '+entry.name;
     open.className = 'remote-open';
     const tag = node('span',ext && /^[a-z0-9]{1,5}$/.test(ext) ? ext.toUpperCase() : 'FILE','file-type');
@@ -288,7 +291,7 @@ window.remoteFiles = (() => {
     if (drawer && !server.contains(e.target) && !e.target.closest('dialog')) hideDrawer();
   });
   document.addEventListener('keydown', e => {
-    if (!treePreview.active() || server.hidden || e.isComposing || e.defaultPrevented ||
+    if (!treePreview.active() || window.mtPreviewWindow?.floating(pane) || server.hidden || e.isComposing || e.defaultPrevented ||
         document.querySelector('dialog:modal') || $('terminal').contains(e.target)) return;
     if (!window.mossTerm?.mounted && e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.code==='KeyB' &&
         !e.target.closest('input,textarea,select,[contenteditable]')) {
@@ -305,12 +308,66 @@ window.remoteFiles = (() => {
   // Only one copy of the preview controls is connected to the DOM at a time,
   // preserving IDs, the tree reader's scroll position and the active workspace.
   const quickPane = pane.cloneNode(true);
+  const template = pane.cloneNode(true);
+  const anchor = document.createElement('template');
+  // A single top-level window may have multiple workspace frames. Reserve at
+  // least half the four transfer slots for user actions, including saves.
+  const watching = new Set();
+  function reserveWatch() {
+    if (watching.size >= 2) return null;
+    const release = () => watching.delete(release);
+    watching.add(release);
+    return release;
+  }
+  function dockMode(on) {
+    if(on && pane.isConnected)pane.replaceWith(anchor);
+    if(!on && anchor.isConnected)anchor.replaceWith(pane);
+  }
+  function dockFile(project, relative) {
+    const {id,host,root}=project;
+    return fileAt({project:id,host,root},relativeMatch(relative));
+  }
+  // Only the selected document has the compatibility IDs. Every instance
+  // addresses its own controls by reference, even in a second window.
+  function dockViewer(dock) {
+    const el=template.cloneNode(true);
+    const fields=[el,...el.querySelectorAll('[id]')];
+    for(const field of fields){field.dataset.mtField=field.id;field.removeAttribute('id')}
+    el.removeAttribute('aria-labelledby');
+    el.classList.add('mt-file-pane');
+    const viewer=createViewer(el,false,dock);
+    return {...viewer,pane:el,primary(on){
+      for(const field of fields){
+        if(on)field.id=field.dataset.mtField;
+        else field.removeAttribute('id');
+      }
+    }};
+  }
   const treePreview = createViewer(pane, false);
   const quickPreview = createViewer(quickPane, true);
+  // Linked projects move the same tree between MossLab and MossTerm, even
+  // when a file is already open. Only expose window controls while hosted.
+  const frame = $('mtWorkspace');
+  if (frame && window.mtPreviewWindow) {
+    let detach;
+    new MutationObserver(() => {
+      if (frame.hidden || !frame.contains(server) || window.mtDock?.enabled) {
+        detach?.();
+        detach = null;
+        return;
+      }
+      detach ??= window.mtPreviewWindow.attach({
+        pane, handle:pane.querySelector('.file-heading'),
+        valid:()=>!frame.hidden && !quickDialog.open && !!treePreview.active(),
+        onError:text=>message(text,true)
+      });
+    }).observe(frame, {attributes:true, attributeFilter:['hidden']});
+  }
   const placeholder = node('div','','file-preview-slot');
   let saved;
   function showQuick(focus) {
     if (quickDialog.open) return;
+    window.mtPreviewWindow?.dock(pane);
     saved = {focus, left:view.scrollLeft, top:view.scrollTop};
     placeholder.hidden=pane.hidden;
     pane.replaceWith(placeholder);
@@ -350,8 +407,8 @@ window.remoteFiles = (() => {
     treePreview.close(false);
   }
 
-  function createViewer(pane,quick) {
-    const field = id => pane.querySelector('#'+id);
+  function createViewer(pane,quick,dock) {
+    const field = id => pane.querySelector(dock?'[data-mt-field="'+id+'"]':'#'+id);
     const view=field('fileView'), tools=field('fileTools'), hint=field('fileHint');
     const downloadButton=field('fileDownload');
     const resultButton=field('fileResult');
@@ -366,18 +423,20 @@ window.remoteFiles = (() => {
     field('filePath').prepend(pathIcon());
     field('filePath').onclick = () => { if (current) showPaths(current.file.paths,field('filePath').ownerDocument); };
     field('fileSearchAgain').hidden=!key;
-    field('fileTreeToggle').hidden=quick;
+    field('fileTreeToggle').hidden=quick||!!dock;
     field('fileClose').onclick = () => close(true);
     function close(restore) {
       if (!current) return;
       if (restore && current.canLeave && !current.canLeave()) return;
       if (restore) current.discard?.();
+      if (!dock && !quick) window.mtPreviewWindow?.dock(pane);
       if (pathDialog.open) pathDialog.close();
       const {origin}=current;
       cleanup();
       pane.hidden=true;
       field('fileTitle').textContent = field('fileTitle').title = field('filePathText').textContent = field('filePath').title = '';
       field('fileBadge').textContent='';
+      if(dock){dock.closed();return}
       if (quick) hideQuick(restore);
       else {
         hideDrawer();
@@ -392,6 +451,7 @@ window.remoteFiles = (() => {
       if (old) {
         if (!quick) old.origin.removeAttribute('aria-current');
         old.controller.abort();
+        old.stopWatch?.();
         old.dispose?.();
       }
       view.replaceChildren();
@@ -417,13 +477,14 @@ window.remoteFiles = (() => {
       if (current?.canLeave && !current.canLeave()) return;
       current?.discard?.();
       cleanup();
-      window.mossTerm?.previewPath(file.paths);
+      if(!dock || !restore?.background)window.mossTerm?.previewPath(file.paths);
       const s = current = {file, origin, controller:new AbortController(),sourceMode:restore?.sourceMode,
         readingTop:restore?.top};
       s.reload=()=>preview(file,origin,history,restore);
       function openFile(target) {
         if (current!==s) return;
         const next=fileAt(file.location,relativeMatch(target.path),target);
+        if(dock && window.mtDock.accepts(next))return window.mtDock.open(next,origin);
         history.push({file,sourceMode:s.sourceMode,left:view.scrollLeft,top:view.scrollTop});
         return preview(next,origin,history);
       }
@@ -437,7 +498,7 @@ window.remoteFiles = (() => {
         tools.append(s.back);
         tools.hidden=false;
       }
-      if (!quick) origin.setAttribute('aria-current','true');
+      if (!quick && !dock) origin.setAttribute('aria-current','true');
       field('fileTitle').textContent = field('fileTitle').title = file.name;
       field('filePathText').textContent = (quick?(file.body.local||file.body.host==='@local'?'本地 · ':'服务器 · '):'')+file.paths.relative;
       downloadButton.lastChild.textContent=file.body.local?'另存为':'下载原文件';
@@ -450,13 +511,14 @@ window.remoteFiles = (() => {
       view.setAttribute('aria-busy','true');
       view.append(node('span',file.body.local||file.body.host==='@local'?'正在读取本地文件…':file.body.nas?'正在读取 NAS 文件…':'正在通过 SSH 读取文件…'));
       pane.hidden = false;
-      if (quick) showQuick(origin);
+      if(dock)dock.ready();
+      else if (quick) showQuick(origin);
       else {
         hideDrawer();
         server.classList.add('previewing');
         origin.scrollIntoView({block:'nearest'});
       }
-      view.focus({preventScroll:true});
+      if(!restore?.background)view.focus({preventScroll:true});
       try {
         const res = await fetchFile(file,'preview',s.controller.signal);
         const kind = res.headers.get('X-Preview-Kind'), size = Number(res.headers.get('X-File-Size'));
@@ -487,12 +549,65 @@ window.remoteFiles = (() => {
           openFile:file.paths.lossy ? undefined : openFile,
           sheet:(snapshot,index,signal)=>readSheet(file.body,snapshot,index,signal),releaseWorkbook
         });
-        if (current===s && restore) view.scrollTo(restore.left,restore.top);
+        if (current===s && restore) view.scrollTo(restore.left||0,restore.top||0);
+        if(current===s && dock && (kind==='pdf'||kind==='image')){
+          const rev=res.headers.get('X-File-Revision');
+          if(rev)watchFigure(s,rev);
+        }
       } catch (err) {
         error(s,err.name==='TypeError'?'读取中断，请检查连接或刷新目录。':err.message);
       } finally {
         if (s===current && !s.sheetRequest) view.removeAttribute('aria-busy');
       }
+    }
+    // Keep one bounded long-poll per visible chart. Never replace script
+    // buffers, scan directories or move focus when a chart is rewritten.
+    function watchFigure(s,revision) {
+      let timer, request, stopped=false;
+      const toggle=button('',()=>{dock.follow=!dock.follow;sync()});
+      tools.append(toggle);tools.hidden=false;
+      function cancel(){
+        clearTimeout(timer);
+        request?.abort();
+        request=null;
+      }
+      function sync(){
+        cancel();
+        toggle.textContent=dock.follow?'自动刷新':'已暂停';
+        toggle.setAttribute('aria-pressed',String(dock.follow));
+        if(!stopped && dock.follow)timer=setTimeout(check,1200);
+      }
+      async function check(){
+        if(stopped||!dock.follow||current!==s)return;
+        if(!view.clientWidth||view.ownerDocument.hidden){timer=setTimeout(check,2500);return}
+        const release=window.top.remoteFiles.reserveWatch();
+        if(!release){timer=setTimeout(check,1700);return}
+        const ctrl=request=new AbortController();
+        ctrl.signal.addEventListener('abort',release,{once:true});
+        try{
+          const res=await fetchFile({body:{...s.file.body,watch:true,revision}},'preview',ctrl.signal);
+          const reply=await res.json();
+          if(ctrl.signal.aborted||current!==s||stopped)return;
+          if(reply.changed){
+            return preview(s.file,s.origin,[],{background:true,top:view.scrollTop,left:view.scrollLeft});
+          }
+          timer=setTimeout(check,1200);
+        }catch{
+          if(ctrl.signal.aborted||current!==s)return;
+          toggle.textContent='刷新重试中';
+          timer=setTimeout(check,12000);
+        }finally{
+          release();
+          if(request===ctrl)request=null;
+        }
+      }
+      const visibility=new ResizeObserver(()=>{
+        if(!view.clientWidth)cancel();
+        else if(!request && !stopped && dock.follow)sync();
+      });
+      visibility.observe(view);
+      s.stopWatch=()=>{stopped=true;visibility.disconnect();cancel()};
+      sync();
     }
     async function pdfPreview(s,data) {
       const pdf=await import('/pdf.mjs');
@@ -500,7 +615,7 @@ window.remoteFiles = (() => {
       pdf.GlobalWorkerOptions.workerSrc='/pdf.worker.mjs';
       const loading=pdf.getDocument({data,isEvalSupported:false,useSystemFonts:true,enableXfa:false,
         maxImageSize:32000000,stopAtErrors:true});
-      let render,seq=0,timer,zoom=1,index=1;
+      let render,seq=0,timer,zoom=dock?.zoom||1,index=dock?.page||1;
       // Dock changes only the available height. Do not discard or repaint
       // a page on every drag frame, or while its workspace is hidden.
       let lastWidth = 0, paintedIndex = 0;
@@ -522,7 +637,8 @@ window.remoteFiles = (() => {
       if (current!==s) return;
       const prev=button('上一页',()=>go(index-1)), next=button('下一页',()=>go(index+1));
       const page=node('input');
-      page.type='number';page.value='1';page.min='1';page.max=String(doc.numPages);
+      index=Math.min(index,doc.numPages);
+      page.type='number';page.value=String(index);page.min='1';page.max=String(doc.numPages);
       page.setAttribute('aria-label','PDF 页码');
       const minus=button('−',()=>scale(zoom/1.25),'缩小');
       const plus=button('＋',()=>scale(zoom*1.25),'放大');
@@ -531,9 +647,10 @@ window.remoteFiles = (() => {
       function go(n) {
         index=Math.max(1,Math.min(doc.numPages,Math.round(n)||index));
         page.value=String(index);
+        if(dock)dock.page=index;
         paint();
       }
-      function scale(n) {zoom=Math.min(3.1,Math.max(.4,n));paint();}
+      function scale(n) {zoom=Math.min(3.1,Math.max(.4,n));if(dock){dock.zoom=zoom;dock.save()}paint();}
       page.onchange=()=>go(Number(page.value));
       page.onkeydown=e=>{if(e.key==='Enter')page.blur();};
       tools.append(prev,page,node('span','/ '+doc.numPages),next,node('span','','tool-spacer'),minus,ratio,plus,fit);
@@ -593,6 +710,33 @@ window.remoteFiles = (() => {
       }
       if (s!==current) return;
       view.className='file-image';view.append(img);
+      if(dock){
+        const w=tiff?img.width:img.naturalWidth,h=tiff?img.height:img.naturalHeight;
+        const ratio=node('span');
+        function draw(){
+          if(!view.clientWidth||!view.clientHeight)return;
+          const fit=Math.max(.001,Math.min((view.clientWidth-34)/w,(view.clientHeight-34)/h,1));
+          img.style.width=Math.round(w*(dock.original?1:fit*dock.zoom))+'px';
+          img.style.height='auto';
+          ratio.textContent=dock.original?'原图':Math.round(dock.zoom*100)+'%';
+        }
+        function scale(n,original=false){
+          dock.original=original;
+          dock.zoom=Math.max(.4,Math.min(3.1,n));
+          draw();dock.save();
+        }
+        img.classList.add('original');
+        tools.append(button('−',()=>scale(dock.zoom/1.25),'缩小'),ratio,
+          button('＋',()=>scale(dock.zoom*1.25),'放大'),button('适应窗口',()=>scale(1)),
+          button('原始大小',()=>scale(1,true)));
+        tools.hidden=false;
+        hint.textContent=(tiff?'TIFF 首页 · ':'')+w+' × '+h+' px';
+        const observer=new ResizeObserver(draw), dispose=s.dispose;
+        observer.observe(view);
+        s.dispose=()=>{observer.disconnect();dispose?.()};
+        draw();
+        return;
+      }
       const buttonSize=button('原始大小',()=>{
         buttonSize.textContent=img.classList.toggle('original')?'适应窗口':'原始大小';
       });
@@ -608,7 +752,12 @@ window.remoteFiles = (() => {
     return (await fetchFile({body},'search',signal)).json();
   }
   function openMatch(location,match,focus,line=null,endLine=null){
-    return quickPreview.preview(fileAt(location,match,{line,endLine}),focus);
+    const file=fileAt(location,match,{line,endLine});
+    if(window.mtDock?.accepts(file))return window.mtDock.open(file,focus);
+    return quickPreview.preview(file,focus);
   }
-  return {row,cancelTransfer,canLeave,hasDraft,figureFile,openTerminal,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing:()=>!!treePreview.active(),busy:()=>!!transferJob,nasRequest,search,openMatch,openResult,checkResult,authorized:!!key};
+  function previewing() {
+    return (!!treePreview.active() && !window.mtPreviewWindow?.floating(pane)) || !!window.mtDock?.hasFiles();
+  }
+  return {reserveWatch,dockMode,dockFile,dockViewer,row,cancelTransfer,canLeave,hasDraft,figureFile,openTerminal,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing,busy:()=>!!transferJob,nasRequest,search,openMatch,openResult,checkResult,authorized:!!key};
 })();

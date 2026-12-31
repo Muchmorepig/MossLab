@@ -181,3 +181,86 @@ test('confirmed script runs in a new PTY; closing or reconnecting cannot replay 
   assert.equal(sockets[3].readyState,3);
   assert.deepEqual(sockets[3].sent,[]);
 });
+
+function mixedHarness(){
+  const h=harness(), changes=[], activeTabs=[];
+  const {dock}=h.api;
+  h.window.mtDock={
+    enabled:true,
+    select(id){changes.push(['select',id,dock.active()]);activeTabs.splice(0,1,id)},
+    render(){for(const s of dock.list())s.surface.hidden=activeTabs.length>0&&!activeTabs.includes(s.id)},
+    close(id){changes.push(['close',id,dock.list().map(s=>s.id).join()])},
+    order(ids){changes.push(['order',ids.join()])},
+    drag(id){changes.push(['drag',id])},
+    dragEnd(){changes.push(['end'])},
+    split(){changes.push(['split'])}
+  };
+  return {...h,dock,changes,activeTabs};
+}
+
+test('restoring terminal slots never starts a process or replays a script',async()=>{
+  const {api,dock,changes,terms,sockets}=mixedHarness();
+  assert.deepEqual([...dock.restore(['s2','c0','s2','s1','c4'],'c0')],['s2','c0','s1','c4']);
+  assert.equal(dock.active(),'c0');
+  assert.equal(api.connected(),false);
+  assert.equal(terms.length,0);
+  assert.equal(sockets.length,0);
+  assert.equal(changes.length,0);
+  assert.ok(dock.list().every(s=>s.dormant&&s.ended&&!s.ready));
+  assert.equal(dock.restore(['s3']).length,0);
+  dock.activate('s1');
+  assert.equal(sockets.length,0);
+  assert.deepEqual(changes.at(-1),['select','s1','s1']);
+  assert.equal(await dock.retry('s1'),true);
+  assert.equal(sockets.length,1);
+  sockets[0].connect();
+  assert.equal(sockets[0].sent[0].mode,'shell');
+  assert.ok(!('script' in sockets[0].sent[0]));
+  assert.deepEqual(Array.from(dock.list(),s=>s.id),['s2','c0','s1','c4']);
+  assert.equal(dock.list()[2].dormant,false);
+  assert.equal(dock.list()[2].ready,true);
+  assert.equal(dock.close('c0'),true);
+  assert.deepEqual(changes.at(-1),['close','c0','s2,s1,c4']);
+  assert.equal(dock.active(),'s1');
+  assert.equal(sockets.length,1);
+  api.leave();
+  assert.equal(dock.list().length,0);
+  assert.equal(sockets[0].readyState,3);
+});
+
+test('the workspace bridge accepts only bounded shell and Codex identifiers',()=>{
+  const {dock,sockets,window}=mixedHarness();
+  assert.equal(dock.restore(['s0','c5','s09','s1; echo',{}]).length,0);
+  assert.equal(dock.restore({s1:true}).length,0);
+  window.mtDock.enabled=false;
+  assert.equal(dock.restore(['s1']).length,0);
+  window.mtDock.enabled=true;
+  assert.equal(dock.restore(['s1','s2','s3','s4','s5','c0']).length,5);
+  assert.equal(sockets.length,0);
+});
+
+test('mixed pane controls forward order and drag events without replacing PTY surfaces',async()=>{
+  const {dock,terms,sockets,changes,$,activeTabs,api}=mixedHarness();
+  await dock.launch('shell');sockets[0].connect();
+  await dock.launch('shell');sockets[1].connect();
+  const [a,b]=dock.list();
+  assert.equal(a.surface.hidden,true);
+  assert.equal(b.surface.hidden,false);
+  assert.ok(!('socket' in a)&&!('term' in a));
+  b.button.onkeydown({altKey:true,shiftKey:true,key:'ArrowLeft',preventDefault(){},stopPropagation(){}});
+  assert.deepEqual(changes.at(-1),['order','s2,s1']);
+  a.button.ondragstart({dataTransfer:{setData(){}}});
+  assert.deepEqual(changes.at(-1),['drag','s1']);
+  a.button.ondragend();
+  assert.deepEqual(changes.at(-1),['end']);
+  $('termSplit').onclick({preventDefault(){}});
+  assert.deepEqual(changes.at(-1),['split']);
+  activeTabs.push('s1');
+  api.layout();
+  assert.equal(a.surface.hidden,false);
+  a.surface.onpointerdown();
+  assert.equal(dock.active(),'s1');
+  assert.ok(a.surface===terms[0].surface && b.surface===terms[1].surface);
+  assert.equal(sockets.length,2);
+  assert.ok(sockets.every(s=>s.readyState===1));
+});

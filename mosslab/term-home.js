@@ -5,7 +5,11 @@
 function mtBackdrop(values) {
   values ??= {};
   return {
-    background: ['off','ridge','wave'].includes(values.background) ? values.background : 'ridge',
+    workspaceForest: values.workspaceForest===true,
+    background: ['off','ridge','wave'].includes(values.background) ? values.background :
+      values.background==null ? 'off' : 'ridge',
+    restoreLayout: values.restoreLayout!==false,
+    forestMode: window.mossForest?.mode(values.forestMode)||'theme',
     strength: Number.isInteger(values.strength) ? Math.max(0,Math.min(100,values.strength)) : 42
   };
 }
@@ -26,6 +30,8 @@ window.mossTermAppearance = (() => {
   if (!window.mossSettings) return null;
   const dialog=$('mtAppearance'), theme=$('mtTheme'), pattern=$('mtPattern');
   const strength=$('mtStrength'), notice=$('mtAppearanceNotice');
+  const mode=$('mtForestMode'), restore=$('mtRestoreLayout'), restoreError=$('mtRestoreError');
+  const landscape=window.mossForest?.mount();
   // The same dialog is used from the launcher and the detached workspace.
   document.body.append(dialog);
   theme.append(...Array.from($('appTheme').options, option=>option.cloneNode(true)));
@@ -35,10 +41,12 @@ window.mossTermAppearance = (() => {
   $('termScreen').after(live);
   $('termStart').append(start);
 
-  let saved=mtBackdrop(), revision=0, writes=Promise.resolve();
+  let saved=mtBackdrop(), requestedForest=false, revision=0, writes=Promise.resolve();
   function draw() {
-    const background=pattern.value;
-    strength.disabled=background==='off';
+    const forest=pattern.value==='forest', background=forest?'off':pattern.value;
+    landscape?.(mode.value,forest,strength.valueAsNumber);
+    $('mtNatural').setAttribute('aria-pressed',String(mode.value==='natural'));
+    strength.disabled=pattern.value==='off';
     $('mtPercentage').value=strength.value+'%';
     for (const svg of [hills,live,start]) {
       svg.style.setProperty('--mt-strength',String(strength.valueAsNumber/100));
@@ -54,7 +62,10 @@ window.mossTermAppearance = (() => {
   }
   function apply(value) {
     saved=mtBackdrop(value);
-    pattern.value=saved.background;
+    requestedForest=saved.workspaceForest;
+    pattern.value=requestedForest?'forest':saved.background;
+    mode.value=saved.forestMode;
+    restore.checked=saved.restoreLayout;
     strength.value=String(saved.strength);
     draw();
   }
@@ -86,25 +97,37 @@ window.mossTermAppearance = (() => {
       notice.textContent=error.message;
     } finally { theme.disabled=false; }
   };
-  function save() {
-    const seq=++revision, layout={background:pattern.value,strength:strength.valueAsNumber};
-    notice.textContent='';
+  function save(layout,feedback=notice) {
+    const seq=++revision;
+    feedback.textContent='';
     draw();
     writes=writes.then(async()=>{
       try {
         const data=await window.mossTerm.command('display',null,{layout});
-        saved=mtBackdrop(data);
+        saved=mtBackdrop({...saved,...data});
         if (seq===revision) changed();
       } catch(error) {
         if (seq===revision) {
           apply(saved);
-          notice.textContent=error.message;
+          feedback.textContent=error.message;
         }
       }
     });
   }
   strength.oninput=draw;
-  pattern.onchange=strength.onchange=save;
+  pattern.onchange=strength.onchange=()=>{
+    const forest=pattern.value==='forest';
+    const patch={background:forest?'off':pattern.value,strength:strength.valueAsNumber};
+    if(forest||requestedForest||saved.workspaceForest)patch.workspaceForest=forest;
+    requestedForest=forest;
+    save(patch);
+  };
+  mode.onchange=()=>save({forestMode:mode.value});
+  $('mtNatural').onclick=()=>{
+    mode.value=mode.value==='natural'?'theme':'natural';
+    save({forestMode:mode.value},restoreError);
+  };
+  restore.onchange=()=>save({restoreLayout:restore.checked},restoreError);
   function open(owner=document) {
     if (dialog.open) return dialog.ownerDocument.defaultView.focus();
     window.mossTerm.placeDialog(dialog,owner);
@@ -115,7 +138,7 @@ window.mossTermAppearance = (() => {
   $('mtAppearanceClose').onclick=()=>dialog.close();
   $('mtAppearanceButton').onclick=()=>open();
   apply(saved);
-  return {open,reload};
+  return {open,reload,get restoreLayout(){return restore.checked}};
 })();
 
 // A browser file selection grants access to one file, never its directory.
@@ -137,6 +160,7 @@ function mtReadSetup() {
   $('mtRead').onclick=()=>picker.click();
   $('mtReadClose').onclick=()=>dialog.close();
   dialog.onclose=()=>{
+    if (dialog.open || window.mtPreviewWindow?.floating(dialog)) return;
     current?.dispose?.();
     current=null;
     view.replaceChildren();
