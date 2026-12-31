@@ -6,28 +6,46 @@ def check_home_preview(page, base):
     page.locator("#mtReadFile").set_input_files(
         {"name": "column.tsv", "mimeType": "text/plain", "buffer": b"column\nhello\n"})
     expect(page.locator("#mtReadContent tbody")).to_contain_text("hello")
-    # A blocked window must leave the loaded file in place.
-    page.evaluate("window.originalOpen = window.open; window.open = () => null; void 0")
-    page.locator("#mtReadDialog .mt-preview-pop").click()
-    expect(page.locator("#mtReadHint")).to_contain_text("允许本机弹出窗口")
-    expect(page.locator("#mtReadContent tbody")).to_contain_text("hello")
-    page.evaluate("window.open = window.originalOpen; delete window.originalOpen")
-    rect = page.locator("#mtReadName").bounding_box()
-    y = rect["y"] + rect["height"] / 2
-    page.mouse.move(rect["x"] + rect["width"] / 2, y)
-    page.mouse.down()
-    with page.expect_popup() as opened:
+    pop = page.locator("#mtReadDialog .mt-preview-pop")
+    expect(pop).to_have_attribute("title", "在独立窗口打开预览")
+    # Moving the title outside never requests a popup. A blocked click
+    # leaves the loaded file ready for another explicit attempt.
+    page.evaluate("""() => {
+        window.originalOpen = window.open;
+        window.previewAttempts = 0;
+        window.open = () => { window.previewAttempts++; return null; };
+    }""")
+    try:
+        rect = page.locator("#mtReadName").bounding_box()
+        y = rect["y"] + rect["height"] / 2
+        page.mouse.move(rect["x"] + rect["width"] / 2, y)
+        page.mouse.down()
         page.mouse.move(-20, y, steps=10)
         page.mouse.up()
+        assert page.evaluate("window.previewAttempts") == 0
+        expect(page.locator("#mtReadDialog:modal tbody")).to_contain_text("hello")
+        pop.click()
+        assert page.evaluate("window.previewAttempts") == 1
+        expect(page.locator("#mtReadHint")).to_contain_text("允许本机弹出窗口")
+        expect(page.locator("#mtReadContent tbody")).to_contain_text("hello")
+    finally:
+        page.evaluate("""() => {
+            window.open = window.originalOpen;
+            delete window.originalOpen;
+            delete window.previewAttempts;
+        }""")
+    with page.expect_popup() as opened:
+        pop.click()
     popup = opened.value
     expect(popup.locator("#mtReadContent tbody")).to_contain_text("hello")
+    expect(popup.locator("#mtReadHint")).not_to_contain_text("允许本机弹出窗口")
     assert popup.url == base + "/preview-window.html"
     assert not page.evaluate("document.querySelector('dialog:modal') !== null")
     popup.close()
     expect(page.locator("#mtReadDialog:modal tbody")).to_contain_text("hello")
     page.locator("#mtReadClose").click()
     expect(page.locator("#mtReadName")).to_be_empty()
-    print("PASS blocked popup, drag out of the window, local table and native browser close")
+    print("PASS title drag ignored, blocked popup, explicit preview click and return on close")
 
 
 def check_ssh_preview(page, base):

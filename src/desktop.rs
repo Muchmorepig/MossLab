@@ -5,7 +5,7 @@ use std::{
     process::Command, rc::Rc, sync::{Arc, atomic::{AtomicBool, Ordering}},
 };
 use tao::{
-    dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
+    dpi::{LogicalSize, PhysicalSize},
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget},
     platform::{
@@ -198,11 +198,9 @@ impl PreviewHost {
         };
         let id = window.id();
         let title_bar = window.clone();
-        let position = window.clone();
         let reader = self.proxy.clone();
         let close = self.proxy.clone();
         let navigation = self.url.clone();
-        let positioned = std::cell::Cell::new(false);
         let view = WebViewBuilder::new()
             .with_environment(features.opener.environment)
             .with_navigation_handler(move |url| url == navigation)
@@ -214,10 +212,6 @@ impl PreviewHost {
                 if request.uri().to_string() != uri { return; }
                 if request.body() == "close" {
                     let _ = close.send_event(Action::ReleasePreview(id));
-                } else if !positioned.replace(true) {
-                    if let Ok([x, y]) = serde_json::from_str::<[i32; 2]>(request.body()) {
-                        position_preview(&position, x, y);
-                    }
                 }
             })
             .with_devtools(false)
@@ -231,25 +225,6 @@ impl PreviewHost {
         let webview = view.webview();
         self.active.borrow_mut().insert(id, Reader { view, window });
         NewWindowResponse::Create { webview }
-    }
-}
-
-// Drag coordinates are CSS pixels. Keep the title bar reachable, including
-// on monitors to the left of the primary display. Ignore invalid positions.
-fn position_preview(window: &Window, x: i32, y: i32) {
-    for screen in window.available_monitors() {
-        let scale = screen.scale_factor();
-        let origin = screen.position();
-        let size = screen.size();
-        let dx = f64::from(x) * scale - f64::from(origin.x);
-        let dy = f64::from(y) * scale - f64::from(origin.y);
-        if !(0.0..f64::from(size.width)).contains(&dx)
-            || !(0.0..f64::from(size.height)).contains(&dy) { continue; }
-        let frame = window.outer_size();
-        let left = (dx - 90.0 * scale).clamp(0.0, f64::from(size.width.saturating_sub(frame.width)));
-        let top = (dy - 16.0 * scale).clamp(0.0, f64::from(size.height.saturating_sub(frame.height)));
-        window.set_outer_position(PhysicalPosition::new(origin.x + left as i32, origin.y + top as i32));
-        break;
     }
 }
 

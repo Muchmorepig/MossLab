@@ -52,7 +52,55 @@ window.createTerminalPanes = function({screen, sessions, active, activate, launc
     dismiss();
     clearDrag();
     screen.querySelectorAll('.pane-divider').forEach(el=>el.remove());
+    trigger.classList.remove('has-split');
+    trigger.querySelector('span').textContent='分屏';
     root=null;zoom=compact=false;direction='x';
+  }
+  const deckRatio=value=>Number.isFinite(value)?Math.max(.05,Math.min(.95,value)):.5;
+  // MossLab displays one session per pane, but its tab bar may contain
+  // additional sessions. Carry those along without duplicating a visible tab.
+  function snapshot(){
+    const current=active();
+    if(!current)return null;
+    const focus=dockId(current), selected=find(current);
+    if(!selected)return {tree:{tabs:sessions.map(dockId),active:focus},focus,solo:false};
+    const groups=leaves();
+    const tabs=new Map(groups.map(n=>[n,[]]));
+    for(const s of sessions){
+      const n=find(s)||groups.find(g=>g.members?.has(s))||selected;
+      tabs.get(n).push(dockId(s));
+    }
+    const write=n=>n.item ? {tabs:tabs.get(n),active:dockId(n.item)} :
+      {axis:n.axis,ratio:deckRatio(n.ratio),a:write(n.a),b:write(n.b)};
+    return {tree:write(root),focus,solo:false};
+  }
+  // Project a document layout back onto *existing* tabs. Only create the
+  // divider controls. Hidden tabs retain their group on a second detachment.
+  function resume(tree,focusId){
+    reset();
+    const remaining=new Map(sessions.map(s=>[dockId(s),s]));
+    const current=active();
+    function read(n,depth=0){
+      if(!n || depth>9)return null;
+      if(Array.isArray(n.tabs)){
+        const tabs=n.tabs.map(id=>remaining.get(id)).filter(Boolean);
+        if(!tabs.length)return null;
+        for(const s of tabs)remaining.delete(dockId(s));
+        const item=tabs.find(s=>dockId(s)===focusId)||tabs.find(s=>dockId(s)===n.active)||
+          (tabs.includes(current)?current:tabs[0]);
+        return {item,members:new WeakSet(tabs)};
+      }
+      if(n.axis!=='x'&&n.axis!=='y')return null;
+      const a=read(n.a,depth+1),b=read(n.b,depth+1);
+      if(!a||!b)return a||b;
+      const branch={a,b,axis:n.axis,ratio:deckRatio(n.ratio)};
+      branch.handle=separator(branch);
+      return branch;
+    }
+    root=read(tree);
+    if(!root&&current)root={item:current};
+    const visible=leaves().map(n=>n.item);
+    return visible.find(s=>dockId(s)===focusId)||(visible.includes(current)?current:visible[0]);
   }
   function swap(a,b){
     const first=find(a), second=find(b);
@@ -184,9 +232,10 @@ window.createTerminalPanes = function({screen, sessions, active, activate, launc
     if(dragging && !screen.contains(e.relatedTarget))clearHints();
   });
   function makeHeader(s){
-    const bar=document.createElement('div');
+    const doc=screen.ownerDocument;
+    const bar=doc.createElement('div');
     bar.className='pane-heading';
-    const name=btn('',()=>activate(s)), state=document.createElement('small');
+    const name=btn('',()=>activate(s)), state=doc.createElement('small');
     const enlarge=btn('放大',()=>toggle(s)), fold=btn('收起',()=>hide(s));
     name.className='pane-name';
     name.draggable=true;
@@ -212,7 +261,7 @@ window.createTerminalPanes = function({screen, sessions, active, activate, launc
     }
   }
   function separator(n){
-    const el=document.createElement('div');
+    const el=screen.ownerDocument.createElement('div');
     el.className='pane-divider';el.tabIndex=0;
     el.setAttribute('role','separator');
     el.setAttribute('aria-label','调整终端分屏比例');
@@ -377,5 +426,5 @@ window.createTerminalPanes = function({screen, sessions, active, activate, launc
   trigger.popoverTargetElement=menu;
   trigger.onclick=e=>{e.preventDefault();open()};
   window.addEventListener('resize',dismiss);
-  return {select,remove,reset,render,refresh,open,find,bindTab,unbindTab,orderKeys,split:()=>!!root&&!root.item};
+  return {select,remove,reset,render,refresh,open,find,snapshot,resume,bindTab,unbindTab,orderKeys,split:()=>!!root&&!root.item};
 };

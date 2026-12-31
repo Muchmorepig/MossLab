@@ -17,24 +17,30 @@ function fixture() {
     confirm:message=>{prompts.push(message);return window.approve},
     addEventListener(k,f){this['on'+k]=f}};
   class Element {
-    children=[];dataset={};attributes={};fields=new Map();
+    children=[];dataset={};attributes={};fields=new Map();events={};style={};
     classList={toggle(){},add(){},remove(){}};
+    constructor(tag='div'){this.localName=tag}
     get ownerDocument(){return document}
     get lastChild(){return this.children.at(-1)}
+    addEventListener(k,fn){this.events[k]=fn}
     querySelector(k){if(!this.fields.has(k))this.fields.set(k,new Element());return this.fields.get(k)}
     setAttribute(k,v){this.attributes[k]=v}
+    toggleAttribute(k,v){if(v)this.setAttribute(k,'');else this.removeAttribute(k)}
     removeAttribute(k){delete this.attributes[k]}
     append(...items){this.children.push(...items)}
     prepend(...items){this.children.unshift(...items)}
     cloneNode(){return new Element()}
-    replaceChildren(){this.children=[]}
+    replaceChildren(...items){this.children=items.flatMap(node=>node.fragment?node.children:[node])}
     scrollIntoView(){} scrollTo(){} focus(){}
   }
-  const document={body:new Element(),defaultView:window,createElement:()=>new Element(),
+  const document={body:new Element(),defaultView:window,createElement:tag=>new Element(tag),
+    createDocumentFragment:()=>Object.assign(new Element(),{fragment:true}),
+    createTextNode:text=>({localName:'#text',textContent:text}),
     createElementNS:()=>new Element(),addEventListener(){}};
   const $=k=>{if(!nodes.has(k))nodes.set(k,new Element());return nodes.get(k)};
   const pane=$('remotePreview'), field=k=>pane.querySelector('#'+k);
   const view=field('fileView'),tools=field('fileTools');
+  view.closest=selector=>selector==='.mt-file-pane'?pane:null;
   const fetch=async (url,request)=>{
     assert.equal(request.method,'POST');
     assert.equal(request.headers['X-MossLab-SSH'],'offline');
@@ -52,14 +58,14 @@ function fixture() {
     return Response.json({size:12,revision:String(file.revision),fingerprint:'v'+file.revision});
   };
   const ctx={$,document,window,currentProject:()=>target,TextEncoder,TextDecoder,AbortController,
-    textNode:(tag,text)=>Object.assign(new Element(),{textContent:text}),
+    textNode:(tag,text)=>Object.assign(new Element(tag),{textContent:text}),
     fetch,matchMedia:()=>({addEventListener(){}})};
   for(const name of ['file-tree','script-editor','remote-files'])
     runInNewContext(readFileSync(join(__dirname,'../mosslab',name+'.js'),'utf8'),ctx);
   const api=window.remoteFiles;
-  const open=()=>api.row(target,{name:'plot.py',key:'cGxvdC5weQ=='},[],[]).children[1].onclick();
+  const open=(name='plot.py')=>api.row(target,{name,key:Buffer.from(name).toString('base64')},[],[]).children[1].onclick();
   const type=text=>{view.lastChild.value=text;view.lastChild.oninput()};
-  return {window,target,api,open,type,file,runs,prompts,saves,view,tools,field};
+  return {window,target,api,open,type,file,runs,prompts,saves,view,tools,field,pane};
 }
 
 test('save and run confirms the exact target, preserves BOM/CRLF and passes only the saved version',async()=>{
@@ -134,4 +140,90 @@ test('truncated, mixed line ending, binary and NAS previews stay read-only',asyn
     assert.equal(view.textContent,'read-only');
     assert.equal(view.children.length,0);
   }
+});
+
+const painted = layer => layer.children.map(part=>part.textContent).join('');
+test('R, Python and Bash code stays literal and uses only inert text and token spans', async()=>{
+  const {open,file,view}=fixture();
+  for (const [name,text,expected] of [
+    ['analysis.R','d <- read.csv("α#1")\nif (TRUE)\tmean(d$x) + 1.5e-3 # 中文\n',
+      {function:'read.csv',operator:'<-',keyword:'TRUE',string:'"α#1"',number:'1.5e-3',comment:'# 中文'}],
+    ['plot.py','from os import path\nprint("""</pre><img onerror=alert(0)>\n# kept""") # end\n',
+      {keyword:'from',function:'print',string:'"""</pre><img onerror=alert(0)>\n# kept"""',comment:'# end'}],
+    ['run.sh','#!/bin/bash\nset -eu\necho ${#files[@]} "# ok" # done\n',
+      {keyword:'set',function:'echo',string:'"# ok"',comment:'# done'}],
+  ]){
+    file.text=text;
+    await open(name);
+    const [,layer,area]=view.children;
+    assert.equal(area.localName,'textarea');
+    assert.equal(area.value,text);
+    assert.equal(layer.hidden,false);
+    assert.equal(layer.attributes['aria-hidden'],'true');
+    assert.equal(painted(layer),text);
+    assert.ok(layer.children.every(part=>['span','#text'].includes(part.localName)));
+    for (const [kind,value] of Object.entries(expected)) {
+      assert.ok(layer.children.some(part=>part.className==='mt-token-'+kind && part.textContent===value),name+' '+kind);
+    }
+  }
+});
+
+test('native scrolling, IME and editing continue in an adopted preview window',async()=>{
+  const {open,api,type,view,pane,saves,tools}=fixture();
+  await open();
+  const [lines,paint,area]=view.children;
+  const child={...area.ownerDocument};
+  let renders=0;
+  child.createDocumentFragment=()=>{ renders++;return view.ownerDocument.createDocumentFragment(); };
+  Object.defineProperty(area,'ownerDocument',{value:child});
+  area.scrollTop=42;
+  area.scrollLeft=85;
+  area.onscroll();
+  assert.equal(paint.scrollTop,42);
+  assert.equal(paint.scrollLeft,85);
+  assert.equal(lines.scrollTop,42);
+  assert.ok(!('data-dirty' in pane.attributes));
+  area.events.compositionstart();
+  type('print("苔")');
+  assert.ok(paint.hidden);
+  assert.ok('data-dirty' in pane.attributes);
+  assert.ok(api.hasDraft());
+  area.onkeydown({code:'KeyS',ctrlKey:true});
+  assert.equal(saves.length,0);
+  area.events.compositionend();
+  assert.equal(renders,1);
+  assert.equal(painted(paint),area.value);
+  assert.equal(paint.hidden,false);
+  type('print(1)\n');
+  assert.ok(!('data-dirty' in pane.attributes));
+  type('print("苔藓")\n');
+  await tools.children.at(-2).onclick();
+  assert.equal(saves[0].text,'\ufeffprint("苔藓")\r\n');
+  assert.ok(!('data-dirty' in pane.attributes));
+  type('print(3)');
+  api.closePreview();
+  assert.ok(!('data-dirty' in pane.attributes));
+  await open();
+  assert.ok('data-dirty' in pane.attributes);
+  assert.equal(view.lastChild.value,'print(3)');
+});
+
+test('large, token-heavy and unsupported previews retain a native editable source',async()=>{
+  const {open,type,view,api}=fixture();
+  await open();
+  const [,paint,area]=view.children;
+  for (const text of ['a'.repeat(65537),'x=1;'.repeat(1800)]) {
+    type(text);
+    assert.ok(paint.hidden);
+    assert.equal(paint.children.length,0);
+    assert.equal(area.value,text);
+    assert.ok(api.hasDraft());
+    type('print(1)');
+    assert.equal(paint.hidden,false);
+    assert.equal(painted(paint),area.value);
+  }
+  area.ownerDocument.createDocumentFragment=()=>{throw Error('unavailable')};
+  type('print(2)');
+  assert.ok(paint.hidden);
+  assert.equal(area.value,'print(2)');
 });

@@ -109,12 +109,20 @@ window.remoteFiles = (() => {
       {names:[...names,entry.name],parts:[...parts,entry.key]});
     const {ext}=file;
     const line = node('div','','remote-row');
-    const open = button(entry.name,() => {
+    const open = button(entry.name,event => {
+      if(window.mtDock?.ignoreClick?.(event,open))return;
       if(window.mtDock?.accepts(file))return window.mtDock.open({...file},open);
+      if(window.mtDock?.enabled)return quickPreview.preview({...file},open);
       return treePreview.preview({...file},open);
     });
     open.title = '预览 '+entry.name;
     open.className = 'remote-open';
+    open.setAttribute('aria-label',entry.name);
+    open.dataset.mtType=/^(r|py|sh|md|pdf|csv|tsv|xlsx)$/.test(ext)?ext:
+      /^(svg|webp|png|jpe?g|tiff?)$/.test(ext)?'image':'file';
+    // Only the verified listing can supply a file. Never put a server path,
+    // credentials or command on a DataTransfer or accept an external drop.
+    open.onpointerdown=e=>window.mtDock?.beginFile?.(e,file,open);
     const tag = node('span',ext && /^[a-z0-9]{1,5}$/.test(ext) ? ext.toUpperCase() : 'FILE','file-type');
     tag.setAttribute('aria-hidden','true');
     tag.dataset.format = ext;
@@ -322,6 +330,12 @@ window.remoteFiles = (() => {
   function dockMode(on) {
     if(on && pane.isConnected)pane.replaceWith(anchor);
     if(!on && anchor.isConnected)anchor.replaceWith(pane);
+    if(on && treePreview.active()){
+      const {file,origin}=treePreview.active();
+      server.classList.remove('previewing');
+      return {file,origin};
+    }
+    if(!on && treePreview.active())server.classList.add('previewing');
   }
   function dockFile(project, relative) {
     const {id,host,root}=project;
@@ -345,24 +359,6 @@ window.remoteFiles = (() => {
   }
   const treePreview = createViewer(pane, false);
   const quickPreview = createViewer(quickPane, true);
-  // Linked projects move the same tree between MossLab and MossTerm, even
-  // when a file is already open. Only expose window controls while hosted.
-  const frame = $('mtWorkspace');
-  if (frame && window.mtPreviewWindow) {
-    let detach;
-    new MutationObserver(() => {
-      if (frame.hidden || !frame.contains(server) || window.mtDock?.enabled) {
-        detach?.();
-        detach = null;
-        return;
-      }
-      detach ??= window.mtPreviewWindow.attach({
-        pane, handle:pane.querySelector('.file-heading'),
-        valid:()=>!frame.hidden && !quickDialog.open && !!treePreview.active(),
-        onError:text=>message(text,true)
-      });
-    }).observe(frame, {attributes:true, attributeFilter:['hidden']});
-  }
   const placeholder = node('div','','file-preview-slot');
   let saved;
   function showQuick(focus) {
@@ -370,7 +366,7 @@ window.remoteFiles = (() => {
     window.mtPreviewWindow?.dock(pane);
     saved = {focus, left:view.scrollLeft, top:view.scrollTop};
     placeholder.hidden=pane.hidden;
-    pane.replaceWith(placeholder);
+    if(pane.isConnected)pane.replaceWith(placeholder);
     quickDialog.append(quickPane);
     if (!notice.hidden) quickDialog.append(notice);
     quickDialog.showModal();
@@ -381,7 +377,7 @@ window.remoteFiles = (() => {
     saved=null;
     if (quickDialog.contains(notice)) server.ownerDocument.body.append(notice);
     quickPane.remove();
-    placeholder.replaceWith(pane);
+    if(placeholder.isConnected)placeholder.replaceWith(pane);
     quickDialog.close();
     view.scrollTo(left,top);
     if (restore && focus?.isConnected) focus.focus({preventScroll:true});

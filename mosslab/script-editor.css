@@ -1,20 +1,53 @@
-/* Keep line numbers aligned with a horizontally scrollable, unwrapped textarea. */
+/* Keep the native editing surface, color layer and line gutter on one grid. */
 :is(#remotePreview,[data-mt-field="remotePreview"]) :is(#fileView,[data-mt-field="fileView"]).mt-script-view {
-  display:flex; overflow:hidden; scrollbar-gutter:auto;
-  background:var(--ml-paper); color:var(--ml-ink);
+  display:grid; grid-template: minmax(0,1fr) / max-content minmax(0,1fr);
+  overflow:hidden; scrollbar-gutter:auto; background:var(--ml-paper); color:var(--ml-ink);
 }
-:is(#fileView,[data-mt-field="fileView"]).mt-script-view :is(.mt-script-source,.mt-script-lines) {
-  font:13px/1.65 "Cascadia Mono",ui-monospace,Consolas,monospace;
-  tab-size:4; white-space:pre; padding:12px 9px; margin:0;
+:is(#fileView,[data-mt-field="fileView"]).mt-script-view :is(.mt-script-source,.mt-script-paint,.mt-script-lines) {
+  box-sizing:border-box; min-width:0; min-height:0; margin:0; border:0; padding:12px;
+  font:13px/21px "Cascadia Mono","SFMono-Regular",Consolas,"Liberation Mono",monospace;
+  font-variant-ligatures:none; font-kerning:none; letter-spacing:0;
+  tab-size:4; white-space:pre; overflow-wrap:normal; word-break:normal;
 }
 :is(#fileView,[data-mt-field="fileView"]).mt-script-view .mt-script-lines {
-  flex:none; text-align:right; color:var(--ml-muted); background:var(--ml-soft);
-  user-select:none; overflow:hidden; padding-bottom:40px;
+  grid-area:1/1; text-align:right; color:var(--ml-muted); user-select:none;
+  overflow:hidden; padding:12px 9px 40px; min-width:37px;
+}
+:is(#fileView,[data-mt-field="fileView"]).mt-script-view .mt-script-paint {
+  grid-area:1/2; overflow:hidden; pointer-events:none; user-select:none;
+  color:inherit; background:transparent;
+  /* Allow the same final scroll offset with an empty last line or trailing tab. */
+  padding-bottom:40px; padding-right:40px;
 }
 :is(#fileView,[data-mt-field="fileView"]).mt-script-view .mt-script-source {
-  resize:none; flex:1; min-width:0; min-height:0; width:0; overflow:auto;
-  border:0; border-radius:0; color:inherit; background:transparent; outline-offset:-2px;
+  grid-area:1/2; z-index:1; resize:none; width:100%; height:100%; overflow:auto;
+  border-radius:0; color:inherit; background:transparent; outline-offset:-2px;
 }
+@media (forced-colors:none) {
+  :is(#fileView,[data-mt-field="fileView"]).mt-script-view .mt-script-paint:not([hidden]) + .mt-script-source {
+    color:transparent; -webkit-text-fill-color:transparent; caret-color:var(--ml-accent);
+  }
+  :is(#fileView,[data-mt-field="fileView"]).mt-script-view .mt-script-source::selection {
+    background:color-mix(in srgb,var(--ml-accent) 24%,transparent);
+  }
+}
+@media (forced-colors:active) {
+  .mt-script-paint {display:none}
+}
+.mt-script-paint {
+  --mt-script-function:#3266a9; --mt-script-op:#8050ac;
+  --mt-script-number:#a74c2a; --mt-script-string:#895914;
+}
+:root:is([data-theme=dark],[data-theme=one-dark-pro],[data-theme=night-flat]) .mt-script-paint {
+  --mt-script-function:#86b9f4; --mt-script-op:#c49cfb;
+  --mt-script-number:#f6b385; --mt-script-string:#e0bb81;
+}
+.mt-script-paint .mt-token-keyword {color:var(--ml-success,var(--ml-accent))}
+.mt-script-paint .mt-token-function {color:var(--mt-script-function)}
+.mt-script-paint .mt-token-operator {color:var(--mt-script-op)}
+.mt-script-paint .mt-token-number {color:var(--mt-script-number)}
+.mt-script-paint .mt-token-string {color:var(--mt-script-string)}
+.mt-script-paint .mt-token-comment {color:var(--ml-muted)}
 :is(#remotePreview,[data-mt-field="remotePreview"]) :is(#fileTools,[data-mt-field="fileTools"]):has(.mt-script-run) {
   gap:5px; background:var(--ml-soft); color:var(--ml-ink); padding:6px 9px;
 }

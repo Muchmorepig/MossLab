@@ -216,7 +216,8 @@ window.mossTerm=(()=>{
       }else if(mossKeys.match(e,'fileSearch')){
         e.preventDefault();if(!e.repeat)$('mtSearch').click();
       }
-      if(e.key==='Escape'&&!e.defaultPrevented&&!terminal.contains(e.target)&&remoteFiles.previewing())$('fileClose').click();
+      if(!window.mtDock.enabled&&e.key==='Escape'&&!e.defaultPrevented&&
+        !terminal.contains(e.target)&&remoteFiles.previewing())$('fileClose')?.click();
     });
     doc.addEventListener('click',e=>{
       if(e.target.closest?.('#fileSearchAgain,#projectFileSearch'))$('mtSearch').click();
@@ -309,7 +310,7 @@ window.mossTerm=(()=>{
     if(pending){closeDetached(pending);pending=null}
     if(!mounted())return;
     const win=popup?.defaultView;
-    window.mtDock.unmount();
+    const returning=window.mtDock.unmount();
     spaces.unmount();
     if($('termLive').classList.contains('expanded'))$('termFocus').click();
     caption?.abort();caption=null;
@@ -321,6 +322,7 @@ window.mossTerm=(()=>{
     document.body.classList.remove('mt-only','mt-local');
     frame.hidden=server.hidden=true;
     document.title=title;
+    if(returning)projectTerminal.dock.resume(returning.tree,returning.focus);
     if(close)closeDetached(win);
   }
   function dock(close=true){
@@ -531,6 +533,12 @@ function mosstermSidebar(frame,command){
   function previewPath(paths){
     if(!ctx||paths.nas||paths.local||paths.lossy||paths.host!==ctx.target.host)return;
     ctx.selected=mosstermRelative(ctx.target.root,paths.absolute);
+    if(!ctx.selected)return;
+    for(const row of list.querySelectorAll('.remote-row')){
+      const current=treeEntries.get(row)?.paths?.relative===ctx.selected;
+      row.toggleAttribute('data-mt-current',current);
+    }
+    if(ctx.compact.matches&&!shade.hidden)show(false);
   }
   function highlight(item){
     list.querySelector('[data-mt-current]')?.removeAttribute('data-mt-current');
@@ -653,6 +661,12 @@ function mosstermSidebar(frame,command){
     choices.replaceChildren();menu.classList.remove('mt-stars');
     if(!info.expand){
       option('预览',()=>row.querySelector('.remote-open').click());
+      if(window.mtDock.enabled&&!paths.lossy&&relative!=='.'&&mosstermRelative(ctx.target.root,paths.absolute)===relative){
+        const open=row.querySelector('.remote-open');
+        option('在右侧打开',()=>window.mtDock.openBeside(relative,open,'right'));
+        option('在下方打开',()=>window.mtDock.openBeside(relative,open,'bottom'));
+        option('在独立窗口打开',()=>window.mtDock.openBeside(relative,open,'window'));
+      }
       option('下载',()=>row.querySelector('.remote-save').click());
     }
     option('查看并复制路径',()=>remoteFiles.showPaths(paths,frame.ownerDocument));

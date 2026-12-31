@@ -63,7 +63,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
     $('mtZenExit').title=label;
     if(child)child.zen(on);
     refit();
-    if(!$('termLive').hidden)projectTerminal.focusTerminal();
+    if(!$('termLive').hidden&&!frame.querySelector('.mt-file-pane:not([hidden])'))projectTerminal.focusTerminal();
   }
   function toggleZen(){zen(!frame.classList.contains('mt-zen'))}
   function exitZen(){if(frame.classList.contains('mt-zen'))zen(false)}
@@ -288,7 +288,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
     const dock=win(visible()).mtDock;
     if(!isRail && dock?.enabled){
       const pick=document.createElement('div');pick.className='mt-presets';
-      for(const [mode,title] of [['four','四窗格'],['wide','下方终端'],['side','右侧预览'],['single','合并标签']]){
+      for(const [mode,title] of [['four','四窗格'],['wide','下方终端'],['side','右侧预览'],['duo','并排终端'],['single','合并标签']]){
         const apply=button(title,()=>{options.close();dock.preset(mode)});
         apply.dataset.preset=mode;pick.append(apply);
       }

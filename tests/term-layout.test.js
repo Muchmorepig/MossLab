@@ -62,3 +62,24 @@ test('opening the first shell replaces the launcher without disturbing an editor
   l.substitute('s1','start');
   coherent(l,['start','f:plot.py']);
 });
+
+test('four and duo put existing shells and Codex on opposite sides without creating sessions',()=>{
+  const l=workspace(), ids=l.ids();
+  l.preset('four');
+  assert.equal(l.tree.axis,'x');
+  assert.equal(l.tree.a.a,l.find('f:analysis/plot.R'));
+  assert.equal(l.tree.b.a,l.find('f:heatmap.pdf'));
+  assert.equal(l.tree.a.b,l.find('s1'));
+  assert.equal(l.tree.a.b,l.find('s2'));
+  assert.equal(l.tree.b.b,l.find('c0'));
+  coherent(l,ids);
+  l.preset('duo');
+  assert.equal(l.tree.b.axis,'x');
+  assert.equal(l.tree.b.a,l.find('s1'));
+  assert.equal(l.tree.b.b,l.find('c0'));
+  coherent(l,ids);
+  const one=layout();
+  one.add('s1');
+  one.preset('duo');
+  coherent(one,['s1']);
+});

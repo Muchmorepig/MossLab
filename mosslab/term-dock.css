@@ -36,7 +36,6 @@
 #mtWorkspace .mt-deck [data-mt-field=fileTools] input[type=number]{width:55px}
 #mtWorkspace .mt-deck [data-mt-field=fileFoot] {padding:3px 9px;font-size:11.5px;border-color:var(--ml-line);max-height:25%;overflow:auto}
 #mtWorkspace .mt-deck [data-mt-field=fileHint] {overflow-wrap:anywhere}
-#mtWorkspace .mt-deck .mt-script-view .mt-script-source {padding-left:12px}
 .mt-deck .mt-strip {position:absolute;z-index:3;display:flex;align-items:stretch;
   background:var(--ml-soft);color:var(--ml-muted);border-bottom:1px solid var(--ml-line);padding-right:3px;
   box-sizing:border-box;user-select:none;overflow:hidden}
@@ -91,4 +90,72 @@
 }
 @container (max-width:350px){
   #mtWorkspace .mt-deck :is(.mt-script-position,[data-mt-field=fileSize]){display:none}
+}
+
+/* Keep the tree hit area on the real filename button. Moving a file only
+   changes a pane, so it never needs a native drag payload. */
+#mtWorkspace.mt-unified #tree .remote-open[data-mt-type] {
+  cursor:grab;touch-action:pan-y;user-select:none;line-height:1.45
+}
+#mtWorkspace.mt-unified #tree .remote-open[data-mt-type]::before,
+#mtWorkspace .mt-tab-target[data-kind=file]::before {
+  content:"";display:inline-block;box-sizing:border-box;width:11px;height:13px;
+  margin:0 8px 0 1px;vertical-align:-1px;border-radius:2px;border:1.25px solid currentColor;
+  color:var(--ml-muted);opacity:.82
+}
+#mtWorkspace.mt-unified #tree .remote-open:is([data-mt-type=r],[data-mt-type=py],[data-mt-type=sh])::before,
+#mtWorkspace .mt-tab-target:is([data-format=r],[data-format=py],[data-format=sh])::before {
+  border:0;content:"›_";font:700 12px/12px Consolas,monospace;color:var(--ml-accent);vertical-align:1px
+}
+#mtWorkspace.mt-unified #tree .remote-open[data-mt-type=r]::before,
+#mtWorkspace .mt-tab-target[data-format=r]::before {content:"R";color:#538ec6}
+#mtWorkspace.mt-unified #tree .remote-open[data-mt-type=py]::before,
+#mtWorkspace .mt-tab-target[data-format=py]::before {content:"Py";color:#a8792c;font-size:10px}
+#mtWorkspace.mt-unified #tree .remote-open[data-mt-type=pdf]::before,
+#mtWorkspace .mt-tab-target[data-format=pdf]::before {color:#cf605a;background:linear-gradient(transparent 52%,currentColor 52% 73%,transparent 73%)}
+#mtWorkspace.mt-unified #tree .remote-open:is([data-mt-type=csv],[data-mt-type=tsv],[data-mt-type=xlsx])::before,
+#mtWorkspace .mt-tab-target:is([data-format=csv],[data-format=tsv],[data-format=xlsx])::before {
+  color:var(--ml-accent);background:linear-gradient(to right, transparent 43%,currentColor 43% 55%,transparent 55%),
+    linear-gradient(transparent 45%,currentColor 45% 55%,transparent 55%)
+}
+#mtWorkspace.mt-moving #tree .remote-open[data-mt-type],#mtWorkspace.mt-moving .mt-tab-target {cursor:grabbing}
+.mt-drag-label {
+  position:fixed;z-index:80;pointer-events:none;max-width:min(240px,60vw);overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;border:1px solid var(--ml-line);border-radius:6px;box-shadow:0 3px 12px #0002;
+  background:var(--ml-paper);color:var(--ml-ink);padding:5px 10px;font:12px/1.5 system-ui,sans-serif
+}
+.mt-deck .mt-drop-guide {font:500 13px system-ui,sans-serif;outline:1px solid var(--ml-accent);outline-offset:-1px}
+#mtWorkspace .mt-doc-tab[data-dirty]:not(:hover,:focus-within) .mt-tab-x {
+  font-size:0;opacity:1;color:var(--ml-accent)
+}
+#mtWorkspace .mt-doc-tab[data-dirty]:not(:hover,:focus-within) .mt-tab-x::before {
+  content:"";width:7px;height:7px;background:currentColor;border-radius:50%
+}
+#mtWorkspace .mt-deck .mt-doc-tab:has([aria-pressed=true]) {font-weight:500}
+#mtWorkspace .mt-deck .mt-strip .mt-expand {font-size:16px}
+#mtWorkspace .mt-deck .mt-strip .mt-more {font-weight:700}
+#mtWorkspace.mt-unified.mt-zen #mtBody .mt-deck .mt-file-pane:not([hidden]) {display:flex!important}
+/* Only one compact action row for a script. Preserve the original buttons,
+   keyboard handlers, status and the full-size inspector in separate windows. */
+#mtWorkspace.mt-unified #mtBody .mt-deck .mt-file-pane:has(.mt-script-source) {
+  display:grid;grid-template-rows:auto minmax(0,1fr) auto;grid-template-columns:minmax(0,1fr) auto
+}
+.mt-deck .mt-file-pane:has(.mt-script-source) .file-identity {display:none}
+#mtWorkspace.mt-unified #mtBody .mt-file-pane:has(.mt-script-source) .file-heading {
+  grid-area:1/2;background:var(--ml-soft);gap:1px;padding:1px 3px 1px 0;min-height:31px
+}
+#mtWorkspace .mt-deck .mt-file-pane:has(.mt-script-source) [data-mt-field=fileTools] {
+  grid-area:1/1;max-height:none;margin:0;align-items:center;flex-wrap:nowrap;
+  padding:2px 4px 2px 9px;gap:3px;scrollbar-width:thin
+}
+#mtWorkspace .mt-deck .mt-file-pane:has(.mt-script-source) [data-mt-field=fileTools] button {
+  flex:none;white-space:nowrap;padding:1px 4px;min-height:24px
+}
+.mt-deck .mt-file-pane:has(.mt-script-source) [data-mt-field=fileView] {grid-area:2/1/3/-1}
+.mt-deck .mt-file-pane:has(.mt-script-source) [data-mt-field=fileFoot] {grid-area:3/1/4/-1;max-height:52px}
+#mtWorkspace .mt-deck [data-mt-field=fileResult] {padding:4px;width:26px;height:26px}
+#mtWorkspace .mt-deck .mt-script-status {white-space:nowrap;font-size:11px}
+@container (max-width:375px){
+  #mtWorkspace .mt-deck .mt-script-status {display:none}
+  #mtWorkspace .mt-deck .mt-file-pane:has(.mt-script-source) [data-mt-field=fileTools] {padding-left:3px;gap:1px}
 }

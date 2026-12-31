@@ -6,6 +6,7 @@ const assert=require('node:assert/strict');
 const {readFileSync}=require('node:fs');
 const {join}=require('node:path');
 const {runInNewContext}=require('node:vm');
+const createMossLayout=require('../mosslab/term-layout.js');
 const asset=name=>readFileSync(join(__dirname,'../mosslab',name+'.js'),'utf8');
 
 function harness(){
@@ -28,7 +29,7 @@ function harness(){
     matches(){return false}
     contains(el){return this===el || this.children.includes(el)}
     querySelector(k){return this.parts[k]??=new El()}
-    querySelectorAll(){return []}
+    querySelectorAll(k){return this.children.filter(el=>'.'+el.className===k)}
     focus(){document.activeElement=this}
     append(...nodes){for(const n of nodes){n.parentElement=this;this.children.push(n)}}
     prepend(n){this.append(n)}
@@ -37,7 +38,8 @@ function harness(){
       this.children.splice(this.children.indexOf(node),1);
       this.children.splice(ref?this.children.indexOf(ref):this.children.length,0,node);
     }
-    before(){} after(){} remove(){} scrollIntoView(){}
+    remove(){if(this.parentElement)this.parentElement.children=this.parentElement.children.filter(n=>n!==this)}
+    before(){} after(){} scrollIntoView(){}
   }
   const $=id=>{if(!elements.has(id))elements.set(id,new El());return elements.get(id)};
   const document=Object.assign(new El(),{
@@ -68,7 +70,11 @@ function harness(){
     reply(data){this.onmessage({data:JSON.stringify(data)})}
     connect(){this.onopen();this.reply({ready:true})}
   }
-  class Observer {observe(){} unobserve(){}}
+  class Observer {
+    constructor(fn){this.fn=fn}
+    observe(el){el.observed=this.fn}
+    unobserve(el){delete el.observed}
+  }
   const ctx={$,document,window,workspace:{},currentProject:()=>project,
     location:{hash:'',host:'localhost'},btn:(text,fn)=>Object.assign(new El(),{onclick:fn}),
     TextEncoder,AbortController,URL,URLSearchParams,queueMicrotask,clearTimeout,
@@ -263,4 +269,102 @@ test('mixed pane controls forward order and drag events without replacing PTY su
   assert.ok(a.surface===terms[0].surface && b.surface===terms[1].surface);
   assert.equal(sockets.length,2);
   assert.ok(sockets.every(s=>s.readyState===1));
+});
+
+test('a live project split keeps its ratio, hidden tabs, focus and PTYs across a mixed workspace',async()=>{
+  const {$,project,open,api,window,terms,sockets,document}=harness();
+  project.id=12;
+  const {dock}=api,screen=$('termScreen');
+  assert.equal(dock.snapshot(),null);
+  await open();await open();await open();
+  const [one,two,three]=dock.list();
+  const event={dataTransfer:{setData(){}},preventDefault(){},stopPropagation(){}};
+  one.button.ondragstart(event);
+  screen.ondrop({...event,target:three.surface,clientX:12,clientY:170});
+  screen.querySelectorAll('.pane-divider')[0].onkeydown({...event,key:'ArrowRight'});
+  const prior=dock.snapshot();
+  const sent=structuredClone(sockets.map(ws=>ws.sent));
+  assert.deepEqual(structuredClone(prior),{
+    tree:{axis:'x',ratio:.55,a:{tabs:['s1','s2'],active:'s1'},b:{tabs:['s3'],active:'s3'}},
+    focus:'s1',solo:false
+  });
+  const model=createMossLayout(prior);
+  window.mtDock={enabled:true,render(){},select:id=>model.select(id)};
+  api.layout();
+  assert.equal(screen.querySelectorAll('.pane-divider').length,0);
+  model.add('f:result.pdf');
+  model.select('s2');
+  model.tree.ratio=.64;
+  window.mtDock.enabled=false;
+  one.surface.focus();
+  dock.resume(model.tree,model.focus);
+  assert.equal(dock.active(),'s2');
+  assert.equal(document.activeElement,two.surface);
+  assert.ok(one.surface.hidden&&!two.surface.hidden&&!three.surface.hidden);
+  assert.equal(two.surface.style.width,Math.round((screen.clientWidth-10)*.64)+'px');
+  assert.equal(screen.querySelectorAll('.pane-divider').length,1);
+  screen.clientWidth=370;
+  api.layout();
+  assert.ok(three.surface.hidden);
+  screen.clientWidth=1100;
+  api.layout();
+  assert.equal(three.surface.hidden,false);
+  dock.activate('s3',false);
+  const again=dock.snapshot();
+  assert.equal(again.focus,'s3');
+  assert.deepEqual(structuredClone(again.tree),{
+    axis:'x',ratio:.64,a:{tabs:['s1','s2'],active:'s2'},b:{tabs:['s3'],active:'s3'}
+  });
+  assert.equal(terms.length,3);
+  assert.ok(dock.list().every((s,i)=>s.surface===terms[i].surface));
+  assert.equal(sockets.length,3);
+  assert.ok(sockets.every(s=>s.readyState===1));
+  assert.deepEqual(sockets.map(ws=>ws.sent),sent);
+});
+
+test('returning to MossLab discards file-only and stale panes without starting dormant Codex lanes',()=>{
+  const {$,project,dock,window,sockets,terms,document}=mixedHarness();
+  project.id=35;
+  dock.restore(['s2','c0','c1','s4'],'c0');
+  dock.close('c1');
+  const tree={axis:'x',ratio:.46,
+    a:{tabs:['f:result.pdf','c1'],active:'c1'},
+    b:{axis:'y',ratio:.71,
+      a:{tabs:['s2','c0','f:edit.R'],active:'f:edit.R'},
+      b:{tabs:['s4','s2'],active:'s4'}}};
+  window.mtDock.enabled=false;
+  $('termSettings').focus();
+  dock.resume(tree,'f:edit.R');
+  assert.equal(document.activeElement,$('termSettings'));
+  assert.deepEqual(structuredClone(dock.snapshot()),{
+    focus:'c0',solo:false,tree:{axis:'y',ratio:.71,
+      a:{tabs:['s2','c0'],active:'c0'},b:{tabs:['s4'],active:'s4'}}
+  });
+  assert.equal($('termScreen').querySelectorAll('.pane-divider').length,1);
+  dock.resume({tabs:['f:edit.R','s5'],active:'s5'},'s5');
+  assert.equal($('termScreen').querySelectorAll('.pane-divider').length,0);
+  assert.deepEqual([...dock.snapshot().tree.tabs],['s2','c0','s4']);
+  assert.equal(sockets.length,0);
+  assert.equal(terms.length,0);
+});
+
+test('a resize frame queued in a detached window cannot block the project window',async()=>{
+  const {$,open,window,api}=harness();
+  await open();await open();
+  const screen=$('termScreen');
+  const tree={axis:'x',ratio:.5,a:{tabs:['s1'],active:'s1'},b:{tabs:['s2'],active:'s2'}};
+  api.dock.resume(tree,'s1');
+  const [first,second]=api.dock.list();
+  let popupFrame,projectFrame;
+  const popup={defaultView:{requestAnimationFrame(fn){popupFrame=fn}}};
+  Object.defineProperty(screen,'ownerDocument',{configurable:true,value:popup});
+  screen.observed();
+  delete screen.ownerDocument;
+  window.requestAnimationFrame=fn=>{projectFrame=fn};
+  screen.clientWidth=360;
+  screen.observed();
+  popupFrame();
+  assert.ok(!first.surface.hidden&&!second.surface.hidden);
+  projectFrame();
+  assert.ok(!first.surface.hidden&&second.surface.hidden);
 });
