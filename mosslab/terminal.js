@@ -942,10 +942,18 @@ window.projectTerminal = (() => {
     }
     if(s===session)$('termSize').textContent = cols + ' × ' + rows;
   }
-  let resizeFrame = 0;
+  // The project window may be minimized or the detached window closed
+  // before its queued animation frame. A new owner must never wait for it.
+  let resizeWindow = null;
   new ResizeObserver(() => {
-    if (resizeFrame) return;
-    resizeFrame = requestAnimationFrame(() => { resizeFrame = 0; if(!live.hidden)layout(); });
+    const view=screen.ownerDocument.defaultView;
+    if(!view || resizeWindow===view)return;
+    resizeWindow=view;
+    view.requestAnimationFrame(()=>{
+      if(resizeWindow!==view)return;
+      resizeWindow=null;
+      if(!live.hidden && screen.ownerDocument.defaultView===view)layout();
+    });
   }).observe(screen);
   new ResizeObserver(revealTab).observe(shellTabs);
 
@@ -2148,6 +2156,17 @@ window.projectTerminal = (() => {
     return sessions.map(dockId);
   }
   const dock={
+    snapshot:panes.snapshot,
+    resume(tree,focus){
+      // The mixed renderer must release the screen before rebuilding its
+      // project layout. Leave unrelated controls and other windows focused.
+      if(dockHost() || !sessions.length)return;
+      const held=session?.surface.contains(screen.ownerDocument.activeElement);
+      const next=panes.resume(tree,focus);
+      if(next && next!==session)activate(next,false);
+      else layout();
+      if(held)focusTerminal();
+    },
     list:()=>sessions.map(s=>({
       id:dockId(s),name:s.name,label:tabName(s),kind:s.mode==='shell'?'shell':'codex',
       ended:s.ended,ready:s.ready,dormant:s.dormant,state:s.state,message:s.message,

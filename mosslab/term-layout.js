@@ -83,11 +83,17 @@ function createMossLayout(initial) {
     const files=group(list.filter(script)), previews=group(list.filter(t=>isFile(t)&&!script(t)));
     const terminals=list.filter(t=>!isFile(t));
     const join=(a,b,axis,r)=>a&&b?branch(a,b,axis,r):a||b;
-    const bottom=mode==='four'&&terminals.length>1 ?
-      join(group(terminals.slice(0,-1)),group(terminals.slice(-1)),'x') : group(terminals);
-    tree=mode==='single' ? group(list) :
-      mode==='side' ? join(join(files,bottom,'y',.57),previews,'x',.54) :
-      join(join(files,previews,'x',.52),bottom,'y',.59);
+    // Keep Codex beside the shells if possible, without starting a new process.
+    const shells=terminals.filter(t=>!t.startsWith('c')), codex=terminals.filter(t=>t.startsWith('c'));
+    const pair=shells.length&&codex.length?[shells,codex]:[terminals.slice(0,-1),terminals.slice(-1)];
+    const [left,right]=pair.map(group);
+    const bottom=group(terminals);
+    if(mode==='single')tree=group(list);
+    else if(mode==='side')tree=join(join(files,bottom,'y',.57),previews,'x',.54);
+    else if(mode==='duo')tree=join(join(files,previews,'x',.52),join(left,right,'x',.53),'y',.4);
+    else if(mode==='four' && left && right)
+      tree=join(join(files,left,'y',.60),join(previews,right,'y',.60),'x',.515);
+    else tree=join(join(files,previews,'x',.52),bottom,'y',.59);
     solo=false;
   }
   function order(list) {

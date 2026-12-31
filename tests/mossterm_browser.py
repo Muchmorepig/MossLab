@@ -55,6 +55,47 @@ def finish_shell(page, tmp):
     expect(page.locator("#termScreen .xterm")).to_have_count(0)
 
 
+def check_linked_drag(popup):
+    popup.bring_to_front()
+    popup.set_viewport_size({"width": 1180, "height": 700})
+    get = popup.locator
+    expect(get("#mtWorkspace.mt-unified")).to_be_visible()
+    entry = get("#tree .remote-open").filter(has_text="review.md")
+    expect(entry).to_be_visible(timeout=15000)
+    surface = get("#termScreen .term-surface:visible")
+    box = surface.bounding_box()
+    assert box["width"] >= 360
+    entry.drag_to(surface, target_position={"x": round(box["width"] - 8), "y": round(box["height"] / 2)})
+    expect(get("#fileView")).to_contain_text("Approval test", timeout=15000)
+    expect(get(".mt-strip")).to_have_count(2)
+    assert get("#fileView").bounding_box()["x"] > surface.bounding_box()["x"]
+    expect(surface).to_contain_text("shell-ready")
+    tab = get(".mt-tab-target").filter(has_text="review.md")
+    popup.evaluate("""() => {
+        window.savedOpen = window.open;
+        window.attempts = 0;
+        window.open = () => { window.attempts++; return null; };
+    }""")
+    try:
+        box = tab.bounding_box()
+        y = box["y"] + box["height"] / 2
+        popup.mouse.move(box["x"] + box["width"] / 2, y)
+        popup.mouse.down()
+        popup.mouse.move(-15, y, steps=10)
+        popup.mouse.up()
+        assert popup.evaluate("window.attempts") == 0
+        expect(get(".mt-strip")).to_have_count(2)
+    finally:
+        popup.evaluate("() => { window.open = window.savedOpen; delete window.savedOpen; }")
+    with popup.expect_popup() as opened:
+        get(".mt-file-pane .mt-preview-pop").click()
+    reader = opened.value
+    expect(reader.locator("#fileView")).to_contain_text("Approval test")
+    reader.locator(".mt-preview-dock").click()
+    expect(get("#fileView")).to_contain_text("Approval test")
+    print("PASS linked project drag, outside cancellation, explicit pop-out and return")
+
+
 def check_browser(page, link, base, tmp):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -132,12 +173,15 @@ def check_browser(page, link, base, tmp):
     page.locator("#deskSettings").click()
     expect(page.locator("#pref-general")).to_be_visible()
     page.locator("#closeSettings").click()
+    check_linked_drag(popup)
     popup.locator("#mtDock").click()
     expect(rows).to_contain_text("shell-ready")
     with page.expect_popup() as reopened:
         page.locator("#mtDetachLive").click()
     other = reopened.value
     expect(other.locator("#mtWorkspace #termScreen .xterm-rows")).to_contain_text("shell-ready")
+    expect(other.locator("#fileView")).to_contain_text("Approval test", timeout=15000)
+    other.locator("#fileClose").click()
     other.evaluate("window.close()")
     expect(rows).to_contain_text("shell-ready")
     assert page.evaluate("document.querySelector('#termScreen .xterm') === window.originalTerminal")
@@ -202,6 +246,9 @@ def check_native(playwright, env, tmp):
                   button.ownerDocument.location.pathname === '/mossterm-window.html' &&
                   button.ownerDocument.querySelector('#termScreen .xterm') === window.originalTerminal &&
                   button.ownerDocument.body.classList.contains('mt-native') &&
+                  button.ownerDocument.querySelector('#mtWorkspace.mt-unified') &&
+                  button.ownerDocument.querySelector('#termTabShell').getBoundingClientRect().top <
+                      button.ownerDocument.querySelector('#mtBar').getBoundingClientRect().bottom &&
                   button.getBoundingClientRect().width > 0;
             }""")
             wait_for(lambda: user.IsWindowVisible(user.FindWindowW(None, title)))

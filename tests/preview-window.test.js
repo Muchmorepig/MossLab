@@ -14,6 +14,7 @@ function fixture() {
   const add = fn => { clocks.add(fn);return fn; };
   const document = () => ({
     documentElement:{dataset:{}},addEventListener(){},
+    createElement:()=>({setAttribute(){},remove(){}}),
     createComment:()=>({}),querySelectorAll:()=>[],
     head:{append(node){this.link=node;}},
     body:{append(pane){pane.ownerDocument=this.doc;}}
@@ -58,15 +59,35 @@ function fixture() {
   return {api:window.mtPreviewWindow,window,parent,viewer,opened,calls,clocks};
 }
 
+test('preview controls open and return the viewer without handling title gestures',()=>{
+  const {api,parent,viewer,opened,calls}=fixture();
+  const item=viewer(), controls=[], gestures=[];
+  const dispose=api.attach({...item,handle:{
+    querySelector:()=>null,append:(...buttons)=>controls.push(...buttons),
+    addEventListener:type=>gestures.push(type)
+  }});
+  assert.deepEqual(gestures,[]);
+  const [pop,back]=controls;
+  assert.equal(pop.textContent,'↗');
+  assert.doesNotMatch(pop.title,/拖/);
+  pop.onclick();
+  assert.equal(item.pane.ownerDocument,opened[0].document);
+  assert.doesNotMatch(calls[0][2],/(left|top)=/);
+  back.onclick();
+  assert.equal(item.pane.ownerDocument,parent);
+  assert.ok(opened[0].closed);
+  dispose();
+  assert.equal(pop.onclick,null);
+});
+
 test('independent previews reuse live views and return only the closed one',()=>{
   const {api,window,parent,viewer,opened,calls,clocks}=fixture();
   const first=viewer(),second=viewer();
-  api.open({...first,screenX:300,screenY:220});
+  api.open(first);
   api.open(second);
   api.open(first);
   assert.equal(opened.length,2);
   assert.equal(calls[0][0],'/preview-window.html');
-  assert.match(calls[0][2],/left=210,top=204/);
   assert.equal(first.pane.ownerDocument,opened[0].document);
   assert.equal(first.view.scrollLeft,20);
   opened[0].mtRecallPreview(); // native close

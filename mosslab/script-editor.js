@@ -8,6 +8,66 @@ window.mossScriptEditor = (() => {
   const pending = new Set();
   const programs = new Map([['py','python3'], ['sh','bash'], ['r','Rscript']]);
   const limit = 256 * 1024;
+  const words = list => new Set(list.split(' '));
+  const keywords = {
+    r:words('if else for in while repeat function return next break TRUE FALSE NULL NA NA_integer_ NA_real_ NA_character_ NA_complex_ NaN Inf'),
+    py:words('and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return True try while with yield match case'),
+    sh:words('if then elif else fi case esac for in do done while until function select time coproc export local readonly declare set unset source return exit break continue')
+  };
+  const shellCommands = words('echo printf read cd mkdir pwd cat head tail grep sed awk cut tr sort uniq wc find xargs mv cp rm test exec bash sh python python3 Rscript');
+
+  // The textarea remains the only source for editing, saving and running.
+  // Bound both scanning and DOM size so dense or large files stay plain text.
+  function highlight(doc, code, lang) {
+    if (code.length > 64 * 1024) return null;
+    const token = /[#'"`]|0[xX][\da-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?[LiJj]?|\.?[\p{L}_][\p{L}\p{M}\p{N}_.]*|[-+*/%<>=!&|^~:$@]+/gu;
+    const call = /[ \t]*\(/y;
+    const spans = [];
+    let match;
+    while ((match = token.exec(code))) {
+      const [word] = match, start = match.index;
+      let kind;
+      if (word === '#') {
+        // Shell comments start at a word boundary, unlike ${#items[@]}.
+        if (lang === 'sh' && start && !/[\s;|&()]/.test(code[start - 1])) continue;
+        const end = code.indexOf('\n', start);
+        token.lastIndex = end < 0 ? code.length : end;
+        kind = 'comment';
+      } else if (word === '"' || word === "'" || word === '`') {
+        const quote = lang === 'py' && code.startsWith(word.repeat(3), start) ? word.repeat(3) : word;
+        let i = start + quote.length;
+        while (i < code.length) {
+          if (code.startsWith(quote, i)) { i += quote.length; break; }
+          if (lang === 'py' && quote.length === 1 && code[i] === '\n') break;
+          if (code[i] === '\\' && !(lang === 'sh' && word === "'")) i++;
+          i++;
+        }
+        token.lastIndex = Math.min(i, code.length);
+        kind = 'string';
+      } else if (/^\.?\d/.test(word)) kind = 'number';
+      else if (keywords[lang].has(word)) kind = 'keyword';
+      else if (/^[\p{L}_.]/u.test(word)) {
+        call.lastIndex = token.lastIndex;
+        if (!(lang === 'sh' && shellCommands.has(word)) && !call.test(code)) continue;
+        kind = 'function';
+      } else kind = 'operator';
+      if (spans.length >= 3000) return null;
+      spans.push([start,token.lastIndex,kind]);
+    }
+    const result = doc.createDocumentFragment();
+    let from = 0;
+    for (const [start,end,kind] of spans) {
+      if (start > from) result.append(doc.createTextNode(code.slice(from,start)));
+      const span = doc.createElement('span');
+      span.className = 'mt-token-' + kind;
+      span.textContent = code.slice(start,end);
+      result.append(span);
+      from = end;
+    }
+    if (from < code.length) result.append(doc.createTextNode(code.slice(from)));
+    return result;
+  }
+
   window.addEventListener('beforeunload', e => {
     if (!drafts.size) return;
     e.preventDefault();
@@ -30,6 +90,7 @@ window.mossScriptEditor = (() => {
     const eol = text.includes('\r\n') ? '\r\n' : '\n';
     const id = JSON.stringify([project,host,root,parts]);
     const {view,tools,hint,node,button,isCurrent} = ui;
+    const pane = view.closest?.('.mt-file-pane');
     const original = text.slice(bom.length).replaceAll('\r\n','\n');
     const draft = drafts.get(id);
     let saved = original, busy = false;
@@ -45,6 +106,38 @@ window.mossScriptEditor = (() => {
     area.value=draft?.text ?? saved;
     const lines = node('div','','mt-script-lines');
     lines.setAttribute('aria-hidden','true');
+    const paint = node('pre','','mt-script-paint');
+    paint.setAttribute('aria-hidden','true');
+    paint.hidden = true;
+    let composing = false;
+    function syncScroll() {
+      lines.scrollTop = area.scrollTop;
+      if (paint.hidden) return;
+      paint.scrollTop = area.scrollTop;
+      paint.scrollLeft = area.scrollLeft;
+    }
+    // Match the text viewport even when Windows reserves space for scrollbars.
+    function align() {
+      if (!paint.hidden && area.clientWidth) {
+        paint.style.marginRight = area.offsetWidth - area.clientWidth + 'px';
+        paint.style.marginBottom = area.offsetHeight - area.clientHeight + 'px';
+      }
+      syncScroll();
+    }
+    const resize = window.ResizeObserver && new window.ResizeObserver(align);
+    function repaint(nativeInput) {
+      let fragment;
+      if (!nativeInput) {
+        try { fragment = highlight(area.ownerDocument,area.value,file.ext); }
+        catch { /* Native text stays visible if the optional color layer fails. */ }
+      }
+      const wasHidden = paint.hidden;
+      paint.hidden = !fragment;
+      if (fragment) paint.replaceChildren(fragment);
+      else paint.replaceChildren();
+      if (wasHidden && fragment) align();
+      else syncScroll();
+    }
     const position = node('span','','mt-script-position');
     const status = node('span','','mt-script-status');
     const save = button('保存',()=>submit(false),'保存脚本 (Ctrl/⌘+S)');
@@ -77,10 +170,12 @@ window.mossScriptEditor = (() => {
       launch.disabled=busy || !!conflict;
       status.textContent=changed?'● 未保存':'已保存';
       status.classList.toggle('dirty',changed);
+      pane?.toggleAttribute('data-dirty',changed);
       launch.textContent=changed?'保存并运行':'运行';
       ui.resultButton.disabled=changed || busy;
     }
-    function edit() {
+    function edit(event) {
+      if (!isCurrent()) return;
       if (dirty()) {
         drafts.set(id,{path:file.paths.relative,text:area.value,revision:conflict ? draft.revision : revision,
           fingerprint:conflict ? draft.fingerprint : s.fingerprint});
@@ -90,7 +185,7 @@ window.mossScriptEditor = (() => {
         lines.textContent=Array.from({length:count},(_,i)=>i+1).join('\n');
         lines.dataset.count=count;
       }
-      lines.scrollTop=area.scrollTop;
+      repaint(composing || event?.isComposing);
       if (conflict) notice('原文件已变更。请先复制草稿，再重读脚本。',true);
       else notice(program+' · UTF-8 · '+(eol==='\n'?'LF':'CRLF'));
       cursor();
@@ -123,6 +218,7 @@ window.mossScriptEditor = (() => {
           s.fingerprint=result.fingerprint;
           ui.size.textContent=ui.formatSize(result.size);
           drafts.delete(id);
+          update();
           notice('已保存到 '+target);
         }
         if (run && bound()) {
@@ -151,22 +247,33 @@ window.mossScriptEditor = (() => {
     // Only discard after all navigation guards have agreed and cleanup begins.
     s.discard=()=>drafts.delete(id);
     s.dispose=()=>{
+      resize?.disconnect();
+      pane?.removeAttribute('data-dirty');
       window.mossTerm?.scriptOutput?.(false);
       hint.classList.remove('mt-script-error');
       ui.resultButton.disabled=false;
     };
     area.oninput=edit;
-    area.onscroll=()=>{lines.scrollTop=area.scrollTop;};
+    area.onscroll=syncScroll;
+    area.addEventListener?.('compositionstart',()=>{
+      composing=true;
+      paint.hidden=true;
+    });
+    area.addEventListener?.('compositionend',()=>{
+      composing=false;
+      edit();
+    });
     area.onselect=area.onkeyup=area.onclick=cursor;
     area.onkeydown=e=>{
-      if (e.isComposing || e.altKey || e.shiftKey || !(e.ctrlKey||e.metaKey) ||
+      if (composing || e.isComposing || e.keyCode===229 || e.altKey || e.shiftKey || !(e.ctrlKey||e.metaKey) ||
           !(e.code==='KeyS'||e.key==='Enter')) return;
       e.preventDefault();
       e.stopPropagation();
       if (!e.repeat) submit(e.key==='Enter');
     };
     view.className='mt-script-view';
-    view.append(lines,area);
+    view.append(lines,paint,area);
+    resize?.observe(area);
     tools.append(status,position,reload,save,launch);
     tools.hidden=false;
     edit();

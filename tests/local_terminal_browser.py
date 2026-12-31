@@ -1,4 +1,5 @@
 """Browser regression for an offline, project-free workspace with a real local PTY."""
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -6,6 +7,34 @@ from playwright.sync_api import expect, sync_playwright
 from local_terminal import EXE, fixture
 from term_home_browser import check_home
 from script_editor_browser import check as check_editor
+
+
+def capture_layout(page, name):
+    if os.environ.get("GITHUB_EVENT_NAME") == "pull_request" and os.getenv("RUNNER_TEMP"):
+        folder = Path(os.environ["RUNNER_TEMP"]) / "overview"
+        folder.mkdir(exist_ok=True)
+        page.screenshot(path=folder / f"mossterm-{name}.png", mask=[page.locator(".xterm-rows")],
+                        mask_color="#14211e")
+
+
+def check_session_bar(page):
+    page.set_viewport_size({"width": 842, "height": 697})
+    expect(page.locator("#termTabShell")).to_be_visible()
+    capture_layout(page, "toolbar")
+    # Geometry alone misses invisible overlays such as the native drag region.
+    blocked = page.evaluate("""() => {
+        const bar = document.querySelector('#mtBar').getBoundingClientRect();
+        const dirs = document.querySelector('.mt-directories').getBoundingClientRect();
+        const controls = ['termTabShell','termTabCodex','termTabResume','termNewShell','termSessions','mtLayout'];
+        return controls.flatMap(id => {
+            const el = document.getElementById(id), b = el.getBoundingClientRect();
+            const x = b.x + b.width / 2, y = b.y + b.height / 2, hit = document.elementFromPoint(x,y);
+            return b.width && x > dirs.right - 2 && y >= bar.top && y < bar.bottom && el.contains(hit)
+                ? [] : [{id, x, y, width:b.width, dirEnd:dirs.right, hit:hit?.id || hit?.className}];
+        });
+    }""")
+    assert not blocked, blocked
+    page.set_viewport_size({"width": 1180, "height": 740})
 
 
 def check(page, link, folder):
@@ -93,6 +122,7 @@ def check(page, link, folder):
     expect(get("#termResume")).to_have_attribute("title", "从本机 Codex 的会话列表中选择")
     get("#termShell").click()
     expect(get("#termState")).to_have_text("已连接", timeout=15000)
+    check_session_bar(page)
     get("#termScreen .xterm textarea").focus()
     page.keyboard.type("cat report.txt")
     page.keyboard.press("Enter")
@@ -173,6 +203,13 @@ def check(page, link, folder):
     expect(get("#mtStage")).to_be_hidden()
     child.locator("#termShell").click()
     expect(child.locator("#termState")).to_have_text("已连接", timeout=15000)
+    # The second directory owns a separate iframe, sharing the same top row.
+    session = child.locator("#termTabShell")
+    expect(session).to_be_visible()
+    top = get("#mtBar").bounding_box()
+    box = session.bounding_box()
+    assert top["y"] <= box["y"] < top["y"] + top["height"], (top, box)
+    session.click()
     child.locator("#termScreen textarea").focus()
     page.keyboard.type("echo CHILD_OK")
     page.keyboard.press("Enter")
@@ -221,14 +258,25 @@ def check_layout(page, link, folder):
     get("#mtLocal").click()
     get("#mtRoot").fill(str(directory))
     get("#mtConnect").click()
-    for name in ("plot.py", "output.md", "two.tsv"):
+    for name in ("plot.py", "output.md"):
         get("#tree .remote-open").filter(has_text=name).click()
+    expect(get("#fileView")).to_contain_text("RESULT_VIEW")
+    get("#tree .remote-open").filter(has_text="two.tsv").drag_to(get("#fileView"))
+    expect(get("#fileView tbody")).to_contain_text("5")
     expect(get(".mt-deck .mt-file-pane")).to_have_count(3)
     expect(get(".mt-deck .mt-strip")).to_have_count(3)
     expect(get(".mt-deck .mt-script-source")).to_have_value('print("editor")')
     get(".mt-tab-target").filter(has_text="output.md").click()
     expect(get(".mt-file-pane:visible")).to_have_count(2)
     expect(get("#fileView")).to_contain_text("RESULT_VIEW")
+    # Text must clear the arrow and folder even after the base tree CSS is applied.
+    assert get("#tree summary").first.evaluate("""el => {
+        const icon = getComputedStyle(el, '::after');
+        return parseFloat(getComputedStyle(el).paddingLeft) > parseFloat(icon.left) + parseFloat(icon.width);
+    }""")
+    footer = get(".mt-file-pane:has(.mt-script-source) [data-mt-field=fileFoot]")
+    assert footer.evaluate("el => el.clientHeight >= el.querySelector('[data-mt-field=fileHint]').offsetHeight")
+    capture_layout(page, "files")
     # Merge a file into a different group. A switch must flush even a pending save.
     tab = get(".mt-tab-target").filter(has_text="output.md")
     tab.drag_to(get(".mt-script-source"))
@@ -250,7 +298,29 @@ def check_layout(page, link, folder):
     get("#mtSwitch").click()
     get("#mtRecent .mt-recent").filter(has_text="workspace").first.click()
     expect(get("#fileTools")).to_contain_text("125%")
-    print("PASS independent views, tab drag, per-directory restoration and SVG zoom without automatic launch")
+    # Reuse the restored editor alongside a running Shell. Moving a draft
+    # changes its geometry only and must not write back to the directory.
+    page.set_viewport_size({"width": 1177, "height": 684})
+    get("#termShell").click()
+    expect(get("#termState")).to_have_text("已连接", timeout=15000)
+    # The last visible document in this group was plot.svg.
+    script = get(".mt-tab-target").filter(has_text="plot.py")
+    script.click()
+    source = get(".mt-script-source")
+    expect(source).to_be_visible()
+    source.fill('print("unsaved")')
+    expect(get(".mt-doc-tab[data-dirty]")).to_have_count(1)
+    script.drag_to(get("#termScreen .term-surface:visible"))
+    expect(source).to_have_value('print("unsaved")')
+    expect(get(".mt-doc-tab[data-dirty]")).to_have_count(1)
+    assert (directory / "plot.py").read_text() == 'print("editor")'
+    get("#termTabShell").click()
+    expect(get("#termState")).to_have_text("已连接")
+    expect(source).to_be_hidden()
+    script.click()
+    expect(source).to_have_value('print("unsaved")')
+    capture_layout(page, "workspace")
+    print("PASS independent views, tab drag, draft and PTY preservation, layout restore, SVG zoom")
 
 
 if __name__ == "__main__":

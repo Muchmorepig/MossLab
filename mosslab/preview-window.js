@@ -6,7 +6,7 @@
 window.mtPreviewWindow = (() => {
   const path = '/preview-window.html';
   const sessions = new Map(), bindings = new WeakMap();
-  const blocked = '无法打开独立预览。请允许本机弹出窗口，或点击「独立窗口」重试。';
+  const blocked = '无法打开独立预览。请允许本机弹出窗口，再点击 ↗ 重试。';
   const floating = pane => sessions.has(pane);
   function report(options) {
     if (options.onError) options.onError(blocked);
@@ -99,7 +99,6 @@ window.mtPreviewWindow = (() => {
         e.preventDefault(); dock(pane);
       }
     });
-    if (s.position && s.win.ipc?.postMessage) s.win.ipc.postMessage(JSON.stringify(s.position));
     const restore = preserveScroll(pane);
     s.mark = s.source.createComment('MossTerm preview');
     pane.before(s.mark);
@@ -120,7 +119,7 @@ window.mtPreviewWindow = (() => {
     }, 500);
   }
   function open(options) {
-    const {pane, screenX, screenY} = options;
+    const {pane} = options;
     options = {...bindings.get(pane)?.options, ...options};
     const active = sessions.get(pane);
     if (active) {
@@ -129,16 +128,13 @@ window.mtPreviewWindow = (() => {
     }
     if (options.valid && !options.valid()) return false;
     const source = pane.ownerDocument;
-    const position = Number.isFinite(screenX) && Number.isFinite(screenY) ?
-      [Math.round(screenX), Math.round(screenY)] : null;
-    let features = 'popup,width=940,height=760,resizable=yes';
-    if (position) features += ',left='+(position[0]-90)+',top='+(position[1]-16);
-    // Keep this synchronous with the initiating click/pointerup. Do not
+    const features = 'popup,width=940,height=760,resizable=yes';
+    // Open synchronously with the initiating click. Do not
     // replace the original pane until the same-origin URL has loaded.
     let win;
     try { win = source.defaultView.open(path, '_blank', features); } catch {}
     if (!win || win.closed) { report(options); return false; }
-    const s = {win, source, options, position};
+    const s = {win, source, options};
     sessions.set(pane, s);
     let checks = 0;
     function ready() {
@@ -164,66 +160,27 @@ window.mtPreviewWindow = (() => {
     bindings.get(pane)?.dispose();
     const doc = pane.ownerDocument;
     const button = doc.createElement('button');
-    const listeners = new AbortController(), opts = {signal:listeners.signal};
     button.type = 'button';
     button.className = 'mt-preview-pop';
-    button.title = '在独立窗口打开预览，也可拖动标题到窗口外';
-    button.setAttribute('aria-label','在独立窗口打开预览');
+    button.title = '在独立窗口打开预览';
+    button.setAttribute('aria-label',button.title);
     button.textContent = '↗';
-    button.addEventListener('click', () => open({pane}), opts);
+    button.onclick = () => open({pane});
     const back = doc.createElement('button');
     back.type = 'button';
     back.className = 'mt-preview-dock';
     back.title = '收回预览 (Esc)';
     back.textContent = '收回预览';
-    back.addEventListener('click', () => dock(pane), opts);
+    back.onclick = () => dock(pane);
     const actions = handle.querySelector('.file-actions-end');
     if (actions) actions.prepend(button, back);
     else if (handle.lastElementChild) handle.lastElementChild.before(button, back);
     else handle.append(button, back);
-    handle.classList.add('mt-preview-grip');
-    let drag;
-    function cancel() {
-      if (!drag) return;
-      drag.tip?.remove();
-      drag = null;
-      handle.classList.remove('mt-preview-grabbing');
-    }
-    handle.addEventListener('pointerdown', e => {
-      if (floating(pane) || !e.isPrimary || e.button !== 0 ||
-          e.target.closest('button,input,a,select,textarea,[contenteditable]')) return;
-      handle.setPointerCapture(e.pointerId);
-      drag = {id:e.pointerId, x:e.clientX, y:e.clientY};
-    }, opts);
-    function outside(e) {
-      const win = handle.ownerDocument.defaultView;
-      return e.clientX < 0 || e.clientX >= win.innerWidth || e.clientY < 0 || e.clientY >= win.innerHeight;
-    }
-    handle.addEventListener('pointermove', e => {
-      if (!drag || e.pointerId !== drag.id || Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<6) return;
-      if (!drag.tip) {
-        handle.classList.add('mt-preview-grabbing');
-        drag.tip = handle.ownerDocument.createElement('span');
-        drag.tip.className = 'mt-preview-drop';
-        (pane.closest('dialog') || handle.ownerDocument.body).append(drag.tip);
-      }
-      drag.tip.textContent = outside(e) ? '松开以独立预览' : '拖出窗口以独立预览';
-    }, opts);
-    handle.addEventListener('pointerup', e => {
-      if (!drag || e.pointerId !== drag.id) return;
-      const pop = outside(e) && Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>=6;
-      cancel();
-      if (pop) open({pane, screenX:e.screenX, screenY:e.screenY});
-    }, opts);
-    handle.addEventListener('lostpointercapture',cancel,opts);
-    handle.addEventListener('pointercancel',cancel,opts);
     function dispose() {
       if (bindings.get(pane)?.dispose !== dispose) return;
-      cancel();
       bindings.delete(pane);
-      listeners.abort();
+      button.onclick = back.onclick = null;
       button.remove(); back.remove();
-      handle.classList.remove('mt-preview-grip');
       dock(pane);
     }
     bindings.set(pane, {options, dispose});
@@ -237,18 +194,27 @@ window.mtPreviewWindow = (() => {
     const home = document.getElementById('mtHome');
     const read = document.getElementById('mtRead');
     const hint = document.getElementById('mtReadHint');
+    let previousHint;
     attach({
       pane, handle:pane.querySelector('.mt-dialog-heading'),
       valid:() => pane.open,
-      onError:reason => { hint.textContent = reason; },
+      onError(reason) {
+        if (hint.textContent !== reason) previousHint = hint.textContent;
+        hint.textContent = reason;
+      },
+      onFloat() {
+        if (hint.textContent === blocked) hint.textContent = previousHint;
+      },
       onDock() {
         if (!home.hidden && !pane.open) pane.showModal();
       }
     });
     read.addEventListener('click', e => {
-      if (!floating(pane)) return;
+      const active = sessions.get(pane);
+      if (!active) return;
       e.preventDefault(); e.stopImmediatePropagation();
-      open({pane});
+      if (active.win.closed) dock(pane, false);
+      else active.win.focus();
     }, true);
   }, {once:true});
   window.addEventListener('pagehide', dockAll);

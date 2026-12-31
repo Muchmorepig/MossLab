@@ -99,6 +99,68 @@
   position:relative;
   width:clamp(190px,var(--mt-width,clamp(220px,20vw,340px)),min(42vw,560px));
 }
+#mtWorkspace.mt-unified {
+  --mt-tree-size:clamp(190px,var(--mt-width,clamp(190px,17.3vw,226px)),min(42vw,560px))
+}
+#mtWorkspace.mt-unified #server #projectFiles {
+  padding:0 6px;background:var(--mt-chrome);color:var(--ml-ink)
+}
+@media(min-width:761px) {
+  #mtWorkspace.mt-unified #server #projectFiles {width:var(--mt-tree-size)}
+}
+#mtWorkspace.mt-unified #server .files-head {
+  min-height:36px;padding:3px 1px;flex:none;border-bottom:1px solid var(--ml-line)
+}
+#mtWorkspace.mt-unified #server #treeLocation {
+  display:flex;align-items:center;justify-content:start;gap:4px;overflow:hidden;
+  padding:4px 6px;background:transparent;border:0;border-radius:5px;color:var(--ml-ink)
+}
+#mtWorkspace.mt-unified #server #treeLocation:hover {background:var(--ml-hover)}
+#mtWorkspace.mt-unified #server #treeFolder {display:block;font:600 12.5px/20px system-ui,sans-serif}
+#mtWorkspace.mt-unified #server #treeLocation > svg {width:13px;height:13px;flex:none;color:var(--ml-muted)}
+#mtWorkspace.mt-unified #server #refreshTree {
+  display:grid;place-items:center;width:26px;height:26px;padding:0;border:0;color:var(--ml-muted)
+}
+#mtWorkspace.mt-unified #server #refreshTree svg {width:15px;height:15px}
+#mtWorkspace.mt-unified #server #tree {border:0;scrollbar-width:thin;padding-block:5px}
+#mtWorkspace.mt-unified #server .branches {
+  padding-left:8px;margin-left:8px;border-color:color-mix(in srgb,var(--ml-line) 72%,transparent)
+}
+#mtWorkspace.mt-unified #tree > details > .branches {margin-left:1px;padding-left:3px;border:0}
+#mtWorkspace.mt-unified #server :is(.remote-open,summary,.leaf) {
+  display:block;min-width:0;width:100%;padding:4px 5px;border:0;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis;font:400 12.5px/20px system-ui,sans-serif;
+  color:var(--ml-ink);text-decoration:none;border-radius:5px
+}
+#mtWorkspace.mt-unified #server #tree summary {
+  padding-inline:33px 25px;font-weight:500;list-style:none;position:relative
+}
+#mtWorkspace.mt-unified #server summary::before {
+  content:"";position:absolute;top:50%;left:4px;width:5px;height:5px;
+  border:solid var(--ml-muted);border-width:0 1px 1px 0;transform:translateY(-50%) rotate(-45deg)
+}
+#mtWorkspace.mt-unified #server details[open] > summary::before {
+  transform:translateY(-65%) rotate(45deg)
+}
+#mtWorkspace.mt-unified #server summary::after {
+  content:"";position:absolute;top:50%;left:14px;width:13px;height:10px;
+  transform:translateY(-50%);background:var(--ml-muted);
+  clip-path:polygon(0 0,38% 0,54% 20%,100% 20%,100% 100%,0 100%,0 0,
+    8% 10%,8% 90%,92% 90%,92% 30%,50% 30%,34% 10%,8% 10%)
+}
+#mtWorkspace.mt-unified #server :is(summary,.remote-row):is(:hover,:focus-within) {background:var(--ml-hover)}
+#mtWorkspace.mt-unified #server .remote-row:has(.remote-open[aria-current]) {
+  background:var(--ml-active-tab,var(--ml-hover))
+}
+#mtWorkspace.mt-unified #server .remote-open[aria-current] {
+  color:var(--ml-accent);font-weight:550;background:transparent
+}
+#mtWorkspace.mt-unified #tree .remote-path {width:24px;height:24px}
+#mtWorkspace.mt-unified #tree .remote-path svg {width:14px;height:14px}
+/* Keep the path target in the tab order with no shift on hover. */
+@media(hover:hover) and (pointer:fine) {
+  #mtWorkspace.mt-unified #tree :is(summary,.remote-row):not(:hover,:focus-within) .remote-path {opacity:0}
+}
 #mtBar #mtTree[aria-expanded=true] {color:var(--ml-primary)}
 #mtTreeTools,#mtTreeNote,#mtGrip {display:none}
 #mtBody #mtTreeTools {display:flex;gap:2px;align-items:center;padding:0 0 5px;justify-content:space-between}
@@ -108,6 +170,17 @@
   stroke-linecap:round;stroke-linejoin:round}
 #mtBody #mtTreeTools button:is(:hover,:focus-visible,[aria-pressed=true]) {
   color:var(--ml-accent);background:var(--ml-hover)
+}
+/* Secondary actions stay at the foot of the tree, away from the rows. */
+#mtWorkspace.mt-unified #mtTreeTools {
+  order:1;flex:none;gap:0;height:32px;padding:0;border-top:1px solid var(--ml-line)
+}
+#mtWorkspace.mt-unified #mtTreeTools button {width:26px;height:26px}
+#mtWorkspace.mt-unified #mtTreeTools svg {width:15px;height:15px}
+@media(pointer:coarse) {
+  #mtWorkspace.mt-unified #server :is(.remote-open,summary,.leaf) {padding-block:8px}
+  #mtWorkspace.mt-unified #mtTreeTools {height:40px}
+  #mtWorkspace.mt-unified #mtTreeTools button {width:36px;height:36px}
 }
 #mtBody #mtTreeNote:not([hidden]) {display:block;color:var(--ml-muted);font-size:12px;padding:3px 4px 6px;overflow-wrap:anywhere}
 #mtBody #mtGrip {display:grid;place-items:center;position:absolute;inset:0 0 0 auto;

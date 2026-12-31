@@ -1,19 +1,12 @@
-.mt-preview-grip {cursor:grab;touch-action:none;user-select:none}
-.mt-preview-grip.mt-preview-grabbing {cursor:grabbing}
-.mt-preview-grip :is(.mt-preview-pop,.mt-preview-dock) {
+:is(.mt-dialog-heading,.file-heading) :is(.mt-preview-pop,.mt-preview-dock) {
   flex:none;align-items:center;justify-content:center;background:transparent;
   border:1px solid transparent;border-radius:6px;color:var(--ml-muted);height:30px;
   line-height:1;white-space:nowrap
 }
-.mt-preview-grip .mt-preview-pop {display:inline-flex;width:30px;padding:0;font-size:20px}
-.mt-preview-grip .mt-preview-dock {display:none;font-size:13px;padding:0 10px}
-.mt-preview-grip :is(.mt-preview-pop,.mt-preview-dock):hover {color:var(--ml-accent);background:var(--ml-hover)}
-#mtReadDialog .mt-preview-grip h2 {flex:1;min-width:0}
-.mt-preview-drop {
-  position:fixed;z-index:120;pointer-events:none;top:18px;left:50%;transform:translateX(-50%);
-  padding:8px 15px;border-radius:8px;border:1px solid var(--ml-line);
-  font-size:13px;background:var(--ml-paper);color:var(--ml-ink);box-shadow:0 4px 19px #152c2030
-}
+:is(.mt-dialog-heading,.file-heading) .mt-preview-pop {display:inline-flex;width:30px;padding:0;font-size:20px}
+:is(.mt-dialog-heading,.file-heading) .mt-preview-dock {display:none;font-size:13px;padding:0 10px}
+:is(.mt-dialog-heading,.file-heading) :is(.mt-preview-pop,.mt-preview-dock):hover {color:var(--ml-accent);background:var(--ml-hover)}
+#mtReadDialog .mt-dialog-heading h2 {flex:1;min-width:0}
 body.mt-preview-child {
   display:flex;flex-direction:column;overflow:hidden;margin:0;padding:0;min-width:0;
   width:100dvw;max-width:none;height:100dvh;background:var(--ml-paper);color:var(--ml-ink)
@@ -26,9 +19,8 @@ body.mt-preview-child > :is(#mtReadDialog[open],#remotePreview,.mt-file-pane) {
   margin:0;border:0;border-radius:0;box-shadow:none;max-width:none;
   max-height:none;min-height:0;min-width:0;overflow:hidden
 }
-.mt-preview-child .mt-preview-grip {cursor:default;touch-action:auto}
-.mt-preview-child .mt-preview-grip .mt-preview-dock {display:inline-flex;color:var(--ml-accent);border-color:var(--ml-line)}
-.mt-preview-child .mt-preview-grip :is(.mt-preview-pop,#mtReadClose,#fileClose,#fileResult,
+.mt-preview-child :is(.mt-dialog-heading,.file-heading) .mt-preview-dock {display:inline-flex;color:var(--ml-accent);border-color:var(--ml-line)}
+.mt-preview-child :is(.mt-dialog-heading,.file-heading) :is(.mt-preview-pop,#mtReadClose,#fileClose,#fileResult,
   #fileTreeToggle,#fileSearchAgain,[data-mt-field=fileClose],[data-mt-field=fileResult],
   [data-mt-field=fileTreeToggle],[data-mt-field=fileSearchAgain]) {display:none!important}
 .mt-preview-child .file-heading {display:flex}
