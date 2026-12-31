@@ -12,7 +12,7 @@
 #researchTabs [role=tab][aria-selected=true] {
   color:var(--ml-accent,#205738); box-shadow:inset 0 -2px currentColor; font-weight:650;
 }
-#pendingCount {
+#pendingCount,#lessonCount {
   font:600 12px/1.6 system-ui; padding-inline:6px; border-radius:20px;
   background:var(--ml-hover,#dfead8); color:var(--ml-accent,#205738);
 }
@@ -170,7 +170,7 @@
 #projectSidebar button[aria-selected=true] {
   background:var(--tint); color:var(--accent); font-weight:650;
 }
-#projectSidebar #pendingCount { margin-left:auto; font-variant-numeric:tabular-nums; }
+#projectSidebar :is(#pendingCount,#lessonCount) { margin-left:auto; font-variant-numeric:tabular-nums; }
 #projectSidebar #projectPersonal { margin-top:auto; font-weight:600; color:var(--sub); }
 #projectSidebar #projectValidation { margin-bottom:18px; }
 #overview #projectMenuToggle { display:none; }

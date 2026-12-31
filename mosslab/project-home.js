@@ -2,7 +2,7 @@
 
 const projectHome=(()=>{
   const {kinds,eligible,extract,grounded,key,compose}=ProjectSuggestions;
-  const views={summary:'projectSummary',memory:'memory',review:'projectReview',history:'projectHistory',edit:'briefForm'};
+  const views={summary:'projectSummary',memory:'memory',review:'projectReview',lessons:'projectLessons',history:'projectHistory',edit:'briefForm'};
   const tabs=[...$('projectTabs').querySelectorAll('[role=tab]')];
   const initials=()=>({schema:1,enabled:true,suggestions:[],notes:[],handled:[]});
   const formatDate=new Intl.DateTimeFormat('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',year:'numeric'});
@@ -50,6 +50,7 @@ const projectHome=(()=>{
     }
     toggleMenu(false,narrow.matches&&sidebar.contains(document.activeElement));
     if(next==='summary')summary();
+    if(requested==='lessons')window.experience.show();
     if(requested==='review')window.evidenceReviews?.section(section,data.suggestions.length);
   }
   tabs.forEach((button,index)=>{
@@ -64,12 +65,10 @@ const projectHome=(()=>{
       tabs[pos].focus();
     };
   });
-  for(const id of ['projectPersonal','projectExperience']){
-    $(id).onclick=()=>{
-      toggleMenu(false,narrow.matches);
-      window.personalSpace.open(active,id==='projectExperience'?'experience':undefined);
-    };
-  }
+  $('projectPersonal').onclick=()=>{
+    toggleMenu(false,narrow.matches);
+    window.personalSpace.open(active);
+  };
   $('projectValidation').onclick=()=>{
     toggleMenu(false);
     choosePanel('research');
@@ -313,6 +312,7 @@ const projectHome=(()=>{
   function open(snapshot){
     snoozed.clear();watching=expanded=false;
     $('projectDetails').open=false;sidebar.scrollTop=0;
+    window.experience.open();
     window.resultBook.open();
     window.evidenceReviews?.open();
     view='summary';queue=Promise.resolve();review=version=null;
@@ -326,6 +326,7 @@ const projectHome=(()=>{
   }
   function leave(){
     window.evidenceReviews?.leave();
+    window.experience.leave();
     window.resultBook.leave();
     snoozed.clear();$('agendaList').replaceChildren();
     $('focusOpen').onclick=$('focusLater').onclick=null;
@@ -638,6 +639,6 @@ const projectHome=(()=>{
     }catch(e){if(task===digest)stat('digestStatus','整理失败。'+e.message)}
     finally{if(task===digest)$('digestChoices').inert=$('digestModel').disabled=$('digestConnect').disabled=$('runDigest').disabled=false}
   };
-  return {open,leave,refresh,show,currentView:()=>view,saved,propose,learn,updateAgenda,editing:()=>$('reviewDialog').open,
+  return {open,leave,refresh,show,currentView:()=>view,saved,propose,learn,updateAgenda,editing:()=>$('reviewDialog').open||window.experience.editing(),
     notes:()=>data?.notes||[],saveNotes:notes=>write(d=>({...d,notes}))};
 })();

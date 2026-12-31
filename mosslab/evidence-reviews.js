@@ -127,6 +127,7 @@ window.evidenceReviews=(()=>{
       if(read.unresolved)box.append(text('p','待核对　'+read.unresolved));
       box.append(text('strong',decisions[read.decision]));
       if(read.opinion)box.append(text('p',read.opinion));
+      box.append(link('提炼经验',()=>window.experience.extractReview(read)));
       show('erPreview',!read.memory_revision&&read.decision==='agree'&&read.id===last?.id);
       stat('erRecordedInfo',read.memory_revision?'已追加到课题记忆 v'+read.memory_revision:'仅存于复评记录');
     }else{
@@ -473,6 +474,14 @@ window.evidenceReviews=(()=>{
       const saved=rows.find(r=>r.id===result.saved_id);
       select(s.key,saved);
       message(saved.seq<=s.base?'内容相同，未重复保存。':'已保存复评，课题记忆未改动。');
+      if(saved.seq>s.base){
+        const current=state;
+        window.experience.reviewSaved(saved).then(added=>{
+          if(added&&visibleState(current))message('已保存复评，已生成一条待确认的研究经验。课题记忆未改动。');
+        }).catch(err=>{
+          if(visibleState(current))message('复评已保存。未生成经验，请到研究经验页重新整理。'+err.message);
+        });
+      }
     }catch(err){
       if(!visibleState(s))return;
       message(err.message);
@@ -535,5 +544,5 @@ window.evidenceReviews=(()=>{
       if(visibleState(s))$('erCancelMemory').disabled=s.busy=false;
     }
   };
-  return {open,leave,section,hypothesesChanged,editing,attachResult,fromHypothesis};
+  return {open,leave,section,hypothesesChanged,editing,attachResult,fromHypothesis,records:()=>rows};
 })();

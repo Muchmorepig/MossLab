@@ -1,0 +1,117 @@
+/* The project page scrolls inside the desktop layout, including in a split pane. */
+#projectLessons {
+  container-type:inline-size; font-size:14px; line-height:1.65;
+  --wash:var(--ml-soft,#f5f7f2); --note:var(--hover);
+}
+#projectLessons :where(section,div,span,p,dl,dd,dt,h1,h2,h3,label,article) { min-width:0; margin:0; }
+#overview #projectLessons h1 { display:block; font-size:clamp(21px,2.35vw,25px); white-space:normal; }
+#projectLessons h2 { margin:6px 0 0; font-size:19px; line-height:1.55; }
+#projectLessons h3 { font-size:15px; }
+#projectLessons p { white-space:pre-wrap; }
+#projectLessons :is(h2,h3)+p { margin-top:5px; }
+#projectLessons button {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px; min-width:0;
+  padding:5px 9px; min-height:32px; max-width:100%; color:var(--sub); background:none;
+  font-size:13px; font-weight:500; line-height:1.5; border:1px solid transparent; border-radius:7px;
+  white-space:normal; overflow-wrap:anywhere;
+}
+#projectLessons button:enabled:hover { color:var(--accent); background:var(--hover); }
+#projectLessons button:disabled { opacity:.58; cursor:default; }
+#projectLessons .ml-outline { border-color:var(--edge); padding:7px 12px; color:inherit; }
+#projectLessons button.primary {
+  padding:8px 14px; background:var(--ml-primary,#266148); color:var(--ml-on-primary,white); font-weight:600;
+}
+#projectLessons button.primary:enabled:hover { background:var(--ml-primary-hover,#184c38); color:var(--ml-on-primary,white); }
+#projectLessons button.ml-link { color:var(--accent); padding-inline:2px; }
+#projectLessons button.ml-link:hover { background:none; text-decoration:underline; text-underline-offset:3px; }
+#projectLessons :is(.ml-pair,.ml-tools,.ml-meta,.ml-kind,.ml-notice,dt) {
+  display:flex; align-items:center; flex-wrap:wrap; gap:6px 9px;
+}
+#projectLessons .ml-pair { justify-content:space-between; }
+#projectLessons .ml-tools { gap:6px; }
+#projectLessons .ml-title { margin-bottom:13px; }
+#projectLessons .ml-heading { display:grid; justify-items:start; gap:4px; margin-bottom:17px; }
+#projectLessons .ml-sub { color:var(--sub); font-size:13px; font-weight:400; }
+#projectLessons .ml-stack { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; }
+#projectLessons .ml-tabs { display:flex; gap:24px; border-bottom:1px solid var(--edge); margin-bottom:17px; }
+#projectLessons .ml-tabs button { padding:7px 0 10px; border:0; border-radius:0; font-size:14px; }
+#projectLessons .ml-tabs button[aria-pressed=true] { box-shadow:inset 0 -2px currentColor; color:var(--accent); font-weight:650; }
+#projectLessons .ml-tabs button span { border-radius:7px; font:500 12px/19px system-ui; padding:0 6px; background:var(--side); }
+#projectLessons .ml-tabs [aria-pressed=true] span { background:var(--tint); }
+#projectLessons .ml-box { padding:17px 20px; border:1px solid var(--edge); border-radius:12px; background:var(--paper); }
+@supports (background:color-mix(in srgb,white,black)) {
+  #projectLessons { --note:color-mix(in srgb,var(--hover) 69%,var(--paper)); }
+  #projectLessons .ml-active { border-color:color-mix(in srgb,var(--accent) 20%,var(--edge)); }
+}
+#projectLessons .ml-fold { padding:0; overflow:hidden; }
+#projectLessons .ml-fold button {
+  width:100%; justify-content:space-between; text-align:left; padding:14px 20px; gap:12px; color:inherit; border-radius:11px;
+}
+#projectLessons .ml-fold button>span { display:grid; gap:5px; }
+#projectLessons .ml-fold strong { font-weight:600; font-size:15px; }
+#projectLessons .ml-meta { font-size:13px; color:var(--sub); font-weight:400; }
+#projectLessons :is(.ml-kind,.ml-meta strong) { gap:6px; color:var(--accent); font-weight:600; }
+#projectLessons .ml-meta em { font-style:normal; color:var(--ml-warning,#88500c); }
+#projectLessons :is(.ml-meta,.ml-link,dt) svg { width:15px; height:15px; }
+#projectLessons .ml-inset {
+  display:flex; align-items:flex-start; gap:11px; padding:13px 15px; border-radius:9px;
+  background:var(--note); margin:13px 0 16px; line-height:1.75;
+}
+#projectLessons .ml-inset svg { color:var(--accent); margin-top:3px; }
+#projectLessons .ml-inset b { color:var(--accent); font-size:13px; }
+#projectLessons dl { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:10px 19px; font-size:13px; }
+#projectLessons dt { flex-wrap:nowrap; color:var(--sub); align-self:start; }
+#projectLessons dd { white-space:pre-wrap; }
+#projectLessons .ml-old { padding:14px; background:var(--wash); border-radius:8px; margin:12px 0; }
+#projectLessons .ml-old dl { margin-top:12px; }
+#projectLessons .ml-bar { border-top:1px solid var(--edge); padding-top:14px; margin-top:18px; }
+#projectLessons .ml-bar .ml-tools:last-child { margin-left:auto; }
+#projectLessons .ml-empty { display:grid; justify-items:center; gap:10px; padding:50px 10px; text-align:center; }
+#projectLessons .ml-footer { margin-top:12px; }
+#projectLessons .ml-notice { padding:9px 12px; color:var(--accent); background:var(--tint); font-size:13px; border-radius:8px; }
+#projectLessons .ml-notice>span { flex:1 1 150px; }
+#projectLessons .ml-alert { color:var(--ml-error,#a33624); font-size:13px; }
+#projectLessons .ml-mine { padding:12px 16px; margin-left:10%; background:var(--side); border-radius:12px 12px 2px 12px; justify-self:end; }
+#projectLessons .ml-log { display:grid; gap:18px; border-left:1px solid var(--edge); margin-left:6px; }
+#projectLessons .ml-event { position:relative; padding-left:18px; }
+#projectLessons .ml-event::before {
+  content:""; position:absolute; width:9px; height:9px; border-radius:50%; left:-5px; top:6px; background:var(--accent);
+}
+#projectLessons summary { color:var(--accent); cursor:pointer; font-size:13px; margin:8px 0; }
+#projectLessons details p { margin-top:10px; }
+#overview #projectLessons label { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; font-size:13px; min-width:0; }
+#projectLessons label :is(textarea,input,select) {
+  display:block; width:100%; min-width:0; margin:0; padding:9px 10px; background:var(--paper);
+  font-family:inherit; font-weight:400; font-size:14px; line-height:1.5;
+  border-radius:7px; border:1px solid var(--edge); color:inherit;
+}
+#projectLessons label select { text-overflow:ellipsis; }
+#projectLessons label textarea { min-height:65px; resize:vertical; }
+#projectLessons .ml-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+#projectLessons .ml-options { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:9px; }
+#overview #projectLessons :is(.ml-choice,.ml-check) { display:flex; gap:9px; align-items:flex-start; font-size:14px; cursor:pointer; }
+#projectLessons .ml-choice { padding:14px 12px; border:1px solid var(--edge); border-radius:9px; }
+#projectLessons .ml-choice:has(:checked) { background:var(--tint); border-color:var(--accent); }
+#projectLessons .ml-choice b { display:block; margin-bottom:4px; }
+#projectLessons :is(.ml-choice,.ml-check) input { width:16px; height:16px; margin:3px 0 0; padding:0; accent-color:var(--accent); flex:none; }
+#projectLessons [data-cite] { padding:10px 12px; max-height:25vh; overflow:auto; background:var(--wash); border-radius:8px; }
+@container (max-width:580px) {
+  #projectLessons :is(.ml-grid,.ml-options) { grid-template-columns:minmax(0,1fr); }
+  #projectLessons .ml-tools { gap:4px; }
+  #projectLessons .ml-box:not(.ml-fold),#projectLessons .ml-fold button { padding:12px; }
+  #projectLessons .ml-inset { padding:10px; gap:7px; }
+  #projectLessons .ml-tabs { gap:14px; }
+  #projectLessons .ml-bar .ml-tools { justify-content:space-between; width:100%; }
+  #projectLessons h2 { font-size:17px; }
+}
+@container (max-width:420px) {
+  #projectLessons dl { grid-template-columns:minmax(0,1fr); gap:3px; }
+  #projectLessons dt:not(:first-child) { margin-top:7px; }
+  #projectLessons .ml-tabs { gap:6px; justify-content:space-between; }
+  #projectLessons .ml-tabs button { font-size:13px; gap:3px; }
+  #projectLessons .ml-inset>svg { display:none; }
+}
+@media (pointer:coarse) {
+  #projectLessons button,#projectLessons .ml-check { min-height:44px; }
+  #projectLessons label :is(textarea,input,select) { font-size:16px; }
+}

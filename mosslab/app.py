@@ -5,6 +5,7 @@ import binascii
 import chat
 import context_share
 import evidence_reviews
+import experience
 import secrets
 import io
 import json
@@ -152,6 +153,7 @@ class Handler(BaseHTTPRequestHandler):
                         "/project-home.js", "/project-home.css", "/project-suggestions.js", "/results.js", "/results.css",
                         "/hypothesis-history.js", "/hypothesis-history.css",
                         "/evidence-reviews.js", "/evidence-reviews.css",
+                        "/experience-core.js", "/experience-view.js", "/experience.js", "/experience.css",
                         "/workbench.css", "/chat.js", "/chat.css", "/chat-view.js",
                         "/chat-markdown.js", "/keybindings.js", "/shortcuts.js", "/shortcuts.css",
                         "/personal-core.js", "/personal-space.js", "/personal-chat.js", "/personal.css"}
@@ -195,6 +197,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {"error":"研究假设仅限本机工作台访问"})
         if self.path == "/api/research/evidence-reviews" and not origin:
             return self.reply(403, {"error":"假设复评仅限本机工作台访问"})
+        if self.path == "/api/research/experience" and not origin:
+            return self.reply(403, {"error":"研究经验仅限本机工作台访问"})
         if self.path == "/api/directory/test" and not origin:
             return self.reply(403, {"error":"请从本机工作台测试连接"})
         if self.headers.get_content_type() != "application/json":
@@ -233,6 +237,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(200, result)
                 if self.path == "/api/research/evidence-reviews":
                     result = evidence_reviews.run(db, obj, field)
+                    db.commit()
+                    return self.reply(200, result)
+                if self.path == "/api/research/experience":
+                    result = experience.run(db, obj)
                     db.commit()
                     return self.reply(200, result)
                 if self.path.startswith("/api/research/"):
@@ -311,6 +319,7 @@ if __name__ == "__main__":
         db.executescript((ROOT / "result_records.sql").read_text(encoding="utf-8"))
         db.executescript((ROOT / "hypothesis_history.sql").read_text(encoding="utf-8"))
         db.executescript((ROOT / "evidence_reviews.sql").read_text(encoding="utf-8"))
+        db.executescript((ROOT / "experience.sql").read_text(encoding="utf-8"))
         db.commit()
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print(f"苔序已启动：http://127.0.0.1:{server.server_port}\n项目数据库：{DATA / 'workspace.sqlite3'}", flush=True)
