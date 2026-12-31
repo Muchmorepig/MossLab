@@ -708,7 +708,7 @@ window.projectTerminal = (() => {
     dest.focus({preventScroll:true});
   }
   function minimize(restore=true) {
-    if(window.mossTerm?.mounted){ window.mossTerm.toggleTree();return; }
+    if(dockHost()){dockHost().toggleTerminal();return}
     split = pinned = returnToBar = false;
     expand(false);
     if (onPage()) choosePanel(previous);
@@ -793,7 +793,8 @@ window.projectTerminal = (() => {
       };
     } else if (id==='terminalToggle') {
       action = () => {
-        if (!available) choosePanel(onPage() ? previous : 'terminal');
+        if (dockHost())dockHost().toggleTerminal();
+        else if (!available) choosePanel(onPage() ? previous : 'terminal');
         else if (live.hidden) openSplit();
         else minimize();
       };
@@ -1150,6 +1151,7 @@ window.projectTerminal = (() => {
       (buffer && buffer.viewportY < buffer.baseY);
     // A failed tmux new-session can also exit nonzero. Retrying that
     // failure must never attach to the unrelated process that won the race.
+    const wasReady=s.ready;
     s.disconnected = disconnected && s.ready;
     s.ready = false;
     s.ended = true;
@@ -1163,8 +1165,15 @@ window.projectTerminal = (() => {
     }
     s.socket?.close();
     state(s,type,message);
+    if (session===s)$('termCollapse').hidden = false;
+    // Only hide a finished interactive SSH pane. Keep script results,
+    // failed connection attempts and output being selected or reviewed.
+    const host=dockHost();
+    if(host&&wasReady&&s.host!=='@local'&&!s.script&&!reading){
+      if(host.endSession(dockId(s)))return;
+      if(session===s&&!connected()){collapse();return}
+    }
     if (session!==s) return;
-    $('termCollapse').hidden = false;
     if (!s.script && autoCollapse.checked && !s.failed && !reading && !panes.split()) collapse();
   }
 

@@ -65,7 +65,10 @@ function createTermWorkspace({frame, command, display, child, key}) {
     refit();
     if(!$('termLive').hidden&&!frame.querySelector('.mt-file-pane:not([hidden])'))projectTerminal.focusTerminal();
   }
-  function toggleZen(){zen(!frame.classList.contains('mt-zen'))}
+  function toggleZen(){
+    if(frame.classList.contains('mt-reading'))window.mtDock?.exitReading();
+    else zen(!frame.classList.contains('mt-zen'));
+  }
   function exitZen(){if(frame.classList.contains('mt-zen'))zen(false)}
   $('mtZenExit').onclick=exitZen;
   function shortcut(e) {
@@ -81,7 +84,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
     if(!primary)return;
     frame.classList.toggle('mt-top-off',prefs.top===false);
     const selected=toolOrder().filter(id=>!hidden('hiddenTools',id));
-    rail.hidden=prefs.rail!==true||!selected.length;
+    rail.hidden=prefs.rail===false||!selected.length;
     for(const id of toolOrder()){
       const tool=tools.get(id);
       tool.hidden=!selected.includes(id);
@@ -264,7 +267,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
   function toggleLayout(key,label) {
     const row=textNode('label',label);
     row.className='mt-toggle';
-    const box=document.createElement('input');box.type='checkbox';box.checked=key==='rail'?prefs.rail===true:prefs[key]!==false;
+    const box=document.createElement('input');box.type='checkbox';box.checked=prefs[key]!==false;
     box.onchange=()=>save({[key]:box.checked});
     box.dataset.pref=key;
     row.append(box);list.append(row);
@@ -356,13 +359,14 @@ function createTermWorkspace({frame, command, display, child, key}) {
   $('mtLayout').onclick=$('mtSpaces').onclick=()=>openOptions();
   $('mtAdd').onclick=()=>openOptions('add');
   $('mtReset').onclick=()=>{
-    save({top:true,rail:false,order:[],tools:[],hiddenSpaces:[],hiddenTools:[]});renderOptions();
+    save({top:true,rail:true,order:[],tools:[],hiddenSpaces:[],hiddenTools:[]});renderOptions();
   };
   $('mtImmersive').onclick=()=>{
     options.close();win(visible()).mossTerm.toggleZen();
   };
   $('mtPreferences').onclick=()=>$('termSettings').click();
   $('mtStyle').onclick=()=>window.mossTermAppearance.open(frame.ownerDocument);
+  $('mtCodex').onclick=()=>window.mtDock?.codexMenu();
   $('mtSessions').onclick=()=>{
     if($('termLive').hidden)projectTerminal.show('terminal');
     else $('termSessions').click();

@@ -69,13 +69,113 @@ def check_preview_controls(page):
     expect(menu).to_be_focused()
 
 
+def check_reader_navigation(page):
+    page.evaluate(r"""async () => {
+    // Exercise two documents named "results.md" and a PDF without needing a
+    // second SSH session or a large binary fixture on the remote machine.
+    const saved = new Map(), q = s => pane.querySelector(s);
+    const pane = document.createElement('section');
+    pane.className = 'mt-file-pane mt-clean-viewer';
+    Object.assign(pane.style,{width:'760px',height:'460px'});
+    document.querySelector('#mtWorkspace .mt-deck').append(pane);
+    const tools = document.createElement('div'), view = document.createElement('div');
+    view.dataset.mtField = 'fileView';
+    tools.dataset.mtField = 'fileTools';
+    pane.append(view,tools);
+    let reader;
+    const open = id => {
+        reader?.dispose();
+        tools.replaceChildren();view.replaceChildren();view.scrollTop=0;
+        const dock = {readState:()=>saved.get(id),saveReadState:data=>saved.set(id,data)};
+        reader = fileContent.documentReader({pane,view,tools,dock,icon:()=>document.createElement('span')});
+    };
+    const verify = (ok, message) => {if(!ok)throw Error(message)};
+    const markdown = async id => {
+        open(id);
+        const text = new TextEncoder().encode([1,2,3,4,5,6].map(n =>
+            '#'.repeat(n)+' Section '+n+' '+('X'.repeat(n===6?80:1))+'\n\n'+
+            'Reading test paragraph.\n\n'.repeat(20)).join('\n'));
+        await fileContent.render({reader,file:{}}, 'md', text.buffer, text.length,
+            {view,tools,hint:document.createElement('span'),isCurrent:()=>true});
+    };
+    try {
+        await markdown('a/results.md');
+        q('.mt-outline-toggle').click();
+        const jumps = pane.querySelectorAll('.mt-outline-jump');
+        verify(jumps.length===6&&!q('select.md-outline'),'missing H1–H6 or duplicate dropdown');
+        verify(jumps[5].scrollWidth<=jumps[5].clientWidth+1,'long heading overflow');
+        jumps[4].click();reader.capture();
+        verify(saved.get('a/results.md').index===4&&view.scrollTop>100,'heading jump failed');
+        view.scrollTop=0;reader.capture();
+        verify(jumps[0].hasAttribute('aria-current'),'scroll tracking failed');
+        jumps[3].click();
+        q('.mt-outline-fold').click();
+        verify(!jumps[3].offsetHeight,'folding the root did not hide its descendants');
+        const top=view.scrollTop;
+        await markdown('b/results.md');
+        verify(q('.mt-outline').hidden&&view.scrollTop===0,'same-name state leaked');
+        await markdown('a/results.md');
+        verify(!q('.mt-outline').hidden&&
+            q('.mt-outline-fold').getAttribute('aria-expanded')==='false'&&
+            Math.abs(view.scrollTop-top)<3,'reading state was lost');
+        verify(!JSON.stringify(saved.get('a/results.md')).includes('Section'),'saved a heading');
+        pane.style.width='380px';
+        verify(getComputedStyle(q('.mt-outline')).position==='absolute','narrow panel not floating');
+        q('.mt-outline-jump').click();
+        verify(q('.mt-outline').hidden,'floating outline left open after jump');
+        open('book.pdf');
+        let page=1;
+        reader.pdf({numPages:10,getOutline:()=>[{title:'Results',dest:'result',items:[
+            {title:'Data',dest:[4]}, {title:'External',url:'https://example.invalid/'}]}],
+            getDestination:()=>[{num:3}],getPageIndex:()=>2},n=>{page=n;reader.turn(n)},1);
+        q('.mt-outline-toggle').click();
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+        verify(q('.mt-outline-jump').textContent==='Results'&&
+            pane.querySelectorAll('.mt-outline-jump')[2].disabled,'bad PDF bookmark handling');
+        q('.mt-outline-jump').click();
+        verify(page===3,'named bookmark did not resolve');
+        open('pages.pdf');
+        let calls=0;
+        reader.pdf({numPages:1000,getOutline:()=>null,getPage:async()=>{
+            calls++;
+            return {getViewport:()=>({width:60,height:70}),render:()=>({promise:Promise.resolve(),
+                cancel(){}}),cleanup(){}};
+        }},n=>reader.turn(n),1);
+        verify(!calls,'created thumbnails with the panel closed');
+        q('.mt-outline-toggle').click();
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+        verify(calls>0&&calls<10&&q('.mt-outline-page canvas'),'unbounded thumbnail rendering');
+        reader.turn(700);
+        verify(q('.mt-outline-page[aria-current]').textContent.includes('700'),'page did not follow');
+        q('.mt-outline-close').click();
+        verify(!q('.mt-outline-page'),'closed thumbnails retained');
+    } finally {reader?.dispose();pane.remove()}
+}""")
+    print("PASS H1–H6 navigation, isolated reading state, PDF bookmarks and bounded thumbnails")
+
+
 def check_ssh_preview(page, base):
+    check_reader_navigation(page)
     check_preview_controls(page)
+    pane = page.locator("#mtWorkspace .mt-file-pane:visible")
+    expect(pane.locator("select.md-outline")).to_have_count(0)
+    toggle = pane.locator(".mt-outline-toggle")
+    if toggle.get_attribute("aria-expanded") != "true":
+        toggle.click()
+    expect(pane.locator(".mt-outline-jump[aria-current]")).to_have_text("Approval test")
+    page.locator("#fileView").evaluate("el => el.scrollTop = 380")
     page.evaluate("window.savedPreview = document.querySelector('#mtWorkspace #fileView'); void 0")
     with page.expect_popup() as opened:
         page.locator("#mtWorkspace .mt-file-pane .mt-preview-pop").click()
     popup = opened.value
     expect(popup.locator(".mt-preview-child .mt-preview-dock")).to_be_visible()
+    background = popup.locator("body.mt-shared-bg > #mtWorkspaceForest")
+    expect(background).to_be_visible()
+    expect(background).to_have_css("pointer-events", "none")
+    popup.wait_for_function("""() => {
+        const canvas = document.getElementById('mtWorkspaceForest');
+        return canvas.width > 300 && canvas.getContext('2d').getImageData(1, 1, 1, 1).data[3] === 255;
+    }""")
     assert popup.url == base + "/preview-window.html"
     assert popup.evaluate("""() => !window.mossTerminalKey &&
         document.querySelector('[data-mt-field="fileView"]') === opener.savedPreview""")
@@ -85,8 +185,13 @@ def check_ssh_preview(page, base):
             Math.abs(r.height - innerHeight) <= 1;
     }"""), "Preview retained workspace pane offsets or dimensions"
     check_preview_controls(popup)
+    expect(popup.locator(".mt-outline-jump[aria-current]")).to_have_text("Approval test")
+    assert popup.locator("[data-mt-field=fileView]").evaluate("el => el.scrollTop > 200")
+    popup.locator(".mt-outline-jump").click()
+    assert popup.locator("[data-mt-field=fileView]").evaluate("el => el.scrollTop < 100")
     popup.get_by_role("button", name="源码", exact=True).click()
     expect(popup.locator("pre.remote-text")).to_contain_text("# Approval test")
+    expect(popup.locator(".mt-outline")).to_be_hidden()
     popup.locator(".mt-preview-dock").click()
     expect(page.locator("#mtWorkspace #fileView pre.remote-text")).to_contain_text("# Approval test")
     assert page.evaluate("document.querySelector('#mtWorkspace #fileView') === window.savedPreview")

@@ -9,6 +9,7 @@ function launcher(display={}) {
   const nodes=new Map(), events=[], calls=[];
   const node=()=>({
     children:[],dataset:{},style:{setProperty(k,v){this[k]=v}},
+    classList:{toggle(name,on){this[name]=on}},
     get valueAsNumber(){return Number(this.value)},
     append(...items){this.children.push(...items)},
     replaceChildren(...items){this.children=items},
@@ -39,6 +40,34 @@ function launcher(display={}) {
 }
 
 const flushed=()=>new Promise(resolve=>setImmediate(resolve));
+
+test('a shared forest defaults on for fresh workspaces and retains explicit background preferences',async()=>{
+  const {window,$,calls,ready}=launcher({forestMode:'natural',restoreLayout:true});
+  const shared=()=>$('mtWorkspace').classList['mt-shared-bg'];
+  await ready();
+  assert.equal($('mtPattern').value,'forest');
+  assert.equal($('mtBackgroundScope').value,'workspace');
+  assert.equal(shared(),true);
+  $('mtBackgroundScope').value='terminal';
+  $('mtBackgroundScope').onchange();
+  await flushed();
+  assert.deepEqual(calls,[['display',null,{backgroundGlobal:false}]]);
+  assert.equal(shared(),false);
+  await window.mossTermAppearance.reload({workspaceForest:true,background:'off',backgroundGlobal:false});
+  assert.equal($('mtPattern').value,'forest');
+  assert.equal($('mtBackgroundScope').value,'terminal');
+  await window.mossTermAppearance.reload({background:'off'});
+  assert.equal($('mtPattern').value,'off');
+  assert.equal($('mtBackgroundScope').disabled,true);
+  assert.equal(shared(),false);
+  await window.mossTermAppearance.reload({background:'wave'});
+  assert.equal(shared(),true);
+  assert.equal($('mtPattern').value,'wave');
+  $('mtStrength').value='0';
+  $('mtStrength').oninput();
+  assert.equal(shared(),false);
+  assert.equal(calls.length,1);
+});
 
 test('only built-in contour shapes can be restored, and preview is separate from saving',async()=>{
   const {window,$,events,calls,ready}=launcher({background:'url(https://invalid/)',strength:125});

@@ -140,22 +140,75 @@
 
 /* Shared terminal surfaces are moved between documents. The backdrop stays
    with the terminal and never participates in pointer or keyboard handling. */
-#mtHills,#mtStartHills,#mtTermHills,#mtStartForest,#mtLiveForest {display:none}
+#mtHills,#mtStartHills,#mtTermHills,#mtStartForest,#mtLiveForest,
+#mtWorkspaceForest,#mtWorkspaceHills {display:none}
 #mtWorkspace #termStart {position:relative}
-#mtWorkspace #mtStartHills,#mtWorkspace #termLive #mtTermHills {
+#mtWorkspace:not(.mt-shared-bg) #mtStartHills,
+#mtWorkspace:not(.mt-shared-bg) #termLive #mtTermHills {
   display:block;position:absolute;pointer-events:none;user-select:none;
   inset:auto 0 0 auto;z-index:1;width:min(77%,840px);height:min(40%,270px);
   color:var(--ml-accent);fill:none;stroke:currentColor;stroke-width:1.15;
   mask-image:linear-gradient(to right,transparent 12%,#000 77%,transparent);
   opacity:calc(.16 * var(--mt-strength,.42))
 }
-#mtWorkspace #termLive #mtTermHills {
+#mtWorkspace:not(.mt-shared-bg) #termLive #mtTermHills {
   color:var(--term-accent,#cbefb9);opacity:calc(.10 * var(--mt-strength,.42))
 }
-#mtWorkspace.mt-with-forest :is(#mtStartForest,#mtLiveForest) {
+#mtWorkspace.mt-with-forest:not(.mt-shared-bg) :is(#mtStartForest,#mtLiveForest) {
   display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none;
   user-select:none;z-index:1;opacity:var(--mt-forest-opacity,.055);
   mask-image:linear-gradient(to right,transparent 12%,#000 70%)
+}
+/* A single stage-sized illustration stays still behind every split. Set
+   the opacity of each paper surface, never that of text or images. */
+@media (forced-colors:none) and (not (prefers-reduced-transparency:reduce)) {
+  :is(#mtWorkspace.mt-shared-bg.mt-unified,body.mt-preview-child.mt-shared-bg) {
+    --mt-sheet:color-mix(in srgb,var(--ml-paper) calc(100% - 36% * var(--mt-wall-strength)),transparent);
+    --mt-shade:color-mix(in srgb,var(--mt-chrome) calc(100% - 16% * var(--mt-wall-strength)),transparent);
+    --mt-glass:color-mix(in srgb,var(--term-bg,#111e1c) calc(100% - 12% * var(--mt-wall-strength)),transparent);
+    & #mtStage,&.mt-preview-child {isolation:isolate;background:var(--ml-paper)}
+    &.mt-with-forest #mtWorkspaceForest,
+    & #mtWorkspaceHills:not([data-pattern=off]) {
+      display:block;position:absolute;inset:0;width:100%;height:100%;z-index:-1;
+      user-select:none;pointer-events:none
+    }
+    & #mtWorkspaceHills:not([data-pattern=off]) {
+      inset:auto 0 0;height:58%;fill:none;color:var(--ml-accent);stroke:currentColor;
+      stroke-width:1.15;opacity:.65
+    }
+    & #mtRail {background:var(--mt-shade)}
+    /* Drawers overlap the reading surface. Keep those opaque. */
+    @media(min-width:761px) {
+      & #mtBody #server #projectFiles {background:var(--mt-shade)}
+    }
+    & #mtBody #termStart {background:var(--mt-sheet)}
+    & #mtBody .mt-deck .mt-file-pane.mt-clean-viewer,
+    &.mt-preview-child > :is(.mt-file-pane.mt-clean-viewer,#mtReadDialog[open]) {
+      background:var(--mt-sheet);
+      & :is([data-mt-field=fileView],#mtReadContent) {background:transparent}
+      & :is([data-mt-field=fileView],#mtReadContent):has(.remote-md,.remote-text) {
+        background:linear-gradient(to right,transparent,
+          color-mix(in srgb,var(--ml-paper) 48%,transparent) 18% 80%,transparent)
+      }
+      & :is(#fileView,[data-mt-field=fileView]).mt-script-view {
+        background:color-mix(in srgb,var(--ml-paper) 56%,transparent)
+      }
+      & :is(.file-image,.file-pdf,#mtReadContent) > :is(img,canvas) {background:var(--ml-media,#e7ece6)}
+      & .remote-md img {background:var(--ml-paper)}
+    }
+    /* #termPanes covers the entire grid behind the document deck. Tint
+       just the actual PTYs including their fitting insets, never the area
+       behind a document. Preserve content-specific ANSI backgrounds. */
+    & #mtBody #termPanes {background:transparent}
+    & #mtBody #termScreen .term-surface {
+      background:var(--mt-glass);box-shadow:0 0 0 10px var(--mt-glass);
+      clip-path:inset(-7px -6px -5px -10px)
+    }
+    & #mtBody #termScreen .xterm,
+    & #mtBody #termScreen .xterm :is(.xterm-viewport,.xterm-screen,.xterm-rows) {
+      background-color:transparent!important
+    }
+  }
 }
 #mtAppearance,#mtReadDialog {
   width:min(360px,94vw);max-width:94vw;max-height:92dvh;overflow:auto;padding:20px;
@@ -177,6 +230,7 @@
 #mtAppearanceClose:hover,#mtReadDialog #mtReadClose:hover {background:var(--ml-hover)}
 #mtAppearance label {font-size:13px;display:flex;justify-content:space-between;margin:18px 0 6px}
 #mtAppearance small {display:block;margin-top:4px;color:var(--ml-muted);font-size:12px}
+#mtAppearance small[hidden] {display:none}
 #mtAppearance select {font-size:14px;color:var(--ml-ink);border:1px solid var(--ml-line);background:var(--ml-soft)}
 #mtAppearance input {height:28px;margin:0;padding:0;accent-color:var(--ml-accent)}
 #mtAppearanceNotice {font-size:13px;color:var(--ml-error,#a33624);overflow-wrap:anywhere}

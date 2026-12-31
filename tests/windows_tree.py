@@ -246,7 +246,7 @@ def startup_line(proc):
     return line
 
 
-def desktop_page(playwright, app, debug_port):
+def desktop_page(playwright, app, debug_port, *, standalone=False):
     # Connect to the application's own WebView2 target. No browser is launched.
     endpoint = f"http://127.0.0.1:{debug_port}"
     opener = build_opener(ProxyHandler({}))
@@ -258,7 +258,8 @@ def desktop_page(playwright, app, debug_port):
         try:
             with opener.open(endpoint + "/json/list", timeout=2) as response:
                 targets = [(t["url"], t.get("title", "")) for t in json.load(response) if t["type"] == "page"]
-            if any(target.match(url) and "MossLab" in title for url, title in targets):
+            name = "MossTerm" if standalone else "MossLab"
+            if any(target.match(url) and name in title for url, title in targets):
                 break
             diagnostic = f"available page targets: {ascii(targets)}"
         except (OSError, ValueError) as error:
@@ -286,7 +287,7 @@ def desktop_page(playwright, app, debug_port):
     page.on("pageerror", lambda e: print("WebView2 page error:", ascii(str(e)), flush=True))
     page.on("console", lambda m: print("WebView2 console:", ascii(m.text), flush=True)
             if m.type == "error" else None)
-    expect(page.locator("#createStart")).to_be_visible(timeout=15000)
+    expect(page.locator("#mtHome" if standalone else "#createStart")).to_be_visible(timeout=15000)
     return page
 
 

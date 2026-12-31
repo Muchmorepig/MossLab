@@ -58,7 +58,8 @@ window.mossForest=(()=>{
   function draw(canvas,scene,dark){
     const box=canvas.getBoundingClientRect(),w=box.width||canvas.parentElement.clientWidth,h=box.height||canvas.parentElement.clientHeight;
     if(!w||!h)return;
-    const d=Math.min(2,window.devicePixelRatio||1,3000/w,2000/h), W=1024,H=592;
+    const d=Math.min(2,canvas.ownerDocument.defaultView?.devicePixelRatio||1,3000/w,2000/h), W=1024,H=592;
+    const wide=canvas.id==='mtWorkspaceForest';
     canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);
     const c=canvas.getContext('2d'),ratio=w/h*H/W;
     if(!c)return;
@@ -124,10 +125,26 @@ window.mossForest=(()=>{
     [400,558,548,533,608,485,660,504,729,546,827,592,938,616,1028,660],
     [420,636,618,658,782,599,858,553,917,530,955,505,1028,472]
     ];
+    // The launcher reserves its left edge for actions. The workspace
+    // continues each ridge through the file tree and all document panes.
+    const left=wide?-8:380;
+    if(wide){
+      const slopes=[
+        [-8,194,82,253,149,242,240,286,280,268],
+        [-8,265,56,234,120,258,194,239,273,271],
+        [-8,255,73,287,146,319,248,310,314,333],
+        [-8,325,74,332,172,365,253,336,325,371],
+        [-8,321,89,347,151,379,238,391,283,379],
+        [-8,414,111,432,178,469,267,502,321,486],
+        [-8,438,62,459,128,489,249,526,305,555],
+        [-8,497,82,541,167,568,232,598,316,607]
+      ];
+      slopes.forEach((points,i)=>ridges[i].unshift(...points));
+    }
     ridges.forEach((line,j)=>{
       const path=crags(line,[1.2,.94,1.36,1,.81,.51,.45,.4][j]),ink=scene.ridges[j],sky=scene.mist;
       c.fillStyle=ink;
-      c.beginPath();c.moveTo(380,H+120);for(const [x,y] of path)c.lineTo(x,y);
+      c.beginPath();c.moveTo(left,H+120);for(const [x,y] of path)c.lineTo(x,y);
       c.lineTo(1030,H+120);c.fill();
       let next=0;
       for(const [x,y] of path){
@@ -141,7 +158,7 @@ window.mossForest=(()=>{
       }
       if(j===7){fir(888,548,94);fir(971,500,166);fir(1012,482,126);return}
       let wash=grad(c.createLinearGradient(0,[225,283,253,302,379,403,475][j],0,[330,375,390,453,508,576,602][j]),sky+'00',sky+alpha(80,38),sky+alpha(187,98));
-      c.fillStyle=wash;c.fillRect(380,0,660,H);
+      c.fillStyle=wash;c.fillRect(left,0,1040-left,H);
       for(let i=0;i<12;i++){
         const x=476+rnd()*627,y=[265,302,339,392,448,541,592][j]+20*(rnd()-.5)+Math.sin(x/61+j)*16;
         haze(x,y,80+rnd()*160,9+rnd()*39,sky+alpha(33,13))
@@ -153,18 +170,26 @@ window.mossForest=(()=>{
       const n=rnd()>.5?255:0;pixels.data[i]=pixels.data[i+1]=pixels.data[i+2]=n;pixels.data[i+3]=rnd()*(dark?6:9);
     }
     p.putImageData(pixels,0,0);fill(c.createPattern(paper,'repeat'));
-    fill(grad(c.createLinearGradient(415,0,795,0),base,base+'ed',base+'a5',base+'39',base+'00'));
+    if(wide){
+      // Let the mountain silhouettes show near the bottom. Fine print and
+      // toolbar labels in the sky region stay on the theme's paper colour.
+      fill(grad(c.createLinearGradient(0,0,0,H),base+'bd',base+'82',base+'26',base+'00'));
+    }else{
+      fill(grad(c.createLinearGradient(415,0,795,0),base,base+'ed',base+'a5',base+'39',base+'00'));
+    }
   }
 
   function mount(){
     const home=$('mtHome'),landscape=$('mtForest'),panel=$('mtWorkspace');
-    const start=landscape.cloneNode(),live=landscape.cloneNode();
+    const start=landscape.cloneNode(),live=landscape.cloneNode(),wide=landscape.cloneNode();
     start.id='mtStartForest';live.id='mtLiveForest';
     $('termScreen').after(live);
     $('termStart').append(start);
+    wide.id='mtWorkspaceForest';
+    $('mtStage').append(wide);
     const motion=window.matchMedia('(prefers-reduced-motion: reduce)');
-    let choice='theme',timer,frame;
-    const canvases=[landscape,start,live];
+    let choice='theme',timer,frame,host=window;
+    const canvases=new Set([landscape,start,live,wide]);
     const previous=new WeakMap();
     function paint(){
       clearTimeout(timer);
@@ -185,7 +210,7 @@ window.mossForest=(()=>{
         if(canvas.ownerDocument.hidden)continue;
         visible=true;
         const base=canvas===landscape?dim:dark;
-        const key=[canvas.clientWidth,canvas.clientHeight,window.devicePixelRatio,base,...scene.sky,scene.height].join('/');
+        const key=[canvas.clientWidth,canvas.clientHeight,canvas.ownerDocument.defaultView?.devicePixelRatio,base,...scene.sky,scene.height].join('/');
         if(previous.get(canvas)===key)continue;
         draw(canvas,scene,base);
         previous.set(canvas,key);
@@ -195,8 +220,11 @@ window.mossForest=(()=>{
       }
     }
     function schedule(){
-      cancelAnimationFrame(frame);
-      frame=requestAnimationFrame(paint);
+      // A detached WebView can remain visible after MossLab is minimized.
+      if(!host.closed)host.cancelAnimationFrame(frame);
+      const active=[...canvases].find(c=>!c.ownerDocument.hidden && c.clientWidth);
+      host=active?.ownerDocument.defaultView||window;
+      frame=host.requestAnimationFrame(paint);
     }
     const size=new ResizeObserver(schedule);
     for(const canvas of canvases)size.observe(canvas);
@@ -204,12 +232,27 @@ window.mossForest=(()=>{
     motion.addEventListener('change',schedule);
     document.addEventListener('visibilitychange',schedule);
     window.addEventListener('focus',schedule);
-    return (time,workspace,strength)=>{
+    function update(time,strength){
       choice=mode(time);
-      panel.classList.toggle('mt-with-forest',workspace&&strength>0);
       panel.style.setProperty('--mt-forest-opacity',String(strength*.0013));
       schedule();
+    }
+    // Share the clock and palette, but draw at each window's own size and DPI.
+    update.attach=doc=>{
+      const canvas=wide.cloneNode(), observer=new doc.defaultView.ResizeObserver(schedule);
+      doc.body.append(canvas);
+      canvases.add(canvas);
+      observer.observe(canvas);
+      doc.addEventListener('visibilitychange',schedule);
+      return ()=>{
+        doc.removeEventListener('visibilitychange',schedule);
+        observer.disconnect();
+        canvases.delete(canvas);
+        canvas.remove();
+        schedule();
+      };
     };
+    return update;
   }
   return {mount,mode,colors};
 })();

@@ -6,6 +6,8 @@ window.mossTerm=(()=>{
   const fragment=new URLSearchParams(location.hash.slice(1));
   const key=window.mossTerminalKey || fragment.get('terminal');
   const standalone=window.mossStartTerm || fragment.get('mode')==='mossterm';
+  const nativeFrame=window.mossNativeFrame===true && window===window.top;
+  delete window.mossNativeFrame;
   delete window.mossStartTerm;
   if(!key)return null;
   const child=window.mossSpace;
@@ -24,7 +26,7 @@ window.mossTerm=(()=>{
   async function command(action,p,fields={}){
     const payload={...fields,action};
     if(p)Object.assign(payload,{project:p.id,host:p.host,root:p.root});
-    const res=await fetch('/api/mossterm',{method:'POST',keepalive:!!fields.layout?.deck,
+    const res=await fetch('/api/mossterm',{method:'POST',keepalive:!!(fields.layout?.deck||fields.layout?.reading),
       headers:{'Content-Type':'application/json','X-MossLab-SSH':key},body:JSON.stringify(payload)});
     const data=await res.json();
     if(!res.ok)throw Object.assign(Error(data.error||'无法完成连接操作'),{sshSetup:data.ssh_setup===true});
@@ -224,8 +226,8 @@ window.mossTerm=(()=>{
     });
     doc.defaultView.addEventListener('pagehide',()=>{if(popup===doc)dock(false)},{once:true});
   }
-  // The Windows WebView owns an undecorated frame. In browser mode the browser
-  // continues to draw and operate its own window controls.
+  // Only the main Windows document receives the native flag. Ordinary
+  // browsers, nested workspaces and preview windows keep their own chrome.
   function closeDetached(win){
     if(!win || win.closed)return;
     try{
@@ -235,36 +237,73 @@ window.mossTerm=(()=>{
   }
   function installCaption(doc){
     const win=doc.defaultView;
-    if(!win.ipc?.postMessage)return;
-    const send=action=>{if(popup===doc)win.ipc.postMessage(action)};
+    if(!nativeFrame || !win.ipc?.postMessage)return;
+    const main=doc===document;
+    const send=action=>{
+      if(frame.ownerDocument===doc && (main || popup===doc))
+        win.ipc.postMessage(main?'mt-frame:'+action:action);
+    };
     doc.body.classList.add('mt-native');
     const bar=doc.getElementById('mtBar');
+    const close=doc.getElementById('mtWindowClose');
+    close.title=main?'关闭窗口':'关闭独立窗口并收回终端';
+    close.setAttribute('aria-label',close.title);
     const listeners=new AbortController(), options={signal:listeners.signal};
     doc.getElementById('mtMinimize').addEventListener('click',()=>send('minimize'),options);
     doc.getElementById('mtMaximize').addEventListener('click',()=>send('maximize'),options);
-    doc.getElementById('mtWindowClose').addEventListener('click',()=>dock(),options);
-    let origin;
-    bar.addEventListener('mousedown',e=>{
-      origin=e.button===0&&!e.target.closest('button,#mtCaption')?[e.clientX,e.clientY]:null;
-    },options);
-    bar.addEventListener('mousemove',e=>{
-      if(!origin||e.buttons!==1){origin=null;return}
-      if(Math.hypot(e.clientX-origin[0],e.clientY-origin[1])<3)return;
-      origin=null;send('drag');
-    },options);
-    bar.addEventListener('dblclick',e=>{
-      if(e.button===0&&!e.target.closest('button,#mtCaption'))send('maximize');
-    },options);
+    close.addEventListener('click',()=>main?send('close'):dock(),options);
+    function dragRegion(scope,nested=false){
+      let origin;
+      const blank=e=>{
+        if(!e.isTrusted || e.button!==0 ||
+          e.target.closest('button,input,textarea,select,a,[draggable=true],#mtCaption,.mt-doc-tab,.session-tab'))return false;
+        return !!e.target.closest('#mtBar,.mt-top-line') ||
+          (nested && e.target===scope && e.clientY<bar.getBoundingClientRect().height);
+      };
+      scope.addEventListener('mousedown',e=>{
+        origin=blank(e)?[e.clientX,e.clientY]:null;
+      },options);
+      scope.addEventListener('mousemove',e=>{
+        if(!origin||!e.isTrusted||e.buttons!==1){origin=null;return}
+        if(Math.hypot(e.clientX-origin[0],e.clientY-origin[1])<3)return;
+        origin=null;send('drag');
+      },options);
+      scope.addEventListener('mouseup',()=>{origin=null},options);
+      scope.addEventListener('dblclick',e=>{if(blank(e))send('maximize')},options);
+    }
+    dragRegion(frame);
+    // Additional directories paint the middle of the same title row.
+    // Bind their empty area in the owner, without exposing any IPC to them.
+    if(main)frame.addEventListener('load',e=>{
+      const view=e.target;
+      if(!view.matches?.('iframe.mt-child') || view.parentElement!==frame)return;
+      const childDoc=view.contentDocument;
+      if(!childDoc || childDoc.location.origin!==location.origin ||
+        childDoc.location.pathname!=='/mossterm-space.html')return;
+      const workspace=childDoc.getElementById('mtWorkspace');
+      if(!workspace)return;
+      childDoc.body.classList.add('mt-native-child');
+      dragRegion(workspace,true);
+    },{...options,capture:true});
+    const edges=[];
     for(const edge of ['n','e','s','w','ne','nw','se','sw']){
       const handle=doc.createElement('div');
       handle.className='mt-edge mt-'+edge;
       handle.style.cursor=edge+'-resize';
       handle.setAttribute('aria-hidden','true');
       handle.addEventListener('mousedown',e=>{
-        if(e.button===0){e.preventDefault();send('resize-'+edge)}
+        if(e.isTrusted&&e.button===0){e.preventDefault();send('resize-'+edge)}
       },options);
+      edges.push(handle);
       doc.body.append(handle);
     }
+    listeners.signal.addEventListener('abort',()=>{
+      for(const el of edges)el.remove();
+      doc.body.classList.remove('mt-native');
+      doc.documentElement.classList.remove('mt-maximized');
+      if(main)send('leave');
+    },{once:true});
+    if(main)send('enter');
     return listeners;
   }
   function mount(page,doc){
@@ -278,7 +317,6 @@ window.mossTerm=(()=>{
       doc.body.classList.add('mt-detached');
       linkWindow(doc);
       move(frame,doc.body);
-      caption=installCaption(doc);
     }else{
       document.body.classList.add('mt-only');
       move(frame,$('desk'));
@@ -288,6 +326,7 @@ window.mossTerm=(()=>{
     display.title='MossTerm · '+p.name;
     move(server,body);move(terminal,body);
     frame.hidden=terminal.hidden=server.hidden=false;
+    caption=installCaption(display);
     $('mtSwitch').hidden=!target;
     $('mtDock').hidden=!!target;
     $('mtKind').textContent=p.local_shell?'本机':'SSH · '+p.host;

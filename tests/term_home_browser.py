@@ -61,6 +61,8 @@ def check_home(page):
 
     get("#mtAppearanceButton").click()
     expect(get("#mtForestMode")).to_have_value("natural")
+    expect(get("#mtPattern")).to_have_value("forest")
+    expect(get("#mtBackgroundScope")).to_have_value("workspace")
     for mode in ("night", "dawn", "theme"):
         with page.expect_response(lambda response: response.url.endswith("/api/mossterm")
                                   and response.request.post_data_json.get("layout", {}).get("forestMode") == mode) as saved:
@@ -76,10 +78,6 @@ def check_home(page):
     get("#mtTheme").select_option(previous)
     expect(get("#mtTheme")).to_be_enabled()
     expect(get("#appTheme")).to_have_value(previous)
-    with page.expect_response(lambda response: response.url.endswith("/api/mossterm")
-                              and response.request.post_data_json.get("layout", {}).get("workspaceForest") is True) as saved:
-        get("#mtPattern").select_option("forest")
-    assert saved.value.json()["workspaceForest"] is True
     for pattern in ("off", "wave", "ridge"):
         with page.expect_response(lambda r: r.url.endswith("/api/mossterm")
                                   and r.request.post_data_json.get("layout", {}).get("background") == pattern) as saved:
@@ -89,7 +87,61 @@ def check_home(page):
         expect(get("#mtHills")).to_have_attribute("data-pattern", pattern)
         if pattern == "off":
             expect(get("#mtStrength")).to_be_disabled()
+            expect(get("#mtBackgroundScope")).to_be_disabled()
         else:
             expect(get("#mtStrength")).to_be_enabled()
+            expect(get("#mtBackgroundScope")).to_be_enabled()
+    with page.expect_response(lambda response: response.url.endswith("/api/mossterm")
+                              and response.request.post_data_json.get("layout", {}).get("workspaceForest") is True) as saved:
+        get("#mtPattern").select_option("forest")
+    assert saved.value.json()["workspaceForest"] is True
     get("#mtAppearanceClose").click()
     expect(get("#mtAppearance")).to_be_hidden()
+
+
+def check_workspace_background(page):
+    """A single landscape behind the live Markdown, script and terminal tiles."""
+    get = page.locator
+    forest = get("#mtStage > #mtWorkspaceForest")
+    expect(forest).to_be_visible()
+    expect(forest).to_have_css("pointer-events", "none")
+    expect(get("#mtLiveForest:visible, #mtStartForest:visible")).to_have_count(0)
+    page.wait_for_function("""() => {
+        const canvas = document.getElementById('mtWorkspaceForest');
+        return canvas.width > 300 && canvas.height > 150 &&
+            canvas.getContext('2d').getImageData(1, 1, 1, 1).data[3] === 255;
+    }""")
+    assert forest.evaluate("""canvas => canvas.offsetWidth === canvas.parentElement.clientWidth &&
+        canvas.offsetHeight === canvas.parentElement.clientHeight""")
+    expect(get(".mt-deck .mt-script-source")).to_be_visible()
+    assert get(".mt-deck .mt-file-pane:visible").evaluate_all("""panes => {
+        const ctx=document.createElement('canvas').getContext('2d');
+        const translucent=el=>{
+            ctx.clearRect(0,0,1,1);
+            ctx.fillStyle=getComputedStyle(el).backgroundColor;
+            ctx.fillRect(0,0,1,1);
+            return ctx.getImageData(0,0,1,1).data[3] < 255;
+        };
+        return panes.some(el=>el.querySelector('.remote-md')) &&
+               panes.some(el=>el.querySelector('.mt-script-source')) &&
+               panes.every(el=>translucent(el) && translucent(el.querySelector('[data-mt-field=fileView]')));
+    }""")
+    if get("#mtStyle").is_visible():
+        get("#mtStyle").click()
+    else:
+        get("#mtMore").click()
+        get(".mt-dock-menu").get_by_role("button", name="主题与背景").click()
+    expect(get("#mtPattern")).to_have_value("forest")
+    for enabled in (False, True):
+        with page.expect_response(lambda r: r.url.endswith("/api/mossterm") and
+                                  r.request.post_data_json.get("layout", {}).get("backgroundGlobal") is enabled) as saved:
+            get("#mtBackgroundScope").select_option("workspace" if enabled else "terminal")
+        prefs = saved.value.json()
+        assert prefs["backgroundGlobal"] is enabled and prefs["workspaceForest"] is True
+        if enabled:
+            expect(forest).to_be_visible()
+        else:
+            expect(forest).to_be_hidden()
+    get("#mtAppearanceClose").click()
+    expect(get("#fileView")).to_contain_text("RESULT_VIEW")
+    print("PASS one workspace landscape, translucent Markdown/editor and persistent terminal-only switch")

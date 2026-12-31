@@ -20,6 +20,12 @@ window.mtDock=(()=>{
   layer.append(marks,indicator,status,menu);
   const terminals=()=>window.projectTerminal.dock;
   const files=new Map(), handles=new Map();
+  let reader=null,folded=false,readingChanged=false,readingReady=Promise.resolve();
+  const ended=new Set(), reading=new Map();
+  const empty=make('div','mt-folded-empty');
+  empty.hidden=true;
+  empty.append(button('显示终端','恢复终端窗格',()=>toggleTerminal()));
+  layer.append(empty);
   const isFile=id=>id?.startsWith('f:');
   const isTerm=id=>/^[sc]\d$/.test(id);
   const sessions=()=>terminals().list();
@@ -53,17 +59,32 @@ window.mtDock=(()=>{
       file.body.project===target.id && file.body.host===target.host && file.body.root===target.root &&
       mosstermRelative(target.root,file.paths.absolute)===file.paths.relative;
   }
-  // Merge this one validated field into the directory's local preferences.
-  // Never persist a draft, shell text, credentials, or detached window handle.
+  // Keep navigation history independent of the tab layout. The bound
+  // workspace owns the relative paths. Never save document text or headings.
+  function remember(id,data){
+    if(!target||!files.has(id)||!data)return;
+    if(JSON.stringify(reading.get(id))===JSON.stringify(data))return;
+    reading.delete(id);reading.set(id,data);
+    readingChanged=true;clearTimeout(saveTimer);saveTimer=setTimeout(flush,260);
+  }
   function flush(){
     clearTimeout(saveTimer);
-    if(!target || !changed || !restore || restoring)return;
-    const project=target, scales={};
-    for(const [id,f] of files)if(f.zoom)scales[id]=f.zoom;
-    const deck=model.serialize(sessions().map(s=>s.id),scales);
-    changed=false;
-    writes=writes.then(()=>window.mossTerm.command('tree-layout',project,{layout:{deck}}))
-      .catch(()=>{if(target===project)notify('未能保存布局，仍可在本窗口使用。')});
+    if(!target||restoring)return;
+    const project=target,layout={};
+    if(restore&&changed){
+      const scales={};
+      for(const [id,f] of files)if(f.zoom)scales[id]=f.zoom;
+      layout.deck=model.serialize(sessions().map(s=>s.id),scales);
+    }
+    if(readingChanged){
+      while(reading.size>24||new TextEncoder().encode(JSON.stringify(Object.fromEntries(reading))).length>24576)
+        reading.delete(reading.keys().next().value);
+      layout.reading=Object.fromEntries(reading);
+    }
+    if(!Object.keys(layout).length)return;
+    changed=readingChanged=false;
+    writes=writes.then(()=>window.mossTerm.command('tree-layout',project,{layout}))
+      .catch(()=>{if(target===project)notify('未能保存布局或阅读进度，仍可在本窗口使用。')});
   }
   function save(){
     if(!target || restoring)return;
@@ -79,6 +100,8 @@ window.mtDock=(()=>{
   function select(id){
     if(!target||restoring)return;
     touched=true;
+    if(reader&&reader!==id)setReading(null);
+    if(!isFile(id)){folded=false;ended.delete(id)}
     if(isFile(id))frame.classList.remove('mt-output');
     const same=model.focus===id;
     if(!model.find(id))model.add(id);
@@ -106,22 +129,77 @@ window.mtDock=(()=>{
       (p.querySelector('.mt-script-source')||p.querySelector('[data-mt-field=fileView]')).focus({preventScroll:true});
     }
   }
+  function setReading(id){
+    reader=id;
+    frame.classList.toggle('mt-reading',!!reader);
+  }
+  function exitReading(){
+    if(reader){setReading(null);render();terminals().fit()}
+  }
+  function readFocus(id){
+    if(reader===id){exitReading();return}
+    const f=files.get(id);
+    if(!f||f.away||!f.viewer.pane.dataset.mtReadKind)return;
+    if(!$('mtShade').hidden)$('mtShade').click();
+    if(frame.classList.contains('mt-zen'))window.mossTerm.exitZen();
+    select(id);setReading(id);render();terminals().fit();
+  }
+  function focusFile(){
+    const id=isFile(model.focus)?model.focus:
+      (files.has(showing)?showing:model.files()[0]);
+    if(id){model.select(id);primary(id)}
+    return id;
+  }
+  function toggleTerminal(){
+    if(!target)return;
+    const visible=boxes.some(b=>!isFile(b.id));
+    if(visible){
+      folded=true;
+      const id=focusFile();
+      if(id)activate(id);else{render();empty.firstChild.focus({preventScroll:true})}
+    }else{
+      folded=false;setReading(null);
+      const id=terminals().active()||'start';
+      if(model.find(id))activate(id);
+    }
+    terminals().fit();
+  }
+  // Keep the ended tab and output available. Explicitly selecting it
+  // restores its pane; no new SSH connection is made.
+  function endSession(id){
+    if(!target||!model.find(id))return false;
+    ended.add(id);
+    const next=sessions().find(s=>!s.ended&&s.id!==id);
+    if(model.focus===id){
+      if(files.size)focusFile();
+      else if(next)model.select(next.id);
+    }
+    if(!next&&!files.size)return false;
+    if(next&&terminals().active()===id&&model.focus===next.id)terminals().activate(next.id,false);
+    rerender();return true;
+  }
   function close(id){
     if(!target)return;
     const n=model.find(id);
     if(!n)return;
     const other=n.tabs.find(t=>isTerm(t)&&t!==id);
-    if(isTerm(id)&&!sessions().length)model.substitute(id,'start');
+    if(reader===id)setReading(null);
+    ended.delete(id);
+    if(isTerm(id)&&!sessions().length){
+      model.substitute(id,'start');ended.add('start');
+      if(files.size)focusFile();
+    }
     else model.remove(id);
     if(!isTerm(id)){
       const f=files.get(id);
-      files.delete(id);f?.detach?.();f?.viewer.pane.remove();f?.placeholder.remove();
+      f?.viewer.captureReading?.();files.delete(id);f?.detach?.();f?.viewer.pane.remove();f?.placeholder.remove();
       if(showing===id){
         showing=null;
         primary(isFile(model.focus)?model.focus:[...files.keys()].at(-1));
       }
       if(lastScript===id){lastScript=null;frame.classList.remove('mt-output')}
     }
+    if(!files.size)folded=false;
     if(isFile(id)&&isTerm(model.focus)&&model.focus!==terminals().active())
       terminals().activate(model.focus,false);
     save();render();
@@ -138,6 +216,9 @@ window.mtDock=(()=>{
     // The extended reader renders SVG as an image and decodes the first TIFF page.
     if(/^(svg|tiff?)$/.test(file.ext))file.body.figure=true;
     const f={id,file,zoom,follow:true,save,
+      readFocus:()=>readFocus(id),
+      readState:()=>reading.get(id),
+      saveReadState:data=>{if(files.get(id)===f)remember(id,data)},
       closed:()=>close(id),ready:()=>{if(target)render()}};
     files.set(id,f);
     f.viewer=window.remoteFiles.dockViewer(f);
@@ -153,6 +234,7 @@ window.mtDock=(()=>{
       button('收回预览','收回预览',()=>window.mtPreviewWindow.dock(pane)));
     layer.prepend(f.placeholder);
     function update(away){
+      if(away&&reader===id)setReading(null);
       f.away=away;
       if(!away)f.placeholder.hidden=true;
       if(target&&files.get(id)===f){render();terminals().fit()}
@@ -161,7 +243,10 @@ window.mtDock=(()=>{
       pane,handle:pane.querySelector('.file-heading'),name:file.name,
       onFloat:()=>update(true),onDock:()=>update(false),onError:notify,valid:()=>!!target&&files.get(id)===f
     });
-    f.load=background=>f.viewer.preview(file,origin,[],{background});
+    f.load=async background=>{
+      await readingReady;
+      if(files.get(id)===f)return f.viewer.preview(file,origin,[],{background});
+    };
     return f;
   }
   function open(file,origin,placement){
@@ -204,6 +289,11 @@ window.mtDock=(()=>{
     // by the detached workspace. Never replace or reconnect those sessions.
     const prior=terminals().snapshot();
     target=project;model=createMossLayout(prior);touched=changed=false;restoring=false;restore=true;
+    ended.clear();reading.clear();readingChanged=folded=false;
+    const prefs=writes.then(()=>window.mossTerm.command('tree-layout',project));
+    readingReady=prefs.then(saved=>{
+      if(version===epoch)for(const [id,value] of Object.entries(saved.reading||{}))reading.set(id,value);
+    }).catch(()=>{});
     const parked=window.remoteFiles.dockMode(true);
     body.append(layer);frame.classList.add('mt-unified');installLine();
     input=new AbortController();
@@ -213,7 +303,7 @@ window.mtDock=(()=>{
     projectTerminal.layout();
     render();
     try{
-      const [,saved]=await Promise.all([window.mossTerm.display,writes.then(()=>window.mossTerm.command('tree-layout',project))]);
+      const [,saved]=await Promise.all([window.mossTerm.display,prefs]);
       if(version!==epoch)return;
       restore=window.mossTermAppearance?.restoreLayout!==false;
       let deck=restore?saved.deck:null;
@@ -242,6 +332,11 @@ window.mtDock=(()=>{
       primary(isFile(deck.focus)?deck.focus:reopen[0]);
       if(!prior&&deck.order.length)terminals().restore(deck.order,isTerm(deck.focus)?deck.focus:
         model.leaves().map(n=>n.active).find(isTerm));
+      if(!target.local_shell&&files.size){
+        if(model.find('start'))ended.add('start');
+        for(const s of sessions())if(s.ended)ended.add(s.id);
+        if(ended.has(model.focus))focusFile();
+      }
       restoring=false;
       render();
       // Bound parallelism so large saved layouts leave the transfer pool
@@ -263,7 +358,8 @@ window.mtDock=(()=>{
     window.mtPreviewWindow?.dockAll();
     if(!target)return;
     const returning=target.id>0?{tree:model.tree,focus:model.focus}:null;
-    flush();epoch++;target=null;restoring=false;showing=null;lastScript=null;pending=null;
+    for(const f of files.values())f.viewer.captureReading?.();
+    flush();setReading(null);epoch++;target=null;restoring=false;showing=null;lastScript=null;pending=null;
     clearDrag();suppress=null;input.abort();size.disconnect();dirty.disconnect();
     for(const f of files.values()){f.detach();f.viewer.close(false);f.viewer.pane.remove();f.placeholder.remove()}
     releaseLine();files.clear();handles.clear();marks.replaceChildren();headers.replaceChildren();
@@ -322,6 +418,7 @@ window.mtDock=(()=>{
     window.mtPreviewWindow.open({pane:f.viewer.pane});
   }
   function maximize(id){
+    if(files.get(id)?.viewer.pane.dataset.mtReadKind)return readFocus(id);
     model.maximize(id);
     if(isTerm(id))terminals().activate(id);
     else primary(id);
@@ -390,6 +487,7 @@ window.mtDock=(()=>{
           if(!ignoreClick(event,pin))activate(id);
         },'mt-tab-target');
         pin.dataset.format=files.get(id)?.file.ext||'';
+        if(['md','markdown','pdf'].includes(pin.dataset.format))pin.title=id.slice(2)+' · 双击专注阅读';
         pin.dataset.kind='file';
         pin.onpointerdown=e=>beginMove(e,id,pin);
         pin.ondblclick=()=>maximize(id);
@@ -410,7 +508,8 @@ window.mtDock=(()=>{
     }
     headers.hidden=!ids.length;
     line.classList.toggle('mt-idle',!live);
-    backToStart.hidden=!model.find('start')||!ids.length;
+    backToStart.hidden=!model.find('start')||(!ids.length&&!folded);
+    $('mtCodex').classList.toggle('mt-codex-live',sessions().some(s=>s.kind==='codex'&&!s.ended));
     backToStart.setAttribute('aria-pressed',String(selected==='start'));
     for(const s of sessions()){
       s.tab.dataset.session=s.id;
@@ -465,12 +564,28 @@ window.mtDock=(()=>{
       .map(id=>[id,$(id).title||$(id).getAttribute('aria-label')]);
     menuActions(anchor,actions);
   }
+  function codexMenu(){
+    if(!target)return;
+    const cli=sessions().filter(s=>s.kind==='codex');
+    const anchor=$('mtCodex').getClientRects().length?$('mtCodex'):more;
+    const actions=cli.map(s=>[null,s.label+' · '+(s.ended?'查看输出':'切换'),()=>activate(s.id)]);
+    const blocked=$('termCodex').disabled;
+    if(blocked){
+      actions.push([null,'重新检测 Codex',()=>$('termProbeRetry').click()]);
+    }else{
+      actions.push([null,cli.length?'新建 Codex':'启动 Codex',()=>terminals().launch('codex')]);
+    }
+    const live=!$('termLive').hidden;
+    actions.push([live?'termTabResume':'termResume','继续 Codex 会话'],
+      [live?'termCenter':'termCenterStart','Codex 会话中心']);
+    menuActions(anchor,actions);
+  }
   function workspaceMenu(anchor){
     const live=!$('termLive').hidden;
     menuActions(anchor,[
       [null,'新建 Shell',()=>terminals().launch('shell')],
-      [null,'新建 Codex',()=>terminals().launch('codex')],
-      ['termTabResume','继续 Codex 会话'],['termCenter','Codex 会话中心'],
+      ...($('mtCodex').getClientRects().length?[]:[[null,'Codex',codexMenu]]),
+      [null,boxes.some(b=>!isFile(b.id))?'收起终端窗格':'显示终端窗格',toggleTerminal],
       ...(live?[
         [null,'全部会话与重命名',()=>$('termSessions').click()],
         ['termExcerpt','摘录终端内容'],['termPasteImage','粘贴图片'],['termFigure','按路径查看文件'],
@@ -486,7 +601,10 @@ window.mtDock=(()=>{
     if(!target)return;
     const active=terminals().active(), live=!$('termLive').hidden;
     const width=Math.min(layer.clientWidth,(live&&screen.clientWidth)||Infinity), height=layer.clientHeight;
-    const group=model.tree;
+    const filtered=model.visible(id=>!isFile(id)&&(folded||ended.has(id)));
+    const group=filtered||model.tree;
+    const hidden=folded&&!filtered;
+    empty.hidden=!hidden;
     const zen=frame.classList.contains('mt-zen');
     const multi=!!group.axis, mixed=multi||files.size>0;
     frame.classList.toggle('mt-mixed',mixed);
@@ -499,8 +617,8 @@ window.mtDock=(()=>{
     }
     const min=measure(group);
     compact=multi&&(min.w>width||min.h>height||owner().innerWidth<=760);
-    const single=compact||model.solo||zen;
-    const shown=single?model.find(model.focus):group;
+    const single=compact||model.solo||zen||reader;
+    const shown=single?(model.leaves(group).find(n=>n.active===model.focus)||model.leaves(group)[0]):group;
     const at=new Map(),bars=new Set();
     boxes=[];
     function place(n,x,y,w,h){
@@ -511,8 +629,8 @@ window.mtDock=(()=>{
         at.set(id,[x,y,w,h]);return;
       }
       const across=n.axis==='x',size=across?'w':'h',space=(across?w:h)-gap;
-      const {a,b}=limits.get(n),bar=resizeHandle(n);
-      bars.add(n);
+      const {a,b}=limits.get(n),bar=resizeHandle(n.source||n);
+      bars.add(n.source||n);
       bar.min=Math.max(.05,a[size]/space);bar.max=Math.min(.95,1-b[size]/space);
       bar.base=across?x:y;bar.space=space;
       const p=Math.round(space*Math.max(bar.min,Math.min(bar.max,n.ratio)));
@@ -523,7 +641,7 @@ window.mtDock=(()=>{
         rect(bar,x,y+p,w,gap);place(n.a,x,y,w,p);place(n.b,x,y+p+gap,w,space-p);
       }
     }
-    place(shown,0,0,width,height);
+    if(!hidden)place(shown,0,0,width,height);
     syncTabs(live);
     for(const [n,el] of handles)if(!bars.has(n)){el.remove();handles.delete(n)}
     for(const s of sessions()){
@@ -539,6 +657,13 @@ window.mtDock=(()=>{
       const pane=f.viewer.pane,box=at.get(id);
       if(pane.ownerDocument===doc()){
         pane.hidden=!box;
+        const focus=pane.querySelector('.mt-read-focus');
+        if(focus){
+          const on=id===reader;
+          focus.setAttribute('aria-pressed',String(on));
+          focus.title=on?'退出专注阅读 (Esc)':'专注阅读';
+          focus.setAttribute('aria-label',on?'退出专注阅读':'专注阅读');
+        }
         pane.classList.toggle('mt-pane-focus',multi&&id===model.focus);
         if(box)rect(pane,...box);
       }
@@ -577,7 +702,7 @@ window.mtDock=(()=>{
       if(f?.away)window.mtPreviewWindow.dock(f.viewer.pane);
       else floatFile(id);
     });
-    add(model.solo?'还原布局':'放大当前窗格',()=>maximize(id));
+    add(files.get(id)?.viewer.pane.dataset.mtReadKind?(reader===id?'退出专注阅读':'专注阅读'):(model.solo?'还原布局':'放大当前窗格'),()=>maximize(id));
     if(n.tabs.length>1){
       const other=n.tabs.find(t=>t!==id);
       for(const [key,label] of [['left','左'],['right','右'],['top','上'],['bottom','下']])
@@ -601,6 +726,7 @@ window.mtDock=(()=>{
   }
   function preset(mode){
     if(!target)return;
+    setReading(null);folded=false;ended.clear();
     model.preset(mode);
     const id=terminals().active(), n=model.find(id);
     if(n && n!==model.find(model.focus))n.active=id;
@@ -720,6 +846,7 @@ window.mtDock=(()=>{
     if(pointer||dragId){cancelMove();e.preventDefault();return}
     if(frame.classList.contains('mt-zen')||!$('mtShade').hidden||doc().querySelector(':popover-open'))return;
     if(e.target.closest?.('.xterm,textarea,input,select'))return;
+    if(reader){exitReading();e.preventDefault();return}
     if(model.solo){model.unzoom();rerender();e.preventDefault()}
     else if(isFile(model.focus)){e.preventDefault();closeTab(model.focus)}
   }
@@ -735,9 +862,12 @@ window.mtDock=(()=>{
     view.addEventListener('blur',cancelMove,{signal});
     doc().addEventListener('keydown',onKey,{signal});
   }
-  window.addEventListener('pagehide',()=>{flush();window.mtPreviewWindow?.dockAll()});
+  window.addEventListener('pagehide',()=>{
+    for(const f of files.values())f.viewer.captureReading?.();
+    flush();window.mtPreviewWindow?.dockAll();
+  });
   return {get enabled(){return !!target},mount,unmount,open,accepts,select,close,render,scriptOutput,back,
-    hasFiles:()=>!!files.size,syncTools,split,preset,beginFile,openBeside,ignoreClick,
+    hasFiles:()=>!!files.size,syncTools,exitReading,endSession,toggleTerminal,codexMenu,split,preset,beginFile,openBeside,ignoreClick,
     order(ids){model.order(ids);rerender()},
     drag(id){dragId=id},dragEnd:clearDrag,
     refresh(){if(target)syncTabs(!$('termLive').hidden)}

@@ -6,7 +6,7 @@ import tempfile
 from playwright.sync_api import expect, sync_playwright
 from local_terminal import EXE, fixture
 from research_browser import tiny_pdf
-from term_home_browser import check_home
+from term_home_browser import check_home, check_workspace_background
 from script_editor_browser import check as check_editor
 
 
@@ -26,7 +26,7 @@ def check_session_bar(page):
     blocked = page.evaluate("""() => {
         const bar = document.querySelector('#mtBar').getBoundingClientRect();
         const dirs = document.querySelector('.mt-directories').getBoundingClientRect();
-        const controls = ['termTabShell','termTabCodex','termNewShell','mtMore','mtLayout'];
+        const controls = ['termTabShell','termNewShell','mtMore','mtLayout'];
         return controls.flatMap(id => {
             const el = document.getElementById(id), b = el.getBoundingClientRect();
             const x = b.x + b.width / 2, y = b.y + b.height / 2, hit = document.elementFromPoint(x,y);
@@ -37,7 +37,8 @@ def check_session_bar(page):
     assert not blocked, blocked
     expect(page.locator("#termStatusBar #termSessions")).to_be_visible()
     expect(page.locator("#mtWorkspace .term-bar")).to_be_hidden()
-    page.locator("#mtMore").click()
+    expect(page.locator("#termTabCodex")).to_be_hidden()
+    page.locator("#mtRail #mtCodex").click()
     expect(page.locator("[data-action=termTabResume]")).to_be_visible()
     page.keyboard.press("Escape")
     expect(page.locator(".mt-dock-menu")).to_be_hidden()
@@ -138,6 +139,13 @@ def check(page, link, folder):
     page.keyboard.type("cat report.txt")
     page.keyboard.press("Enter")
     expect(get("#termScreen .xterm-rows")).to_contain_text("LOCAL_MARKER")
+    page.keyboard.press("Control+Backquote")
+    expect(get("#termScreen .term-surface:visible")).to_have_count(0)
+    expect(get(".mt-folded-empty")).to_be_visible()
+    expect(get("#projectFiles")).to_be_visible()
+    page.keyboard.press("Control+Backquote")
+    expect(get("#termScreen .term-surface:visible")).to_contain_text("LOCAL_MARKER")
+    expect(get("#termScreen textarea")).to_be_focused()
     # Zen must resize the live terminal and return focus to the same PTY.
     height = get("#termScreen").evaluate("el=>el.clientHeight")
     page.keyboard.press("Control+Shift+j")
@@ -200,7 +208,8 @@ def check(page, link, folder):
     expect(get("#tree [data-mt-current]")).to_contain_text("summary.md")
     expect(get("#treeFolder")).to_have_text("qc")
     expect(get("#termCodex")).to_be_enabled(timeout=15000)
-    get("#termCodex").click()
+    get("#mtCodex").click()
+    get(".mt-dock-menu").get_by_role("button", name="启动 Codex", exact=True).click()
     expect(get("#termScreen .xterm-rows")).to_contain_text("MOCK_CODEX", timeout=15000)
     expect(get("#termState")).to_have_text("会话已结束", timeout=15000)
     # A second view keeps its own PTY, tree and draft. Layout changes are shared.
@@ -245,8 +254,7 @@ def check(page, link, folder):
     get("#mtDismiss").click()
     get("#mtTabs button").filter(has_text="results").click()
     expect(child.locator("#termScreen .xterm-rows")).to_contain_text("CHILD_OK")
-    expect(child.locator("#mtRail")).to_be_hidden()
-    expect(child.locator(".mt-top-line #mtTree")).to_be_visible()
+    expect(child.locator("#mtRail #mtTree")).to_be_visible()
     get("#mtLayout").click()
     page.once("dialog", lambda dialog: dialog.accept())
     get("#mtOptions [aria-label='关闭 results']").click()
@@ -290,7 +298,10 @@ def check_pdf_preview(page):
     page.keyboard.press("Escape")
     expect(pane.locator("#fileFoot")).to_be_hidden()
     expect(canvas).to_be_visible()
+    pane.locator(".mt-outline-toggle").click()
+    expect(pane.locator(".mt-outline-page[aria-current] canvas")).to_be_visible()
     pane.locator("#fileClose").click()
+    expect(get(".mt-outline:visible")).to_have_count(0)
     expect(get("#fileView img")).to_be_visible()
     expect(get("#fileTools")).to_contain_text("125%")
     print("PASS single-page PDF fit, zoom, file actions, Escape and sibling zoom preservation")
@@ -314,6 +325,15 @@ def check_layout(page, link, folder):
     for name in ("plot.py", "output.md"):
         get("#tree .remote-open").filter(has_text=name).click()
     expect(get("#fileView")).to_contain_text("RESULT_VIEW")
+    check_workspace_background(page)
+    get(".mt-tab-target").filter(has_text="output.md").dblclick()
+    expect(get("#mtWorkspace.mt-reading")).to_be_visible()
+    expect(get("#projectFiles")).to_be_hidden()
+    expect(get("#mtBar")).to_be_visible()
+    expect(get(".mt-file-pane:visible")).to_have_count(1)
+    page.keyboard.press("Escape")
+    expect(get("#projectFiles")).to_be_visible()
+    expect(get(".mt-file-pane:visible")).to_have_count(2)
     get("#tree .remote-open").filter(has_text="two.tsv").drag_to(get("#fileView"))
     expect(get("#fileView tbody")).to_contain_text("5")
     expect(get(".mt-deck .mt-file-pane")).to_have_count(3)
@@ -404,6 +424,13 @@ def check_layout(page, link, folder):
     get("#termTabShell").click()
     expect(source).to_have_value('print("unsaved")')
     terminal = get("#termScreen .term-surface:visible")
+    source.focus()
+    page.keyboard.press("Control+Backquote")
+    expect(terminal).to_have_count(0)
+    expect(source).to_have_value('print("unsaved")')
+    page.keyboard.press("Control+Backquote")
+    expect(terminal).to_have_count(1)
+    expect(source).to_have_value('print("unsaved")')
     assert terminal.bounding_box()["y"] > source.bounding_box()["y"]
     terminal.locator("textarea").focus()
     page.keyboard.type(r"printf '\033[2J\033[H\033[90mLocal  \033[33mworkspace\033[0m\n"
