@@ -708,7 +708,7 @@ window.projectTerminal = (() => {
     dest.focus({preventScroll:true});
   }
   function minimize(restore=true) {
-    if(window.mossTerm?.mounted){ window.mossTerm.toggleTree();return; }
+    if(dockHost()){dockHost().toggleTerminal();return}
     split = pinned = returnToBar = false;
     expand(false);
     if (onPage()) choosePanel(previous);
@@ -729,8 +729,8 @@ window.projectTerminal = (() => {
     else focusTerminal(entering);
   }
   function jumpToAlert() {
-    const target = pendingSession();
-    if (target && target!==session) activate(target, false);
+    const target = pendingSession() || session;
+    if (target && (target!==session || (dockHost() && target.surface.hidden))) activate(target, false);
     openSplit();
   }
   peek.onclick = () => {
@@ -775,6 +775,9 @@ window.projectTerminal = (() => {
   // and Ctrl+C, still belong to the focused terminal application.
   function terminalShortcut(e) {
     if (!foreground() || $('desk').hidden || !keys.usable(e)) return;
+    // A detached workspace shares this listener with its original MossLab
+    // window. Only its current document owns the terminal shortcuts.
+    if (dockHost() && e.target.ownerDocument && e.target.ownerDocument!==panel.ownerDocument) return;
     const id = keys.action(e);
     const fixed = e.ctrlKey && e.altKey && !e.shiftKey;
     if ((!id && !fixed) || e.target.ownerDocument?.querySelector('dialog:modal')) return;
@@ -793,7 +796,8 @@ window.projectTerminal = (() => {
       };
     } else if (id==='terminalToggle') {
       action = () => {
-        if (!available) choosePanel(onPage() ? previous : 'terminal');
+        if (dockHost())dockHost().toggleTerminal();
+        else if (!available) choosePanel(onPage() ? previous : 'terminal');
         else if (live.hidden) openSplit();
         else minimize();
       };
@@ -1093,7 +1097,11 @@ window.projectTerminal = (() => {
     if(host)neighbor=byDockId(host.close(dockId(s)));
     if (sessions.length) {
       rebuildTabs();
-      if (!session) activate(neighbor||recentSession());
+      if (!session) {
+        if(host&&neighbor?.ended&&connected())neighbor=null;
+        const keep=!!host?.folded;
+        activate(neighbor||recentSession(),!keep,null,keep);
+      }
       else {
         layout();
         focusTerminal();
@@ -1150,6 +1158,7 @@ window.projectTerminal = (() => {
       (buffer && buffer.viewportY < buffer.baseY);
     // A failed tmux new-session can also exit nonzero. Retrying that
     // failure must never attach to the unrelated process that won the race.
+    const wasReady=s.ready;
     s.disconnected = disconnected && s.ready;
     s.ready = false;
     s.ended = true;
@@ -1163,8 +1172,15 @@ window.projectTerminal = (() => {
     }
     s.socket?.close();
     state(s,type,message);
+    if (session===s)$('termCollapse').hidden = false;
+    // Only hide a finished interactive SSH pane. Keep script results,
+    // failed connection attempts and output being selected or reviewed.
+    const host=dockHost();
+    if(host&&wasReady&&s.host!=='@local'&&!s.script&&!reading){
+      if(host.endSession(dockId(s)))return;
+      if(session===s&&!connected()){collapse();return}
+    }
     if (session!==s) return;
-    $('termCollapse').hidden = false;
     if (!s.script && autoCollapse.checked && !s.failed && !reading && !panes.split()) collapse();
   }
 
@@ -2175,6 +2191,7 @@ window.projectTerminal = (() => {
     })),
     active:()=>session?dockId(session):null,
     activate:(id,focus=true)=>activate(byDockId(id),focus),
+    follow:id=>activate(byDockId(id),false,null,true),
     retry:id=>retrySlot(byDockId(id)),
     rename:id=>renameTab(byDockId(id)),
     close:id=>closeSession(byDockId(id)),

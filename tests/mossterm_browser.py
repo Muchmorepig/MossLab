@@ -36,21 +36,39 @@ def loopback(tmp):
         yield dict(os.environ, MOSSLAB_DATA_DIR=str(tmp / "data"), MOSSLAB_SSH_CONFIG=str(config))
 
 
-def finish_shell(page, tmp):
+def finish_shell(page, tmp, with_preview=False, sibling=False):
     # The peer expects a synthetic clipboard probe before accepting the exit signal.
     # A successful reply after re-docking proves that the original socket is usable.
-    assert page.locator("#termScreen .xterm textarea").evaluate("""(input, png) => {
+    active = page.locator("#termScreen .term-surface:visible")
+    assert active.locator(".xterm textarea").evaluate("""(input, png) => {
         input.focus();
         const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
         const clipboardData = new DataTransfer();
         clipboardData.items.add(new File([bytes], 'fixture.png', {type:'image/png'}));
         return !input.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles:true, cancelable:true}));
     }""", fixture.WINDOWS_PASTE_PNG)
-    expect(page.locator("#termScreen .xterm-rows")).to_contain_text("shell-paste-ok", timeout=15000)
+    expect(active.locator(".xterm-rows")).to_contain_text("shell-paste-ok", timeout=15000)
     marker = tmp / "finish-shells"
     marker.touch()
     expect(page.locator(".shell-tab [data-state=closed]")).to_have_count(1, timeout=25000)
     marker.unlink()
+    if sibling:
+        expect(page.locator("#termTabShell")).to_have_attribute("aria-pressed", "true")
+        expect(active).to_have_attribute("aria-label", "Shell 1")
+        page.keyboard.press("Control+Backquote")
+        expect(active).to_have_count(0)
+        expect(page.locator("#fileView")).to_be_visible()
+        page.keyboard.press("Control+Backquote")
+        expect(active).to_have_attribute("aria-label", "Shell 1")
+        page.locator("#termShellTabs .shell-tab:has([data-state=closed]) .shell-close").click()
+        expect(page.locator("#termScreen .xterm")).to_have_count(1)
+        return
+    if with_preview:
+        expect(page.locator("#termScreen .term-surface:visible")).to_have_count(0)
+        expect(page.locator("#fileView")).to_be_visible()
+        expect(page.locator("#termStart")).to_be_hidden()
+        page.locator("#termTabShell").click()
+        expect(page.locator("#termScreen .term-surface:visible")).to_contain_text("shell-paste-ok")
     page.locator("#termShellTabs .shell-close").click()
     expect(page.locator("#termScreen .xterm")).to_have_count(0)
 
@@ -69,6 +87,13 @@ def check_linked_drag(popup):
     expect(get("#fileView")).to_contain_text("Approval test", timeout=15000)
     expect(get(".mt-strip")).to_have_count(0)
     assert get("#fileView").bounding_box()["x"] > surface.bounding_box()["x"]
+    expect(surface).to_contain_text("shell-ready")
+    get("#fileView").focus()
+    popup.keyboard.press("Control+Backquote")
+    expect(surface).to_have_count(0)
+    expect(get("#fileView")).to_be_visible()
+    expect(get("#projectFiles")).to_be_visible()
+    popup.keyboard.press("Control+Backquote")
     expect(surface).to_contain_text("shell-ready")
     expect(get(".mt-top-line .mt-doc-tab")).to_have_count(1)
     expect(get(".mt-top-line #termTabShell")).to_be_visible()
@@ -122,7 +147,15 @@ def check_browser(page, link, base, tmp):
     page.locator("#mtWorkspace #terminal #termShell").click()
     rows = page.locator("#termScreen .xterm-rows")
     expect(rows).to_contain_text("shell-ready", timeout=25000)
-    finish_shell(page, tmp)
+    expect(page.locator("#mtCaption")).to_be_hidden()
+    page.locator("#termNewShell").click()
+    expect(page.locator('#termScreen [aria-label="Shell 2"].term-surface')).to_contain_text("shell-ready", timeout=25000)
+    tree.get_by_role("button", name="review.md", exact=True).click()
+    expect(page.locator("#fileView")).to_contain_text("Approval test", timeout=15000)
+    finish_shell(page, tmp, sibling=True)
+    finish_shell(page, tmp, with_preview=True)
+    expect(page.locator("#termStart")).to_be_hidden()
+    page.locator("#fileClose").click()
     page.locator("#mtSwitch").click()
     expect(page.locator("#mtHome .mt-recent").first).to_be_visible()
     assert page.request.get(base + "/api/workspace").json()["projects"] == []
@@ -207,6 +240,83 @@ def check_browser(page, link, base, tmp):
     print("PASS saved project in MossTerm reuses the original project without creating a copy")
 
 
+def assert_main_chrome(page, app, title, *, native):
+    """Measure the real workbench frame, including when its WebView is unchanged."""
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user.FindWindowW.restype = wintypes.HWND
+    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    for name in ("GetWindowRect", "GetClientRect"):
+        getattr(user, name).argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    hwnd = user.FindWindowW(None, title)
+    pid = wintypes.DWORD()
+    user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    assert hwnd and pid.value == app.pid, "Expected the main window of this test process"
+    outer, client = wintypes.RECT(), wintypes.RECT()
+    for _ in range(120):
+        assert user.GetWindowRect(hwnd, ctypes.byref(outer)) and user.GetClientRect(hwnd, ctypes.byref(client))
+        chrome = outer.bottom - outer.top - client.bottom
+        if (chrome >= 20) == native:
+            break
+        page.wait_for_timeout(80)
+    else:
+        raise AssertionError(f"Incorrect title bar, non-client height {chrome}, native={native}")
+    expect(page.locator(".mt-edge")).to_have_count(0 if native else 8)
+    if native:
+        expect(page.locator("#mtCaption")).to_be_hidden()
+        expect(page.locator("body.mt-native")).to_have_count(0)
+        return
+    expect(page.locator("body.mt-native #mtCaption")).to_be_visible()
+    assert page.evaluate("""() => {
+        const bar = document.querySelector('#mtBar').getBoundingClientRect();
+        return ['mtMinimize','mtMaximize','mtWindowClose'].every(id => {
+            const el=document.getElementById(id), box=el.getBoundingClientRect();
+            return box.top>=bar.top && box.bottom<=bar.bottom && box.width>0 &&
+              el.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2));
+        });
+    }""")
+
+
+def check_native_launcher(playwright, env, tmp):
+    # The small MossTerm executable invokes this exact command in the sibling host.
+    port = fixture.available_port()
+    env = dict(env, MOSSLAB_DATA_DIR=str(tmp / "launcher-data"),
+               WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=(
+                   f"--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"))
+    with fixture.running([fixture.EXE, "--mossterm"], env=env, stdout=subprocess.DEVNULL) as app:
+        page = fixture.desktop_page(playwright, app, port, standalone=True)
+        assert_main_chrome(page, app, "MossTerm", native=True)
+        page.locator("#mtSsh").click()
+        page.locator("#mtHost").fill("test-lab")
+        page.locator("#mtRoot").fill(fixture.REMOTE_ROOT)
+        page.locator("#mtConnect").click()
+        expect(page.locator("#tree")).to_contain_text("review.md", timeout=45000)
+        assert_main_chrome(page, app, "MossTerm", native=False)
+        point = page.evaluate("""() => {
+          const bar=document.querySelector('#mtBar').getBoundingClientRect(), y=bar.top+bar.height/2;
+          for(let x=bar.width/2; x<bar.right; x+=5){
+            const el=document.elementFromPoint(x,y);
+            if(el?.matches('#mtDrag,#mtBar,.mt-top-line,#termInline'))return [x,y];
+          }
+        }""")
+        assert point, "Expected a draggable, uncovered title area"
+        page.mouse.dblclick(*point)
+        expect(page.locator("html.mt-maximized")).to_have_count(1)
+        expect(page.locator(".mt-edge:visible")).to_have_count(0)
+        page.locator("#mtMaximize").click()
+        expect(page.locator("html.mt-maximized")).to_have_count(0)
+        expect(page.locator(".mt-edge:visible")).to_have_count(8)
+        page.locator("#mtSwitch").click()
+        expect(page.locator("#mtHome")).to_be_visible()
+        assert_main_chrome(page, app, "MossTerm", native=True)
+        page.locator("#mtRecent .mt-recent").first.click()
+        expect(page.locator("#mtSwitch")).to_be_visible(timeout=45000)
+        assert_main_chrome(page, app, "MossTerm", native=False)
+        page.evaluate("() => { setTimeout(() => document.querySelector('#mtWindowClose').click(), 50) }")
+        assert app.wait(timeout=15) == 0
+    print("PASS native launcher, single title row, double click, resize handles and return to home")
+
+
 def check_native(playwright, env, tmp):
     port = fixture.available_port()
     env = dict(env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=(
@@ -214,12 +324,23 @@ def check_native(playwright, env, tmp):
     with fixture.running([fixture.EXE], env=env, stdout=subprocess.DEVNULL) as app:
         page = fixture.desktop_page(playwright, app, port)
         check_native_preview(page, app, fixture.close_window)
-        page.locator("#projectList").get_by_role("button", name="MossTerm integration").click()
-        page.locator("#terminalTab").click()
+        title = "苔序 · MossLab"
+        assert_main_chrome(page, app, title, native=True)
+        page.locator("#mtLaunch").click()
+        page.locator("#mtProjects .mt-recent").filter(has_text="MossTerm integration").click()
+        expect(page.locator("#mtDock")).to_be_visible(timeout=45000)
+        assert_main_chrome(page, app, title, native=False)
         page.locator("#termShell").click()
         rows = page.locator("#termScreen .xterm-rows")
         expect(rows).to_contain_text("shell-ready", timeout=25000)
         page.evaluate("window.originalTerminal = document.querySelector('#termScreen .xterm'); void 0")
+        page.locator("#mtWindowClose").click()
+        expect(page.locator("#desktopClose")).to_be_visible()
+        page.locator("#keepEditing").click()
+        page.locator("#mtDock").click()
+        expect(page.locator("#terminalTab")).to_have_attribute("aria-current", "page")
+        assert_main_chrome(page, app, title, native=True)
+        assert page.evaluate("document.querySelector('#termScreen .xterm') === window.originalTerminal")
         # Access the child through its opener. A WebView2 child need not appear
         # in the debugger's list of Playwright pages.
         title = "MossTerm · MossTerm integration"
@@ -291,3 +412,4 @@ if __name__ == "__main__":
                 finally:
                     browser.close()
             check_native(pw, env, tmp)
+            check_native_launcher(pw, env, tmp)

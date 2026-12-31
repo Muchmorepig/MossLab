@@ -97,6 +97,18 @@ function createMossLayout(initial) {
       if(tree.axis==='y' && tree.a===find(id))tree.ratio=.63;
     }
   }
+  // Collapse a pane visually without altering split ratios, tab groups,
+  // dormant sessions or their restore targets. Keep resize handles stable.
+  function visible(hidden,n=tree) {
+    if(n.tabs) {
+      if(!hidden(n.active))return n;
+      const active=n.tabs.find(t=>!hidden(t));
+      return active?{...n,active}:null;
+    }
+    const a=visible(hidden,n.a),b=visible(hidden,n.b);
+    if(!a||!b)return a||b;
+    return a===n.a&&b===n.b?n:{...n,a,b,source:n};
+  }
   function preset(mode) {
     const list=ids(), original=focus;
     const group=a=>a.length?{tabs:a,active:a.includes(original)?original:a[0]}:null;
@@ -143,7 +155,7 @@ function createMossLayout(initial) {
     if(order.some((id,i)=>id!==list[i]))deck.documents=order;
     return deck;
   }
-  return {leaves,ids,files,reorderFile,find,add,remove,select,move,substitute,preset,order,serialize,
+  return {leaves,ids,files,reorderFile,visible,find,add,remove,select,move,substitute,preset,order,serialize,
     get tree(){return tree},get focus(){return focus},get solo(){return solo},
     maximize(id){if(find(id)){solo=!solo||id!==focus;select(id)}},
     unzoom(){solo=false}};

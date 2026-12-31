@@ -74,7 +74,7 @@
     <label for="mtTheme">本机主题</label>
     <select id="mtTheme"></select>
     <small>与 MossLab 共用主题。</small>
-    <label for="mtForestMode">首页山林</label>
+    <label for="mtForestMode">山林光色</label>
     <select id="mtForestMode" aria-describedby="mtForestNote">
       <option value="theme">跟随主题</option>
       <option value="natural">自然昼夜</option>
@@ -91,6 +91,12 @@
       <option value="ridge">山脊</option>
       <option value="wave">潮汐</option>
     </select>
+    <label for="mtBackgroundScope">显示范围</label>
+    <select id="mtBackgroundScope" aria-describedby="mtScopeHint">
+      <option value="workspace">整个工作空间</option>
+      <option value="terminal">仅终端</option>
+    </select>
+    <small id="mtScopeHint">文稿和编辑器下方自动淡化背景。PDF 和图片保留原色。</small>
     <label for="mtStrength">背景强度 <output id="mtPercentage" for="mtStrength"></output></label>
     <input id="mtStrength" type="range" min="0" max="100" step="1">
     <div id="mtAppearanceNotice" role="status"></div>
@@ -149,6 +155,9 @@
       </button>
       <button type="button" id="mtSessions" title="终端会话" aria-label="终端会话" data-tool="sessions">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>
+      </button>
+      <button type="button" id="mtCodex" title="Codex" aria-label="Codex" data-tool="codex" aria-haspopup="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4c-1.2 5.5-2.5 6.8-8 8 5.5 1.2 6.8 2.5 8 8 1.2-5.5 2.5-6.8 8-8-5.5-1.2-6.8-2.5-8-8ZM19 2v6m-3-3h6m-2 11v5m-2.5-2.5h5"/></svg>
       </button>
       <button type="button" id="mtStyle" title="主题与背景" aria-label="主题与背景" data-tool="appearance" aria-haspopup="dialog">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h1c2 0 3-2 2-3.5S15 14 17 14h1c5 0 4-11-6-11Z"/><path d="M7.2 11h.2m2.9-3.5h.2m4.4.1h.2"/></svg>

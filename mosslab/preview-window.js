@@ -55,6 +55,7 @@ window.mtPreviewWindow = (() => {
     clearInterval(s.watch);
     s.style?.disconnect();
     s.title?.disconnect();
+    s.removeBackground?.();
     try {
       if (!s.mark) return;
       const restore = preserveScroll(pane);
@@ -77,6 +78,7 @@ window.mtPreviewWindow = (() => {
   function mount(s, doc) {
     const {pane, name} = s.options;
     doc.body.className = 'mt-preview-child';
+    s.removeBackground = window.mossTermAppearance?.attachPreview?.(doc);
     const title = pane.querySelector('#mtReadName,#fileTitle,[data-mt-field="fileTitle"]');
     const update = () => {
       const text = (typeof name === 'function' ? name() : name) || title?.textContent || '文件预览';

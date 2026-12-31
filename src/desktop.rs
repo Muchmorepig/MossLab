@@ -22,6 +22,7 @@ type DesktopResult<T> = Result<T, Box<dyn Error>>;
 
 #[derive(Clone)]
 enum Action {
+    WorkbenchFrame(bool),
     Terminal(WindowId, TermCommand),
     ReleasePreview(WindowId),
     Read(Url),
@@ -141,6 +142,23 @@ impl TermCommand {
             _ => return None,
         })
     }
+}
+
+fn show_maximized(view: &WebView, maximized: bool) {
+    let _ = view.evaluate_script(&format!(
+        "document.documentElement.classList.toggle('mt-maximized',{maximized})"));
+}
+
+fn request_workbench_close(view: &WebView, proxy: EventLoopProxy<Action>, flow: &mut ControlFlow) {
+    let check = view.evaluate_script_with_callback(
+        "typeof confirmDesktopClose === 'function' ? confirmDesktopClose() : true",
+        move |answer| {
+            if answer == "true" {
+                let _ = proxy.send_event(Action::Exit);
+            }
+        },
+    );
+    if check.is_err() { *flow = ControlFlow::Exit; }
 }
 
 fn open_terminal_window(
@@ -359,6 +377,9 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
     let mut events = EventLoopBuilder::<Action>::with_user_event().build();
     let mut context = WebContext::new(Some(data_dir.join("WebView2")));
     let window = new_window(&events, if standalone { "MossTerm" } else { TITLE })?;
+    let workbench_id = window.id();
+    let mut custom_frame = false;
+    let mut workbench_maximized = false;
     let origin = format!("http://127.0.0.1:{port}/");
     let read = events.create_proxy();
     let ipc = events.create_proxy();
@@ -378,7 +399,7 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
     let mut term_maximized = false;
     let workbench = WebViewBuilder::new_with_web_context(&mut context)
         .with_initialization_script(format!(
-            "if (location.href === '{origin}' && window === top) {{window.mossTerminalKey = '{terminal_key}'; window.mossStartTerm = {standalone};}}"
+            "if (location.href === '{origin}' && window === top) {{window.mossTerminalKey = '{terminal_key}'; window.mossStartTerm = {standalone}; window.mossNativeFrame = true;}}"
         ))
         .with_url(&origin)
         .with_devtools(false)
@@ -417,6 +438,20 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
         })
         .with_ipc_handler(move |request| {
             if request.uri().to_string() != ipc_origin { return; }
+            // Only the trusted root document can switch the main window's
+            // chrome. A popup always uses its own, separately bound window ID.
+            if let Some(message) = request.body().strip_prefix("mt-frame:") {
+                let action = match message {
+                    "enter" => Action::WorkbenchFrame(true),
+                    "leave" => Action::WorkbenchFrame(false),
+                    _ => match TermCommand::parse(message) {
+                        Some(cmd) => Action::Terminal(workbench_id, cmd),
+                        None => return,
+                    },
+                };
+                let _ = ipc.send_event(action);
+                return;
+            }
             if request.body() == "discard-and-close" {
                 let _ = ipc.send_event(Action::Exit);
                 return;
@@ -473,10 +508,38 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
                 let old = previews.borrow_mut().remove(&id);
                 drop(old);
             }
+            Event::UserEvent(Action::WorkbenchFrame(enabled)) => {
+                if custom_frame != enabled {
+                    custom_frame = enabled;
+                    window.set_decorations(!enabled);
+                }
+                if enabled {
+                    workbench_maximized = window.is_maximized();
+                    show_maximized(&workbench, workbench_maximized);
+                }
+            }
+            Event::WindowEvent { window_id, event: WindowEvent::Resized(_), .. }
+                if custom_frame && window_id == workbench_id =>
+            {
+                let maximized = window.is_maximized();
+                if maximized != workbench_maximized {
+                    workbench_maximized = maximized;
+                    show_maximized(&workbench, maximized);
+                }
+            }
             Event::UserEvent(Action::Terminal(id, cmd)) => {
-                let Some(frame) = terminal.borrow().as_ref()
-                    .filter(|t| t.window.id() == id).map(|t| t.window.clone()) else { return };
+                let frame = if id == workbench_id {
+                    if !custom_frame { return; }
+                    window.clone()
+                } else {
+                    let Some(child) = terminal.borrow().as_ref()
+                        .filter(|t| t.window.id() == id).map(|t| t.window.clone()) else { return };
+                    child
+                };
                 match cmd {
+                    TermCommand::Release if id == workbench_id => {
+                        request_workbench_close(&workbench, actions.clone(), flow);
+                    }
                     TermCommand::Release => {
                         term_maximized = false;
                         let old = terminal.borrow_mut().take();
@@ -515,8 +578,7 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
                             let maximized = child.window.is_maximized();
                             if maximized != term_maximized {
                                 term_maximized = maximized;
-                                let _ = child.view.evaluate_script(&format!(
-                                    "document.documentElement.classList.toggle('mt-maximized',{maximized})"));
+                                show_maximized(&child.view, maximized);
                             }
                         }
                     }
@@ -535,16 +597,7 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
                     readers.remove(&window_id);
                     return;
                 }
-                let proxy = actions.clone();
-                let check = workbench.evaluate_script_with_callback(
-                    "typeof confirmDesktopClose === 'function' ? confirmDesktopClose() : true",
-                    move |answer| {
-                        if answer == "true" {
-                            let _ = proxy.send_event(Action::Exit);
-                        }
-                    },
-                );
-                if check.is_err() { *flow = ControlFlow::Exit; }
+                request_workbench_close(&workbench, actions.clone(), flow);
             }
             Event::UserEvent(Action::OpenFigure(token)) => {
                 if let Some((active, reader)) = &figure {
@@ -575,6 +628,11 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
                 }
             }
             Event::UserEvent(Action::ResetFigure) => {
+                // A reload may interrupt unmount before the JS cleanup runs.
+                if custom_frame {
+                    custom_frame = false;
+                    window.set_decorations(true);
+                }
                 let old_previews = std::mem::take(&mut *previews.borrow_mut());
                 drop(old_previews);
                 let old = terminal.borrow_mut().take();

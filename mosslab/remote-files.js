@@ -424,7 +424,7 @@ window.remoteFiles = (() => {
 
   // Keep the original action nodes with the document. They carry their
   // existing permissions, draft checks and opener across window adoption.
-  function fileBar(pane,field) {
+  function fileBar(pane,field,dock) {
     const bar=pane.querySelector('.file-heading'), actions=bar.querySelector('.file-actions-end');
     const identity=bar.querySelector('.file-identity'), tools=field('fileTools');
     const result=field('fileResult'), download=field('fileDownload'), foot=field('fileFoot');
@@ -440,6 +440,10 @@ window.remoteFiles = (() => {
     panel.setAttribute('role','group');
     panel.setAttribute('aria-label','文件操作');
     const more=button('···',toggle,'更多文件操作');
+    const focus=button('',()=>dock.readFocus?.(),'专注阅读');
+    focus.className='mt-read-focus';
+    focus.append(icon('M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5'));
+    focus.hidden=true;
     more.className='mt-file-more';
     more.popoverTargetElement=panel;
     more.setAttribute('aria-expanded','false');
@@ -447,7 +451,7 @@ window.remoteFiles = (() => {
     panel.append(identity,extras,result,download,foot);
     pane.append(warning,bar,panel);
     actions.append(more);
-    actions.before(tools);
+    actions.before(tools,focus);
     // The preview child does not own the opener's path dialog. Make the
     // path selectable there, without requesting a second native dialog.
     const childPath=node('div','','mt-child-path');
@@ -491,7 +495,15 @@ window.remoteFiles = (() => {
     for(const el of [size,hint,title,field('fileBadge')])state.observe(el,{childList:true,attributeFilter:['class','title']});
     return {
       extras,
-      reset(){dismiss();extras.replaceChildren();warning.hidden=true},
+      reader(kind){
+        pane.dataset.mtReadKind=kind;
+        focus.hidden=!dock.readFocus;
+        return window.fileContent.documentReader({pane,view:field('fileView'),tools,dock,icon});
+      },
+      reset(){
+        dismiss();extras.replaceChildren();warning.hidden=true;
+        focus.hidden=true;delete pane.dataset.mtReadKind;
+      },
       dispose(){state.disconnect()}
     };
   }
@@ -514,7 +526,7 @@ window.remoteFiles = (() => {
     field('fileSearchAgain').hidden=!key;
     field('fileTreeToggle').hidden=quick||!!dock;
     field('fileClose').onclick = () => close(true);
-    const bar=dock?fileBar(pane,field):null;
+    const bar=dock?fileBar(pane,field,dock):null;
     function close(restore) {
       if (!current) return;
       if (restore && current.canLeave && !current.canLeave()) return;
@@ -542,6 +554,7 @@ window.remoteFiles = (() => {
         if (!quick) old.origin.removeAttribute('aria-current');
         old.controller.abort();
         old.stopWatch?.();
+        old.reader?.dispose();
         old.dispose?.();
       }
       view.replaceChildren();
@@ -557,6 +570,7 @@ window.remoteFiles = (() => {
     downloadButton.onclick = () => { if(current) download(current.file); };
     function error(s, reason) {
       if (s!==current) return;
+      if(s.reader){s.reader.dispose();s.reader=null;bar.reset()}
       view.className='file-empty';
       view.replaceChildren(node('strong','无法预览'),node('p',reason),button('重新读取',s.reload));
       hint.textContent = dock?'可在「更多文件操作」中下载原文件。':
@@ -634,6 +648,7 @@ window.remoteFiles = (() => {
           isCurrent:()=>current===s,
           write:async changes => (await fetchFile({body:{...file.body,...changes}},'save-script')).json()
         })) return;
+        if(bar&&(kind==='md'||kind==='pdf'))s.reader=bar.reader(kind);
         if (kind==='pdf') await pdfPreview(s,data);
         else if (kind==='image') await imagePreview(s,data);
         else await window.fileContent.render(s,kind,data,size,{
@@ -641,7 +656,7 @@ window.remoteFiles = (() => {
           openFile:file.paths.lossy ? undefined : openFile,
           sheet:(snapshot,index,signal)=>readSheet(file.body,snapshot,index,signal),releaseWorkbook
         });
-        if (current===s && restore) view.scrollTo(restore.left||0,restore.top||0);
+        if (current===s && restore && !s.reader) view.scrollTo(restore.left||0,restore.top||0);
         if(current===s && dock && (kind==='pdf'||kind==='image')){
           const rev=res.headers.get('X-File-Revision');
           if(rev)watchFigure(s,rev);
@@ -707,7 +722,7 @@ window.remoteFiles = (() => {
       pdf.GlobalWorkerOptions.workerSrc='/pdf.worker.mjs';
       const loading=pdf.getDocument({data,isEvalSupported:false,useSystemFonts:true,enableXfa:false,
         maxImageSize:32000000,stopAtErrors:true});
-      let render,seq=0,timer,zoom=dock?.zoom||1,index=dock?.page||1;
+      let render,seq=0,timer,zoom=dock?.zoom||1,index=dock?.page||s.reader?.page||1;
       // MossTerm opens figures as full pages, while a reader fitted to
       // width keeps its canvas on terminal expansion. Debounce live resizes.
       let lastWidth=0,lastHeight=0,paintedIndex=0;
@@ -740,6 +755,7 @@ window.remoteFiles = (() => {
         index=Math.max(1,Math.min(doc.numPages,Math.round(n)||index));
         page.value=String(index);
         if(dock)dock.page=index;
+        s.reader?.turn(index);
         paint();
       }
       function scale(n) {zoom=Math.min(3.1,Math.max(.4,n));if(dock){dock.zoom=zoom;dock.save()}paint();}
@@ -757,6 +773,7 @@ window.remoteFiles = (() => {
       (bar?.extras||tools).append(fit);
       tools.hidden=false;
       view.className='file-pdf';
+      s.reader?.pdf(doc,go,index);
       async function paint(){
         if (s!==current) return;
         if (!view.clientWidth||!view.clientHeight) { lastWidth=0; return; }
@@ -793,6 +810,7 @@ window.remoteFiles = (() => {
           view.replaceChildren(canvas);
           paintedIndex = index;
           view.scrollTo(left,top);
+          s.reader?.painted(index);
           hint.textContent='第 '+index+' 页，共 '+doc.numPages+' 页';
           pdfPage.cleanup();
         }catch(err){
@@ -850,7 +868,7 @@ window.remoteFiles = (() => {
       tools.append(buttonSize);tools.hidden=false;
       hint.textContent=tiff?'TIFF 首页 · '+img.width+' × '+img.height+' px':img.naturalWidth+' × '+img.naturalHeight+' px';
     }
-    return {preview,close,active:()=>current};
+    return {preview,close,active:()=>current,captureReading:()=>current?.reader?.capture()};
   }
   async function nasRequest(body) {
     return (await fetchFile({body},'nas')).json();

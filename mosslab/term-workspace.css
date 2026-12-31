@@ -279,3 +279,33 @@
   #mtWorkspace.mt-unified {--mt-rail-size:45px}
   #mtWorkspace .mt-top-line :is(.tab-close,.mt-tab-x) {opacity:1}
 }
+
+/* Codex launches from the rail. Running sessions stay in the shared tab strip. */
+#mtWorkspace.mt-unified .mt-top-line #termTabs > #termCodexGroup:not(:has([data-kind])),
+#mtWorkspace.mt-unified #termStart :is(#termCodex,#termResume,#termCenterStart) {display:none!important}
+#mtRail #mtCodex {position:relative}
+#mtRail #mtCodex.mt-codex-live::after {
+  content:"";position:absolute;right:3px;top:3px;width:6px;height:6px;
+  border-radius:50%;background:var(--ml-success,var(--ml-accent))
+}
+#mtWorkspace.mt-reading :is(#mtRail,#mtGrip,#mtShade,#projectFiles) {display:none!important}
+#mtWorkspace.mt-reading:not(.mt-inside) {--mt-directory-size:clamp(194px,18vw,250px)}
+.mt-deck .mt-folded-empty:not([hidden]) {
+  position:absolute;inset:0;display:grid;place-items:center;pointer-events:auto
+}
+.mt-folded-empty button {
+  color:var(--ml-accent);background:var(--mt-chrome);border:1px solid var(--ml-line);
+  padding:7px 15px;border-radius:8px;cursor:pointer
+}
+.mt-folded-empty button:hover {background:var(--ml-hover)}
+/* Child workspaces share the parent's Windows caption and its hit targets. */
+.mt-native-child #mtWorkspace.mt-unified {--mt-caption-size:132px}
+.mt-native #mtWorkspace.mt-unified:is(.mt-zen,.mt-child-zen) > #mtBar {
+  display:flex!important;pointer-events:auto;background:var(--mt-chrome)
+}
+.mt-native #mtWorkspace.mt-unified:is(.mt-zen,.mt-child-zen) > #mtBar > :not(#mtCaption,#mtDrag) {
+  display:none!important
+}
+@media(max-width:560px) {
+  :is(.mt-native,.mt-native-child) #mtWorkspace.mt-unified {--mt-caption-size:105px}
+}

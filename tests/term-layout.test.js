@@ -113,3 +113,18 @@ test('one header keeps file order across pane moves, presets and restore',()=>{
   assert.equal(restored.leaves().length,1);
   coherent(restored,['f:plot.pdf','s1','f:plot.R']);
 });
+
+test('temporarily hiding terminal leaves preserves the tree, tab selection and split ratios',()=>{
+  const l=workspace(), terminals=id=>!id.startsWith('f:');
+  l.tree.ratio=.37;
+  const before=JSON.stringify(l.tree);
+  const projection=l.visible(terminals);
+  assert.equal(l.leaves(projection).length,2);
+  assert.ok(l.leaves(projection).every(n=>!terminals(n.active)));
+  assert.equal(l.visible(()=>false),l.tree);
+  assert.equal(JSON.stringify(l.tree),before);
+  assert.equal(layout().visible(terminals),null);
+  const mixed=layout({tree:{tabs:['s1','f:x.md'],active:'s1'},focus:'s1'});
+  assert.equal(mixed.visible(terminals).active,'f:x.md');
+  assert.equal(mixed.tree.active,'s1');
+});

@@ -68,6 +68,28 @@ fn remember(db: &Connection, host: &str, root: &str, page: Value) -> Result<Valu
 
 // The only file references accepted for reopening are visible paths relative
 // to the verified directory. Sessions are slot numbers, never commands.
+fn valid_file(path: &str) -> bool {
+    path.len() <= 4096 && !path.chars().any(char::is_control)
+        && path.split('/').all(|p| !p.is_empty() && !p.starts_with('.'))
+}
+
+// Stored separately from the open tab tree so closing a document cannot
+// reopen it. No document text, heading labels, URLs or scripts are accepted.
+fn valid_reading(value: &Value) -> bool {
+    let Some(items) = value.as_object() else { return false };
+    items.len() <= 24 && value.to_string().len() <= 24576 && items.iter().all(|(key, state)| {
+        key.strip_prefix("f:").is_some_and(valid_file)
+            && state.as_object().is_some_and(|o| o.len() == 7)
+            && state["open"].is_boolean() && state["pinned"].is_boolean()
+            && state["folded"].as_array().is_some_and(|ids| ids.len() <= 256 &&
+                ids.iter().all(|id| id.as_u64().is_some_and(|n| n <= 1_000_000)))
+            && state["index"].as_u64().is_some_and(|i| i <= 1_000_000)
+            && state["page"].as_u64().is_some_and(|n| (1..=1_000_000).contains(&n))
+            && state["top"].as_u64().is_some_and(|n| n <= 33_554_432)
+            && state["offset"].as_i64().is_some_and(|n| (-33_554_432..=33_554_432).contains(&n))
+    })
+}
+
 fn valid_deck(value: &Value) -> bool {
     use std::collections::HashSet;
     fn visit(n: &Value, depth: usize, ids: &mut HashSet<String>) -> bool {
@@ -78,8 +100,7 @@ fn valid_deck(value: &Value) -> bool {
                 tabs.iter().all(|raw| {
                     let Some(id) = raw.as_str() else { return false };
                     let valid = match id.strip_prefix("f:") {
-                        Some(path) => path.len() <= 4096 && !path.chars().any(char::is_control)
-                            && path.split('/').all(|p| !p.is_empty() && !p.starts_with('.')),
+                        Some(path) => valid_file(path),
                         None => id == "start" || matches!(id.as_bytes(), [b's', b'1'..=b'5'] | [b'c', b'0'..=b'4']),
                     };
                     valid && ids.insert(id.to_owned())
@@ -135,6 +156,7 @@ fn tree_layout(db: &Connection, obj: &Value) -> Result<Value> {
             let valid = match name.as_str() {
                 "visible" | "follow" => value.is_boolean(),
                 "deck" => valid_deck(value),
+                "reading" => valid_reading(value),
                 "width" => value.is_null() || value.as_u64().is_some_and(|w| (190..=560).contains(&w)),
                 "favorites" => value.as_array().is_some_and(|rows| rows.len() <= 24 &&
                     rows.iter().all(|v| v.as_str().is_some_and(|s| s.len() <= 4096 &&
@@ -146,7 +168,7 @@ fn tree_layout(db: &Connection, obj: &Value) -> Result<Value> {
             layout[name.as_str()] = value.clone();
         }
         let encoded = layout.to_string();
-        if encoded.len() > 65536 { return Err(bad("收藏路径过长，请减少收藏")); }
+        if encoded.len() > 65536 + layout.get("reading").map_or(0, |v| v.to_string().len() + 12) { return Err(bad("收藏路径过长，请减少收藏")); }
         tx.execute("INSERT INTO mossterm_tree_layout(binding,host,root,layout) VALUES(?,?,?,?)
             ON CONFLICT(binding,host,root) DO UPDATE SET layout=excluded.layout",
             params![id, host, root, encoded])?;
@@ -168,13 +190,13 @@ fn display(db: &Connection, obj: &Value) -> Result<Value> {
         let entries = patch.as_object().ok_or_else(|| bad("布局设置无效"))?;
         for (name, value) in entries {
             let valid = match name.as_str() {
-                "top" | "rail" | "restoreLayout" | "workspaceForest" => value.is_boolean(),
+                "top" | "rail" | "restoreLayout" | "workspaceForest" | "backgroundGlobal" => value.is_boolean(),
                 "forestMode" => matches!(value.as_str(), Some("theme" | "natural" | "dawn" | "day" | "dusk" | "night")),
                 "strength" => value.as_u64().is_some_and(|n| n <= 100),
                 "background" => matches!(value.as_str(), Some("off" | "ridge" | "wave")),
                 "tools" | "hiddenTools" => value.as_array().is_some_and(|v| v.len() <= 8 &&
                     v.iter().all(|t| matches!(t.as_str(), Some("spaces" | "files" | "search" |
-                        "sessions" | "appearance" | "settings")))),
+                        "sessions" | "codex" | "appearance" | "settings")))),
                 "order" | "hiddenSpaces" => value.as_array().is_some_and(|v| v.len() <= 256 &&
                     v.iter().all(|id| id.as_i64().is_some_and(|n| n < 0))),
                 _ => false,
@@ -261,6 +283,22 @@ pub(super) async fn handle(app: App, body: &[u8]) -> Result<Response> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reading_preferences_have_no_content_and_require_safe_paths() {
+        let mut prefs = json!({"f:doc/report.md":{"open":true,"pinned":false,"index":9,
+            "page":1,"folded":[1,7],"offset":-25,"top":680}});
+        assert!(valid_reading(&prefs));
+        let entry = prefs["f:doc/report.md"].clone();
+        assert!(!valid_reading(&json!({"f:../report.md":entry})));
+        assert!(!valid_reading(&json!({"f:.hidden/notes":entry})));
+        for (field, bad) in [("offset", json!(33554433)), ("open", json!("yes")),
+                             ("folded", json!([1,"text"])), ("page", json!(0)), ("body", json!("draft"))] {
+            prefs["f:doc/report.md"] = entry.clone();
+            prefs["f:doc/report.md"][field] = bad;
+            assert!(!valid_reading(&prefs));
+        }
+    }
 
     #[test]
     fn deck_schema_never_stores_script_contents_or_commands() {
