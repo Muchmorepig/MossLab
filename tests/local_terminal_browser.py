@@ -551,7 +551,10 @@ if __name__ == "__main__":
                 browser = pw.chromium.launch(channel="chrome", args=["--no-sandbox"])
                 try:
                     check(browser.new_page(), url, folder)
-                    check_layout(browser.new_page(), url, folder)
+                    # Two pages must share one origin and storage partition for
+                    # the saved language and cross-window update regression.
+                    with browser.new_context() as context:
+                        check_layout(context.new_page(), url, folder)
                     check_editor(browser.new_page(), url, folder)
                 finally:
                     browser.close()
