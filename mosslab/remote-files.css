@@ -213,7 +213,7 @@ body:has(#terminal:not([hidden])) #fileTransfer { bottom:auto; top:110px; }
   .remote-md h2 { font-size:19px; }
 }
 @media(min-width:540px) {
-  :is(#remotePreview,[data-mt-field="remotePreview"]):has(:is(#fileBadge,[data-mt-field="fileBadge"]):is([data-format=md],[data-format=markdown])):has(:is(#fileTools,[data-mt-field="fileTools"]):not([hidden])) {
+  #remotePreview:not(.mt-file-pane):has(:is(#fileBadge,[data-mt-field="fileBadge"]):is([data-format=md],[data-format=markdown])):has(:is(#fileTools,[data-mt-field="fileTools"]):not([hidden])) {
     display:grid;
     grid-template-columns:auto minmax(0,1fr) auto auto auto;
     grid-template-rows:auto minmax(0,1fr) auto;

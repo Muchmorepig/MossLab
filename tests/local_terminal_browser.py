@@ -212,7 +212,10 @@ def check_layout(page, link, folder):
     directory.mkdir()
     (directory / "plot.py").write_text('print("editor")')
     (directory / "output.md").write_text("# RESULT_VIEW")
-    (directory / "two.tsv").write_text("X\\tY\\n2\\t5\\n")
+    (directory / "two.tsv").write_text("X\tY\n2\t5\n")
+    (directory / "plot.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120">'
+        '<rect width="240" height="120" fill="teal"/></svg>')
     page.goto(link)
     get = page.locator
     get("#mtLocal").click()
@@ -240,7 +243,14 @@ def check_layout(page, link, folder):
     expect(get("#termScreen .xterm")).to_have_count(0)
     get(".mt-tab-target").filter(has_text="plot.py").click()
     expect(get(".mt-script-source")).to_have_value('print("editor")')
-    print("PASS independent views, tab drag, per-directory restoration without automatic launch")
+    get("#tree .remote-open").filter(has_text="plot.svg").click()
+    expect(get("#fileView img")).to_be_visible()
+    get("#fileTools").get_by_role("button", name="放大", exact=True).click()
+    expect(get("#fileTools")).to_contain_text("125%")
+    get("#mtSwitch").click()
+    get("#mtRecent .mt-recent").filter(has_text="workspace").first.click()
+    expect(get("#fileTools")).to_contain_text("125%")
+    print("PASS independent views, tab drag, per-directory restoration and SVG zoom without automatic launch")
 
 
 if __name__ == "__main__":

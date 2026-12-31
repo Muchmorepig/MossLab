@@ -310,6 +310,15 @@ window.remoteFiles = (() => {
   const quickPane = pane.cloneNode(true);
   const template = pane.cloneNode(true);
   const anchor = document.createElement('template');
+  // A single top-level window may have multiple workspace frames. Reserve at
+  // least half the four transfer slots for user actions, including saves.
+  const watching = new Set();
+  function reserveWatch() {
+    if (watching.size >= 2) return null;
+    const release = () => watching.delete(release);
+    watching.add(release);
+    return release;
+  }
   function dockMode(on) {
     if(on && pane.isConnected)pane.replaceWith(anchor);
     if(!on && anchor.isConnected)anchor.replaceWith(pane);
@@ -557,7 +566,11 @@ window.remoteFiles = (() => {
       let timer, request, stopped=false;
       const toggle=button('',()=>{dock.follow=!dock.follow;sync()});
       tools.append(toggle);tools.hidden=false;
-      function cancel(){clearTimeout(timer);request?.abort();request=null}
+      function cancel(){
+        clearTimeout(timer);
+        request?.abort();
+        request=null;
+      }
       function sync(){
         cancel();
         toggle.textContent=dock.follow?'自动刷新':'已暂停';
@@ -567,7 +580,10 @@ window.remoteFiles = (() => {
       async function check(){
         if(stopped||!dock.follow||current!==s)return;
         if(!view.clientWidth||view.ownerDocument.hidden){timer=setTimeout(check,2500);return}
+        const release=window.top.remoteFiles.reserveWatch();
+        if(!release){timer=setTimeout(check,1700);return}
         const ctrl=request=new AbortController();
+        ctrl.signal.addEventListener('abort',release,{once:true});
         try{
           const res=await fetchFile({body:{...s.file.body,watch:true,revision}},'preview',ctrl.signal);
           const reply=await res.json();
@@ -580,9 +596,17 @@ window.remoteFiles = (() => {
           if(ctrl.signal.aborted||current!==s)return;
           toggle.textContent='刷新重试中';
           timer=setTimeout(check,12000);
+        }finally{
+          release();
+          if(request===ctrl)request=null;
         }
       }
-      s.stopWatch=()=>{stopped=true;cancel()};
+      const visibility=new ResizeObserver(()=>{
+        if(!view.clientWidth)cancel();
+        else if(!request && !stopped && dock.follow)sync();
+      });
+      visibility.observe(view);
+      s.stopWatch=()=>{stopped=true;visibility.disconnect();cancel()};
       sync();
     }
     async function pdfPreview(s,data) {
@@ -686,6 +710,33 @@ window.remoteFiles = (() => {
       }
       if (s!==current) return;
       view.className='file-image';view.append(img);
+      if(dock){
+        const w=tiff?img.width:img.naturalWidth,h=tiff?img.height:img.naturalHeight;
+        const ratio=node('span');
+        function draw(){
+          if(!view.clientWidth||!view.clientHeight)return;
+          const fit=Math.max(.001,Math.min((view.clientWidth-34)/w,(view.clientHeight-34)/h,1));
+          img.style.width=Math.round(w*(dock.original?1:fit*dock.zoom))+'px';
+          img.style.height='auto';
+          ratio.textContent=dock.original?'原图':Math.round(dock.zoom*100)+'%';
+        }
+        function scale(n,original=false){
+          dock.original=original;
+          dock.zoom=Math.max(.4,Math.min(3.1,n));
+          draw();dock.save();
+        }
+        img.classList.add('original');
+        tools.append(button('−',()=>scale(dock.zoom/1.25),'缩小'),ratio,
+          button('＋',()=>scale(dock.zoom*1.25),'放大'),button('适应窗口',()=>scale(1)),
+          button('原始大小',()=>scale(1,true)));
+        tools.hidden=false;
+        hint.textContent=(tiff?'TIFF 首页 · ':'')+w+' × '+h+' px';
+        const observer=new ResizeObserver(draw), dispose=s.dispose;
+        observer.observe(view);
+        s.dispose=()=>{observer.disconnect();dispose?.()};
+        draw();
+        return;
+      }
       const buttonSize=button('原始大小',()=>{
         buttonSize.textContent=img.classList.toggle('original')?'适应窗口':'原始大小';
       });
@@ -708,5 +759,5 @@ window.remoteFiles = (() => {
   function previewing() {
     return (!!treePreview.active() && !window.mtPreviewWindow?.floating(pane)) || !!window.mtDock?.hasFiles();
   }
-  return {dockMode,dockFile,dockViewer,row,cancelTransfer,canLeave,hasDraft,figureFile,openTerminal,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing,busy:()=>!!transferJob,nasRequest,search,openMatch,openResult,checkResult,authorized:!!key};
+  return {reserveWatch,dockMode,dockFile,dockViewer,row,cancelTransfer,canLeave,hasDraft,figureFile,openTerminal,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing,busy:()=>!!transferJob,nasRequest,search,openMatch,openResult,checkResult,authorized:!!key};
 })();

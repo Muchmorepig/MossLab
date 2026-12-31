@@ -120,6 +120,8 @@ window.mtDock=(()=>{
   }
   function createFile(file,origin,zoom=1){
     const id='f:'+file.paths.relative;
+    // The extended reader renders SVG as an image and decodes the first TIFF page.
+    if(/^(svg|tiff?)$/.test(file.ext))file.body.figure=true;
     const f={id,file,zoom,follow:true,save,
       closed:()=>close(id),ready:()=>{if(target)render()}};
     files.set(id,f);
@@ -200,7 +202,7 @@ window.mtDock=(()=>{
     window.mtPreviewWindow?.dockAll();
     if(!target)return;
     flush();epoch++;target=null;restoring=false;showing=null;lastScript=null;pending=null;
-    clearDrag();size.disconnect();
+    clearDrag();ignoreUntil=0;size.disconnect();
     for(const f of files.values()){f.detach();f.viewer.close(false);f.viewer.pane.remove();f.placeholder.remove()}
     files.clear();handles.clear();strips.clear();marks.replaceChildren();headers.replaceChildren();
     menu.hidePopover?.();layer.remove();status.textContent='';
