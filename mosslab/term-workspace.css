@@ -126,7 +126,7 @@
    colours to the chrome so the user's PTY and ANSI palette stay intact. */
 #mtWorkspace.mt-unified {
   --mt-chrome:color-mix(in srgb,var(--ml-soft) 66%,var(--ml-paper));
-  --mt-title-height:39px;
+  --mt-title-height:42px;
   --mt-rail-size:43px;
   --mt-directory-size:min(31vw,var(--mt-tree-size) + var(--mt-rail-size));
   --mt-layout-size:36px;
@@ -138,7 +138,7 @@
 #mtWorkspace.mt-unified.mt-top-off {--mt-directory-size:82px}
 #mtWorkspace.mt-unified:has(#mtDock:not([hidden])) {--mt-return-size:108px}
 .mt-native #mtWorkspace.mt-unified {--mt-caption-size:132px}
-#mtWorkspace.mt-unified :is(.term-bar,#termStatusBar) {
+#mtWorkspace.mt-unified :is(.mt-top-line,#termStatusBar) {
   --term-bar:var(--mt-chrome);--term-text:var(--ml-ink);--term-border:var(--ml-line);
   --term-accent:var(--ml-accent);--term-subtle:var(--ml-muted);--term-hover:var(--ml-hover);
   --term-ready:var(--ml-success,var(--ml-accent));--term-error:var(--ml-error);
@@ -175,112 +175,107 @@
 
 /* Keep the real controls with their terminal, including a second directory
    in an iframe. Reserve the same space at both ends of the title row. */
-@media(min-width:720px) {
-  /* Let the active frame paint between the parent's directory and layout
-     controls. Leave its own focus, native drag handlers and PTY untouched. */
-  #mtWorkspace.mt-unified:not(.mt-child-zen) > .mt-child {
-    margin-top:calc(-1 * var(--mt-title-height))
-  }
-  #mtWorkspace.mt-unified.mt-inside:not(.mt-zen)::before {
-    content:"";flex:0 0 var(--mt-title-height);background:var(--mt-chrome)
-  }
-  #mtWorkspace.mt-unified:has(> .mt-child:not([hidden])) > #mtBar {
-    position:relative;z-index:2;pointer-events:none;background:transparent
-  }
-  #mtWorkspace.mt-unified:has(> .mt-child:not([hidden])) > #mtBar :is(.mt-directories,button) {
-    pointer-events:auto
-  }
-  #mtWorkspace.mt-unified:is(.mt-inside,:has(> .mt-child:not([hidden]))):not(.mt-top-off) {
-    --mt-directory-size:clamp(175px,23vw,315px)
-  }
-  #mtWorkspace.mt-unified:has(#mtStage:not([hidden]) #termLive:not([hidden],.expanded), > .mt-child:not([hidden])) .mt-directories {
-    flex:0 0 var(--mt-directory-size);border-right:1px solid var(--ml-line)
-  }
-  #mtWorkspace.mt-unified #mtBody #termLive:not(.expanded) .term-bar {
-    grid-area:auto;position:absolute;z-index:3;top:calc(-1 * var(--mt-title-height));
-    left:calc(var(--mt-directory-size) - var(--mt-rail-size));
-    right:calc(var(--mt-layout-size) + var(--mt-return-size) + var(--mt-caption-size));
-    height:calc(var(--mt-title-height) - 1px);border-bottom:0;pointer-events:none;
-    flex-wrap:nowrap;box-sizing:border-box
-  }
-  #mtWorkspace.mt-unified #mtBody #termLive .term-bar #termTabs {
-    flex:0 1 auto;max-width:100%;margin-left:clamp(4px,2.5vw,38px);
-    border-left:1px solid var(--ml-line);scrollbar-width:none
-  }
-  #mtWorkspace.mt-unified #termLive .term-bar #termShellTabs {
-    flex:0 1 auto;overscroll-behavior-x:contain
-  }
-  #mtWorkspace.mt-unified #termLive .term-bar #termShellTabs .session-tab {
-    max-width:165px
-  }
-  #mtWorkspace.mt-unified #termLive .term-bar #termShellTabs .session-tab [data-kind] {
-    min-width:62px
-  }
-  #mtWorkspace.mt-unified #termLive .term-bar #termInline:empty {flex:1 1 0}
-  #mtWorkspace.mt-unified #termLive .term-bar #termInline:not(:empty) {
-    flex:1 1 65px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
-  }
-  #mtWorkspace.mt-unified #mtBody #termLive .term-bar #termAlert {
-    max-width:58px
-  }
-  #mtWorkspace.mt-unified #mtBody #termLive .term-bar #termCollapse {
-    max-width:60px;overflow:hidden;text-overflow:ellipsis
-  }
-  #mtWorkspace.mt-unified #mtBar:has(#mtDock:not([hidden])) .mt-directories {
-    box-sizing:border-box
-  }
-  /* Empty space passes through to the native window drag target. */
-  #mtWorkspace.mt-unified .term-bar > :not(#termInline) {pointer-events:auto}
+/* Let the active frame paint between the parent's directory and layout
+   controls. Leave its own focus, native drag handlers and PTY untouched. */
+#mtWorkspace.mt-unified:not(.mt-child-zen) > .mt-child {
+  margin-top:calc(-1 * var(--mt-title-height))
 }
-#mtWorkspace.mt-unified #mtBody #termLive .term-bar {
-  --tool-size:27px;min-height:34px;gap:2px;padding:0 5px 0 0;color:var(--ml-muted)
+#mtWorkspace.mt-unified.mt-inside:not(.mt-zen)::before {
+  content:"";flex:0 0 var(--mt-title-height);background:var(--mt-chrome)
 }
-#mtWorkspace.mt-unified #termLive .term-bar > button:not(#termAlert) {
-  min-height:var(--tool-size);padding:3px 5px;color:var(--ml-muted);font-size:12px
+#mtWorkspace.mt-unified:has(> .mt-child:not([hidden])) > #mtBar {
+  position:relative;z-index:2;pointer-events:none;background:transparent
 }
-#mtWorkspace.mt-unified #termLive .term-bar :is(#termPin,#termSplit) span {display:none}
-#mtWorkspace.mt-unified #termLive .term-bar > button svg {width:15px;height:15px}
-#mtWorkspace.mt-unified #termLive #termTabs {flex:0 1 auto;align-self:stretch;gap:2px}
-#mtWorkspace.mt-unified #termShellTabs {align-self:stretch;gap:0;scrollbar-width:none}
-#mtWorkspace.mt-unified #termLive #termTabs button {font-size:12.5px;gap:5px;min-height:26px;padding:3px 6px}
-#mtWorkspace.mt-unified #termTabs .session-tab {align-self:stretch;border-right:1px solid var(--ml-line)}
-#mtWorkspace.mt-unified #termTabs .session-tab:has([aria-pressed=true]) {
-  color:var(--ml-ink);background:var(--ml-paper);box-shadow:inset 0 2px var(--ml-accent)
+#mtWorkspace.mt-unified:has(> .mt-child:not([hidden])) > #mtBar :is(.mt-directories,button) {
+  pointer-events:auto
 }
-#mtWorkspace.mt-unified #termLive #termTabs .session-tab [data-kind] {height:100%;padding-inline:10px 3px}
-#mtWorkspace.mt-unified #termLive #termTabs .session-tab small {background:var(--ml-soft)}
-#mtWorkspace.mt-unified #termLive #termTabs .session-tab :is(.tab-close,.tab-retry) {
-  width:21px;min-height:21px;padding:3px
+#mtWorkspace.mt-unified:is(.mt-inside,:has(> .mt-child:not([hidden]))):not(.mt-top-off) {
+  --mt-directory-size:clamp(78px,23vw,315px)
 }
-#mtWorkspace.mt-unified #termLive #termTabs .session-tab:has([aria-pressed=true]) .tab-close {opacity:1}
-#mtWorkspace.mt-unified #termLive #termTabs :is(#termNewShell,#termTabResume,#termSessions) {padding:5px}
-#mtWorkspace.mt-unified #termTabResume {margin-left:0}
-#mtWorkspace.mt-unified #termLive #termTabs svg {width:15px;height:15px}
-#mtWorkspace.mt-unified #termFocus {margin-left:7px}
-#mtWorkspace.mt-unified #termFocus::before {left:-6px}
+#mtWorkspace.mt-unified .mt-directories {
+  flex:0 0 var(--mt-directory-size);box-sizing:border-box;overflow:hidden;border-right:1px solid var(--ml-line)
+}
+/* The native drag target under the row is reachable between controls. */
+#mtWorkspace.mt-unified .mt-top-line {
+  position:absolute;top:calc(-1 * var(--mt-title-height));left:var(--mt-directory-size);
+  right:calc(var(--mt-layout-size) + var(--mt-return-size) + var(--mt-caption-size));
+  height:calc(var(--mt-title-height) - 1px);z-index:4;pointer-events:none;
+  display:flex;align-items:center;gap:3px;color:var(--ml-muted);padding-inline:3px
+}
+.mt-top-line > :not(#termInline:empty) {pointer-events:auto}
+#mtWorkspace.mt-unified #mtBody #termLive .term-bar,
+#mtWorkspace.mt-unified #mtTreeTools,#mtWorkspace .mt-top-line #termTabResume,
+#mtWorkspace .mt-idle :is(#termShellTabs,#termCodexGroup,#termNewShell,#termCollapse,#termAlert),
+#mtWorkspace.mt-unified:has(.mt-top-line.mt-idle) #termSessions,
+#mtWorkspace.mt-unified.mt-zen .mt-top-line,
+#mtWorkspace.mt-unified:not(.mt-zen) #mtSessionName {display:none!important}
+#mtWorkspace .mt-top-line button,#mtWorkspace #mtBody #server :is(#mtTreeMore,#mtSearch) {
+  border:0;min-width:0;flex:none;display:inline-flex;gap:5px;align-items:center;justify-content:center;
+  white-space:nowrap;font-weight:500;font-family:inherit;font-size:12.5px;line-height:1.4;
+  height:28px;padding:4px 7px;border-radius:5px;outline-offset:-2px;color:inherit;background:none
+}
+#mtWorkspace .mt-top-line svg,#mtWorkspace #mtBody #server #mtSearch svg,#mtWorkspace #termSessions svg {
+  width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round
+}
+#mtWorkspace .mt-top-line button:enabled:hover,#mtWorkspace #mtBody #server :is(#mtTreeMore,#mtSearch):hover,
+#mtWorkspace .mt-top-line #mtTree[aria-expanded=true] {background:var(--ml-hover);color:var(--ml-accent)}
+#mtWorkspace #mtBody #server :is(#mtTreeMore,#mtSearch) {width:27px;padding:2px;color:var(--ml-muted)}
+#mtWorkspace :is(#mtMore,#mtTreeMore) {letter-spacing:1px;font-weight:700}
+#mtWorkspace .mt-top-line #termTabs {width:auto;flex:0 1 auto;height:100%;gap:2px}
+#mtWorkspace .mt-top-line :is(#termShellTabs,.mt-doc-list) {
+  display:flex;position:relative;align-items:stretch;flex:0 1 auto;min-width:0;height:100%;gap:0;
+  overflow:auto hidden;overscroll-behavior-x:contain;scrollbar-width:none
+}
+#mtWorkspace .mt-top-line #termShellTabs:not(:empty) {min-width:min(88px,16vw)}
+#mtWorkspace .mt-top-line .mt-doc-list {min-width:min(109px,17vw)}
+#mtWorkspace .mt-top-line :is(.session-tab,.mt-doc-tab) {
+  display:flex;align-items:center;flex:none;max-width:min(190px,100%);height:100%;border-radius:0;
+  background:none;color:var(--ml-muted);box-shadow:none
+}
+#mtWorkspace .mt-top-line #termTabs :is(.session-tab,.mt-doc-tab):hover {background:var(--ml-hover)}
+#mtWorkspace .mt-top-line #termTabs :is(.mt-selected,.mt-doc-tab:has([aria-pressed=true]),.mt-start-tab[aria-pressed=true]) {
+  color:var(--ml-ink);background:var(--ml-paper);box-shadow:inset 0 -2px var(--ml-accent);font-weight:600
+}
+#mtWorkspace .mt-top-line #termTabs :is([data-kind],.mt-start-tab) {
+  flex:1 1 auto;height:100%;padding-inline:10px 3px;background:none;color:inherit;font-weight:inherit;
+  overflow:hidden;text-overflow:ellipsis;justify-content:start
+}
+#mtWorkspace .mt-top-line #termTabs .mt-start-tab {padding-inline:8px;flex:none}
+#mtWorkspace .mt-top-line #termTabs .mt-tab-target {display:block;text-align:left;touch-action:none;cursor:grab}
+#mtWorkspace .mt-top-line #termTabs :is(.tab-close,.tab-retry,.mt-tab-x) {
+  width:20px;height:20px;min-width:20px;padding:3px;margin-right:4px;font-size:16px;border-radius:4px
+}
+#mtWorkspace .mt-top-line :is(.tab-close,.mt-tab-x) {opacity:0}
+#mtWorkspace .mt-top-line :is(.mt-selected,:hover,:focus-within,.mt-doc-tab:has([aria-pressed=true])) > :is(.tab-close,.mt-tab-x) {opacity:1}
+#mtWorkspace .mt-top-line #termTabs .mt-doc-tab[data-dirty]:not(:hover,:focus-within) .mt-tab-x {font-size:0;opacity:1}
+#mtWorkspace .mt-top-line .session-tab span {min-width:0;overflow:hidden;text-overflow:ellipsis}
+#mtWorkspace .mt-top-line .session-tab small {font:11px/16px Consolas,monospace}
+#mtWorkspace .mt-top-line #termTabs > #termCodexGroup:not(:has([data-kind])) {order:1}
+#mtWorkspace .mt-doc-tab[data-insert=before] {border-left:2px solid var(--ml-accent)}
+#mtWorkspace .mt-doc-tab[data-insert=after] {border-right:2px solid var(--ml-accent)}
+#mtWorkspace .mt-top-line #termInline {flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}
+#mtWorkspace .mt-top-line :is(#termAlert,#termCollapse) {max-width:66px;overflow:hidden;text-overflow:ellipsis}
+#mtWorkspace #termStatusBar #termSessions {display:inline-flex;align-items:center;gap:5px;color:inherit;font-size:12px;padding:3px}
+#mtWorkspace #termStatusBar .mt-file-meta {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 @media(max-width:1099px) {
   #mtWorkspace.mt-unified:has(#mtDock:not([hidden])) {--mt-return-size:36px}
   #mtWorkspace.mt-unified #mtDock span {display:none}
+  #mtWorkspace.mt-unified:not(.mt-top-off) {--mt-directory-size:clamp(156px,22vw,214px)}
 }
-@media(min-width:720px) and (max-width:959px) {
-  #mtWorkspace.mt-unified {--mt-directory-size:clamp(156px,22vw,214px)}
-  #mtWorkspace.mt-unified.mt-top-off {--mt-directory-size:78px}
-  #mtWorkspace.mt-unified #mtBody #termLive .term-bar #termTabs {
-    margin-left:2px;overflow-x:auto;overflow-y:hidden
-  }
-  #mtWorkspace.mt-unified #termLive .term-bar #termShellTabs:not(:empty) {min-width:90px}
-  #mtWorkspace.mt-unified #termLive .term-bar #termTabs button {font-size:12px;padding-inline:4px}
-  #mtWorkspace.mt-unified #termLive .term-bar #termTabs #termSessions {gap:2px}
-  #mtWorkspace.mt-unified #mtBody #termLive .term-bar {--tool-size:25px;gap:1px}
-}
-@media(max-width:650px) {
-  #mtWorkspace.mt-unified #termLive #termTabs {flex:1 1 100%;min-height:32px}
-  #mtWorkspace.mt-unified #termLive .term-bar {padding-bottom:3px}
-  #mtWorkspace.mt-unified #termLive #termTabs .session-tab [data-kind] {padding-inline:5px 1px}
-  #mtWorkspace.mt-unified #termLive #termTabs button {font-size:12px;padding-inline:4px}
+@media(max-width:700px) {
+  #mtWorkspace.mt-unified:not(.mt-top-off),#mtWorkspace.mt-unified:is(.mt-inside,:has(> .mt-child:not([hidden]))):not(.mt-top-off) {--mt-directory-size:clamp(78px,21vw,146px)}
+  #mtWorkspace .mt-top-line #termTabs > #termCodexGroup:not(:has([data-kind])),
+  #mtWorkspace #termStatusBar .mt-file-meta {display:none}
+  #mtWorkspace .mt-top-line #termTabs [data-kind] {padding-inline:5px 1px}
+  #mtWorkspace .mt-top-line button {padding-inline:4px}
   #mtWorkspace.mt-unified #termStatusBar {gap:5px}
+}
+@media(max-width:515px) {
+  #mtWorkspace.mt-unified #mtTabs {display:none}
+  #mtWorkspace .mt-top-line #termTabs {overflow:auto hidden;scrollbar-width:none}
+  #mtWorkspace .mt-top-line :is(#termShellTabs,.mt-doc-list) {flex-shrink:0;max-width:134px}
 }
 @media(pointer:coarse) {
   #mtWorkspace.mt-unified {--mt-rail-size:45px}
-  #mtWorkspace.mt-unified #mtBody #termLive .term-bar {--tool-size:32px}
+  #mtWorkspace .mt-top-line :is(.tab-close,.mt-tab-x) {opacity:1}
 }

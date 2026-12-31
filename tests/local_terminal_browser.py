@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 from playwright.sync_api import expect, sync_playwright
 from local_terminal import EXE, fixture
+from research_browser import tiny_pdf
 from term_home_browser import check_home
 from script_editor_browser import check as check_editor
 
@@ -25,7 +26,7 @@ def check_session_bar(page):
     blocked = page.evaluate("""() => {
         const bar = document.querySelector('#mtBar').getBoundingClientRect();
         const dirs = document.querySelector('.mt-directories').getBoundingClientRect();
-        const controls = ['termTabShell','termTabCodex','termTabResume','termNewShell','termSessions','mtLayout'];
+        const controls = ['termTabShell','termTabCodex','termNewShell','mtMore','mtLayout'];
         return controls.flatMap(id => {
             const el = document.getElementById(id), b = el.getBoundingClientRect();
             const x = b.x + b.width / 2, y = b.y + b.height / 2, hit = document.elementFromPoint(x,y);
@@ -34,6 +35,12 @@ def check_session_bar(page):
         });
     }""")
     assert not blocked, blocked
+    expect(page.locator("#termStatusBar #termSessions")).to_be_visible()
+    expect(page.locator("#mtWorkspace .term-bar")).to_be_hidden()
+    page.locator("#mtMore").click()
+    expect(page.locator("[data-action=termTabResume]")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator(".mt-dock-menu")).to_be_hidden()
     page.set_viewport_size({"width": 1180, "height": 740})
 
 
@@ -97,13 +104,17 @@ def check(page, link, folder):
     entry = get("#tree .remote-open").filter(has_text="summary.md")
     entry.click()
     expect(get("#fileView")).to_contain_text("QC_MARKER")
-    get("#mtFold").click()
+    get("#mtTreeMore").click()
+    get("[data-action=mtFold]").click()
     expect(entry).to_be_hidden()
-    get("#mtExpand").click()
+    get("#mtTreeMore").click()
+    get("[data-action=mtExpand]").click()
     expect(entry).to_be_visible()
     expect(get("#tree details[open]")).to_have_count(3)
-    get("#mtFold").click()
-    get("#mtLocate").click()
+    get("#mtTreeMore").click()
+    get("[data-action=mtFold]").click()
+    get("#mtTreeMore").click()
+    get("[data-action=mtLocate]").click()
     expect(entry).to_be_visible()
     expect(get("#tree [data-mt-current]")).to_contain_text("summary.md")
     entry.click(button="right")
@@ -183,7 +194,8 @@ def check(page, link, folder):
     expect(get("#projectFiles")).to_be_hidden()
     get("#mtTree").click()
     assert get("#projectFiles").evaluate("el=>el.offsetWidth") == before + 16
-    get("#mtFavorites").click()
+    get("#mtTreeMore").click()
+    get("[data-action=mtFavorites]").click()
     get("#mtChoices").get_by_role("button", name="results/qc/summary.md").click()
     expect(get("#tree [data-mt-current]")).to_contain_text("summary.md")
     expect(get("#treeFolder")).to_have_text("qc")
@@ -223,6 +235,8 @@ def check(page, link, folder):
     get("#mtOptions [data-pref=top]").uncheck()
     expect(get("#mtTabs")).to_be_hidden()
     get("#mtPages [data-page=rail]").click()
+    get("#mtOptions [data-pref=rail]").check()
+    expect(get("#mtRail #mtTree")).to_be_visible()
     get("#mtOptions [data-pref=rail]").uncheck()
     expect(get("#mtRail")).to_be_hidden()
     get("#mtDismiss").click()
@@ -231,7 +245,8 @@ def check(page, link, folder):
     get("#mtDismiss").click()
     get("#mtTabs button").filter(has_text="results").click()
     expect(child.locator("#termScreen .xterm-rows")).to_contain_text("CHILD_OK")
-    expect(child.locator("#mtRail")).to_be_visible()
+    expect(child.locator("#mtRail")).to_be_hidden()
+    expect(child.locator(".mt-top-line #mtTree")).to_be_visible()
     get("#mtLayout").click()
     page.once("dialog", lambda dialog: dialog.accept())
     get("#mtOptions [aria-label='关闭 results']").click()
@@ -244,12 +259,50 @@ def check(page, link, folder):
     assert not errors, errors
 
 
+def check_pdf_preview(page):
+    get = page.locator
+    get("#tree .remote-open").filter(has_text="plot.pdf").click()
+    canvas = get("#fileView canvas")
+    expect(canvas).to_be_visible(timeout=15000)
+    pane = get(".mt-file-pane:has(#fileView)")
+    tools = pane.locator("#fileTools")
+    expect(tools.locator('[aria-label="PDF 页码"]')).to_have_count(0)
+    for label in ("上一页", "下一页"):
+        expect(tools.get_by_role("button", name=label)).to_have_count(0)
+    expect(tools.get_by_role("button", name="适应页面")).to_have_text("适应")
+    expect(pane.locator("#filePath")).to_be_hidden()
+    expect(pane.locator("#fileFoot")).to_be_hidden()
+    assert canvas.evaluate("""el => {
+        const doc = el.getBoundingClientRect(), view = el.parentElement.getBoundingClientRect();
+        return doc.left >= view.left && doc.right <= view.right &&
+            doc.top >= view.top && doc.bottom <= view.bottom;
+    }"""), "A fitted PDF page must be fully readable without scrolling"
+    capture_layout(page, "pdf")
+    original = canvas.bounding_box()["width"]
+    tools.get_by_role("button", name="放大").click()
+    expect(tools).to_contain_text("125%")
+    page.wait_for_function("w => document.querySelector('#fileView canvas').clientWidth > w",
+                           arg=original, timeout=10000)
+    pane.locator(".mt-file-more").click()
+    expect(pane.locator("#fileFoot")).to_contain_text("共 1 页")
+    expect(pane.locator("#fileDownload")).to_be_visible()
+    expect(pane.locator("#filePath")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(pane.locator("#fileFoot")).to_be_hidden()
+    expect(canvas).to_be_visible()
+    pane.locator("#fileClose").click()
+    expect(get("#fileView img")).to_be_visible()
+    expect(get("#fileTools")).to_contain_text("125%")
+    print("PASS single-page PDF fit, zoom, file actions, Escape and sibling zoom preservation")
+
+
 def check_layout(page, link, folder):
     directory = folder / "workspace"
     directory.mkdir()
     (directory / "plot.py").write_text('print("editor")')
     (directory / "output.md").write_text("# RESULT_VIEW")
     (directory / "two.tsv").write_text("X\tY\n2\t5\n")
+    (directory / "plot.pdf").write_bytes(tiny_pdf())
     (directory / "plot.svg").write_text(
         '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120">'
         '<rect width="240" height="120" fill="teal"/></svg>')
@@ -264,7 +317,19 @@ def check_layout(page, link, folder):
     get("#tree .remote-open").filter(has_text="two.tsv").drag_to(get("#fileView"))
     expect(get("#fileView tbody")).to_contain_text("5")
     expect(get(".mt-deck .mt-file-pane")).to_have_count(3)
-    expect(get(".mt-deck .mt-strip")).to_have_count(3)
+    expect(get(".mt-deck .mt-strip")).to_have_count(0)
+    docs = get(".mt-top-line .mt-tab-target")
+    expect(docs).to_have_text(["plot.py", "output.md", "two.tsv"])
+    docs.last.press("Alt+Shift+ArrowLeft")
+    expect(docs).to_have_text(["plot.py", "two.tsv", "output.md"])
+    expect(get("#fileView tbody")).to_contain_text("5")
+    assert docs.evaluate_all("""els => {
+        const bar = document.querySelector('#mtBar').getBoundingClientRect();
+        return els.every(el => {
+            const r = el.getBoundingClientRect();
+            return r.height > 0 && r.top >= bar.top && r.bottom <= bar.bottom;
+        });
+    }""")
     expect(get(".mt-deck .mt-script-source")).to_have_value('print("editor")')
     get(".mt-tab-target").filter(has_text="output.md").click()
     expect(get(".mt-file-pane:visible")).to_have_count(2)
@@ -274,8 +339,18 @@ def check_layout(page, link, folder):
         const icon = getComputedStyle(el, '::after');
         return parseFloat(getComputedStyle(el).paddingLeft) > parseFloat(icon.left) + parseFloat(icon.width);
     }""")
-    footer = get(".mt-file-pane:has(.mt-script-source) [data-mt-field=fileFoot]")
+    editor = get(".mt-file-pane:has(.mt-script-source)")
+    footer = editor.locator("[data-mt-field=fileFoot]")
+    expect(footer).to_be_hidden()
+    expect(editor.locator(".mt-script-save")).to_be_visible()
+    expect(editor.locator(".mt-script-run")).to_be_visible()
+    editor.locator(".mt-file-more").click()
+    expect(footer).to_be_visible()
     assert footer.evaluate("el => el.clientHeight >= el.querySelector('[data-mt-field=fileHint]').offsetHeight")
+    page.keyboard.press("Escape")
+    expect(footer).to_be_hidden()
+    expect(editor.locator(".mt-script-source")).to_be_visible()
+    get(".mt-tab-target").filter(has_text="output.md").click()
     capture_layout(page, "files")
     # Merge a file into a different group. A switch must flush even a pending save.
     tab = get(".mt-tab-target").filter(has_text="output.md")
@@ -287,6 +362,7 @@ def check_layout(page, link, folder):
     expect(get(".mt-file-pane")).to_have_count(3)
     expect(get(".mt-script-source")).to_be_hidden()
     expect(get(".mt-file-pane:visible")).to_have_count(2)
+    expect(docs).to_have_text(["plot.py", "two.tsv", "output.md"])
     expect(get("#fileView")).to_contain_text("RESULT_VIEW")
     expect(get("#termScreen .xterm")).to_have_count(0)
     get(".mt-tab-target").filter(has_text="plot.py").click()
@@ -298,6 +374,7 @@ def check_layout(page, link, folder):
     get("#mtSwitch").click()
     get("#mtRecent .mt-recent").filter(has_text="workspace").first.click()
     expect(get("#fileTools")).to_contain_text("125%")
+    check_pdf_preview(page)
     # Reuse the restored editor alongside a running Shell. Moving a draft
     # changes its geometry only and must not write back to the directory.
     page.set_viewport_size({"width": 1177, "height": 684})
@@ -320,6 +397,26 @@ def check_layout(page, link, folder):
     script.click()
     expect(source).to_have_value('print("unsaved")')
     capture_layout(page, "workspace")
+    # Return the same live PTY below the editor. Exercise the real ANSI
+    # renderer with fixed text; never export prompts or shell history.
+    get("#mtLayout").click()
+    get("#mtOptions [data-preset=bottom]").click()
+    get("#termTabShell").click()
+    expect(source).to_have_value('print("unsaved")')
+    terminal = get("#termScreen .term-surface:visible")
+    assert terminal.bounding_box()["y"] > source.bounding_box()["y"]
+    terminal.locator("textarea").focus()
+    page.keyboard.type(r"printf '\033[2J\033[H\033[90mLocal  \033[33mworkspace\033[0m\n"
+                       r"\033[32m> \033[0mls\n\033[34mplot.py   plot.pdf   plot.svg   output.md   two.tsv\033[0m\n"
+                       r"\033[32m> \033[0m'; read -r response")
+    page.keyboard.press("Enter")
+    rows = terminal.locator(".xterm-rows")
+    expect(rows).to_contain_text("Local  workspace", timeout=10000, use_inner_text=True)
+    lines = ["Local  workspace", "> ls", "plot.py   plot.pdf   plot.svg   output.md   two.tsv", ">"]
+    if (os.getenv("GITHUB_EVENT_NAME") == "pull_request" and os.getenv("RUNNER_TEMP")
+            and rows.evaluate("el=>Array.from(el.children,r=>r.innerText.trim()).filter(Boolean)") == lines):
+        page.screenshot(path=Path(os.environ["RUNNER_TEMP"]) / "overview" / "mossterm-bottom.png")
+    page.keyboard.press("Enter")
     print("PASS independent views, tab drag, draft and PTY preservation, layout restore, SVG zoom")
 
 

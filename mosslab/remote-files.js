@@ -97,6 +97,25 @@ window.remoteFiles = (() => {
     while (size >= 1024 && unit < 4) { unit++; size /= 1024; }
     return (unit ? size.toFixed(1) : size) + ' ' + ['B','KiB','MiB','GiB','TiB'][unit];
   }
+  const listDate = new Intl.DateTimeFormat('zh-CN',{
+    year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
+  });
+  function treeMetadata(entry) {
+    const group = node('span','','tree-meta');
+    const size = node('span',entry?'—':'大小','tree-bytes');
+    const time = node(entry?'time':'span',entry?'—':'修改时间','tree-modified');
+    if(Number.isSafeInteger(entry?.size) && entry.size>=0)size.textContent=formatSize(entry.size);
+    if(Number.isFinite(entry?.mtime)){
+      const date = new Date(entry.mtime*1000);
+      if(Number.isFinite(date.getTime())){
+        time.dateTime=date.toISOString();
+        time.textContent=listDate.format(date);
+        time.title=date.toLocaleString();
+      }
+    }
+    group.append(size,time);
+    return group;
+  }
   function fileAt(location,{names,parts},{line,endLine,fragment}={}) {
     const name=names.at(-1), ext=name.includes('.')?name.split('.').pop().toLowerCase():'';
     const source=location.local?{host:'本地课题文件夹',local:true,root:location.local}:location;
@@ -130,7 +149,7 @@ window.remoteFiles = (() => {
     save.prepend(down());
     save.className = 'remote-save';
     save.disabled = open.disabled = !key;
-    line.append(tag, open, save, pathButton(file.paths,entry.name));
+    line.append(tag, open, treeMetadata(entry), save, pathButton(file.paths,entry.name));
     return line;
   }
   async function fetchFile(file, action, signal) {
@@ -403,6 +422,80 @@ window.remoteFiles = (() => {
     treePreview.close(false);
   }
 
+  // Keep the original action nodes with the document. They carry their
+  // existing permissions, draft checks and opener across window adoption.
+  function fileBar(pane,field) {
+    const bar=pane.querySelector('.file-heading'), actions=bar.querySelector('.file-actions-end');
+    const identity=bar.querySelector('.file-identity'), tools=field('fileTools');
+    const result=field('fileResult'), download=field('fileDownload'), foot=field('fileFoot');
+    const size=field('fileSize'), hint=field('fileHint'), title=field('fileTitle');
+    const extras=node('div','','mt-file-extras'), panel=node('div','','mt-file-menu');
+    const warning=node('div','','mt-file-warning');
+    warning.setAttribute('role','status');
+    warning.hidden=true;
+    pane.classList.add('mt-clean-viewer');
+    bar.setAttribute('role','group');
+    bar.setAttribute('aria-label','文件工具');
+    panel.setAttribute('popover','auto');
+    panel.setAttribute('role','group');
+    panel.setAttribute('aria-label','文件操作');
+    const more=button('···',toggle,'更多文件操作');
+    more.className='mt-file-more';
+    more.popoverTargetElement=panel;
+    more.setAttribute('aria-expanded','false');
+    result.append('记为研究结果');
+    panel.append(identity,extras,result,download,foot);
+    pane.append(warning,bar,panel);
+    actions.append(more);
+    actions.before(tools);
+    // The preview child does not own the opener's path dialog. Make the
+    // path selectable there, without requesting a second native dialog.
+    const childPath=node('div','','mt-child-path');
+    identity.append(childPath);
+    function dismiss(){
+      if(panel.matches(':popover-open'))panel.hidePopover();
+    }
+    function toggle(event){
+      event.preventDefault();
+      if(panel.matches(':popover-open')){dismiss();return}
+      childPath.textContent=field('filePath').title;
+      const win=pane.ownerDocument.defaultView;
+      const box=more.getBoundingClientRect();
+      panel.showPopover();
+      panel.style.left=Math.max(6,Math.min(box.right-panel.offsetWidth,win.innerWidth-panel.offsetWidth-6))+'px';
+      panel.style.top=Math.max(6,box.top-panel.offsetHeight-7)+'px';
+      if(!event.detail)Array.from(panel.querySelectorAll('button')).find(b=>b.offsetWidth&&!b.disabled)?.focus();
+    }
+    panel.addEventListener('beforetoggle',e=>more.setAttribute('aria-expanded',String(e.newState==='open')));
+    panel.addEventListener('click',e=>{if(e.target.closest('button'))dismiss()});
+    function closeMenu(e){
+      if(e.key!=='Escape'||!panel.matches(':popover-open'))return;
+      e.stopPropagation();e.preventDefault();dismiss();more.focus();
+    }
+    for(const el of [more,panel])el.addEventListener('keydown',closeMenu);
+    const state=new MutationObserver(()=>{
+      if(pane.hidden)dismiss();
+      const format=field('fileBadge').textContent;
+      const meta=[format,size.textContent].filter(Boolean).join(' · ');
+      if(pane.dataset.mtMeta!==meta)pane.dataset.mtMeta=meta;
+      // Truncation, write errors and stale-source warnings are material to
+      // the user's work even when the metadata panel isn't open.
+      const text=hint.textContent;
+      const important=hint.classList.contains('mt-script-error')||
+        /截取|仅预览开头|无法匹配|超出预览|未找到对应|公式仅显示/.test(text);
+      const message=[title.title!==title.textContent?title.title:'',important?text:''].filter(Boolean).join(' · ');
+      warning.hidden=!message;
+      warning.textContent=message;
+    });
+    state.observe(pane,{attributeFilter:['hidden']});
+    for(const el of [size,hint,title,field('fileBadge')])state.observe(el,{childList:true,attributeFilter:['class','title']});
+    return {
+      extras,
+      reset(){dismiss();extras.replaceChildren();warning.hidden=true},
+      dispose(){state.disconnect()}
+    };
+  }
+
   function createViewer(pane,quick,dock) {
     const field = id => pane.querySelector(dock?'[data-mt-field="'+id+'"]':'#'+id);
     const view=field('fileView'), tools=field('fileTools'), hint=field('fileHint');
@@ -421,6 +514,7 @@ window.remoteFiles = (() => {
     field('fileSearchAgain').hidden=!key;
     field('fileTreeToggle').hidden=quick||!!dock;
     field('fileClose').onclick = () => close(true);
+    const bar=dock?fileBar(pane,field):null;
     function close(restore) {
       if (!current) return;
       if (restore && current.canLeave && !current.canLeave()) return;
@@ -432,7 +526,7 @@ window.remoteFiles = (() => {
       pane.hidden=true;
       field('fileTitle').textContent = field('fileTitle').title = field('filePathText').textContent = field('filePath').title = '';
       field('fileBadge').textContent='';
-      if(dock){dock.closed();return}
+      if(dock){bar.dispose();dock.closed();return}
       if (quick) hideQuick(restore);
       else {
         hideDrawer();
@@ -453,6 +547,7 @@ window.remoteFiles = (() => {
       view.replaceChildren();
       tools.replaceChildren();
       tools.hidden = true;
+      bar?.reset();
       hint.textContent = field('fileSize').textContent = '';
       view.className = '';
       view.removeAttribute('aria-busy');
@@ -464,7 +559,8 @@ window.remoteFiles = (() => {
       if (s!==current) return;
       view.className='file-empty';
       view.replaceChildren(node('strong','无法预览'),node('p',reason),button('重新读取',s.reload));
-      hint.textContent = s.file.body.local?'可点击右上角的「另存为」。':'可点击右上角的「下载原文件」。';
+      hint.textContent = dock?'可在「更多文件操作」中下载原文件。':
+        s.file.body.local?'可点击右上角的「另存为」。':'可点击右上角的「下载原文件」。';
       tools.replaceChildren();
       if (s.back) tools.append(s.back);
       tools.hidden = !s.back;
@@ -534,7 +630,7 @@ window.remoteFiles = (() => {
         view.replaceChildren();
         view.className = '';
         if (!quick && kind==='text' && window.mossScriptEditor?.mount(s,data,res.headers.get('X-File-Revision'),{
-          view, tools, hint, resultButton, node, button, formatSize, size:field('fileSize'),
+          view, tools, extras:bar?.extras, hint, resultButton, node, button, formatSize, size:field('fileSize'),
           isCurrent:()=>current===s,
           write:async changes => (await fetchFile({body:{...file.body,...changes}},'save-script')).json()
         })) return;
@@ -561,7 +657,7 @@ window.remoteFiles = (() => {
     function watchFigure(s,revision) {
       let timer, request, stopped=false;
       const toggle=button('',()=>{dock.follow=!dock.follow;sync()});
-      tools.append(toggle);tools.hidden=false;
+      bar.extras.append(toggle);
       function cancel(){
         clearTimeout(timer);
         request?.abort();
@@ -612,12 +708,12 @@ window.remoteFiles = (() => {
       const loading=pdf.getDocument({data,isEvalSupported:false,useSystemFonts:true,enableXfa:false,
         maxImageSize:32000000,stopAtErrors:true});
       let render,seq=0,timer,zoom=dock?.zoom||1,index=dock?.page||1;
-      // Dock changes only the available height. Do not discard or repaint
-      // a page on every drag frame, or while its workspace is hidden.
-      let lastWidth = 0, paintedIndex = 0;
+      // MossTerm opens figures as full pages, while a reader fitted to
+      // width keeps its canvas on terminal expansion. Debounce live resizes.
+      let lastWidth=0,lastHeight=0,paintedIndex=0;
       const observer = new ResizeObserver(()=>{
-        if (!view.clientWidth || view.clientWidth === lastWidth) return;
-        lastWidth = view.clientWidth;
+        if(!view.clientWidth||!view.clientHeight)return;
+        if(view.clientWidth===lastWidth && (!dock||dock.fitWidth||view.clientHeight===lastHeight))return;
         clearTimeout(timer);
         timer=setTimeout(paint,130);
       });
@@ -638,8 +734,8 @@ window.remoteFiles = (() => {
       page.setAttribute('aria-label','PDF 页码');
       const minus=button('−',()=>scale(zoom/1.25),'缩小');
       const plus=button('＋',()=>scale(zoom*1.25),'放大');
-      const fit=button('适应宽度',()=>scale(1));
-      const ratio=node('span');
+      const fit=button('适应宽度',()=>{if(dock)dock.fitWidth=true;scale(1)});
+      const ratio=dock?button('',()=>{dock.fitWidth=false;scale(1)},'适应页面'):node('span');
       function go(n) {
         index=Math.max(1,Math.min(doc.numPages,Math.round(n)||index));
         page.value=String(index);
@@ -649,29 +745,44 @@ window.remoteFiles = (() => {
       function scale(n) {zoom=Math.min(3.1,Math.max(.4,n));if(dock){dock.zoom=zoom;dock.save()}paint();}
       page.onchange=()=>go(Number(page.value));
       page.onkeydown=e=>{if(e.key==='Enter')page.blur();};
-      tools.append(prev,page,node('span','/ '+doc.numPages),next,node('span','','tool-spacer'),minus,ratio,plus,fit);
+      if(!dock||doc.numPages>1){
+        if(dock){
+          for(const [b,arrow] of [[prev,'‹'],[next,'›']]){
+            b.title=b.textContent;b.setAttribute('aria-label',b.title);b.textContent=arrow;
+          }
+        }
+        tools.append(prev,page,node('span','/ '+doc.numPages),next,node('span','','tool-spacer'));
+      }
+      tools.append(minus,ratio,plus);
+      (bar?.extras||tools).append(fit);
       tools.hidden=false;
       view.className='file-pdf';
       async function paint(){
         if (s!==current) return;
-        if (!view.clientWidth) { lastWidth=0; return; }
+        if (!view.clientWidth||!view.clientHeight) { lastWidth=0; return; }
+        lastWidth=view.clientWidth;lastHeight=view.clientHeight;
         render?.cancel();
         const token=++seq;
         prev.disabled=index<=1;next.disabled=index>=doc.numPages;
-        ratio.textContent=Math.round(zoom*100)+'%';
+        ratio.textContent=dock&&!dock.fitWidth&&zoom===1?'适应':Math.round(zoom*100)+'%';
         hint.textContent='正在渲染第 '+index+' 页…';
         try {
           const pdfPage=await doc.getPage(index);
           if (token!==seq || current!==s) return;
           const normal=pdfPage.getViewport({scale:1});
-          const width=Math.max(200,view.clientWidth-44)*zoom;
+          const available=dock?Math.max(1,view.clientWidth-24):Math.max(200,view.clientWidth-44);
+          const fitPage=Math.max(1,view.clientHeight-24)*normal.width/normal.height;
+          const width=zoom*(dock&&!dock.fitWidth?Math.min(available,fitPage):available);
           const height=width*normal.height/normal.width;
-          const density=Math.min(2,window.devicePixelRatio||1,Math.sqrt(12000000/(width*height)),8000/Math.max(width,height));
+          const density=Math.min(2,view.ownerDocument.defaultView.devicePixelRatio||1,Math.sqrt(12000000/(width*height)),8000/Math.max(width,height));
           const viewport=pdfPage.getViewport({scale:width/normal.width*density});
           const canvas=node('canvas');
           canvas.width=Math.ceil(viewport.width);
           canvas.height=Math.ceil(viewport.height);
           canvas.style.width=width+'px';
+          // Fractional PDF dimensions and raster rounding must not add a
+          // scrollbar that repeatedly changes the usable fit width.
+          if(dock)canvas.style.height=height+'px';
           canvas.setAttribute('aria-label','第 '+index+' 页');
           render=pdfPage.render({canvasContext:canvas.getContext('2d'),viewport});
           await render.promise;
@@ -708,13 +819,13 @@ window.remoteFiles = (() => {
       view.className='file-image';view.append(img);
       if(dock){
         const w=tiff?img.width:img.naturalWidth,h=tiff?img.height:img.naturalHeight;
-        const ratio=node('span');
+        const ratio=button('',()=>scale(1),'适应窗口');
         function draw(){
           if(!view.clientWidth||!view.clientHeight)return;
-          const fit=Math.max(.001,Math.min((view.clientWidth-34)/w,(view.clientHeight-34)/h,1));
+          const fit=Math.max(.001,Math.min((view.clientWidth-24)/w,(view.clientHeight-24)/h,1));
           img.style.width=Math.round(w*(dock.original?1:fit*dock.zoom))+'px';
           img.style.height='auto';
-          ratio.textContent=dock.original?'原图':Math.round(dock.zoom*100)+'%';
+          ratio.textContent=dock.original?'原图':dock.zoom===1?'适应':Math.round(dock.zoom*100)+'%';
         }
         function scale(n,original=false){
           dock.original=original;
@@ -723,8 +834,8 @@ window.remoteFiles = (() => {
         }
         img.classList.add('original');
         tools.append(button('−',()=>scale(dock.zoom/1.25),'缩小'),ratio,
-          button('＋',()=>scale(dock.zoom*1.25),'放大'),button('适应窗口',()=>scale(1)),
-          button('原始大小',()=>scale(1,true)));
+          button('＋',()=>scale(dock.zoom*1.25),'放大'));
+        bar.extras.append(button('原始大小',()=>scale(1,true)));
         tools.hidden=false;
         hint.textContent=(tiff?'TIFF 首页 · ':'')+w+' × '+h+' px';
         const observer=new ResizeObserver(draw), dispose=s.dispose;
@@ -755,5 +866,5 @@ window.remoteFiles = (() => {
   function previewing() {
     return (!!treePreview.active() && !window.mtPreviewWindow?.floating(pane)) || !!window.mtDock?.hasFiles();
   }
-  return {reserveWatch,dockMode,dockFile,dockViewer,row,cancelTransfer,canLeave,hasDraft,figureFile,openTerminal,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing,busy:()=>!!transferJob,nasRequest,search,openMatch,openResult,checkResult,authorized:!!key};
+  return {reserveWatch,dockMode,dockFile,dockViewer,row,treeMetadata,cancelTransfer,canLeave,hasDraft,figureFile,openTerminal,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing,busy:()=>!!transferJob,nasRequest,search,openMatch,openResult,checkResult,authorized:!!key};
 })();

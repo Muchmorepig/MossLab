@@ -71,7 +71,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
   function shortcut(e) {
     if(e.defaultPrevented || e.isComposing || frame.ownerDocument.querySelector('dialog:modal'))return;
     // Never consume a plain Escape meant for vim, less or the Codex TUI.
-    if(e.key==='Escape' && frame.classList.contains('mt-zen') && !e.target.closest?.('.xterm,textarea,input,[contenteditable]')){
+    if(e.key==='Escape' && frame.classList.contains('mt-zen') && !frame.ownerDocument.querySelector(':popover-open') && !e.target.closest?.('.xterm,textarea,input,[contenteditable]')){
       e.preventDefault();exitZen();
     }
   }
@@ -81,12 +81,13 @@ function createTermWorkspace({frame, command, display, child, key}) {
     if(!primary)return;
     frame.classList.toggle('mt-top-off',prefs.top===false);
     const selected=toolOrder().filter(id=>!hidden('hiddenTools',id));
-    rail.hidden=prefs.rail===false||!selected.length;
+    rail.hidden=prefs.rail!==true||!selected.length;
     for(const id of toolOrder()){
       const tool=tools.get(id);
       tool.hidden=!selected.includes(id);
       rail.append(tool);
     }
+    window.mtDock?.syncTools?.();
     if(!child){
       renderTabs();
       for(const s of contexts())win(s).mossTerm.applyDisplay(prefs);
@@ -263,7 +264,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
   function toggleLayout(key,label) {
     const row=textNode('label',label);
     row.className='mt-toggle';
-    const box=document.createElement('input');box.type='checkbox';box.checked=prefs[key]!==false;
+    const box=document.createElement('input');box.type='checkbox';box.checked=key==='rail'?prefs.rail===true:prefs[key]!==false;
     box.onchange=()=>save({[key]:box.checked});
     box.dataset.pref=key;
     row.append(box);list.append(row);
@@ -288,7 +289,9 @@ function createTermWorkspace({frame, command, display, child, key}) {
     const dock=win(visible()).mtDock;
     if(!isRail && dock?.enabled){
       const pick=document.createElement('div');pick.className='mt-presets';
-      for(const [mode,title] of [['four','四窗格'],['wide','下方终端'],['side','右侧预览'],['duo','并排终端'],['single','合并标签']]){
+      const caption=textNode('small','终端位置');
+      caption.className='mt-preset-title';list.append(caption);
+      for(const [mode,title] of [['bottom','底部'],['right','右侧'],['left','左侧'],['top','顶部'],['single','合并标签'],['side','右侧预览'],['duo','并排终端'],['four','四窗格']]){
         const apply=button(title,()=>{options.close();dock.preset(mode)});
         apply.dataset.preset=mode;pick.append(apply);
       }
@@ -353,7 +356,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
   $('mtLayout').onclick=$('mtSpaces').onclick=()=>openOptions();
   $('mtAdd').onclick=()=>openOptions('add');
   $('mtReset').onclick=()=>{
-    save({top:true,rail:true,order:[],tools:[],hiddenSpaces:[],hiddenTools:[]});renderOptions();
+    save({top:true,rail:false,order:[],tools:[],hiddenSpaces:[],hiddenTools:[]});renderOptions();
   };
   $('mtImmersive').onclick=()=>{
     options.close();win(visible()).mossTerm.toggleZen();

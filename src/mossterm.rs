@@ -95,7 +95,19 @@ fn valid_deck(value: &Value) -> bool {
     let count = ids.iter().filter(|s| session(s)).count();
     let Some(order) = value["order"].as_array() else { return false };
     let Some(zoom) = value["zoom"].as_object() else { return false };
-    value.as_object().is_some_and(|obj| obj.len() == 5) &&
+    // Older snapshots contain only the tree. An optional document strip
+    // may only permute that exact set of already-validated relative paths.
+    let explicit = value.get("documents");
+    if let Some(raw) = explicit {
+        let Some(tabs) = raw.as_array() else { return false };
+        let mut seen = HashSet::new();
+        if tabs.len() != ids.iter().filter(|s| s.starts_with("f:")).count() ||
+            !tabs.iter().all(|v| v.as_str().is_some_and(|s|
+                s.starts_with("f:") && ids.contains(s) && seen.insert(s))) {
+            return false;
+        }
+    }
+    value.as_object().is_some_and(|obj| obj.len() == 5 + usize::from(explicit.is_some())) &&
         value["focus"].as_str().is_some_and(|s| ids.contains(s)) && value["solo"].is_boolean() &&
         count <= 5 && (count == 0) == ids.contains("start") &&
         ids.iter().filter(|s| s.starts_with("f:")).count() <= 16 &&
@@ -261,6 +273,13 @@ mod tests {
             let mut altered = deck.clone();
             altered["tree"]["b"] = json!({"tabs":[bad],"active":bad});
             altered["zoom"] = json!({});
+            assert!(!valid_deck(&altered));
+        }
+        deck["documents"] = json!(["f:results/plot.pdf"]);
+        assert!(valid_deck(&deck));
+        for invalid in [json!(["s1"]), json!([]), json!(["f:../secret"]), json!(null)] {
+            let mut altered = deck.clone();
+            altered["documents"] = invalid;
             assert!(!valid_deck(&altered));
         }
         deck["tree"]["a"]["command"] = json!("echo unexpected");

@@ -83,3 +83,33 @@ test('four and duo put existing shells and Codex on opposite sides without creat
   one.preset('duo');
   coherent(one,['s1']);
 });
+
+test('one header keeps file order across pane moves, presets and restore',()=>{
+  const l=layout();
+  l.add('s1');l.add('f:plot.pdf');
+  assert.equal(l.tree.axis,'y');
+  assert.equal(l.tree.a,l.find('f:plot.pdf'));
+  assert.equal(l.tree.ratio,.63);
+  l.add('f:stats.csv');
+  l.reorderFile('f:stats.csv','f:plot.pdf');
+  const order=['f:stats.csv','f:plot.pdf'];
+  assert.deepEqual(l.files(),order);
+  assert.equal(l.tree.a.active,'f:stats.csv');
+  for(const [mode,axis,side] of [['left','x','a'],['right','x','b'],['top','y','a'],['bottom','y','b']]){
+    l.preset(mode);
+    assert.equal(l.tree.axis,axis);
+    assert.equal(l.tree[side],l.find('s1'));
+    assert.deepEqual(l.files(),order);
+    coherent(l,[...order,'s1']);
+  }
+  const restored=layout(l.serialize(['s1'],{}));
+  assert.deepEqual(restored.files(),order);
+  restored.move('f:plot.pdf','s1','top');
+  assert.deepEqual(restored.files(),order);
+  restored.remove('f:stats.csv');
+  assert.deepEqual(restored.files(),['f:plot.pdf']);
+  restored.preset('single');
+  restored.add('f:plot.R');
+  assert.equal(restored.leaves().length,1);
+  coherent(restored,['f:plot.pdf','s1','f:plot.R']);
+});

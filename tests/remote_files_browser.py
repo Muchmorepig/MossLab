@@ -90,8 +90,12 @@ def check_file_toolbar(page, *, nas):
                 const buttons = ['useServer','useNas','treeLocation',...actions].map(id=>bar.querySelector('#'+id));
                 const row = bar.getBoundingClientRect();
                 const center = row.top + row.height/2;
+                const tree = document.getElementById('tree');
                 return {
                     fits: row.left>=0 && row.right<=innerWidth+1 && bar.scrollWidth<=bar.clientWidth+1,
+                    singleScroll: [document.scrollingElement,bar.closest('#desk'),bar.closest('main'),
+                        bar.closest('#server'),bar.closest('#projectFiles')].every(el=>el.scrollHeight<=el.clientHeight+1)
+                        && getComputedStyle(tree).overflowY==='auto' && tree.scrollWidth<=tree.clientWidth+1,
                     sameRow: buttons.every(b=>{
                         const box = b.getBoundingClientRect();
                         return box.width>0 && box.top<center && box.bottom>center &&
@@ -100,6 +104,23 @@ def check_file_toolbar(page, *, nas):
                 };
             }""", actions)
             assert all(report.values()), (nas, width, report)
+            details = page.locator("#tree > details > summary .tree-meta")
+            if width == 320:
+                expect(details).to_be_hidden()
+            if width == 1280:
+                expect(details).to_be_visible()
+                filename = "项目.md" if nas else "raw.bin"
+                row = page.locator("#tree .remote-row").filter(has=page.get_by_role("button",name=filename,exact=True))
+                expect(row.locator("time[datetime]")).to_be_visible()
+                if not nas:
+                    expect(row.locator(".tree-bytes")).to_have_text("3.0 MiB")
+                shots = os.getenv("MOSSLAB_OVERVIEW_SCREENSHOTS")
+                if shots and not nas and os.getenv("GITHUB_EVENT_NAME") == "pull_request":
+                    page.screenshot(path=os.path.join(shots, "mosslab-files.png"),
+                                    mask=[page.locator(".xterm-rows")])
+                path = row.locator(".remote-path")
+                path.focus()
+                expect(path).to_have_css("opacity","1")
     finally:
         page.set_viewport_size(original)
 

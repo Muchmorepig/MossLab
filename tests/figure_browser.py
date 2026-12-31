@@ -173,11 +173,21 @@ def check_figure(page, visible, project):
                              ("clear-light", "rgb(248, 250, 253)"),
                              ("mist", "rgb(250, 251, 252)"),
                              ("dark", "rgb(16, 22, 24)"),
-                             ("light", "rgb(17, 30, 28)")):
+                             ("light", "rgb(32, 33, 31)")):
         theme.select_option(name)
         expect(popup.locator("html")).to_have_attribute("data-theme", name)
         expect(page.locator("#termLive")).to_have_css("background-color", background)
         expect(popup.locator("#termLive")).to_have_css("background-color", background)
+        if name == "light":
+            for surface in (page, popup):
+                palette = surface.locator("html").evaluate("""root => {
+                    const style = getComputedStyle(root);
+                    return ['fg','cursor','selection','min-contrast','ansi','bright']
+                        .map(key => style.getPropertyValue('--term-' + key).trim());
+                }""")
+                assert palette[:4] == ["#ebe8dc", "#c3e1bd", "#4a5c53", "4.5"], palette
+                assert all(len(colors.split()) == 8 for colors in palette[4:])
+                assert palette[4].split()[3:5] == ["#e9c384", "#96c2e9"]
         expect(popup.locator("#figurePage")).to_have_value("2")
         expect(popup.locator("#figureFit")).to_have_text("125%")
         assert detached.evaluate("c => c === window.themeCanvas")

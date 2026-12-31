@@ -14,6 +14,22 @@ function createMossLayout(initial) {
   const leaves = (n=tree) => n.tabs ? [n] : [...leaves(n.a),...leaves(n.b)];
   const ids = () => leaves().flatMap(n=>n.tabs);
   const find = id => leaves().find(n=>n.tabs.includes(id));
+  // Document order is independent of screen position. Moving an editor
+  // between splits must not move its tab out from under the pointer.
+  let documents=initial?.documents?.slice() || ids().filter(isFile);
+  function files(){
+    const opened=ids().filter(isFile);
+    documents=documents.filter(id=>opened.includes(id));
+    for(const id of opened)if(!documents.includes(id))documents.push(id);
+    return documents.slice();
+  }
+  function reorderFile(id,before){
+    files();
+    if(!documents.includes(id)||id===before)return;
+    documents.splice(documents.indexOf(id),1);
+    const index=documents.indexOf(before);
+    documents.splice(index<0?documents.length:index,0,id);
+  }
   function replace(old, next, n=tree) {
     if(n===old)return next;
     if(n.tabs)return n;
@@ -66,6 +82,7 @@ function createMossLayout(initial) {
     if(isTerminal(id)&&find('start')) {
       substitute('start',id);select(id);return;
     }
+    if(!tree.axis&&tree.tabs.some(isFile)&&tree.tabs.some(t=>!isFile(t)))return move(id,focus);
     const group=key(id);
     const same=leaves().find(n=>n.tabs.some(t=>key(t)===group));
     if(same)return move(id,same.active);
@@ -74,7 +91,10 @@ function createMossLayout(initial) {
       tree=branch(tree,leaf(id),'x',.54);solo=false;select(id);
     }else{
       const anchor=ids().find(t=>key(t)==='terminal')||focus;
-      move(id,anchor,group==='script'?'top':'right');
+      // Give the first document the upper two thirds. Explicit splits
+      // and restored layouts keep their own geometry.
+      move(id,anchor,'top');
+      if(tree.axis==='y' && tree.a===find(id))tree.ratio=.63;
     }
   }
   function preset(mode) {
@@ -89,6 +109,12 @@ function createMossLayout(initial) {
     const [left,right]=pair.map(group);
     const bottom=group(terminals);
     if(mode==='single')tree=group(list);
+    else if(['bottom','top','left','right'].includes(mode)){
+      const docs=join(files,previews,'x',.52), first=mode==='top'||mode==='left';
+      const axis=mode==='top'||mode==='bottom'?'y':'x';
+      const size=axis==='y' ? .63 : .55;
+      tree=first?join(bottom,docs,axis,1-size):join(docs,bottom,axis,size);
+    }
     else if(mode==='side')tree=join(join(files,bottom,'y',.57),previews,'x',.54);
     else if(mode==='duo')tree=join(join(files,previews,'x',.52),join(left,right,'x',.53),'y',.4);
     else if(mode==='four' && left && right)
@@ -111,9 +137,13 @@ function createMossLayout(initial) {
     }
     const zoom={};
     for(const id of ids())if(isFile(id)&&scales[id])zoom[id]=scales[id];
-    return {tree:write(tree),focus,solo,order:ordered,zoom};
+    const deck={tree:write(tree),focus,solo,order:ordered,zoom};
+    // Legacy layouts need no extra field. Only store an explicit permutation.
+    const order=files(),list=ids().filter(isFile);
+    if(order.some((id,i)=>id!==list[i]))deck.documents=order;
+    return deck;
   }
-  return {leaves,ids,find,add,remove,select,move,substitute,preset,order,serialize,
+  return {leaves,ids,files,reorderFile,find,add,remove,select,move,substitute,preset,order,serialize,
     get tree(){return tree},get focus(){return focus},get solo(){return solo},
     maximize(id){if(find(id)){solo=!solo||id!==focus;select(id)}},
     unzoom(){solo=false}};

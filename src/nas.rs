@@ -107,12 +107,12 @@ impl Binding {
                 continue;
             }
             #[cfg(windows)]
-            let kind = {
+            let (kind, details) = {
                 let Ok(m) = item.metadata() else { continue };
                 if hidden(&m) {
                     continue;
                 }
-                if link(&m) {
+                let kind = if link(&m) {
                     "link"
                 } else if m.is_dir() {
                     "dir"
@@ -120,7 +120,9 @@ impl Binding {
                     "file"
                 } else {
                     "special"
-                }
+                };
+                // Reuse the Windows share's directory data without a second lookup.
+                (kind, Some(list_details(&m)))
             };
             #[cfg(not(windows))]
             let kind = {
@@ -135,7 +137,9 @@ impl Binding {
                     "special"
                 }
             };
-            entries.push((kind != "dir", name.to_ascii_lowercase(), name, kind));
+            #[cfg(not(windows))]
+            let details = None;
+            entries.push((kind != "dir", name.to_ascii_lowercase(), name, kind, details));
         }
         entries.sort_unstable();
         let start = usize::try_from(offset)
@@ -144,14 +148,37 @@ impl Binding {
         let end = (start + PAGE).min(entries.len());
         let items: Vec<_> = entries[start..end]
             .iter()
-            .map(|(_, _, name, kind)| {
-                json!({
-                    "name":name,"kind":kind,"key":STANDARD.encode(name)
-                })
+            .map(|(_, _, name, kind, details)| {
+                let mut row = json!({"name":name,"kind":kind,"key":STANDARD.encode(name)});
+                if matches!(*kind, "file" | "dir") {
+                    // On Unix only stat this page. Preserve the name even if stat fails.
+                    let details = details.or_else(|| {
+                        let meta = dir.symlink_metadata(name).ok()?;
+                        (!link(&meta) && !hidden(&meta)).then(|| list_details(&meta))
+                    });
+                    if let Some((size, modified)) = details {
+                        if *kind == "file" {
+                            row["size"] = json!(size);
+                        }
+                        if let Some(time) = modified {
+                            row["mtime"] = json!(time);
+                        }
+                    }
+                }
+                row
             })
             .collect();
         Ok(json!({"entries":items,"next":(end<entries.len()).then_some(end)}))
     }
+}
+
+fn list_details(meta: &Metadata) -> (u64, Option<u64>) {
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|time| time.into_std().duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|elapsed| elapsed.as_secs());
+    (meta.len(), modified)
 }
 
 fn valid_windows_root(root: &str) -> bool {

@@ -67,9 +67,11 @@ def check_linked_drag(popup):
     assert box["width"] >= 360
     entry.drag_to(surface, target_position={"x": round(box["width"] - 8), "y": round(box["height"] / 2)})
     expect(get("#fileView")).to_contain_text("Approval test", timeout=15000)
-    expect(get(".mt-strip")).to_have_count(2)
+    expect(get(".mt-strip")).to_have_count(0)
     assert get("#fileView").bounding_box()["x"] > surface.bounding_box()["x"]
     expect(surface).to_contain_text("shell-ready")
+    expect(get(".mt-top-line .mt-doc-tab")).to_have_count(1)
+    expect(get(".mt-top-line #termTabShell")).to_be_visible()
     tab = get(".mt-tab-target").filter(has_text="review.md")
     popup.evaluate("""() => {
         window.savedOpen = window.open;
@@ -84,7 +86,7 @@ def check_linked_drag(popup):
         popup.mouse.move(-15, y, steps=10)
         popup.mouse.up()
         assert popup.evaluate("window.attempts") == 0
-        expect(get(".mt-strip")).to_have_count(2)
+        expect(get(".mt-strip")).to_have_count(0)
     finally:
         popup.evaluate("() => { window.open = window.savedOpen; delete window.savedOpen; }")
     with popup.expect_popup() as opened:

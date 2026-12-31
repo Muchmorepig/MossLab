@@ -814,7 +814,7 @@ window.projectTerminal = (() => {
         const forward = e.code==='ArrowRight';
         const i = index<0 ? (forward ? 0 : list.length-1) : (index+(forward ? 1 : -1)+list.length)%list.length;
         action = () => activate(list[i]);
-      } else if (!live.hidden && live.contains(e.target)) {
+      } else if (!live.hidden && (live.contains(e.target) || shellTabs.contains(e.target))) {
         if (id==='terminalClose') action = () => closeSession(session);
         else if (id==='terminalRename') action = () => renameTab(session);
       }
@@ -1112,7 +1112,8 @@ window.projectTerminal = (() => {
 
   function collapse() {
     if (!session?.ended || session.collapsed) return;
-    const moveFocus = live.contains(panel.ownerDocument.activeElement);
+    const focused = panel.ownerDocument.activeElement;
+    const moveFocus = live.contains(focused) || shellTabs.contains(focused) || focused===$('termCollapse');
     if(panes.split() && panes.find(session)){
       const neighbor=panes.remove(session);
       activate(neighbor,moveFocus);
