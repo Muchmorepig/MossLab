@@ -356,7 +356,11 @@ window.mtDock=(()=>{
       if(f?.away)el.append(button('收回','收回独立窗口',()=>window.mtPreviewWindow.dock(f.viewer.pane)));
     }else if(isTerm(selected))el.append(button('＋','新建 Shell',()=>terminals().launch('shell')));
     const more=button('···','窗格操作',()=>options(selected,more),'mt-more');
-    el.append(button(model.solo?'⊟':'⛶',model.solo?'还原窗格':'放大窗格',()=>maximize(selected),'mt-expand'),more);
+    const expand=button('',model.solo?'还原窗格':'放大窗格',()=>maximize(selected),'mt-expand');
+    const corners=$('mtZenExit').querySelector('svg').cloneNode(true);
+    if(!model.solo)corners.querySelector('path').setAttribute('d','M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5');
+    expand.append(corners);
+    el.append(expand,more);
     return el;
   }
   function revealTab(strip){

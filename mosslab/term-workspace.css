@@ -168,7 +168,7 @@
 #mtWorkspace.mt-unified #mtLayout {width:var(--mt-layout-size)}
 #mtWorkspace.mt-unified #mtDock {width:var(--mt-return-size)}
 #mtWorkspace.mt-unified #mtTabs {scrollbar-width:none}
-#mtWorkspace.mt-unified #mtTabs .mt-tab {padding:6px 9px;max-width:165px;font-size:12px}
+#mtWorkspace.mt-unified #mtTabs .mt-tab {padding:6px 9px;max-width:min(165px,100%);font-size:12px}
 #mtWorkspace.mt-unified #mtRail {width:var(--mt-rail-size);padding:7px 0;gap:6px}
 #mtWorkspace.mt-unified #mtRail button {border-radius:7px}
 #mtWorkspace.mt-unified #mtRail #mtStyle:has(+ #mtPreferences:last-child) {margin-top:auto}

@@ -132,7 +132,7 @@
   overflow:hidden;text-overflow:ellipsis;font:400 12.5px/20px system-ui,sans-serif;
   color:var(--ml-ink);text-decoration:none;border-radius:5px
 }
-#mtWorkspace.mt-unified #server summary {
+#mtWorkspace.mt-unified #server #tree summary {
   padding-inline:33px 25px;font-weight:500;list-style:none;position:relative
 }
 #mtWorkspace.mt-unified #server summary::before {

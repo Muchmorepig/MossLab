@@ -269,6 +269,13 @@ def check_layout(page, link, folder):
     get(".mt-tab-target").filter(has_text="output.md").click()
     expect(get(".mt-file-pane:visible")).to_have_count(2)
     expect(get("#fileView")).to_contain_text("RESULT_VIEW")
+    # Text must clear the arrow and folder even after the base tree CSS is applied.
+    assert get("#tree summary").first.evaluate("""el => {
+        const icon = getComputedStyle(el, '::after');
+        return parseFloat(getComputedStyle(el).paddingLeft) > parseFloat(icon.left) + parseFloat(icon.width);
+    }""")
+    footer = get(".mt-file-pane:has(.mt-script-source) [data-mt-field=fileFoot]")
+    assert footer.evaluate("el => el.clientHeight >= el.querySelector('[data-mt-field=fileHint]').offsetHeight")
     capture_layout(page, "files")
     # Merge a file into a different group. A switch must flush even a pending save.
     tab = get(".mt-tab-target").filter(has_text="output.md")
@@ -296,9 +303,12 @@ def check_layout(page, link, folder):
     page.set_viewport_size({"width": 1177, "height": 684})
     get("#termShell").click()
     expect(get("#termState")).to_have_text("已连接", timeout=15000)
-    source = get(".mt-script-source")
-    source.fill('print("unsaved")')
+    # The last visible document in this group was plot.svg.
     script = get(".mt-tab-target").filter(has_text="plot.py")
+    script.click()
+    source = get(".mt-script-source")
+    expect(source).to_be_visible()
+    source.fill('print("unsaved")')
     expect(get(".mt-doc-tab[data-dirty]")).to_have_count(1)
     script.drag_to(get("#termScreen .term-surface:visible"))
     expect(source).to_have_value('print("unsaved")')
