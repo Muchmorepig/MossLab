@@ -61,6 +61,10 @@ def check(page, link, folder):
     page.once("dialog", accept)
     get("#fileClose").click()
     assert not page.evaluate("remoteFiles.hasDraft()")
+    # The 670px workspace uses a drawer. Reopen it like a user would.
+    expect(get("#projectFiles")).to_be_hidden()
+    get("#mtTree").click()
+    expect(get("#projectFiles")).to_be_visible()
     get("#tree .remote-open").filter(has_text="report.txt").click()
     expect(get("#fileView")).to_contain_text("LOCAL_MARKER")
     assert not errors, errors
