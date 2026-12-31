@@ -49,6 +49,28 @@ test('reassign, reuse a released chord, reset and survive an unsuccessful save',
   assert.equal(keys.action(search),'fileSearch');
 });
 
+test('MossTerm file close can be remapped without changing the terminal or browser-reserved shortcuts',async()=>{
+  const {keys}=registry();
+  const id='terminalFileClose', close={code:'KeyW',key:'w',ctrlKey:true};
+  const other={...close,altKey:true};
+  assert.equal(keys.action(close),id);
+  assert.equal(keys.action({...close,code:'Unidentified'}),id);
+  assert.equal(keys.action(other),'terminalClose');
+  assert.equal(keys.aria(id),'Control+W');
+  for(const extra of [{isComposing:true},{keyCode:229},{defaultPrevented:true},{metaKey:true},{shiftKey:true}])
+    assert.equal(keys.action({...close,...extra}),undefined);
+  for(const chord of ['Ctrl+Alt+W','Ctrl+S','Ctrl+Shift+W'])
+    await assert.rejects(keys.save(id,chord));
+  await keys.save(id,'Alt+W');
+  assert.equal(keys.action(close),undefined);
+  assert.equal(keys.action({...close,altKey:true,ctrlKey:false}),id);
+  assert.equal(keys.action(other),'terminalClose');
+  await assert.rejects(keys.save('fileSearch','Ctrl+W'));
+  await keys.save(id,keys.original(id));
+  assert.equal(keys.action(close),id);
+  assert.equal(keys.customized(),false);
+});
+
 test('MossTerm quick toggle follows the platform and respects IME, remap and disable',async()=>{
   const ctrl={code:'KeyB',key:'b',ctrlKey:true};
   const cmd={code:'KeyB',key:'b',metaKey:true};

@@ -10,7 +10,7 @@ const flush = () => new Promise(resolve=>setImmediate(resolve));
 // Use the actual elements named in the shipped markup. The frame, PTY and
 // desktop boundary are fakes. Both the host and the child bootstrap are real.
 function setup(){
-  const markup=source('mossterm.html')+source('index.html');
+  const markup=source('mossterm.html')+source('settings.html')+source('index.html');
   const nodes=new Map(), writes=[], transfers=[], received=[], calls=[];
   class Element {
     children=[]; attrs={}; dataset={}; value=''; title=''; hidden=false;
@@ -46,6 +46,12 @@ function setup(){
     addEventListener(name,fn){this[name]=fn},ipc:{postMessage:json=>transfers.push(JSON.parse(json))}};
   const document=window.document={body:new Element(),defaultView:window,createElement:()=>new Element(),
     getElementById:$,querySelector:()=>null,addEventListener(k,cb){this[k]=cb},removeEventListener(){}};
+  window.mossSettings={openSettings(section,owner){
+    assert.equal(section,'workspace');
+    assert.equal(owner,document);
+    $('pref-workspace').hidden=false;
+    $('appSettings').showModal();
+  }};
   const first={id:-1,host:'lab',root:'/data/Marchantia'};
   const second={id:-2,host:'node',root:'/other/results'};
   const projectTerminal=window.projectTerminal={status:()=>first,layout(){},focusTerminal(){calls.push('focus')}};
@@ -121,7 +127,10 @@ test('sorting and hiding controls never replace a running view and a canceled ex
   assert.equal(child.mossTerm.prefs.rail,false);
   assert.equal($('mtTabs').children.length,1);
   assert.ok(frame.flags.has('mt-top-off') && $('mtRail').hidden);
-  $('mtLayout').click();$('mtReset').click();
+  $('mtPreferences').click();
+  assert.ok($('appSettings').open);
+  assert.equal($('mtOptions').open,undefined);
+  $('mtReset').click();
   assert.equal($('mtTabs').children.length,2);
   child.remoteFiles.canLeave=()=>false;
   assert.equal(api.canLeave(),false);

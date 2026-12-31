@@ -3,7 +3,7 @@
 // All MossTerm workspaces keep their original xterm surfaces. This layer owns
 // the split geometry and document views, including while the PTY is idle.
 window.mtDock=(()=>{
-  const frame=$('mtWorkspace'), body=$('mtBody'), start=$('termStart'), screen=$('termScreen');
+  const frame=$('mtWorkspace'), body=$('mtBody'), screen=$('termScreen');
   const make=(tag,cls,text)=>{
     const el=frame.ownerDocument.createElement(tag);el.className=cls;
     if(text!=null)el.textContent=text;
@@ -24,7 +24,8 @@ window.mtDock=(()=>{
   const ended=new Set(), reading=new Map();
   const empty=make('div','mt-folded-empty');
   empty.hidden=true;
-  empty.append(button('显示终端','恢复终端窗格',()=>toggleTerminal()));
+  const openButton=button('打开 Shell','打开 Shell',()=>toggleTerminal());
+  empty.append(openButton);
   layer.append(empty);
   const isFile=id=>id?.startsWith('f:');
   const isTerm=id=>/^[sc]\d$/.test(id);
@@ -104,7 +105,7 @@ window.mtDock=(()=>{
     if(!isFile(id)){folded=false;ended.delete(id)}
     if(isFile(id))frame.classList.remove('mt-output');
     const same=model.focus===id;
-    if(!model.find(id))model.add(id);
+    if(!model.find(id))model.add(id,isFile(id)?showing:model.focus);
     else model.select(id);
     if(pending && isTerm(id)){
       const {anchor,edge}=pending;pending=null;
@@ -122,7 +123,6 @@ window.mtDock=(()=>{
     if(isTerm(id)){terminals().activate(id,focus);return}
     select(id);render();
     if(!focus)return;
-    if(id==='start')$('termShell').focus({preventScroll:true});
     const p=files.get(id)?.viewer.pane;
     if(p?.isConnected){
       if(window.mtPreviewWindow.floating(p))return window.mtPreviewWindow.open({pane:p});
@@ -163,11 +163,18 @@ window.mtDock=(()=>{
         here.firstChild.focus({preventScroll:true});
       }
     }else{
-      folded=false;setReading(null);
-      const id=terminals().active()||'start';
-      if(model.find(id))activate(id);
+      const active=current(terminals().active());
+      // Restore a live session (including a deliberately folded Codex).
+      // Only an explicit open may start a PTY, never layout or socket events.
+      if(active&&!active.ended)activate(active.id);
+      else openShell();
     }
     terminals().fit();
+  }
+  function openShell(){
+    if(!target)return;
+    if(!$('mtShade').hidden)$('mtShade').click();
+    return terminals().openShell();
   }
   // Keep the ended tab and output available. Explicitly selecting it
   // restores its pane; no new SSH connection is made.
@@ -181,7 +188,6 @@ window.mtDock=(()=>{
       if(next)model.select(next.id);
       else if(files.size)focusFile();
     }
-    if(!next&&!files.size)return false;
     // Move status and shortcut ownership without stealing focus from a
     // document or undoing manual folding when a background SSH shell exits.
     if(next&&active===id)terminals().follow(next.id);
@@ -195,7 +201,7 @@ window.mtDock=(()=>{
     if(reader===id)setReading(null);
     ended.delete(id);
     if(isTerm(id)&&!sessions().length){
-      model.substitute(id,'start');ended.add('start');
+      model.substitute(id,'start');
       if(files.size)focusFile();
     }
     else model.remove(id);
@@ -208,7 +214,8 @@ window.mtDock=(()=>{
       }
       if(lastScript===id){lastScript=null;frame.classList.remove('mt-output')}
     }
-    if(!files.size&&(isFile(id)||!sessions().length))folded=false;
+    if(files.size&&(model.focus==='start'||ended.has(model.focus)))focusFile();
+    if(!files.size&&!sessions().length)folded=false;
     if(isFile(id)&&isTerm(model.focus)&&model.focus!==terminals().active())
       terminals().activate(model.focus,false);
     save();render();
@@ -233,6 +240,9 @@ window.mtDock=(()=>{
     f.viewer=window.remoteFiles.dockViewer(f);
     const pane=f.viewer.pane;
     pane.setAttribute('aria-label',file.paths.relative);
+    // The preview can be adopted into a different document. Keep the
+    // shortcut bound to the live pane, including its unsaved editor.
+    pane.addEventListener('keydown',e=>closeByKey(e,id));
     layer.prepend(pane);
     dirty.observe(pane,{attributes:true,attributeFilter:['data-dirty','data-mt-meta']});
     pane.addEventListener('pointerdown',()=>{if(target&&layer.contains(pane))select(id)},true);
@@ -329,7 +339,7 @@ window.mtDock=(()=>{
         const live=sessions().map(s=>s.id);
         // Keep saved document groups. A PTY closed in MossLab stays closed;
         // sessions opened there between visits are inserted into the layout.
-        for(const id of live)if(!model.find(id))model.add(id);
+        for(const id of live)if(!model.find(id))model.add(id,isFile(id)?showing:model.focus);
         for(const id of deck.order)if(!live.includes(id))model.remove(id);
         if(model.find(prior.focus))model.select(prior.focus);
       }
@@ -341,11 +351,8 @@ window.mtDock=(()=>{
       primary(isFile(deck.focus)?deck.focus:reopen[0]);
       if(!prior&&deck.order.length)terminals().restore(deck.order,isTerm(deck.focus)?deck.focus:
         model.leaves().map(n=>n.active).find(isTerm));
-      if(!target.local_shell&&files.size){
-        if(model.find('start'))ended.add('start');
-        for(const s of sessions())if(s.ended)ended.add(s.id);
-        if(ended.has(model.focus))focusFile();
-      }
+      for(const s of sessions())if(s.dormant||s.ended&&!s.script&&!target.local_shell)ended.add(s.id);
+      if(files.size&&(model.focus==='start'||ended.has(model.focus)))focusFile();
       restoring=false;
       render();
       // Bound parallelism so large saved layouts leave the transfer pool
@@ -373,7 +380,6 @@ window.mtDock=(()=>{
     for(const f of files.values()){f.detach();f.viewer.close(false);f.viewer.pane.remove();f.placeholder.remove()}
     releaseLine();files.clear();handles.clear();marks.replaceChildren();headers.replaceChildren();
     menu.hidePopover?.();layer.remove();status.textContent='';
-    start.removeAttribute('style');start.classList.remove('mt-start-hidden');
     frame.classList.remove('mt-unified','mt-output','mt-mixed','mt-solo');
     window.remoteFiles.dockMode(false);
     return returning;
@@ -439,7 +445,6 @@ window.mtDock=(()=>{
   const line=make('div','mt-top-line'),meta=make('span','mt-file-meta');
   const more=button('···','更多操作',()=>workspaceMenu(more),'mt-more');
   more.id='mtMore';more.setAttribute('aria-haspopup','true');
-  const backToStart=button('终端','打开终端启动区',()=>activate('start'),'mt-start-tab');
   const fileTools=button('···','文件树操作',()=>treeMenu(fileTools),'mt-tree-more');
   fileTools.id='mtTreeMore';fileTools.setAttribute('aria-haspopup','true');
   const origins=[];
@@ -465,18 +470,18 @@ window.mtDock=(()=>{
     $('termSessions').before(meta);
     borrow($('termTabs'),line);
     $('termTabs').setAttribute('aria-label','终端与文件');
-    $('termShellTabs').after(backToStart,headers);
+    $('termShellTabs').after(headers);
     for(const name of ['termInline','termAlert','termCollapse'])borrow($(name),line);
     line.append(more);
     syncTools();
   }
   function releaseLine(){
     for(const id of ['mtTree','mtSearch'])if(!$('mtRail').contains($(id)))$('mtRail').append($(id));
-    fileTools.remove();backToStart.remove();headers.remove();meta.remove();
+    fileTools.remove();headers.remove();meta.remove();
     $('termTabs').setAttribute('aria-label','SSH 会话');
     while(origins.length){const [mark,node]=origins.pop();mark.replaceWith(node)}
     for(const s of sessions()){
-      s.tab.classList.remove('mt-selected');
+      s.tab.classList.remove('mt-selected','mt-history-only');
       s.button.removeEventListener('contextmenu',sessionOptions);
       delete s.tab.dataset.session;
       s.surface.classList.remove('mt-pane-focus');
@@ -485,7 +490,8 @@ window.mtDock=(()=>{
   }
   function syncTabs(live){
     const selected=model.focus, ids=model.files();
-    const signature=JSON.stringify(ids.map(id=>[id,!!files.get(id)?.away]));
+    const shortcut=window.mossKeys.label('terminalFileClose');
+    const signature=JSON.stringify([shortcut,ids.map(id=>[id,!!files.get(id)?.away])]);
     if(headers.dataset.signature!==signature){
       headers.dataset.signature=signature;
       headers.replaceChildren();
@@ -510,17 +516,23 @@ window.mtDock=(()=>{
           rerender();
           Array.from(headers.children).find(t=>t.dataset.id===id)?.firstChild.focus();
         };
-        group.append(pin,button('×','关闭 '+label(id),()=>closeTab(id),'mt-tab-x'));
+        const close=button('×','关闭 '+label(id),()=>closeTab(id),'mt-tab-x');
+        close.title+=' ('+shortcut+')';
+        close.setAttribute('aria-keyshortcuts',window.mossKeys.aria('terminalFileClose'));
+        group.append(pin,close);
         group.classList.toggle('mt-floating',!!files.get(id)?.away);
         headers.append(group);
       }
     }
     headers.hidden=!ids.length;
     line.classList.toggle('mt-idle',!live);
-    backToStart.hidden=!model.find('start')||(!ids.length&&!folded);
-    $('mtCodex').classList.toggle('mt-codex-live',sessions().some(s=>s.kind==='codex'&&!s.ended));
-    backToStart.setAttribute('aria-pressed',String(selected==='start'));
-    for(const s of sessions()){
+    const tabs=sessions();
+    const runningShell=tabs.some(s=>s.kind==='shell'&&!s.script&&!s.ended);
+    $('mtCodex').classList.toggle('mt-codex-live',tabs.some(s=>s.kind==='codex'&&!s.ended));
+    for(const s of tabs){
+      // Keep finished output in the session list, outside the document strip.
+      const archive=s.kind==='shell'&&!s.script&&s.ended&&!s.dormant&&ended.has(s.id)&&!runningShell;
+      s.tab.classList.toggle('mt-history-only',archive);
       s.tab.dataset.session=s.id;
       s.tab.classList.toggle('mt-selected',s.id===selected);
       s.button.addEventListener('contextmenu',sessionOptions);
@@ -603,22 +615,28 @@ window.mtDock=(()=>{
       ['termFocus','沉浸模式'],
       [null,'搜索文件',()=>$('mtSearch').click()],
       [null,'主题与背景',()=>$('mtStyle').click()],
+      [null,'工作空间与布局',()=>window.mossTerm.openLayout()],
       [null,'终端设置',()=>$('termSettings').click()]
     ]);
   }
   function render(){
     if(!target)return;
-    const active=terminals().active(), live=!$('termLive').hidden;
+    const live=!$('termLive').hidden;
     const width=Math.min(layer.clientWidth,(live&&screen.clientWidth)||Infinity), height=layer.clientHeight;
-    const filtered=model.visible(id=>!isFile(id)&&(folded||ended.has(id)));
-    // If the last split has closed, show one full-size launcher. The
-    // original split tree is still available when an output tab is reopened.
-    const idle=active||'start';
-    const group=filtered||(live?model.tree:{tabs:[idle],active:idle});
-    const hidden=folded&&!filtered;
-    empty.hidden=!hidden;
+    // 'start' only remembers where to put the next PTY. Never reserve
+    // screen space or a tab for it, even in previously saved layouts.
+    const group=model.visible(id=>id==='start'||(!isFile(id)&&(!live||folded||ended.has(id))));
+    empty.hidden=!!group;
+    if(!group){
+      const label=sessions().some(s=>!s.ended)?'恢复终端':'打开 Shell';
+      if(openButton.dataset.action!==label){
+        openButton.dataset.action=label;
+        openButton.textContent=openButton.title=label;
+        openButton.setAttribute('aria-label',label);
+      }
+    }
     const zen=frame.classList.contains('mt-zen');
-    const multi=!!group.axis, mixed=multi||files.size>0;
+    const multi=!!group?.axis, mixed=multi||files.size>0;
     frame.classList.toggle('mt-mixed',mixed);
     const limits=new Map(), gap=4;
     function measure(n){
@@ -627,10 +645,10 @@ window.mtDock=(()=>{
       limits.set(n,{a,b});
       return n.axis==='x'?{w:a.w+b.w+gap,h:Math.max(a.h,b.h)}:{w:Math.max(a.w,b.w),h:a.h+b.h+gap};
     }
-    const min=measure(group);
+    const min=group&&measure(group);
     compact=multi&&(min.w>width||min.h>height||owner().innerWidth<=760);
     const single=compact||model.solo||zen||reader;
-    const shown=single?(model.leaves(group).find(n=>n.active===model.focus)||model.leaves(group)[0]):group;
+    const shown=group&&single?(model.leaves(group).find(n=>n.active===model.focus)||model.leaves(group)[0]):group;
     const at=new Map(),bars=new Set();
     boxes=[];
     function place(n,x,y,w,h){
@@ -653,7 +671,7 @@ window.mtDock=(()=>{
         rect(bar,x,y+p,w,gap);place(n.a,x,y,w,p);place(n.b,x,y+p+gap,w,space-p);
       }
     }
-    if(!hidden)place(shown,0,0,width,height);
+    place(shown,0,0,width,height);
     syncTabs(live);
     for(const [n,el] of handles)if(!bars.has(n)){el.remove();handles.delete(n)}
     for(const s of sessions()){
@@ -662,9 +680,6 @@ window.mtDock=(()=>{
       s.surface.classList.toggle('mt-pane-focus',multi&&s.id===model.focus);
       if(box){let [x,y,w,h]=box;rect(s.surface,x+10,y+7,w-16,h-12)}
     }
-    const launch=at.get('start')||(!live&&active&&at.get(active));
-    start.classList.toggle('mt-start-hidden',!launch);
-    if(launch)rect(start,...launch);
     for(const [id,f] of files){
       const pane=f.viewer.pane,box=at.get(id);
       if(pane.ownerDocument===doc()){
@@ -720,7 +735,7 @@ window.mtDock=(()=>{
       for(const [key,label] of [['left','左'],['right','右'],['top','上'],['bottom','下']])
         add('向'+label+'拆分当前标签',()=>arrange(id,other,key));
     }
-    for(const dest of model.leaves())if(dest!==n){
+    for(const dest of model.leaves())if(dest!==n&&dest.active!=='start'){
       add('移入 '+label(dest.active),()=>arrange(id,dest.active,'center'));
     }
     if(isTerm(id)){
@@ -738,7 +753,7 @@ window.mtDock=(()=>{
   }
   function preset(mode){
     if(!target)return;
-    setReading(null);folded=false;ended.clear();
+    setReading(null);folded=false;
     model.preset(mode);
     const id=terminals().active(), n=model.find(id);
     if(n && n!==model.find(model.focus))n.active=id;
@@ -769,7 +784,10 @@ window.mtDock=(()=>{
       return;
     }
     const r=layer.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
-    const b=boxes.find(t=>x>=t.x&&y>=t.y&&x<t.x+t.w&&y<t.y+t.h);
+    // A completely empty deck remains a drop target for the first file.
+    const b=boxes.find(t=>x>=t.x&&y>=t.y&&x<t.x+t.w&&y<t.y+t.h)||
+      (!boxes.length&&x>=0&&y>=0&&x<r.width&&y<r.height&&
+        {id:model.focus,x:0,y:0,w:r.width,h:r.height});
     indicator.hidden=true;hit=null;
     if(!b || e.clientX<0 || e.clientY<0 || e.clientX>=owner().innerWidth ||
        e.clientY>=owner().innerHeight)return;
@@ -778,7 +796,7 @@ window.mtDock=(()=>{
     let l=b.x,t=b.y,w=b.w,h=b.h;
     {
       const rx=(x-l)/w,ry=(y-t)/h;
-      if(!compact && !model.solo && !(dest===model.find(dragId)&&dest.tabs.length===1)){
+      if(boxes.length && !compact && !model.solo && !(dest===model.find(dragId)&&dest.tabs.length===1)){
         const candidates=[];
         if(w>=360)candidates.push([rx,'left'],[1-rx,'right']);
         if(h>=244)candidates.push([ry,'top'],[1-ry,'bottom']);
@@ -853,8 +871,28 @@ window.mtDock=(()=>{
   headers.addEventListener('drop',nativeDrop,true);
   body.addEventListener('dragover',nativeDrop,true);
   body.addEventListener('drop',nativeDrop,true);
+  function closeByKey(e,id){
+    if(!target||!files.has(id)||!window.mossKeys.match(e,'terminalFileClose')||
+       e.target.ownerDocument.querySelector('dialog:modal,:popover-open'))return;
+    e.preventDefault();e.stopPropagation();
+    if(e.repeat)return;
+    closeTab(id);
+    if(files.has(id))return; // The user kept an edited file.
+    if(isFile(model.focus)&&!files.get(model.focus)?.away)activate(model.focus);
+    else if(isTerm(model.focus)&&boxes.some(b=>b.id===model.focus))projectTerminal.focusTerminal();
+    else if(!empty.hidden)openButton.focus({preventScroll:true});
+  }
   function onKey(e){
-    if(!target||e.defaultPrevented||e.key!=='Escape'||doc().querySelector('dialog:modal'))return;
+    if(!target||e.defaultPrevented||doc().querySelector('dialog:modal'))return;
+    if(e.key!=='Escape'){
+      // Never consume Ctrl+W from a shell, an input outside the file, or a
+      // different window. A focused tab is a valid target in a split view.
+      const tab=e.target.closest?.('.mt-doc-tab');
+      if(tab)closeByKey(e,tab.dataset.id);
+      else if(!e.target.closest?.('#termLive,#termTabs,.xterm,input,textarea,select,[contenteditable]')&&
+              !files.get(model.focus)?.away)closeByKey(e,model.focus);
+      return;
+    }
     if(pointer||dragId){cancelMove();e.preventDefault();return}
     if(frame.classList.contains('mt-zen')||!$('mtShade').hidden||doc().querySelector(':popover-open'))return;
     if(e.target.closest?.('.xterm,textarea,input,select'))return;
@@ -879,7 +917,7 @@ window.mtDock=(()=>{
     flush();window.mtPreviewWindow?.dockAll();
   });
   return {get enabled(){return !!target},mount,unmount,open,accepts,select,close,render,scriptOutput,back,
-    hasFiles:()=>!!files.size,get folded(){return folded},syncTools,exitReading,endSession,toggleTerminal,codexMenu,split,preset,beginFile,openBeside,ignoreClick,
+    hasFiles:()=>!!files.size,get folded(){return folded},syncTools,exitReading,endSession,openShell,toggleTerminal,codexMenu,split,preset,beginFile,openBeside,ignoreClick,
     order(ids){model.order(ids);rerender()},
     drag(id){dragId=id},dragEnd:clearDrag,
     refresh(){if(target)syncTabs(!$('termLive').hidden)}

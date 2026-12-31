@@ -16,8 +16,8 @@ window.mossTerm=(()=>{
   const frame=$('mtWorkspace'), body=$('mtBody'), server=$('server'), terminal=$('terminal');
   const title=document.title, defaults={local:'',ssh:''};
   const moves=new Map();
-  let target=null, popup=null, pending=null, local=false, version=0;
-  let syncStyle, caption, busy=false;
+  let target=null, popup=null, pending=null, parked=null, local=false, version=0;
+  let syncStyle, unlinkLocale, caption, busy=false;
   const fields=serverCheck(host,root,'Term',$('mtStatus'),$('mtError'),
     [$('mtConnect'),$('mtLab'),$('mtSsh'),$('mtLocal'),$('mtCloseForm')]);
   const error=err=>{$('mtError').textContent=err.message};
@@ -81,6 +81,18 @@ window.mossTerm=(()=>{
       fields.busy(false);busy=false;
     }
   }
+  // Returning to the launcher can leave a linked project running in MossLab.
+  // Only a switch to another binding should invoke MossLab's leave guards.
+  function releaseParked(){
+    if(!parked)return true;
+    if(remoteFiles.busy()&&!confirm('下载还在进行。确定切换工作目录？'))return false;
+    $('backHome').click();
+    if($('landing').hidden)return false;
+    $('landing').hidden=true;
+    remoteFiles.cancelTransfer();
+    parked=null;
+    return true;
+  }
   function recentList(list,items,project){
     list.replaceChildren();
     if(!items.length && !project)list.append(textNode('p','打开目录后，可以在这里再次连接。'));
@@ -95,6 +107,12 @@ window.mossTerm=(()=>{
       open.onclick=()=>{
         if(busy || $('mtConnect').disabled)return;
         if(project)return run(async()=>{
+          if(parked && p.id===parked.id && p.host===parked.host && p.root===parked.root){
+            parked=null;
+            mount();
+            return;
+          }
+          if(!releaseParked())return;
           await openProject(p.id);
           if(!currentProject()?.root){home.hidden=true;document.title=title;return}
           mount();
@@ -126,20 +144,21 @@ window.mossTerm=(()=>{
     run(async()=>{
       const [data,lab]=await Promise.all([command('list'),request('/api/workspace').catch(()=>null)]);
       if(seq!==version)return;
-      if(lab)workspace=lab;
+      if(lab&&!parked)workspace=lab;
       $('mtLocal').hidden=!data.local_supported;
       if(data.local_supported && !defaults.local)defaults.local=data.home;
       if(!local && !root.value)select(data.local_supported && (data.targets[0]?.local_shell ?? true));
       recentList($('mtRecent'),data.targets,false);
       const linked=(lab?.projects||[]).filter(p=>p.host && p.root).reverse();
       $('mtLinked').hidden=!linked.length;
-      if(fromLab)$('mtLinked').open=true;
+      if(fromLab||parked)$('mtLinked').open=true;
       recentList($('mtProjects'),linked,true);
     });
   }
   form.onsubmit=e=>{
     e.preventDefault();
     run(async()=>{
+      if(!releaseParked())return;
       const spec={root:root.value.trim(),host:host.value.trim()};
       $('mtStatus').textContent=local?'正在读取目录…':'正在连接并读取目录…';
       try{
@@ -154,11 +173,26 @@ window.mossTerm=(()=>{
     });
   };
   $('mtLab').onclick=()=>{
-    version++;home.hidden=true;$('landing').hidden=false;
-    document.title=title;loadProjects();
+    version++;home.hidden=true;document.title=title;
+    if(parked){
+      parked=null;
+      $('desk').hidden=false;
+      choosePanel('terminal');
+      return;
+    }
+    $('landing').hidden=false;
+    loadProjects();
   };
+  $('mtSwitch').append($('backHome').querySelector('.moss-mark').cloneNode(true));
   $('mtSwitch').onclick=()=>{
     if(!spaces.canLeave()||!remoteFiles.canLeave())return;
+    if(!target){
+      parked=currentProject();
+      dock();
+      remoteFiles.closePreview(true);
+      showHome();
+      return;
+    }
     if(projectTerminal.connected()&&!confirm(projectTerminal.disconnectNotice()+'确定切换目录？'))return;
     if(remoteFiles.busy()&&!confirm('下载还在进行。确定切换工作目录？'))return;
     window.mtDock.unmount();
@@ -191,6 +225,7 @@ window.mossTerm=(()=>{
   // Copy static styles and mirror lazy xterm/figure stylesheet loads only.
   // No application scripts, capability, terminal data or API keys are copied.
   function linkWindow(doc){
+    unlinkLocale=window.mossLocale?.attach(doc);
     const copy=node=>{
       if(node.matches?.('style,link[rel=stylesheet]'))doc.head.append(node.cloneNode(true));
     };
@@ -327,7 +362,6 @@ window.mossTerm=(()=>{
     move(server,body);move(terminal,body);
     frame.hidden=terminal.hidden=server.hidden=false;
     caption=installCaption(display);
-    $('mtSwitch').hidden=!target;
     $('mtDock').hidden=!!target;
     $('mtKind').textContent=p.local_shell?'本机':'SSH · '+p.host;
     $('mtPath').textContent=$('mtPath').title=p.root;
@@ -355,6 +389,7 @@ window.mossTerm=(()=>{
     caption?.abort();caption=null;
     sidebar.unmount();
     syncStyle?.disconnect();
+    unlinkLocale?.();unlinkLocale=null;
     if(popup)popup.querySelectorAll('dialog[open]').forEach(d=>d.close());
     for(const [node,mark] of [...moves].reverse())mark.replaceWith(node);
     moves.clear();popup=null;target=null;
@@ -456,7 +491,7 @@ window.mossTerm=(()=>{
     document.addEventListener('DOMContentLoaded',showHome,{once:true});
   }
   return {command,display,element,route,scriptOutput,takeSpace:spaces.takeSpace,forwardTransfer:spaces.forwardTransfer,toggleZen:spaces.toggleZen,
-    exitZen:spaces.exitZen,applyDisplay:spaces.applyDisplay,otherWork:spaces.otherWork,toggleTree:sidebar.toggle,previewPath:sidebar.previewPath,unmount,placeDialog,get target(){return target},
+    openLayout:spaces.openOptions,exitZen:spaces.exitZen,applyDisplay:spaces.applyDisplay,otherWork:spaces.otherWork,toggleTree:sidebar.toggle,previewPath:sidebar.previewPath,unmount,placeDialog,get target(){return target},
     get foreground(){return !mounted() || (!$('mtStage').hidden && !window.frameElement?.hidden)},
     get mounted(){return mounted()},get floating(){return !!popup}};
 })();
@@ -679,8 +714,9 @@ function mosstermSidebar(frame,command){
   };
 
   const choices=$('mtChoices');
-  function option(label,action){
+  function option(label,action,isPath=false){
     const choice=textNode('button',label);
+    if(isPath)choice.translate=false;
     choice.type='button';
     choice.onclick=()=>{menu.close();action()};
     choices.append(choice);
@@ -707,7 +743,7 @@ function mosstermSidebar(frame,command){
     const box=($('mtTreeMore')||e.currentTarget).getBoundingClientRect();
     choices.replaceChildren();
     for(const path of ctx.layout.favorites){
-      option(path,()=>reveal(path));
+      option(path,()=>reveal(path),true);
       option('移除收藏',()=>star(path));
     }
     if(!ctx.layout.favorites.length)option('右键单击文件或目录即可收藏',()=>{});

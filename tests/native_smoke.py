@@ -140,10 +140,20 @@ def run():
                             "help": "Ctrl+Shift+/", "terminalJump": "Alt+Shift+L"}
                 assert prefs["shortcuts"] == (bindings if attempt else {})
                 assert prefs["nav_icons_only"] is bool(attempt)
+                assert prefs["language"] == ("en" if attempt else "zh-CN")
                 assert prefs["theme"] == ("night-flat" if attempt else "dark")
                 assert prefs["history"] == (1 if attempt else 3)
                 assert prefs["figure_layout"] == ("window" if attempt else "top")
                 if not attempt:
+                    assert request(base, "/api/preferences", {"language": "en"}, {"Origin": base})[0] == 403
+                    for invalid in (None, "", "zh", "en ", "EN", 1, False, ["en"]):
+                        fields = dict(theme="light", language=invalid)
+                        assert request(base, "/api/preferences", fields, headers)[0] == 400
+                    assert preferences() == prefs
+                    assert preferences(language="en") == dict(prefs, language="en")
+                    prefs["language"] = "en"
+                    assert request(base, "/api/preferences", dict(language="zh-CN", status_bar="bad"), headers)[0] == 400
+                    assert preferences() == prefs
                     assert request(base, "/api/preferences", {"shortcuts": bindings}, {"Origin": base})[0] == 403
                     assert preferences(shortcuts=bindings) == dict(prefs, shortcuts=bindings)
                     prefs["shortcuts"] = bindings
@@ -184,8 +194,17 @@ def run():
                     assert preferences(shortcuts={}) == dict(prefs, nav_icons_only=False, shortcuts={})
                     assert preferences()["shortcuts"] == {}
                     print("PASS device shortcuts, authorization, rollback, restart, replace and reset")
+                    assert preferences(language="zh-CN") == dict(prefs, nav_icons_only=False, shortcuts={}, language="zh-CN")
+                    assert preferences()["language"] == "zh-CN"
+                    print("PASS language upgrade, validation, transactional rollback and restart")
                 page = request(base, "/")[1]
                 assert "苔序".encode() in page and b'src="/mosslab-logo.webp"' in page
+                scripts = ("ui-en.js", "ui-lab-en.js", "ui-locale.js", "settings.js")
+                positions = [page.index(f'<script src="/{name}">'.encode()) for name in scripts]
+                assert positions == sorted(positions)
+                for name in scripts[:-1]:
+                    status, script = request(base, "/" + name)
+                    assert status == 200 and script == (ROOT / "mosslab" / name).read_bytes()
                 status, image = request(base, "/mosslab-logo.webp")
                 assert status == 200 and image == (ROOT / "mosslab/assets/mosslab-logo.webp").read_bytes()
                 workspace = json.loads(request(base, "/api/workspace")[1])

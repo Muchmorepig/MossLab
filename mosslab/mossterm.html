@@ -71,6 +71,11 @@
       <h2 id="mtAppearanceTitle">外观</h2>
       <button id="mtAppearanceClose" type="button" aria-label="关闭外观设置">×</button>
     </div>
+    <label for="mtLanguage">界面语言 / Language</label>
+    <select id="mtLanguage" translate="no">
+      <option value="zh-CN" lang="zh-CN">简体中文</option>
+      <option value="en" lang="en">English</option>
+    </select>
     <label for="mtTheme">本机主题</label>
     <select id="mtTheme"></select>
     <small>与 MossLab 共用主题。</small>
@@ -114,19 +119,13 @@
 <div id="mtWorkspace" hidden>
   <div id="mtBar">
     <div class="mt-directories">
-      <strong title="MossTerm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 6 6-6 6M13 18h7"/></svg>MossTerm</strong>
-      <button type="button" id="mtSwitch" title="关闭工作空间并返回首页" aria-label="关闭工作空间并返回首页">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10 12 3l9 7v10H3zM9 20v-7h6v7"/></svg>
-      </button>
+      <button type="button" id="mtSwitch" title="MossTerm · 返回首页" aria-label="返回 MossTerm 首页"></button>
       <div id="mtTabs" role="group" aria-label="工作空间"></div>
       <button id="mtAdd" type="button" title="添加工作空间" aria-label="添加工作空间" aria-haspopup="dialog">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
       </button>
     </div>
     <span id="mtDrag"></span>
-    <button type="button" id="mtLayout" title="工作空间与布局" aria-label="工作空间与布局" aria-haspopup="dialog">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg><span>布局</span>
-    </button>
     <button type="button" id="mtDock" title="收回 MossLab" aria-label="收回 MossLab">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m8-11-3 3 3 3"/></svg><span>收回 MossLab</span>
     </button>
@@ -153,7 +152,7 @@
       <button type="button" id="mtSearch" title="搜索文件" aria-label="搜索文件" data-tool="search">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
       </button>
-      <button type="button" id="mtSessions" title="终端会话" aria-label="终端会话" data-tool="sessions">
+      <button type="button" id="mtSessions" title="打开或切换到 Shell" aria-label="打开或切换到 Shell" data-tool="sessions">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>
       </button>
       <button type="button" id="mtCodex" title="Codex" aria-label="Codex" data-tool="codex" aria-haspopup="true">
@@ -175,29 +174,6 @@
     </button>
   </div>
   <span id="mtLocation"><span id="mtKind" dir="auto"></span><span id="mtPath" dir="ltr"></span><span id="mtSessionName" dir="auto"></span></span>
-  <dialog id="mtOptions" aria-labelledby="mtOptionsTitle">
-    <div class="mt-options-head"><h2 id="mtOptionsTitle">工作空间与布局</h2><button type="button" id="mtDismiss" aria-label="关闭">×</button></div>
-    <div class="mt-options-head" id="mtPages" role="group" aria-label="布局类别">
-      <button type="button" data-page="spaces">工作空间</button>
-      <button type="button" data-page="rail">活动栏</button>
-      <button type="button" data-page="add">新建</button>
-    </div>
-    <div id="mtOptionsList"></div>
-    <form id="mtNew" hidden>
-      <label for="mtProtocol">连接方式</label>
-      <select id="mtProtocol"><option value="ssh">SSH 服务器</option><option value="local">本机</option></select>
-      <label id="mtNewHostLabel" for="mtNewHost">主机</label>
-      <input id="mtNewHost" autocomplete="off" spellcheck="false" placeholder="lab" maxlength="250">
-      <label for="mtNewRoot">工作目录</label>
-      <input id="mtNewRoot" required autocomplete="off" spellcheck="false" placeholder="/data" maxlength="4096">
-      <button class="primary" id="mtOpenSpace">打开工作空间</button>
-    </form>
-    <p id="mtOptionsHint" role="status"></p>
-    <div class="mt-options-head" id="mtLayoutActions">
-      <button type="button" id="mtReset">恢复默认布局</button>
-      <button type="button" id="mtImmersive">沉浸模式</button>
-    </div>
-  </dialog>
   <dialog id="mtFileMenu" aria-labelledby="mtMenuTitle">
     <div id="mtMenuTitle"></div><div id="mtChoices"></div>
   </dialog>

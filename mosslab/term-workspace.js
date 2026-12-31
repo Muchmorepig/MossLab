@@ -17,7 +17,7 @@ function mtMove(order, from, to) {
 
 function createTermWorkspace({frame, command, display, child, key}) {
   const stage = $('mtStage'), tabs = $('mtTabs'), rail = $('mtRail');
-  const options = $('mtOptions'), list = $('mtOptionsList'), hint = $('mtOptionsHint');
+  const options = $('appSettings'), list = $('mtOptionsList'), hint = $('mtOptionsHint');
   const form = $('mtNew'), protocol = $('mtProtocol'), host = $('mtNewHost'), root = $('mtNewRoot');
   const tools = new Map([...rail.children].map(node => [node.dataset.tool, node]));
   const names = new Map([...tools].map(([id,tool])=>[id,tool.title]));
@@ -25,6 +25,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
   let generation = 0, busy = false, saves = Promise.resolve(), drag = null;
   const spaces = new Map();
   const owner = () => frame.ownerDocument.defaultView;
+  const layoutOpen = () => options.open && options.ownerDocument===frame.ownerDocument && !$('pref-workspace').hidden;
   const name = p => p.id > 0 ? p.name : p.root.split('/').filter(Boolean).at(-1) || '/';
   const address = p => (p.local_shell ? '本机' : p.host) + ' · ' + p.root;
   const contexts = () => [...spaces.values()].filter(s => s.view && s.ready);
@@ -110,7 +111,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
       const order=mtMove(viewOrder(),from,to);
       save({order:mtOrdered([...order,...(prefs.order||[])],order).filter(id=>id<0).slice(0,256)});
     }
-    if(options.open)renderOptions();
+    if(layoutOpen())renderOptions();
   }
   function sortable(node,kind,id) {
     node.draggable=true;
@@ -154,7 +155,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
     active=id;
     stage.hidden=!!s.view;
     for(const item of contexts())item.view.hidden=item!==s;
-    if(options.open)options.close();
+    if(layoutOpen())options.close();
     renderTabs();
     const w=win(s);
     const surface=s.view?w:owner();
@@ -249,7 +250,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
   }
   function setBusy(on){
     busy=on;
-    for(const node of [form,list,$('mtPages'),$('mtLayoutActions'),$('mtDismiss')])node.inert=on;
+    for(const node of [$('mtOptions'),$('settingsNav'),$('closeSettings')])node.inert=on;
   }
   async function openDirectory(spec){
     if(busy||!standalone)return;
@@ -309,7 +310,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
         if(s)activate(id);
         else {options.close();(visible().view?.contentDocument||frame.ownerDocument).getElementById(tools.get(id).id).click()}
       },s?address(s.target):label);
-      if(s)entry.append(textNode('small',address(s.target)));
+      if(s){entry.translate=false;entry.append(textNode('small',address(s.target)))}
       if(s&&id===active)entry.setAttribute('aria-current','true');
       row.append(entry);
       if(s?.view)row.append(button('×',()=>closeChild(s),'关闭 '+label));
@@ -328,15 +329,22 @@ function createTermWorkspace({frame, command, display, child, key}) {
     });
   }
   function openOptions(next='spaces'){
-    if(child){child.options(next);return}
-    if(busy)return;
+    if(!primary||busy)return;
+    // Child terminals have their own SSH preferences. Only the host owns
+    // directory tabs, rail order and the active split preset.
+    if(child){
+      if(options.open)options.close();
+      child.options(next);
+      return;
+    }
+    window.mossSettings.openSettings('workspace',frame.ownerDocument);
+    if(!layoutOpen())return;
     page=next;hint.textContent='';
     renderOptions();
-    if(!options.open)options.showModal();
     if(page==='add'){
       const epoch=generation;
       command('list').then(data=>{
-        if(epoch!==generation || page!=='add'||!options.open)return;
+        if(epoch!==generation || page!=='add'||!layoutOpen())return;
         recent=data.targets;
         protocol.querySelector('[value=local]').hidden=!data.local_supported;
         if(!data.local_supported)protocol.value='ssh';
@@ -354,9 +362,8 @@ function createTermWorkspace({frame, command, display, child, key}) {
     e.preventDefault();openDirectory({host:host.value.trim(),root:root.value.trim(),local_shell:protocol.value==='local'});
   };
   for(const btn of $('mtPages').children)btn.onclick=()=>openOptions(btn.dataset.page);
-  $('mtDismiss').onclick=()=>options.close();
-  options.oncancel=e=>{if(busy)e.preventDefault()};
-  $('mtLayout').onclick=$('mtSpaces').onclick=()=>openOptions();
+  options.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
+  $('mtPreferences').onclick=$('mtSpaces').onclick=()=>openOptions();
   $('mtAdd').onclick=()=>openOptions('add');
   $('mtReset').onclick=()=>{
     save({top:true,rail:true,order:[],tools:[],hiddenSpaces:[],hiddenTools:[]});renderOptions();
@@ -364,13 +371,9 @@ function createTermWorkspace({frame, command, display, child, key}) {
   $('mtImmersive').onclick=()=>{
     options.close();win(visible()).mossTerm.toggleZen();
   };
-  $('mtPreferences').onclick=()=>$('termSettings').click();
   $('mtStyle').onclick=()=>window.mossTermAppearance.open(frame.ownerDocument);
   $('mtCodex').onclick=()=>window.mtDock?.codexMenu();
-  $('mtSessions').onclick=()=>{
-    if($('termLive').hidden)projectTerminal.show('terminal');
-    else $('termSessions').click();
-  };
+  $('mtSessions').onclick=()=>window.mtDock?.openShell();
   function refreshAppearance(source) {
     if(child){child.appearance();return}
     if(source)window.mossTermAppearance.reload();
@@ -400,7 +403,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
     $('termFocus').setAttribute('aria-label','专注模式');
     $('termFocus').title='专注模式 ('+mossKeys.label('terminalFocus')+')';
     generation++;
-    if(options.open)options.close();
+    if(layoutOpen())options.close();
     frame.ownerDocument.removeEventListener('keydown',shortcut);
     for(const s of spaces.values())if(s.view){
       clearTimeout(s.timer);
@@ -412,5 +415,5 @@ function createTermWorkspace({frame, command, display, child, key}) {
     recent=[];form.reset();tabs.replaceChildren();
     frame.classList.remove('mt-child-zen');
   }
-  return {mount,unmount,canLeave,otherWork,applyDisplay,toggleZen,exitZen,takeSpace,forwardTransfer};
+  return {mount,unmount,canLeave,otherWork,applyDisplay,toggleZen,exitZen,takeSpace,forwardTransfer,openOptions};
 }

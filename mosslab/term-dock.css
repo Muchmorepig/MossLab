@@ -2,25 +2,7 @@
    never leave #termScreen, even while resizing or switching tabs. */
 #mtWorkspace.mt-unified #mtBody {grid-template-columns:auto minmax(0,1fr)}
 #mtWorkspace.mt-unified #termScreen {inset:0}
-#mtWorkspace.mt-unified #termStart {
-  position:relative;align-self:start;justify-self:start;box-sizing:border-box;
-  min-width:0;min-height:0;margin:0;max-width:none;justify-content:safe center;
-}
-#mtWorkspace.mt-mixed #mtBody #termStart {
-  container:mt-launch / size;padding:10px 8px;scrollbar-width:thin
-}
-@container mt-launch (max-height:390px) {
-  #mtWorkspace #termStart .term-symbol {width:32px;height:32px}
-  #mtWorkspace #termStart h1 {font-size:19px;margin:5px 0}
-  #mtWorkspace #termStart :is(#termIntro,#termPreference,#termTip) {font-size:12px}
-  #mtWorkspace #termStart .term-launch {margin:12px 0 8px}
-  #mtWorkspace #termStart .term-launch button {padding:6px 10px;font-size:13px}
-  #mtWorkspace #termError:empty {display:none}
-}
-@container mt-launch (max-height:215px) {
-  #mtWorkspace #termStart :is(.term-symbol,#termTip,#termIntro) {display:none}
-}
-#mtWorkspace .mt-start-hidden {display:none!important}
+#mtWorkspace.mt-unified :is(#termStart,.mt-history-only) {display:none!important}
 .mt-deck {grid-area:2/2;position:relative;z-index:2;overflow:hidden;pointer-events:none;
   min-height:0;min-width:0;isolation:isolate}
 .mt-deck :is(.mt-resize,.mt-file-pane,.mt-away,.mt-dock-menu){pointer-events:auto}
@@ -69,8 +51,6 @@
 #mtWorkspace .mt-dock-menu button {width:100%;padding:6px 10px;border:0;background:none;color:inherit;text-align:left;
   font-size:13px;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #mtWorkspace .mt-dock-menu button:hover {background:var(--ml-hover)}
-.mt-presets {display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px}
-#mtWorkspace.mt-unified .mt-presets button {background:var(--ml-soft);font-size:12px}
 #mtWorkspace.mt-unified #termScreen .mt-dormant {position:absolute;inset:50% auto auto 50%;
   transform:translate(-50%,-50%);font-size:13px;color:var(--term-accent);background:var(--term-surface);
   padding:7px 14px;border:1px solid var(--ml-line);white-space:nowrap}

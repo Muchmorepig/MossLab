@@ -8,7 +8,6 @@ function createMossLayout(initial) {
   const isFile = id => id.startsWith('f:');
   const isTerminal = id => /^[sc]\d$/.test(id);
   const script = id => isFile(id) && /\.(py|r|sh)$/i.test(id);
-  const key = id => !isFile(id) ? 'terminal' : script(id) ? 'script' : 'preview';
   let tree = initial?.tree || leaf('start'), focus = initial?.focus || 'start';
   let solo = initial?.solo || false;
   const leaves = (n=tree) => n.tabs ? [n] : [...leaves(n.a),...leaves(n.b)];
@@ -77,25 +76,22 @@ function createMossLayout(initial) {
     }
     select(id);
   }
-  function add(id) {
+  function add(id, preferred=focus) {
     if(find(id))return select(id);
     if(isTerminal(id)&&find('start')) {
       substitute('start',id);select(id);return;
     }
-    if(!tree.axis&&tree.tabs.some(isFile)&&tree.tabs.some(t=>!isFile(t)))return move(id,focus);
-    const group=key(id);
-    const same=leaves().find(n=>n.tabs.some(t=>key(t)===group));
-    if(same)return move(id,same.active);
-    if(group==='preview' && ids().some(script)){
-      // A full-height result does not shrink the script editor twice.
-      tree=branch(tree,leaf(id),'x',.54);solo=false;select(id);
-    }else{
-      const anchor=ids().find(t=>key(t)==='terminal')||focus;
-      // Give the first document the upper two thirds. Explicit splits
-      // and restored layouts keep their own geometry.
-      move(id,anchor,'top');
-      if(tree.axis==='y' && tree.a===find(id))tree.ratio=.63;
-    }
+    // Normal opens stay in the last document group, regardless of type.
+    // Explicit moves, splits and presets remain in control of the geometry.
+    const sameKind=t=>isFile(t)===isFile(id);
+    const anchor=sameKind(preferred)&&find(preferred) ? preferred :
+      leaves().find(n=>sameKind(n.active))?.active || ids().find(sameKind);
+    if(anchor)return move(id,anchor);
+    // Reserve the lower part of the first group for a real terminal.
+    // The dormant 'start' leaf is never painted or given its own tab.
+    const first=ids().find(t=>!isFile(t))||focus;
+    move(id,first,isFile(id)?'top':'bottom');
+    if(tree.axis==='y' && (tree.a===find(id)||tree.b===find(id)))tree.ratio=.63;
   }
   // Collapse a pane visually without altering split ratios, tab groups,
   // dormant sessions or their restore targets. Keep resize handles stable.

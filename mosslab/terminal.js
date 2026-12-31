@@ -298,7 +298,7 @@ window.projectTerminal = (() => {
   function makeTab(s) {
     const shell = s.mode==='shell', primary = s.lane===0;
     const tab = s.tab = primary ? $('termCodexGroup') : document.createElement('div');
-    const button = s.button = primary ? codexTab : btn('', () => activate(s));
+    const button = s.button = primary ? codexTab : btn('', () => selectTab(s));
     if (!primary) {
       tab.className = 'session-tab '+(shell ? 'shell-tab' : 'codex-tab');
     }
@@ -433,7 +433,7 @@ window.projectTerminal = (() => {
   $('termSessions').onclick = () => {
     const rows = orderedTabs().map(s => {
       const row = document.createElement('div');
-      const select = btn('', () => { sessionDialog.close(); activate(s); });
+      const select = btn('', () => { sessionDialog.close(); selectTab(s); });
       select.setAttribute('aria-pressed',String(s===session));
       const label = document.createElement('span'), keyHint = document.createElement('kbd');
       label.textContent = tabName(s);
@@ -487,11 +487,12 @@ window.projectTerminal = (() => {
     indicator.textContent = pending ? attentionText : report?.label || (target ? target.message + activity : idle);
     indicator.title = indicator.textContent;
     const unavailable=closedMode && closedMode!=='shell' && codexBlocked();
-    peek.disabled = onPage() && live.hidden && (!closedMode || unavailable);
+    const direct=!!dockHost();
+    peek.disabled = direct ? !key || !p?.root : onPage() && live.hidden && (!closedMode || unavailable);
     action.parentElement.hidden = peek.disabled;
-    action.textContent = unavailable ? '连接选项' : closedMode ? reconnectLabel() : target?.collapsed ? '连接选项' : target?.ended ? '查看输出'
+    action.textContent = direct ? '打开 Shell' : unavailable ? '连接选项' : closedMode ? reconnectLabel() : target?.collapsed ? '连接选项' : target?.ended ? '查看输出'
       : target ? '查看终端' : '打开终端';
-    hint.hidden = peek.disabled || !!closedMode;
+    hint.hidden = peek.disabled || (!direct && !!closedMode);
     hint.textContent = keys.label(pending ? 'terminalJump' : 'terminalToggle');
     peek.title = peek.disabled ? '请在上方选择连接方式' :
       action.textContent + (hint.hidden ? '' : ' (' + hint.textContent + ')');
@@ -536,7 +537,7 @@ window.projectTerminal = (() => {
     bar.hidden = workspace.terminal_status_bar === false;
     panel.hidden = mode === 'bar' && bar.hidden;
     panel.dataset.mode = mode;
-    $('termStart').hidden = !page || !!available;
+    $('termStart').hidden = !!dockHost() || !page || !!available;
     live.hidden = !available || mode === 'bar';
     peek.hidden = !live.hidden;
     details.hidden = live.hidden;
@@ -669,6 +670,7 @@ window.projectTerminal = (() => {
     if (settings.ownerDocument!==panel.ownerDocument || (focus!==$('termSettings') && focus!==panel.ownerDocument.body)) return;
     if (!live.hidden) focusTerminal();
     else if (!onPage()) restoreWorkFocus();
+    else if(dockHost())$('mtSessions').focus({preventScroll:true});
     else $('termStartSettings').focus({preventScroll:true});
   });
   // Loading labels while a dialog is open temporarily disables crop insertion.
@@ -734,6 +736,7 @@ window.projectTerminal = (() => {
     openSplit();
   }
   peek.onclick = () => {
+    if(dockHost())return dockHost().openShell();
     if (closedMode && closedMode!=='shell' && codexBlocked()) choosePanel('terminal');
     else if (closedMode) start(closedMode,null,closedRequest);
     else if (!session || session.collapsed) choosePanel('terminal');
@@ -807,17 +810,17 @@ window.projectTerminal = (() => {
       else if (id==='terminalJump') action = jumpToAlert;
       else if (id==='terminalCycle' && sessions.length>1) {
         const tabs = orderedTabs();
-        action = () => activate(tabs[(tabs.indexOf(session)+1)%tabs.length]);
+        action = () => selectTab(tabs[(tabs.indexOf(session)+1)%tabs.length]);
       } else if (fixed && /^(Digit|Numpad)[0-5]$/.test(e.code)) {
         const digit = Number(e.code.slice(-1));
         const target = digit===0 ? codex() : shells().find(s => s.slot===digit);
-        if (target) action = () => activate(target);
+        if (target) action = () => selectTab(target);
       } else if (fixed && ['ArrowLeft','ArrowRight'].includes(e.code)) {
         const list = scrollTabs(), index = list.indexOf(session);
         if (!list.length) return;
         const forward = e.code==='ArrowRight';
         const i = index<0 ? (forward ? 0 : list.length-1) : (index+(forward ? 1 : -1)+list.length)%list.length;
-        action = () => activate(list[i]);
+        action = () => selectTab(list[i]);
       } else if (!live.hidden && (live.contains(e.target) || shellTabs.contains(e.target))) {
         if (id==='terminalClose') action = () => closeSession(session);
         else if (id==='terminalRename') action = () => renameTab(session);
@@ -1087,7 +1090,7 @@ window.projectTerminal = (() => {
     const prompt = s.persistent
       ? '断开 '+tabName(s)+' 会清空本地输出，此会话将保留在服务器的 tmux 中。要结束会话，请返回 Codex 输入 /exit。确定断开？'
       : '关闭 '+tabName(s)+' 将清空本次输出，前台程序可能停止。确定关闭？';
-    if (s.ready && !confirmed && !panel.ownerDocument.defaultView.confirm(prompt)) {
+    if (s.ready && !confirmed && !panel.ownerDocument.defaultView.confirm(window.mossLocale?.t(prompt)??prompt)) {
       focusTerminal();
       return false;
     }
@@ -1113,7 +1116,10 @@ window.projectTerminal = (() => {
     closedPersistent = closedRequest.intent==='attach';
     resetDock();
     show();
-    if (onPage()) launchButtons[closedMode].focus({preventScroll:true});
+    if (host) {
+      if(!host.hasFiles())$('mtSessions').focus({preventScroll:true});
+    }
+    else if (onPage()) launchButtons[closedMode].focus({preventScroll:true});
     else restoreWorkFocus();
     return true;
   }
@@ -1173,12 +1179,11 @@ window.projectTerminal = (() => {
     s.socket?.close();
     state(s,type,message);
     if (session===s)$('termCollapse').hidden = false;
-    // Only hide a finished interactive SSH pane. Keep script results,
-    // failed connection attempts and output being selected or reviewed.
+    // A finished interactive shell yields its pane to the document.
+    // Keep errors, script output and scrollback under review visible.
     const host=dockHost();
-    if(host&&wasReady&&s.host!=='@local'&&!s.script&&!reading){
+    if(host&&wasReady&&!s.script&&!reading&&!s.failed&&(s.mode==='shell'||s.host!=='@local')){
       if(host.endSession(dockId(s)))return;
-      if(session===s&&!connected()){collapse();return}
     }
     if (session!==s) return;
     if (!s.script && autoCollapse.checked && !s.failed && !reading && !panes.split()) collapse();
@@ -1951,8 +1956,9 @@ window.projectTerminal = (() => {
           s.term.options.disableStdin = false;
           send(s, JSON.stringify({cols:s.term.cols, rows:s.term.rows}));
           state(s,'ready', s.persistent ? '已连接 · tmux' : '已连接');
-          if (visible(s) && (panel.contains(panel.ownerDocument.activeElement) ||
-              panel.ownerDocument.activeElement === document.body)) focusTerminal();
+          const focused=panel.ownerDocument.activeElement;
+          if (visible(s) && (focused===s.button || panel.contains(focused) ||
+              focused===panel.ownerDocument.body)) focusTerminal();
         } else if (result.error) end(s, 'error', result.error, true);
         else if (result.exit === 0) end(s, 'closed', '会话已结束');
         else end(s, 'error', '会话已结束，退出码 ' + result.exit);
@@ -2153,6 +2159,26 @@ window.projectTerminal = (() => {
     },
     close:lane=>validLane(lane) && snapshot().bound && closeSession(codex(lane)),
   };
+  // Only deliberate navigation to a saved Shell may start it. Selecting
+  // output, restoring a layout and switching project windows stay passive.
+  function selectTab(s) {
+    if(dockHost()&&s.dormant&&s.mode==='shell')return start('shell',s);
+    activate(s);
+  }
+  function openShell() {
+    if(!dockHost()||!foreground()||!key||!settingsProject()?.root)return false;
+    const slots=shells().filter(s=>!s.script).sort((a,b)=>b.visited-a.visited);
+    // start() registers the slot before loading xterm or opening its socket.
+    // Treat a pending handshake as occupied, even on a rapid second click.
+    const active=slots.find(s=>!s.ended);
+    if(active){
+      activate(active);
+      if(!active.ready)active.button.focus({preventScroll:true});
+      return true;
+    }
+    const reuse=slots.includes(session)?session:slots.find(s=>s.dormant)||slots[0];
+    return start('shell',reuse);
+  }
   // Persisted data is limited to enumerated shell slots and Codex lanes.
   // Never recover thread IDs, shell input, script paths or PTY output.
   function restoreSlots(ids,selectedId) {
@@ -2173,7 +2199,7 @@ window.projectTerminal = (() => {
     return sessions.map(dockId);
   }
   const dock={
-    snapshot:panes.snapshot,
+    openShell,snapshot:panes.snapshot,
     resume(tree,focus){
       // The mixed renderer must release the screen before rebuilding its
       // project layout. Leave unrelated controls and other windows focused.
@@ -2186,7 +2212,7 @@ window.projectTerminal = (() => {
     },
     list:()=>sessions.map(s=>({
       id:dockId(s),name:s.name,label:tabName(s),kind:s.mode==='shell'?'shell':'codex',
-      ended:s.ended,ready:s.ready,dormant:s.dormant,state:s.state,message:s.message,
+      ended:s.ended,ready:s.ready,dormant:s.dormant,script:s.script,state:s.state,message:s.message,
       surface:s.surface,tab:s.tab,button:s.button
     })),
     active:()=>session?dockId(session):null,

@@ -48,6 +48,12 @@ window.mossTermAppearance = (() => {
   $('termScreen').after(live);
   $('termStart').append(start);
   const surfaces=new Map([[workspace,wide]]);
+  for(const [id,owner] of [['mlHomeHills','landing'],['mlDeskHills','desk']]){
+    const copy=hills.cloneNode();
+    copy.id=id;
+    $(owner).append(copy);
+    surfaces.set($(owner),copy);
+  }
 
   let saved=mtBackdrop(), requestedForest=false, revision=0, writes=Promise.resolve();
   function draw() {

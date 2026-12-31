@@ -6,6 +6,7 @@ const layout=require('../mosslab/term-layout.js');
 function workspace() {
   const l=layout();
   for(const id of ['s1','c0','s2','f:analysis/plot.R','f:heatmap.pdf','f:table.csv'])l.add(id);
+  l.move('f:analysis/plot.R','f:heatmap.pdf','left');
   return l;
 }
 function coherent(l, expected) {
@@ -127,4 +128,25 @@ test('temporarily hiding terminal leaves preserves the tree, tab selection and s
   const mixed=layout({tree:{tabs:['s1','f:x.md'],active:'s1'},focus:'s1'});
   assert.equal(mixed.visible(terminals).active,'f:x.md');
   assert.equal(mixed.tree.active,'s1');
+});
+
+test('file clicks reuse the active group, explicit splits keep their shape and idle leaves disappear',()=>{
+  const l=layout(),hidden=id=>id==='start';
+  l.add('f:plot.py');
+  assert.equal(l.visible(hidden).active,'f:plot.py');
+  l.add('f:result.md');
+  assert.deepEqual(l.visible(hidden).tabs,['f:plot.py','f:result.md']);
+  l.move('f:result.md','f:plot.py','right');
+  l.select('f:plot.py');
+  l.add('f:table.csv');
+  assert.equal(l.find('f:plot.py'),l.find('f:table.csv'));
+  assert.equal(l.find('f:result.md').active,'f:result.md');
+  const split=l.visible(hidden);
+  l.add('s1');
+  assert.equal(l.leaves().length,3);
+  l.add('f:plot.pdf','f:result.md');
+  assert.equal(l.find('f:result.md').active,'f:plot.pdf');
+  l.substitute('s1','start');
+  assert.equal(l.visible(hidden),split);
+  assert.equal(l.visible(hidden).axis,'x');
 });

@@ -340,7 +340,15 @@ window.mossSettings = (() => {
     window.dispatchEvent(new Event('mossthemechange'));
   }
   media.addEventListener('change',()=>{if(prefs)applyTheme()});
-  function preferences(data){
+  function applyLanguage(language,changed=false){
+    const value=language==='en'?'en':'zh-CN';
+    if(prefs)prefs.language=value;
+    $('appLanguage').value=value;
+    // Only an explicit, persisted change should notify the other windows.
+    if(changed)window.mossLocale.set(value);
+    else window.mossLocale.apply(value);
+  }
+  function preferences(data,languageChanged=false){
     prefs=data;
     window.mossKeys.apply(data.shortcuts);
     applyTheme();
@@ -358,6 +366,7 @@ window.mossSettings = (() => {
       workspace.terminal_status_bar=prefs.status_bar;
       if(window.projectTerminal&&!$('desk').hidden)window.projectTerminal.layout();
     }
+    applyLanguage(data.language,languageChanged);
   }
   function syncFigureLayout(value){
     workspace.figure_layout=value||'top';
@@ -365,22 +374,25 @@ window.mossSettings = (() => {
     $('termFigureLayout').value=workspace.figure_layout;
   }
   const initial=post('preferences',{}).then(preferences).catch(()=>{});
-  async function savePrefs(fields,control){
+  async function savePrefs(fields,control,propagate=false){
     control.disabled=true;
     try{
-      preferences(await post('preferences',fields));
+      preferences(await post('preferences',fields),!!fields.language);
       if(fields.theme)document.body.dispatchEvent(new Event('mosstermappearancechange'));
       if(fields.location)stat('defaultPath','当前默认位置　'+prefs.default_location);
       notice('设置已保存。');
     }catch(e){
       const path=$('defaultFolder').value;
-      preferences(prefs);
+      if(prefs)preferences(prefs);
+      else if(fields.language)applyLanguage('zh-CN');
       if(fields.location)$('defaultFolder').value=path;
       notice(e.message,true);
+      if(propagate)throw e;
     }finally{control.disabled=false}
   }
   $('navIconsOnly').onchange=e=>savePrefs({nav_icons_only:e.target.checked},e.target);
   $('appTheme').onchange=e=>savePrefs({theme:e.target.value},e.target);
+  $('appLanguage').onchange=e=>savePrefs({language:e.target.value},e.target);
   $('chatHistoryLimit').onchange=e=>savePrefs({history:Number(e.target.value)},e.target);
   $('settingsBar').onchange=e=>savePrefs({status_bar:e.target.checked},e.target);
   $('termFigureLayout').onchange=e=>{
@@ -392,9 +404,12 @@ window.mossSettings = (() => {
     savePrefs({location:$('defaultFolder').value.trim()},e.submitter||$('defaultFolder'));
   };
   $('toChat').onclick=()=>{dialog.close();choosePanel('chat');$('chatInput').focus()};
+  // Layout toggles inside the workspace pane also use data-pref. Only the
+  // navigation buttons name setting sections.
+  const sections=$('settingsNav').querySelectorAll('[data-pref]');
   function panel(section){
     notice('');
-    for(const b of dialog.querySelectorAll('[data-pref]')){
+    for(const b of sections){
       const current=b.dataset.pref===section;
       $('pref-'+b.dataset.pref).hidden=!current;
       if(current)b.setAttribute('aria-current','page');
@@ -403,11 +418,21 @@ window.mossSettings = (() => {
     if(section==='ssh')window.projectTerminal.prepareSettings();
     $('settingsMain').scrollTop=0;
   }
-  for(const b of dialog.querySelectorAll('[data-pref]'))b.onclick=()=>panel(b.dataset.pref);
+  for(const b of sections)b.onclick=()=>{
+    if(b.dataset.pref==='workspace')window.mossTerm.openLayout();
+    else panel(b.dataset.pref);
+  };
   let opening=0;
   async function openSettings(section='general',owner=document){
-    if(dialog.open){dialog.ownerDocument.defaultView.focus();return}
+    if(dialog.open){
+      if(owner===dialog.ownerDocument&&section==='workspace')panel(section);
+      dialog.ownerDocument.defaultView.focus();
+      return;
+    }
     window.mossTerm?.placeDialog(dialog,owner);
+    const term=window.mossTerm?.mounted && owner===$('mtWorkspace').ownerDocument;
+    $('settingsWorkspace').hidden=!term;
+    $('settingsHeading').textContent=term?'MossTerm 设置':'MossLab 设置';
     const generation=++opening;
     closeMenu();
     $('toChat').hidden=!active;
@@ -431,7 +456,7 @@ window.mossSettings = (() => {
     }finally{
       if(generation===opening){
         dialog.querySelector('.settings-frame').inert=false;
-        if(dialog.open)dialog.querySelector('[aria-current=page]').focus();
+        if(dialog.open)$('settingsNav').querySelector('[aria-current=page]').focus();
       }
     }
   }
@@ -450,6 +475,12 @@ window.mossSettings = (() => {
     const saved=await post('preferences',{shortcuts});
     if(prefs)prefs.shortcuts=saved.shortcuts;
     window.mossKeys.apply(saved.shortcuts);
+    applyLanguage(saved.language);
+  }
+  async function syncLanguage(language){
+    await initial;
+    await savePrefs({language},$('appLanguage'),true);
+    return prefs.language;
   }
   // The standalone appearance picker shares the same theme and media-query listener.
   // A read refreshes the theme after another workspace changed it on this device.
@@ -461,8 +492,9 @@ window.mossSettings = (() => {
       prefs.theme=data.theme;
       $('appTheme').value=data.theme;
       applyTheme();
+      applyLanguage(data.language);
     }
     return data.theme;
   }
-  return {load,complete,closeMenu,label,syncFigureLayout,saveShortcuts,syncTheme};
+  return {load,complete,closeMenu,label,syncFigureLayout,saveShortcuts,syncTheme,syncLanguage,openSettings};
 })();

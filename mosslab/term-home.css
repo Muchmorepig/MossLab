@@ -140,6 +140,7 @@
 
 /* Shared terminal surfaces are moved between documents. The backdrop stays
    with the terminal and never participates in pointer or keyboard handling. */
+#mlHomeForest,#mlDeskForest,#mlHomeHills,#mlDeskHills,
 #mtHills,#mtStartHills,#mtTermHills,#mtStartForest,#mtLiveForest,
 #mtWorkspaceForest,#mtWorkspaceHills {display:none}
 #mtWorkspace #termStart {position:relative}
@@ -162,6 +163,57 @@
 /* A single stage-sized illustration stays still behind every split. Set
    the opacity of each paper surface, never that of text or images. */
 @media (forced-colors:none) and (not (prefers-reduced-transparency:reduce)) {
+  /* MossLab shares the workspace's local scenery. Protect the centred
+     launcher and keep a lower contrast behind project and review text. */
+  body:not(.mt-only) > :is(#landing,#desk).mt-shared-bg {
+    isolation:isolate;background:var(--ml-paper);
+    &.mt-with-forest > :is(#mlHomeForest,#mlDeskForest),
+    & > :is(#mlHomeHills,#mlDeskHills):not([data-pattern=off]) {
+      display:block;position:fixed;inset:0;width:100%;height:100%;
+      pointer-events:none;user-select:none;z-index:-1;
+    }
+    & > :is(#mlHomeHills,#mlDeskHills):not([data-pattern=off]) {
+      top:auto;height:58%;
+      color:var(--ml-accent);stroke:currentColor;stroke-width:1.15;fill:none;
+    }
+    & > #mlHomeForest {
+      opacity:min(1,calc(1.85 * var(--mt-wall-strength)));
+      mask-image:radial-gradient(ellipse max(360px,46vw) 86vh at 50% 52%,#0001 36%,#000 94%)
+    }
+    & > #mlHomeHills {
+      opacity:var(--mt-wall-strength);
+      mask-image:linear-gradient(90deg,#000,#0002 34% 66%,#000)
+    }
+    & > #mlDeskForest {opacity:calc(.25 * var(--mt-wall-strength))}
+    & > #mlDeskHills {opacity:calc(.36 * var(--mt-wall-strength))}
+  }
+  #landing.mt-shared-bg #mtLaunch:not(:hover) {
+    background:color-mix(in srgb,var(--ml-paper) 86%,transparent)
+  }
+  body:not(.mt-only) > #desk.mt-shared-bg {
+    --ml-veil:color-mix(in srgb,var(--ml-soft) 65%,transparent);
+    --ml-chrome:color-mix(in srgb,var(--ml-soft) 66%,var(--ml-paper));
+    & .desk-top {background:var(--ml-chrome)}
+    & .desk-header {background:transparent}
+    & > main:has(> #chat:not([hidden])),
+    & > main > #overview {background:transparent}
+    & > main:not(:has(> #reader[open]:not([hidden]))) > #server:not([hidden]) {
+      background:transparent;
+      &:not(.previewing) #projectFiles, & #remotePreview {background:transparent}
+      & #fileView:has(> :is(.remote-text,.remote-md)) {
+        background:color-mix(in srgb,var(--ml-paper) 40%,transparent)
+      }
+      @media(min-width:821px) {
+        &.previewing #projectFiles {background:var(--ml-veil)}
+      }
+    }
+    @media(min-width:731px) {
+      & #overview #projectSidebar {background:var(--ml-veil)}
+    }
+    @media(min-width:821px) {
+      & #chat:has(#chatThreads:not([hidden]))::before {background:var(--ml-veil)}
+    }
+  }
   :is(#mtWorkspace.mt-shared-bg.mt-unified,body.mt-preview-child.mt-shared-bg) {
     --mt-sheet:color-mix(in srgb,var(--ml-paper) calc(100% - 36% * var(--mt-wall-strength)),transparent);
     --mt-shade:color-mix(in srgb,var(--mt-chrome) calc(100% - 16% * var(--mt-wall-strength)),transparent);
