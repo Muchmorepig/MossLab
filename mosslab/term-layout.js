@@ -84,7 +84,7 @@ function createMossLayout(initial) {
     // Normal opens stay in the last document group, regardless of type.
     // Explicit moves, splits and presets remain in control of the geometry.
     const sameKind=t=>isFile(t)===isFile(id);
-    const anchor=sameKind(preferred)&&find(preferred) ? preferred :
+    const anchor=preferred&&sameKind(preferred)&&find(preferred) ? preferred :
       leaves().find(n=>sameKind(n.active))?.active || ids().find(sameKind);
     if(anchor)return move(id,anchor);
     // Reserve the lower part of the first group for a real terminal.

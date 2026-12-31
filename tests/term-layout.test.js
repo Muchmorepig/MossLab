@@ -132,7 +132,7 @@ test('temporarily hiding terminal leaves preserves the tree, tab selection and s
 
 test('file clicks reuse the active group, explicit splits keep their shape and idle leaves disappear',()=>{
   const l=layout(),hidden=id=>id==='start';
-  l.add('f:plot.py');
+  l.add('f:plot.py',null); // The dock has no primary file on its first click.
   assert.equal(l.visible(hidden).active,'f:plot.py');
   l.add('f:result.md');
   assert.deepEqual(l.visible(hidden).tabs,['f:plot.py','f:result.md']);
