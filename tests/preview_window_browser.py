@@ -48,7 +48,29 @@ def check_home_preview(page, base):
     print("PASS title drag ignored, blocked popup, explicit preview click and return on close")
 
 
+def check_preview_controls(page):
+    pane = page.locator(".mt-file-pane:visible")
+    menu = pane.locator(".mt-file-more")
+    expect(menu).to_be_visible()
+    expect(pane.locator("[data-mt-field=fileFoot]")).to_be_hidden()
+    expect(pane.locator("[data-mt-field=filePath]")).to_be_hidden()
+    assert pane.evaluate("""el => {
+        const rect = el.getBoundingClientRect();
+        const view = el.querySelector('[data-mt-field=fileView]').getBoundingClientRect();
+        const bar = el.querySelector('.file-heading').getBoundingClientRect();
+        return Math.abs(view.top - rect.top) < 2 && bar.top >= view.bottom - 1 &&
+            bar.bottom <= rect.bottom && bar.right <= rect.right;
+    }"""), "The preview toolbar obscures document content"
+    menu.press("Enter")
+    expect(pane.locator("[data-mt-field=fileDownload]")).to_be_visible()
+    expect(pane.locator("[data-mt-field=fileFoot]")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(pane.locator("[data-mt-field=fileFoot]")).to_be_hidden()
+    expect(menu).to_be_focused()
+
+
 def check_ssh_preview(page, base):
+    check_preview_controls(page)
     page.evaluate("window.savedPreview = document.querySelector('#mtWorkspace #fileView'); void 0")
     with page.expect_popup() as opened:
         page.locator("#mtWorkspace .mt-file-pane .mt-preview-pop").click()
@@ -62,6 +84,7 @@ def check_ssh_preview(page, base):
         return !r.left && !r.top && Math.abs(r.width - innerWidth) <= 1 &&
             Math.abs(r.height - innerHeight) <= 1;
     }"""), "Preview retained workspace pane offsets or dimensions"
+    check_preview_controls(popup)
     popup.get_by_role("button", name="源码", exact=True).click()
     expect(popup.locator("pre.remote-text")).to_contain_text("# Approval test")
     popup.locator(".mt-preview-dock").click()

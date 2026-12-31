@@ -94,7 +94,7 @@ window.mtPreviewWindow = (() => {
     };
     s.win.addEventListener('pagehide', s.win.mtRecallPreview, {once:true});
     doc.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing &&
+      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && !doc.querySelector(':popover-open') &&
           !e.target.closest?.('input,textarea,select,[contenteditable],dialog:not(#mtReadDialog)')) {
         e.preventDefault(); dock(pane);
       }

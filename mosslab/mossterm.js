@@ -376,6 +376,31 @@ window.mossTerm=(()=>{
   }
   addButton('mtDetachStart','termStartSettings','独立窗口');
   addButton('mtDetachLive','termFocus');
+
+  // Keep the embedded drawer narrow enough to share the file page. Resolve
+  // permissions and availability at open time, including Codex-only actions.
+  const extra=textNode('button','···'), menuTools=document.createElement('div');
+  extra.id='termDrawerMore';extra.type='button';extra.title='更多终端操作';
+  extra.setAttribute('aria-label',extra.title);extra.setAttribute('aria-haspopup','true');
+  menuTools.id='termDrawerTools';menuTools.setAttribute('popover','auto');
+  $('termFocus').before(extra,menuTools);
+  extra.onclick=()=>{
+    menuTools.replaceChildren();
+    for(const [id,label] of [['termTabResume','继续 Codex 会话'],['termCenter','Codex 会话中心'],
+      ['termFigure','按路径查看文件'],['termExcerpt','摘录终端内容'],['termPasteImage','粘贴图片']]){
+      const source=$(id);
+      if(!source||source.hidden)continue;
+      const item=textNode('button',label);
+      item.type='button';item.disabled=source.disabled;item.title=source.title;
+      item.onclick=()=>{menuTools.hidePopover();extra.focus({preventScroll:true});source.click()};
+      menuTools.append(item);
+    }
+    menuTools.showPopover();
+    const b=extra.getBoundingClientRect();
+    menuTools.style.left=Math.max(4,b.right-menuTools.offsetWidth)+'px';
+    menuTools.style.top=Math.max(4,b.top-menuTools.offsetHeight-4)+'px';
+    menuTools.querySelector('button:enabled')?.focus({preventScroll:true});
+  };
   window.addEventListener('pagehide',()=>{if(popup)unmount()});
   if(child){
     $('landing').hidden=true;
@@ -458,7 +483,7 @@ function mosstermSidebar(frame,command){
     if(!ctx)return;
     if(!ctx.compact.matches)update({visible:on});
     display(on);
-    if(on&&ctx.compact.matches)close.focus({preventScroll:true});
+    if(on&&ctx.compact.matches)($('mtTreeMore')||close).focus({preventScroll:true});
   }
   function toggle(){
     if(frame.classList.contains('mt-zen')){window.mossTerm.exitZen();show(true);return}
@@ -471,7 +496,7 @@ function mosstermSidebar(frame,command){
     if(ctx?.compact.matches&&e.target.closest('.remote-open'))show(false);
   });
   function shortcut(e){
-    if(!ctx||window.mossTerm?.foreground===false||e.defaultPrevented||e.isComposing||e.keyCode===229||ctx.doc.querySelector('dialog:modal'))return;
+    if(!ctx||window.mossTerm?.foreground===false||e.defaultPrevented||e.isComposing||e.keyCode===229||ctx.doc.querySelector('dialog:modal,:popover-open'))return;
     const immersive=frame.classList.contains('mt-zen');
     const drawer=!immersive&&e.key==='Escape'&&!shade.hidden;
     const action=mossKeys.action(e);
@@ -640,7 +665,7 @@ function mosstermSidebar(frame,command){
     message(next.length>old.length?'已收藏':'已取消收藏');
   }
   $('mtFavorites').onclick=e=>{
-    const box=e.currentTarget.getBoundingClientRect();
+    const box=($('mtTreeMore')||e.currentTarget).getBoundingClientRect();
     choices.replaceChildren();
     for(const path of ctx.layout.favorites){
       option(path,()=>reveal(path));

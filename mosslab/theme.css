@@ -1,9 +1,15 @@
-/* "light" and the original system-light default keep MossLab's warm palette
-   from settings.css. These are also the original terminal defaults. */
-:root {
-  --term-fg:#e0eae4; --term-cursor:#c2efa8; --term-selection:#527663;
-  --term-ansi:#243631 #ff9791 #9ddb96 #f8d78b #8fbdf4 #d8adf4 #7ad5c3 #dfebe3;
-  --term-bright:#91aaa0;
+/* Warm White pairs a warm charcoal terminal with the ivory workbench.
+   Keep both regular and bright ANSI variants stable across xterm hosts. */
+:root, :root[data-theme=light] {
+  --term-bg:#20211f; --term-fg:#ebe8dc; --term-cursor:#c3e1bd; --term-selection:#4a5c53;
+  --term-ansi:#343732 #ef9289 #a9d39e #e9c384 #96c2e9 #cfade3 #87cec4 #e2dfd2;
+  --term-bright:#a3a69b #ffa79a #c0e7ac #ffda97 #aed4f9 #e5c2f9 #a0e4d7 #fffbee;
+}
+:root[data-theme=light] {
+  --term-min-contrast:4.5;
+  --term-bar:#292c29; --term-text:#e9e7dd; --term-subtle:#bec2b8; --term-accent:#c2debf;
+  --term-border:#474b44; --term-surface:#313530; --term-hover:#3b423a; --term-active:#404e42;
+  --term-ready:#aad69d; --term-scroll:#696e64;
 }
 :root[data-theme=dark] {
   color-scheme:dark;
@@ -134,7 +140,7 @@ THE SOFTWARE.
   & ::placeholder { color:var(--ml-muted); }
   & #chatInput { background:transparent; }
   & #chatInput::placeholder { color:var(--ml-muted); }
-  & #chatForm:focus-within { border-color:var(--ml-accent); box-shadow:0 0 0 3px color-mix(in srgb,var(--ml-accent) 13%,transparent); }
+  & #chatForm:focus-within { border-color:var(--ml-accent); }
   & :where(button,.download), & :is(#storageButton,#chatSettings,.questions button,#chatContext) {
     background:var(--ml-soft); color:var(--ml-ink); border-color:var(--ml-line);
   }
@@ -151,7 +157,7 @@ THE SOFTWARE.
     color:var(--ml-accent); background:var(--ml-hover);
   }
   & #tabs button:not([aria-current]):hover { background:var(--ml-soft); }
-  & #tabs button[aria-current=page] { background:var(--ml-active-tab,var(--ml-hover)); box-shadow:inset 0 -2px var(--ml-accent); }
+  & #tabs button[aria-current=page] { background:var(--ml-active-tab,var(--ml-hover)); }
   & :is(.primary,#chatSend) { background:var(--ml-primary); border-color:var(--ml-primary); color:var(--ml-on-primary); }
   & :is(.primary,#chatSend):hover { background:var(--ml-primary-hover); }
 

@@ -28,24 +28,32 @@
 .settings-frame { display:grid; grid-template-columns:174px minmax(0,1fr); height:min(618px,90dvh); }
 .settings-side { padding:26px 12px; background:var(--ml-soft); border-right:1px solid var(--ml-line); }
 #settingsHeading { font-size:16px; font-weight:650; padding:0 10px; margin:0 0 22px; }
-.settings-side nav { display:grid; gap:5px; }
+.settings-side nav { display:grid; gap:3px; }
 .settings-side button {
-  background:transparent; color:var(--ml-muted); border:0; padding:12px; border-radius:9px; text-align:left;
+  background:transparent; color:var(--ml-muted); border:0; padding:9px 10px; text-align:left;
 }
-.settings-side button:hover,.settings-side button[aria-current] { background:var(--ml-hover); color:var(--ml-accent); }
-.settings-side button[aria-current] { font-weight:650; }
-#settingsMain { overflow:auto; padding:26px 30px; min-width:0; background:var(--ml-paper); }
+.settings-side button:hover { background:var(--ml-hover); color:var(--ml-accent); }
+.settings-side button[aria-current] { background:var(--lab-choice); color:var(--ml-accent); font-weight:650; }
+#settingsMain {
+  overflow:auto; padding:26px 30px; min-width:0; background:var(--ml-paper);
+  scrollbar-width:thin; scrollbar-color:var(--ml-line) transparent;
+}
 #closeSettings { position:absolute; right:18px; top:16px; margin:0; background:var(--ml-paper); }
-#settingsMain h2 { font-size:21px; line-height:1.4; margin:0 44px 10px 0; }
+#settingsMain h2 { font-size:19px; line-height:1.4; margin:0 44px 10px 0; }
 #appSettings small,#keyDialog small,.pref-info small {
   display:block; color:var(--ml-muted); line-height:1.5; font-weight:400; font-size:13px; margin-top:3px;
 }
-#appSettings button,#keyDialog button,#modelDialog button { font-size:14px; border-radius:8px; }
+#appSettings button,#keyDialog button,#modelDialog button { font-size:14px; border-radius:6px; }
 #appSettings .primary,#keyDialog .primary,#modelDialog .primary { padding:9px 15px; }
 .pref-card {
   border:1px solid var(--ml-line); background:var(--ml-paper); border-radius:12px;
   padding:16px; margin:14px 0; overflow:hidden;
 }
+/* Use simple rows here. Model and connection groups still need their own frames. */
+:is(#pref-general,#pref-context)>.pref-card {
+  margin:0; padding:16px 2px; border:0; border-radius:0; overflow:visible;
+}
+:is(#pref-general,#pref-context)>.pref-card+.pref-card { border-top:1px solid var(--ml-line); }
 .pref-line { display:flex; gap:12px; align-items:center; justify-content:space-between; }
 .pref-line > :is(button,span.pref-current) { flex:none; }
 .pref-line > div,.pref-info { min-width:0; flex:1; overflow-wrap:anywhere; }

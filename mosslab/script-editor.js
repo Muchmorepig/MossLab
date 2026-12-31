@@ -274,7 +274,9 @@ window.mossScriptEditor = (() => {
     view.className='mt-script-view';
     view.append(lines,paint,area);
     resize?.observe(area);
-    tools.append(status,position,reload,save,launch);
+    tools.append(status,position);
+    (ui.extras||tools).append(reload);
+    tools.append(save,launch);
     tools.hidden=false;
     edit();
     return true;

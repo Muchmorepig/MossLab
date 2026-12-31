@@ -34,8 +34,8 @@
 #backToSummary { padding:6px; display:grid; place-items:center; border:0; color:var(--accent); background:transparent; }
 #backToSummary:hover { background:var(--hover); }
 .project-card,.project-setting {
-  background:var(--paper); border:1px solid var(--edge); border-radius:12px;
-  padding:var(--pad); margin-bottom:15px;
+  background:var(--paper); border:1px solid var(--edge); border-radius:8px;
+  padding:var(--pad); margin-bottom:12px;
 }
 .project-card h2 { font-size:16px; margin:0; }
 .project-card p,.project-text,#versionDetails p,.project-dialog blockquote {
@@ -128,22 +128,11 @@
 
 /* Only the project workspace has a sidebar. Leave space for a docked
    terminal in the same flex container as the other workspaces. */
-.desk-header .desk-brand { display:none; }
-@media(min-width:960px) {
-  #desk:has(#overview:not([hidden])) .desk-brand {
-    display:block; color:var(--ml-accent,#246147); font-size:20px;
-    font-weight:700; letter-spacing:-.035em;
-  }
-  #desk:has(#overview:not([hidden])) #deskName {
-    margin-left:8px; padding-left:12px; border-left:1px solid var(--ml-line,#d9dfd4);
-    font-size:13px; font-weight:400; color:var(--ml-muted,#5d7266);
-  }
-}
 #overview {
-  --inset:clamp(28px,4vw,62px);
-  --tint:var(--ml-active-tab,var(--ml-hover,#e9f1e5));
-  --side:var(--ml-base,#f4f5ee);
-  --rail:clamp(172px,18.8vw,232px);
+  --inset:clamp(24px,3.8vw,50px);
+  --tint:var(--lab-choice);
+  --side:var(--ml-base,#f7f9f7);
+  --rail:clamp(180px,18vw,225px);
   position:relative; display:grid; grid-template-columns:var(--rail) minmax(0,1fr);
   grid-template-rows:minmax(0,1fr); background:var(--paper);
 }
@@ -151,21 +140,27 @@
 #overview button.primary:focus-visible { outline-offset:2px; }
 #projectSidebar {
   min-height:0; display:flex; flex-direction:column; overflow:auto;
-  padding:clamp(18px,3.6vh,36px) clamp(12px,1.55vw,22px) 18px; gap:4px;
-  background:var(--side); color:inherit;
+  padding:clamp(16px,2.8vh,26px) 10px 12px; gap:2px;
+  background:var(--side); color:inherit; border-right:1px solid var(--edge);
 }
-#projectTabs { display:flex; flex-direction:column; gap:4px; }
+#projectSidebar,.project-page { scrollbar-width:thin; scrollbar-color:var(--edge) transparent; }
+#projectTabs { display:flex; flex-direction:column; gap:2px; }
 #projectSidebar>* { flex:none; }
 #projectSidebar .project-group {
-  display:block; margin:0 0 6px; padding:0 13px; color:var(--sub);
-  line-height:1.65; font-size:13px; font-weight:500;
+  display:block; margin:0 0 4px; padding:0 10px; color:var(--sub);
+  line-height:1.65; font-size:12px; font-weight:600;
 }
-#projectTabs button+.project-group { margin-top:clamp(16px,4.6vh,42px); }
+#projectTabs button+.project-group { margin-top:clamp(12px,2.5vh,22px); }
 #projectSidebar button,#projectMenuToggle {
-  display:flex; align-items:center; min-height:37px; padding:7px 13px;
-  gap:10px; border:none; border-radius:8px; text-align:left; line-height:1.5;
-  font-size:15px; color:inherit; background:none; flex-shrink:0;
+  display:flex; align-items:center; min-height:34px; padding:6px 10px;
+  gap:9px; border:none; border-radius:6px; text-align:left; line-height:1.5;
+  font-size:14px; color:inherit; background:none; flex-shrink:0;
 }
+/* The narrow menu reuses each tab's first child as its text label. */
+#projectSidebar button svg {
+  order:-1; width:16px; height:16px; stroke-width:1.65; color:var(--sub);
+}
+#projectSidebar button:is([aria-selected=true],:hover) svg { color:var(--accent); }
 #projectSidebar button:hover,#overview #projectMenuToggle:hover { background:var(--hover); }
 #projectSidebar button[aria-selected=true] {
   background:var(--tint); color:var(--accent); font-weight:650;
@@ -173,13 +168,13 @@
 #projectSidebar :is(#pendingCount,#lessonCount) { margin-left:auto; font-variant-numeric:tabular-nums; }
 #projectSidebar #projectPersonal { margin-top:auto; font-weight:600; color:var(--sub); }
 #projectSidebar #projectValidation { margin-bottom:18px; }
-#overview #projectMenuToggle { display:none; }
+#overview #projectMenuToggle { display:none; min-height:37px; }
 #overview .project-content {
   display:flex; flex-direction:column; min-width:0; min-height:0; overflow:auto;
 }
 #overview .project-content>:is(.project-page,#briefForm,#memory,#projectStatus) {
   width:100%; max-width:calc(1000px + 2 * var(--inset)); margin:0 auto;
-  padding:clamp(22px,4.7vh,48px) var(--inset) 42px;
+  padding:clamp(18px,3vh,32px) var(--inset) 32px;
 }
 #overview .project-content>#projectStatus { flex:none; padding-block:12px 0; max-height:20%; overflow:auto; }
 #overview .project-content>#projectStatus:not(:empty)+.project-page { padding-top:16px; }
@@ -190,15 +185,15 @@
 #memory #memoryShare:hover { background:var(--hover); }
 #projectReview .review-empty { color:var(--sub); font-size:14px; line-height:1.65; margin:-6px 0 28px; }
 #projectReview h2 { margin:0; font-size:16px; }
-#projectSummary .project-intro { align-items:flex-start; gap:12px; margin:0 0 24px; flex-wrap:nowrap; }
+#projectSummary .project-intro { align-items:flex-start; gap:12px; margin:0 0 18px; flex-wrap:nowrap; }
 #projectSummary .project-intro>div:first-child { min-width:0; }
 #projectSummary .project-intro .overview-tools { flex:none; display:flex; min-width:0; gap:4px; }
 #overview #projectName {
-  font:700 clamp(24px,2.6vw,30px)/1.35 "DM Sans","Microsoft YaHei",system-ui,sans-serif;
+  font-family:inherit; font-size:clamp(21px,2.2vw,26px); font-weight:650; line-height:1.35;
   letter-spacing:-.02em; text-wrap:pretty;
 }
 #overviewMeta {
-  color:var(--sub); font-size:15px; line-height:1.6; margin:6px 0 0;
+  color:var(--sub); font-size:14px; line-height:1.6; margin:3px 0 0;
   overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
 }
 #projectSummary :is(.overview-tools button,.agenda-controls button,.agenda-more),#projectSummary #focusLater {
@@ -211,40 +206,43 @@
   color:var(--accent); background:var(--hover);
 }
 #projectFocus {
-  background:var(--tint); border-radius:14px; padding:clamp(18px,2.25vw,28px);
+  background:var(--tint); border-radius:8px; padding:clamp(14px,1.7vw,20px);
+}
+@supports (background:color-mix(in srgb,black,white)) {
+  #projectFocus { background:color-mix(in srgb,var(--tint) 52%,var(--paper)); }
 }
 #projectFocus .project-title { justify-content:space-between; color:var(--accent); }
-#focusLabel { font-size:14px; line-height:1.5; font-weight:650; }
+#focusLabel { font-size:13px; line-height:1.5; font-weight:650; }
 #focusVersion {
   flex:none; color:inherit; font:13px/1.5 ui-monospace,Consolas,monospace;
 }
 #focusTitle,#focusText,.agenda-title {
   display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
 }
-#projectFocus #focusTitle { font-size:clamp(18px,1.9vw,22px); line-height:1.45; margin:8px 0 0; }
-#focusText { line-height:1.65; margin:5px 0 0; font-size:15px; }
+#projectFocus #focusTitle { font-size:clamp(17px,1.6vw,19px); line-height:1.45; margin:5px 0 0; }
+#focusText { line-height:1.65; margin:5px 0 0; font-size:14px; }
 #focusText:empty { display:none; }
-.focus-actions { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-top:15px; }
+.focus-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:12px; }
 #overview #focusOpen {
-  padding:8px 17px; border:none; color:var(--ml-on-primary,white);
-  background:var(--ml-primary,#266148); font-weight:600; font-size:15px; line-height:1.5;
+  padding:6px 14px; border:none; color:var(--ml-on-primary,white);
+  background:var(--ml-primary,#266148); font-weight:600; font-size:14px; line-height:1.5;
 }
 #overview #focusOpen:hover { background:var(--ml-primary-hover,#184c38); }
 #projectSummary #focusLater { color:var(--accent); }
 #projectSummary #focusLater:hover { text-decoration:underline; text-underline-offset:4px; }
-#projectSummary>:is(#projectAgenda,#resultHome,#projectResources,#projectDetails) { margin:28px 0 0; }
+#projectSummary>:is(#projectAgenda,#resultHome,#projectResources,#projectDetails) { margin:22px 0 0; }
 #projectSummary .project-title { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; }
 #projectSummary :is(#agendaHeading,#homeResultLabel,#projectResources h2) {
-  font-size:18px; line-height:1.55; color:inherit; font-weight:650; margin:0;
+  font-size:16px; line-height:1.55; color:inherit; font-weight:650; margin:0;
 }
 .agenda-controls { display:flex; align-items:center; gap:3px; }
 #projectAgenda .project-title { margin-bottom:6px; }
-#projectSummary .agenda-controls button[aria-pressed=true] { font-weight:650; color:var(--accent); }
+#projectSummary .agenda-controls button[aria-pressed=true] { background:var(--tint); font-weight:650; color:var(--accent); }
 #projectSummary #agendaAdd { padding:5px; width:32px; }
 #agendaAdd:not(.review-link) path:last-child,#agendaAdd.review-link path:first-child { display:none; }
 #agendaList .agenda-row {
-  width:100%; min-height:45px; display:grid; grid-template-columns:44px minmax(0,1fr) auto;
-  align-items:center; gap:12px; text-align:left; padding:10px 0; font-size:15px;
+  width:100%; min-height:40px; display:grid; grid-template-columns:44px minmax(0,1fr) auto;
+  align-items:center; gap:12px; text-align:left; padding:8px 0; font-size:14px;
   line-height:1.6; color:inherit; background:transparent; border:0;
   border-radius:0; border-bottom:1px solid var(--edge);
 }
@@ -280,9 +278,7 @@
   #projectMenuToggle[aria-expanded=true]+#projectSidebar { display:flex; }
   #projectTabs button+.project-group { margin-top:14px; }
   #overview .project-content>#projectSummary { padding-top:12px; }
-  #projectSummary .project-intro { margin-bottom:18px; }
   #overview #projectName { font-size:22px; }
-  #overviewMeta { font-size:14px; }
   #memory .memory-title { gap:6px; }
   #memory #saveMemory { padding-inline:8px; }
 }
@@ -290,13 +286,11 @@
   #projectSummary .project-intro { gap:6px; }
   #projectSummary .project-intro .overview-tools { gap:0; }
   #projectSummary .overview-tools button { padding:5px; min-width:28px; }
-  #projectFocus { padding:16px; }
   #focusVersion { font-size:12px; }
-  #agendaList .agenda-row { grid-template-columns:32px minmax(0,1fr) auto; gap:6px; font-size:14px; }
+  #agendaList .agenda-row { grid-template-columns:32px minmax(0,1fr) auto; gap:6px; }
   .agenda-status,.agenda-number { font-size:12px; }
   #projectSummary .agenda-controls { gap:0; }
   #projectSummary .agenda-controls button { padding-inline:5px; font-size:13px; }
   #projectSummary .project-title { gap:4px; }
-  #projectSummary :is(#agendaHeading,#homeResultLabel,#projectResources h2) { font-size:16px; }
   #projectDetails summary small { display:block; margin:4px 0; }
 }
