@@ -534,6 +534,7 @@ function mosstermSidebar(frame,command){
     if(!ctx||paths.nas||paths.local||paths.lossy||paths.host!==ctx.target.host)return;
     ctx.selected=mosstermRelative(ctx.target.root,paths.absolute);
     if(!ctx.selected)return;
+    list.querySelector('[data-mt-current]')?.removeAttribute('data-mt-current');
     for(const row of list.querySelectorAll('.remote-row')){
       const current=treeEntries.get(row)?.paths?.relative===ctx.selected;
       row.toggleAttribute('data-mt-current',current);

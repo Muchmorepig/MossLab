@@ -173,21 +173,37 @@
 #mtWorkspace.mt-unified #mtRail button {border-radius:7px}
 #mtWorkspace.mt-unified #mtRail #mtStyle:has(+ #mtPreferences:last-child) {margin-top:auto}
 
-/* The live toolbar is still a child of #termLive. In the main desktop
-   window the two end groups reserve the exact same widths in both rows.
-   The child iframe has its own toolbar below the shared directory picker. */
+/* Keep the real controls with their terminal, including a second directory
+   in an iframe. Reserve the same space at both ends of the title row. */
 @media(min-width:720px) {
-  #mtWorkspace.mt-unified:not(.mt-inside):has(#mtStage:not([hidden]) #termLive:not([hidden],.expanded)) .mt-directories {
+  /* Let the active frame paint between the parent's directory and layout
+     controls. Leave its own focus, native drag handlers and PTY untouched. */
+  #mtWorkspace.mt-unified:not(.mt-child-zen) > .mt-child {
+    margin-top:calc(-1 * var(--mt-title-height))
+  }
+  #mtWorkspace.mt-unified.mt-inside:not(.mt-zen)::before {
+    content:"";flex:0 0 var(--mt-title-height);background:var(--mt-chrome)
+  }
+  #mtWorkspace.mt-unified:has(> .mt-child:not([hidden])) > #mtBar {
+    position:relative;z-index:2;pointer-events:none;background:transparent
+  }
+  #mtWorkspace.mt-unified:has(> .mt-child:not([hidden])) > #mtBar :is(.mt-directories,button) {
+    pointer-events:auto
+  }
+  #mtWorkspace.mt-unified:is(.mt-inside,:has(> .mt-child:not([hidden]))):not(.mt-top-off) {
+    --mt-directory-size:clamp(175px,23vw,315px)
+  }
+  #mtWorkspace.mt-unified:has(#mtStage:not([hidden]) #termLive:not([hidden],.expanded), > .mt-child:not([hidden])) .mt-directories {
     flex:0 0 var(--mt-directory-size);border-right:1px solid var(--ml-line)
   }
-  #mtWorkspace.mt-unified:not(.mt-inside) #mtBody #termLive:not(.expanded) .term-bar {
+  #mtWorkspace.mt-unified #mtBody #termLive:not(.expanded) .term-bar {
     grid-area:auto;position:absolute;z-index:3;top:calc(-1 * var(--mt-title-height));
     left:calc(var(--mt-directory-size) - var(--mt-rail-size));
     right:calc(var(--mt-layout-size) + var(--mt-return-size) + var(--mt-caption-size));
     height:calc(var(--mt-title-height) - 1px);border-bottom:0;pointer-events:none;
     flex-wrap:nowrap;box-sizing:border-box
   }
-  #mtWorkspace.mt-unified:not(.mt-inside) #mtBody #termLive .term-bar #termTabs {
+  #mtWorkspace.mt-unified #mtBody #termLive .term-bar #termTabs {
     flex:0 1 auto;max-width:100%;margin-left:clamp(4px,2.5vw,38px);
     border-left:1px solid var(--ml-line);scrollbar-width:none
   }
@@ -204,10 +220,10 @@
   #mtWorkspace.mt-unified #termLive .term-bar #termInline:not(:empty) {
     flex:1 1 65px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
   }
-  #mtWorkspace.mt-unified:not(.mt-inside) #mtBody #termLive .term-bar #termAlert {
+  #mtWorkspace.mt-unified #mtBody #termLive .term-bar #termAlert {
     max-width:58px
   }
-  #mtWorkspace.mt-unified:not(.mt-inside) #mtBody #termLive .term-bar #termCollapse {
+  #mtWorkspace.mt-unified #mtBody #termLive .term-bar #termCollapse {
     max-width:60px;overflow:hidden;text-overflow:ellipsis
   }
   #mtWorkspace.mt-unified #mtBar:has(#mtDock:not([hidden])) .mt-directories {
@@ -247,9 +263,9 @@
   #mtWorkspace.mt-unified #mtDock span {display:none}
 }
 @media(min-width:720px) and (max-width:959px) {
-  #mtWorkspace.mt-unified:not(.mt-inside) {--mt-directory-size:clamp(156px,22vw,214px)}
+  #mtWorkspace.mt-unified {--mt-directory-size:clamp(156px,22vw,214px)}
   #mtWorkspace.mt-unified.mt-top-off {--mt-directory-size:78px}
-  #mtWorkspace.mt-unified:not(.mt-inside) #mtBody #termLive .term-bar #termTabs {
+  #mtWorkspace.mt-unified #mtBody #termLive .term-bar #termTabs {
     margin-left:2px;overflow-x:auto;overflow-y:hidden
   }
   #mtWorkspace.mt-unified #termLive .term-bar #termShellTabs:not(:empty) {min-width:90px}

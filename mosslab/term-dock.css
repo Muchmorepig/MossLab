@@ -135,6 +135,7 @@
 #mtWorkspace .mt-deck .mt-strip .mt-expand {font-size:16px}
 #mtWorkspace .mt-deck .mt-strip .mt-more {font-weight:700}
 #mtWorkspace.mt-unified.mt-zen #mtBody .mt-deck .mt-file-pane:not([hidden]) {display:flex!important}
+#mtWorkspace.mt-unified.mt-zen #mtBody .mt-deck .mt-file-pane:not([hidden]):has(.mt-script-source) {display:grid!important}
 /* Only one compact action row for a script. Preserve the original buttons,
    keyboard handlers, status and the full-size inspector in separate windows. */
 #mtWorkspace.mt-unified #mtBody .mt-deck .mt-file-pane:has(.mt-script-source) {

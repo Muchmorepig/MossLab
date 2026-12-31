@@ -13,7 +13,8 @@ def capture_layout(page, name):
     if os.environ.get("GITHUB_EVENT_NAME") == "pull_request" and os.getenv("RUNNER_TEMP"):
         folder = Path(os.environ["RUNNER_TEMP"]) / "overview"
         folder.mkdir(exist_ok=True)
-        page.screenshot(path=folder / f"mossterm-{name}.png", mask=[page.locator(".xterm-rows")])
+        page.screenshot(path=folder / f"mossterm-{name}.png", mask=[page.locator(".xterm-rows")],
+                        mask_color="#14211e")
 
 
 def check_session_bar(page):
@@ -202,6 +203,13 @@ def check(page, link, folder):
     expect(get("#mtStage")).to_be_hidden()
     child.locator("#termShell").click()
     expect(child.locator("#termState")).to_have_text("已连接", timeout=15000)
+    # The second directory owns a separate iframe, sharing the same top row.
+    session = child.locator("#termTabShell")
+    expect(session).to_be_visible()
+    top = get("#mtBar").bounding_box()
+    box = session.bounding_box()
+    assert top["y"] <= box["y"] < top["y"] + top["height"], (top, box)
+    session.click()
     child.locator("#termScreen textarea").focus()
     page.keyboard.type("echo CHILD_OK")
     page.keyboard.press("Enter")
@@ -283,7 +291,26 @@ def check_layout(page, link, folder):
     get("#mtSwitch").click()
     get("#mtRecent .mt-recent").filter(has_text="workspace").first.click()
     expect(get("#fileTools")).to_contain_text("125%")
-    print("PASS independent views, tab drag, per-directory restoration and SVG zoom without automatic launch")
+    # Reuse the restored editor alongside a running Shell. Moving a draft
+    # changes its geometry only and must not write back to the directory.
+    page.set_viewport_size({"width": 1177, "height": 684})
+    get("#termShell").click()
+    expect(get("#termState")).to_have_text("已连接", timeout=15000)
+    source = get(".mt-script-source")
+    source.fill('print("unsaved")')
+    script = get(".mt-tab-target").filter(has_text="plot.py")
+    expect(get(".mt-doc-tab[data-dirty]")).to_have_count(1)
+    script.drag_to(get("#termScreen .term-surface:visible"))
+    expect(source).to_have_value('print("unsaved")')
+    expect(get(".mt-doc-tab[data-dirty]")).to_have_count(1)
+    assert (directory / "plot.py").read_text() == 'print("editor")'
+    get("#termTabShell").click()
+    expect(get("#termState")).to_have_text("已连接")
+    expect(source).to_be_hidden()
+    script.click()
+    expect(source).to_have_value('print("unsaved")')
+    capture_layout(page, "workspace")
+    print("PASS independent views, tab drag, draft and PTY preservation, layout restore, SVG zoom")
 
 
 if __name__ == "__main__":
