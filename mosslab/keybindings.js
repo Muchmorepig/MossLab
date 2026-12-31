@@ -7,6 +7,7 @@ window.mossKeys=(()=>{
   const disabled='已停用';
   const commands={
     fileSearch:['搜索课题文件并预览','Ctrl+Alt+P'],
+    terminalFileClose:['关闭 MossTerm 当前文件标签','Ctrl+W'],
     terminalTreeQuick:['快速收起或展开 MossTerm 文件树',mac?'Cmd+B':'Ctrl+B'],
     terminalTree:['展开或收起 MossTerm 文件树','Ctrl+Alt+B'],
     help:['查看或关闭快捷键','Ctrl+Shift+/'],
@@ -69,6 +70,9 @@ window.mossKeys=(()=>{
     'Ctrl+F4','F5','F11','F12','Ctrl+F5','Ctrl+Shift+R'
   ]);
   function problem(id,value){
+    // Ctrl+W is only claimed inside a MossTerm document. Other actions
+    // must not take this reserved chord, even when the document key moves.
+    if(id==='terminalFileClose' && value===original(id))return '';
     if(id==='terminalTreeQuick' && (value===original(id)||value===disabled))return '';
     if(!/^(?:Ctrl\+(?:Alt\+)?(?:Shift\+)?|Alt\+(?:Shift\+)?)(?:[A-Z0-9/`]|F(?:[1-9]|1[0-2]))$/.test(value)
        && !/^F([1-9]|1[0-2])$/.test(value))return '请按 Ctrl 或 Alt 加字母、数字等，也可用功能键。';

@@ -36,7 +36,8 @@ window.mtPreviewWindow = (() => {
     }
     const observer = new MutationObserver(theme);
     observer.observe(source.documentElement, {attributes:true, attributeFilter:['data-theme']});
-    return observer;
+    const detach=window.mossLocale?.attach(doc);
+    return {disconnect(){observer.disconnect();detach?.()}};
   }
   function preserveScroll(pane) {
     const states = [...pane.querySelectorAll('#fileView,[data-mt-field="fileView"],#mtReadContent,textarea,.remote-md pre')]

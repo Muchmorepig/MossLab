@@ -26,7 +26,7 @@ def check_session_bar(page):
     blocked = page.evaluate("""() => {
         const bar = document.querySelector('#mtBar').getBoundingClientRect();
         const dirs = document.querySelector('.mt-directories').getBoundingClientRect();
-        const controls = ['termTabShell','termNewShell','mtMore','mtLayout'];
+        const controls = ['termTabShell','termNewShell','mtMore'];
         return controls.flatMap(id => {
             const el = document.getElementById(id), b = el.getBoundingClientRect();
             const x = b.x + b.width / 2, y = b.y + b.height / 2, hit = document.elementFromPoint(x,y);
@@ -132,7 +132,11 @@ def check(page, link, folder):
     expect(get("#fileSearchResults [role=option]")).to_have_count(1)
     get("#fileSearchClose").click()
     expect(get("#termResume")).to_have_attribute("title", "从本机 Codex 的会话列表中选择")
-    get("#termShell").click()
+    expect(get("#mtBar #mtLayout")).to_have_count(0)
+    expect(get("#mtSwitch .moss-mark")).to_be_visible()
+    expect(get("#termStart")).to_be_hidden()
+    expect(get(".mt-start-tab")).to_have_count(0)
+    get("#mtSessions").click()
     expect(get("#termState")).to_have_text("已连接", timeout=15000)
     check_session_bar(page)
     get("#termScreen .xterm textarea").focus()
@@ -222,7 +226,7 @@ def check(page, link, folder):
     expect(child.locator("#mtBar")).to_be_hidden()
     expect(child.locator("#mtPath")).to_have_text(str(folder / "results"))
     expect(get("#mtStage")).to_be_hidden()
-    child.locator("#termShell").click()
+    child.locator("#mtSessions").click()
     expect(child.locator("#termState")).to_have_text("已连接", timeout=15000)
     # The second directory owns a separate iframe, sharing the same top row.
     session = child.locator("#termTabShell")
@@ -238,7 +242,8 @@ def check(page, link, folder):
     get("#mtTabs button").first.click()
     expect(get("#mtPath")).to_have_text(str(folder))
     expect(get("#termScreen .xterm-rows")).to_contain_text("MOCK_CODEX")
-    get("#mtLayout").click()
+    get("#mtPreferences").click()
+    expect(get("#appSettings #pref-workspace")).to_be_visible()
     get("#mtOptions [aria-label='上移 results']").click()
     expect(get("#mtTabs button").first).to_have_text("results")
     get("#mtOptions [data-pref=top]").uncheck()
@@ -248,14 +253,15 @@ def check(page, link, folder):
     expect(get("#mtRail #mtTree")).to_be_visible()
     get("#mtOptions [data-pref=rail]").uncheck()
     expect(get("#mtRail")).to_be_hidden()
-    get("#mtDismiss").click()
-    get("#mtLayout").click()
+    get("#closeSettings").click()
+    get("#mtMore").click()
+    get(".mt-dock-menu").get_by_role("button", name="工作空间与布局").click()
     get("#mtReset").click()
-    get("#mtDismiss").click()
+    get("#closeSettings").click()
     get("#mtTabs button").filter(has_text="results").click()
     expect(child.locator("#termScreen .xterm-rows")).to_contain_text("CHILD_OK")
     expect(child.locator("#mtRail #mtTree")).to_be_visible()
-    get("#mtLayout").click()
+    child.locator("#mtPreferences").click()
     page.once("dialog", lambda dialog: dialog.accept())
     get("#mtOptions [aria-label='关闭 results']").click()
     expect(get(".mt-child")).to_have_count(0)
@@ -334,7 +340,7 @@ def check_layout(page, link, folder):
 
 在 `plot.pdf` 中检查页面边界和留白。保留原始比例，确保图例没有被裁切。
 
-## 复核记录
+## 保存
 
 - 已检查输入文件
 - 待核对图例和图注
@@ -353,6 +359,41 @@ def check_layout(page, link, folder):
     get("#mtConnect").click()
     for name in ("plot.py", "output.md"):
         get("#tree .remote-open").filter(has_text=name).click()
+    expect(get("#fileView")).to_contain_text("RESULT_VIEW")
+    expect(get(".mt-file-pane:visible")).to_have_count(1)
+    expect(get(".mt-deck .mt-resize")).to_have_count(0)
+    expect(get(".mt-top-line .mt-tab-target")).to_have_text(["plot.py", "output.md"])
+    expect(get("#termStart")).to_be_hidden()
+    expect(get(".mt-start-tab")).to_have_count(0)
+    # Settings are shared. Even an exact label match inside a document is user content.
+    get("#mtPreferences").click()
+    get("#settingsNav [data-pref=general]").click()
+    get("#appLanguage").select_option("en")
+    expect(get("html")).to_have_attribute("lang", "en")
+    expect(get("#settingsNav [data-pref=general]")).to_have_text("General")
+    get("#closeSettings").click()
+    expect(get("#mtSessions")).to_have_attribute("aria-label", "Open or focus Shell")
+    expect(get(".remote-md h2").last).to_have_text("保存")
+    other = page.context.new_page()
+    try:
+        other.goto(link)
+        expect(other.locator("#mtLocal")).to_have_text("Local terminal")
+        other.locator("#mtAppearanceButton").click()
+        expect(other.locator("#mtLanguage")).to_have_value("en")
+        other.locator("#mtLanguage").select_option("zh-CN")
+        expect(get("html")).to_have_attribute("lang", "zh-CN")
+        expect(get("#mtSessions")).to_have_attribute("aria-label", "打开或切换到 Shell")
+        expect(get(".remote-md h2").last).to_have_text("保存")
+    finally:
+        other.close()
+    page.bring_to_front()
+    get("#fileView").focus()
+    page.keyboard.press("Control+w")
+    expect(get(".mt-top-line .mt-tab-target")).to_have_text(["plot.py"])
+    expect(get(".mt-script-source")).to_be_focused()
+    # Only an explicit split opens the next document in another pane.
+    get("#tree .remote-open").filter(has_text="output.md").click(button="right")
+    get("#mtChoices").get_by_role("button", name="在右侧打开").click()
     expect(get("#fileView")).to_contain_text("RESULT_VIEW")
     check_workspace_background(page)
     get(".mt-tab-target").filter(has_text="output.md").dblclick()
@@ -431,7 +472,7 @@ def check_layout(page, link, folder):
     # Reuse the restored editor alongside a running Shell. Moving a draft
     # changes its geometry only and must not write back to the directory.
     page.set_viewport_size({"width": 1177, "height": 684})
-    get("#termShell").click()
+    get("#mtSessions").click()
     expect(get("#termState")).to_have_text("已连接", timeout=15000)
     # The last visible document in this group was plot.svg.
     script = get(".mt-tab-target").filter(has_text="plot.py")
@@ -439,6 +480,14 @@ def check_layout(page, link, folder):
     source = get(".mt-script-source")
     expect(source).to_be_visible()
     source.fill('print("unsaved")')
+    prompts = []
+    def cancel_close(dialog):
+        prompts.append(dialog.message)
+        dialog.dismiss()
+    page.once("dialog", cancel_close)
+    source.press("Control+w")
+    assert prompts, "Ctrl+W must ask before discarding edits"
+    expect(source).to_have_value('print("unsaved")')
     expect(get(".mt-doc-tab[data-dirty]")).to_have_count(1)
     script.drag_to(get("#termScreen .term-surface:visible"))
     expect(source).to_have_value('print("unsaved")')
@@ -452,7 +501,7 @@ def check_layout(page, link, folder):
     capture_layout(page, "workspace")
     # Return the same live PTY below the editor. Exercise the real ANSI
     # renderer with fixed text; never export prompts or shell history.
-    get("#mtLayout").click()
+    get("#mtPreferences").click()
     get("#mtOptions [data-preset=bottom]").click()
     get("#termTabShell").click()
     expect(source).to_have_value('print("unsaved")')
@@ -477,7 +526,18 @@ def check_layout(page, link, folder):
             and rows.evaluate("el=>Array.from(el.children,r=>r.innerText.trim()).filter(Boolean)") == lines):
         page.screenshot(path=Path(os.environ["RUNNER_TEMP"]) / "overview" / "mossterm-bottom.png")
     page.keyboard.press("Enter")
-    print("PASS independent views, tab drag, draft and PTY preservation, layout restore, SVG zoom")
+    page.once("dialog", lambda dialog: dialog.accept())
+    get("#termShellTabs .shell-close").click()
+    expect(get("#termStart")).to_be_hidden()
+    expect(get(".mt-top-line .shell-tab, .mt-start-tab")).to_have_count(0)
+    expect(get("#termScreen .xterm")).to_have_count(0)
+    expect(source).to_have_value('print("unsaved")')
+    capture_layout(page, "documents")
+    get("#mtSessions").click()
+    expect(get("#termState")).to_have_text("已连接", timeout=15000)
+    expect(get("#termScreen .xterm textarea")).to_be_focused()
+    expect(source).to_have_value('print("unsaved")')
+    print("PASS one-click Shell, tabbed opens, guarded Ctrl+W, draft, layout restore, explicit splits and SVG zoom")
 
 
 if __name__ == "__main__":
@@ -491,7 +551,10 @@ if __name__ == "__main__":
                 browser = pw.chromium.launch(channel="chrome", args=["--no-sandbox"])
                 try:
                     check(browser.new_page(), url, folder)
-                    check_layout(browser.new_page(), url, folder)
+                    # Two pages must share one origin and storage partition for
+                    # the saved language and cross-window update regression.
+                    with browser.new_context() as context:
+                        check_layout(context.new_page(), url, folder)
                     check_editor(browser.new_page(), url, folder)
                 finally:
                     browser.close()

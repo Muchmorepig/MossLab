@@ -3,10 +3,8 @@
 #mtWorkspace {overflow:hidden}
 #mtWorkspace [hidden] {display:none!important}
 #mtWorkspace #mtBar {gap:5px;padding-block:5px;min-height:44px;background:var(--ml-soft)}
-#mtBar strong {display:flex;align-items:center;gap:6px;font-size:15px}
-#mtBar strong svg {color:var(--ml-accent)}
 .mt-directories {display:contents}
-#mtBar :is(#mtSwitch,#mtLayout,#mtAdd) {color:var(--ml-muted);gap:5px}
+#mtBar #mtAdd {color:var(--ml-muted);gap:5px}
 #mtDrag {flex:1;min-width:8px;align-self:stretch}
 #mtTabs {display:flex;gap:2px;overflow-x:auto;scrollbar-width:thin;min-width:0}
 #mtTabs .mt-tab {display:block;flex:none;cursor:grab;padding:6px 12px;max-width:190px;
@@ -57,30 +55,30 @@
 #mtZenExit {position:absolute;z-index:8;inset:6px 12px auto auto;
   color:var(--term-subtle,#c5d7cd);background:var(--term-bg,#111e1c);opacity:.62}
 #mtZenExit:is(:hover,:focus-visible) {opacity:1}
-#mtOptions {padding:18px;width:min(460px,96vw);max-width:96vw;max-height:90dvh;overflow:auto;
-  border:1px solid var(--ml-line);background:var(--ml-paper);color:var(--ml-ink);box-shadow:0 14px 54px #0002}
-#mtOptions h2 {margin:0;font-size:16px}
+/* The workspace pane shares the settings dialog and its scroll owner. */
+#mtOptions {color:var(--ml-ink)}
 #mtOptions button:not(.primary) {background:none;color:var(--ml-muted);border:0;padding:7px;font-size:13px}
 #mtOptions button:not(.primary):is([aria-pressed=true],[aria-current=true],:enabled:hover) {background:var(--ml-hover);color:var(--ml-accent)}
 #mtOptions button:disabled {opacity:.32;cursor:default}
-#mtOptions #mtDismiss {font-size:20px;padding:2px 8px}
 #mtOptions small {display:block;color:var(--ml-muted);overflow:hidden;text-overflow:ellipsis;font-size:12px}
 .mt-options-head,.mt-layout-row,.mt-toggle {display:flex;align-items:center;gap:3px;justify-content:space-between}
-#mtPages {justify-content:start;gap:6px;margin-block:12px}
-#mtOptionsList {max-height:42dvh;overflow:auto}
+#mtPages {justify-content:start;gap:5px;flex-wrap:wrap;margin:12px 0 17px}
+#mtOptions .mt-presets {display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:6px;margin:8px 0 20px}
+#mtOptions .mt-presets button {border:1px solid var(--ml-line);border-radius:6px}
+#mtOptions .mt-preset-title {font-weight:600;color:var(--ml-ink)}
+#mtLayoutActions {border-top:1px solid var(--ml-line);margin-top:14px;padding-top:10px}
 .mt-layout-row {padding-block:3px;border-top:1px solid var(--ml-line)}
 #mtOptionsList button {flex-shrink:0}
-#mtOptionsList .mt-shortcut,.mt-layout-row button:first-child {text-align:left;flex:1;min-width:0;
+#mtOptionsList .mt-shortcut,#mtOptionsList .mt-layout-row button:first-child {text-align:left;flex:1;min-width:0;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%}
 .mt-toggle {margin:4px 0 10px;font-weight:500;font-size:13px}
-.mt-toggle input {width:16px;height:16px;accent-color:var(--ml-accent)}
-#mtNew :is(input,select) {color:var(--ml-ink);background:var(--ml-soft);font:inherit;border-color:var(--ml-line)}
+#mtNew :is(input,select) {width:100%;color:var(--ml-ink);background:var(--ml-soft);font:inherit;border-color:var(--ml-line)}
 #mtNew label {font-size:13px}
 #mtOpenSpace {width:100%;margin-top:16px}
 #mtOptionsHint {overflow-wrap:anywhere;font-size:13px}
 #mtOptionsHint:empty {margin:5px}
 @media(max-width:760px) {
-  #mtBar strong,#mtLayout span,#mtBody #termSize {display:none}
+  #mtBody #termSize {display:none}
   #mtRail {padding:5px 3px}
   #mtTabs .mt-tab {max-width:125px;padding-inline:8px}
   #mtBody #termStatusBar {padding-inline:6px;gap:5px}
@@ -129,7 +127,6 @@
   --mt-title-height:42px;
   --mt-rail-size:43px;
   --mt-directory-size:min(31vw,var(--mt-tree-size) + var(--mt-rail-size));
-  --mt-layout-size:36px;
   --mt-return-size:0px;
   --mt-caption-size:0px
 }
@@ -151,21 +148,19 @@
 #mtWorkspace.mt-unified .mt-directories {
   display:flex;align-items:center;min-width:0;gap:3px;padding:0 6px;height:100%
 }
-#mtWorkspace.mt-unified #mtBar strong {display:flex;gap:0;font-size:0;margin:0 4px 0 2px}
-#mtWorkspace.mt-unified #mtBar:has(#mtSwitch:not([hidden])) strong {display:none}
-#mtWorkspace.mt-unified #mtBar strong svg,#mtWorkspace.mt-unified #mtSwitch {
-  width:26px;height:26px;flex:none;padding:5px;border-radius:7px;
-  background:linear-gradient(140deg,#419573,#14604a);color:#e1f7e2
-}
-#mtWorkspace.mt-unified #mtSwitch:hover {background:#14604a}
 #mtWorkspace.mt-unified #mtBar svg {width:16px;height:16px;flex:none}
-#mtWorkspace.mt-unified #mtBar strong svg {width:26px;height:26px;stroke-width:2.3}
-#mtWorkspace.mt-unified #mtLayout span {display:none}
-#mtWorkspace.mt-unified #mtBar :is(#mtLayout,#mtAdd,#mtDock) {
+#mtWorkspace #mtBar #mtSwitch {
+  width:30px;height:30px;flex:none;padding:0;justify-content:center;
+  background:transparent;color:var(--ml-accent);border-radius:7px
+}
+#mtWorkspace #mtBar #mtSwitch:hover {background:var(--ml-hover)}
+#mtWorkspace #mtBar #mtSwitch .moss-mark {width:26px;height:26px;fill:currentColor;stroke:none}
+#mtSwitch .moss-mark path + path {opacity:.62}
+@media (forced-colors:active) { #mtWorkspace #mtBar #mtSwitch {color:ButtonText} }
+#mtWorkspace.mt-unified #mtBar :is(#mtAdd,#mtDock) {
   flex:none;justify-content:center;height:28px;padding:0;color:var(--ml-muted);font-size:12px;gap:4px
 }
 #mtWorkspace.mt-unified #mtAdd {width:27px}
-#mtWorkspace.mt-unified #mtLayout {width:var(--mt-layout-size)}
 #mtWorkspace.mt-unified #mtDock {width:var(--mt-return-size)}
 #mtWorkspace.mt-unified #mtTabs {scrollbar-width:none}
 #mtWorkspace.mt-unified #mtTabs .mt-tab {padding:6px 9px;max-width:min(165px,100%);font-size:12px}
@@ -175,7 +170,7 @@
 
 /* Keep the real controls with their terminal, including a second directory
    in an iframe. Reserve the same space at both ends of the title row. */
-/* Let the active frame paint between the parent's directory and layout
+/* Let the active frame paint between the parent's directory and window
    controls. Leave its own focus, native drag handlers and PTY untouched. */
 #mtWorkspace.mt-unified:not(.mt-child-zen) > .mt-child {
   margin-top:calc(-1 * var(--mt-title-height))
@@ -198,7 +193,7 @@
 /* The native drag target under the row is reachable between controls. */
 #mtWorkspace.mt-unified .mt-top-line {
   position:absolute;top:calc(-1 * var(--mt-title-height));left:var(--mt-directory-size);
-  right:calc(var(--mt-layout-size) + var(--mt-return-size) + var(--mt-caption-size));
+  right:calc(var(--mt-return-size) + var(--mt-caption-size));
   height:calc(var(--mt-title-height) - 1px);z-index:4;pointer-events:none;
   display:flex;align-items:center;gap:3px;color:var(--ml-muted);padding-inline:3px
 }
@@ -233,14 +228,13 @@
   background:none;color:var(--ml-muted);box-shadow:none
 }
 #mtWorkspace .mt-top-line #termTabs :is(.session-tab,.mt-doc-tab):hover {background:var(--ml-hover)}
-#mtWorkspace .mt-top-line #termTabs :is(.mt-selected,.mt-doc-tab:has([aria-pressed=true]),.mt-start-tab[aria-pressed=true]) {
+#mtWorkspace .mt-top-line #termTabs :is(.mt-selected,.mt-doc-tab:has([aria-pressed=true])) {
   color:var(--ml-ink);background:var(--ml-paper);box-shadow:inset 0 -2px var(--ml-accent);font-weight:600
 }
-#mtWorkspace .mt-top-line #termTabs :is([data-kind],.mt-start-tab) {
+#mtWorkspace .mt-top-line #termTabs [data-kind] {
   flex:1 1 auto;height:100%;padding-inline:10px 3px;background:none;color:inherit;font-weight:inherit;
   overflow:hidden;text-overflow:ellipsis;justify-content:start
 }
-#mtWorkspace .mt-top-line #termTabs .mt-start-tab {padding-inline:8px;flex:none}
 #mtWorkspace .mt-top-line #termTabs .mt-tab-target {display:block;text-align:left;touch-action:none;cursor:grab}
 #mtWorkspace .mt-top-line #termTabs :is(.tab-close,.tab-retry,.mt-tab-x) {
   width:20px;height:20px;min-width:20px;padding:3px;margin-right:4px;font-size:16px;border-radius:4px
@@ -281,8 +275,7 @@
 }
 
 /* Codex launches from the rail. Running sessions stay in the shared tab strip. */
-#mtWorkspace.mt-unified .mt-top-line #termTabs > #termCodexGroup:not(:has([data-kind])),
-#mtWorkspace.mt-unified #termStart :is(#termCodex,#termResume,#termCenterStart) {display:none!important}
+#mtWorkspace.mt-unified .mt-top-line #termTabs > #termCodexGroup:not(:has([data-kind])) {display:none!important}
 #mtRail #mtCodex {position:relative}
 #mtRail #mtCodex.mt-codex-live::after {
   content:"";position:absolute;right:3px;top:3px;width:6px;height:6px;

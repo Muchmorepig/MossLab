@@ -36,7 +36,6 @@
 #mtWorkspace {display:flex;height:100dvh;min-height:0;flex-direction:column;background:var(--ml-base,#f6f6ef);color:var(--ml-ink)}
 #mtBar {flex:none;padding:6px 10px;border-bottom:1px solid var(--ml-line);background:var(--ml-paper);gap:8px}
 #mtBar button {display:flex;padding:7px;align-items:center;white-space:nowrap}
-#mtBar strong {font:650 16px system-ui;letter-spacing:-.04em;margin-right:6px}
 #mtKind {color:var(--ml-accent);font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:25%}
 #mtPath {min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #mtBody {flex:1;min-height:0;display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:minmax(0,1fr);position:relative}
@@ -80,7 +79,6 @@
 @media(max-width:760px){
   #mtBody #server #projectFiles {position:absolute;inset:0 auto 0 0;z-index:3;width:min(310px,85vw);box-shadow:5px 0 18px #0002}
   #mtBar {padding:5px;gap:4px}
-  #mtBar strong {display:none}
   #mtBody #server #remotePreview {width:100%;max-width:100%}
 }
 @media(max-width:640px){

@@ -64,7 +64,8 @@ CREATE TABLE IF NOT EXISTS codex_terminal_names(
 );
 CREATE TABLE IF NOT EXISTS app_preferences(
  id INTEGER PRIMARY KEY CHECK(id=1), theme TEXT NOT NULL DEFAULT 'auto', history INTEGER NOT NULL DEFAULT 6,
- nav_icons_only INTEGER NOT NULL DEFAULT 0 CHECK(nav_icons_only IN (0,1))
+ nav_icons_only INTEGER NOT NULL DEFAULT 0 CHECK(nav_icons_only IN (0,1)),
+ language TEXT NOT NULL DEFAULT 'zh-CN' CHECK(language IN ('zh-CN','en'))
 );
 CREATE TABLE IF NOT EXISTS template(
  id INTEGER PRIMARY KEY, project INTEGER NOT NULL REFERENCES project(id), title TEXT NOT NULL,
@@ -258,7 +259,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
             PAGE.replacen("<title>", r#"<script src="/term-child.js"></script><title>"#, 1)
         } else { PAGE.to_owned() };
         let mut page = response(StatusCode::OK, "text/html; charset=utf-8", markup.replace("<!--native-settings-->", include_str!("../mosslab/settings.html")).replace(
-            "<!--native-terminal-->", &format!(r#"{}<link rel="stylesheet" href="/remote-files.css"><link rel="stylesheet" href="/settings.css"><link rel="stylesheet" href="/theme.css"><script src="/settings.js"></script><script src="/markdown-links.js"></script><script src="/file-content.js"></script><link rel="stylesheet" href="/script-editor.css"><script src="/script-editor.js"></script><link rel="stylesheet" href="/preview-window.css"><script src="/preview-window.js"></script><script src="/remote-files.js"></script><link rel="stylesheet" href="/file-search.css"><script src="/file-search.js"></script><script src="/nas.js"></script><link rel="stylesheet" href="/codex-center.css"><script src="/codex-center.js"></script><script src="/history-render.js"></script><script src="/terminal-panes.js"></script><link rel="stylesheet" href="/mossterm.css"><link rel="stylesheet" href="/term-home.css"><script src="/term-landscape.js"></script><script src="/term-home.js"></script><link rel="stylesheet" href="/term-workspace.css"><script src="/term-workspace.js"></script><link rel="stylesheet" href="/term-dock.css"><script src="/term-layout.js"></script><script src="/term-dock.js"></script><script src="/mossterm.js"></script><script src="/terminal.js" data-terminal-limit="{TERMINAL_LIMIT}"></script>"#, include_str!("../mosslab/mossterm.html"))));
+            "<!--native-terminal-->", &format!(r#"{}<link rel="stylesheet" href="/remote-files.css"><link rel="stylesheet" href="/settings.css"><link rel="stylesheet" href="/theme.css"><script src="/ui-en.js"></script><script src="/ui-lab-en.js"></script><script src="/ui-locale.js"></script><script src="/settings.js"></script><script src="/markdown-links.js"></script><script src="/file-content.js"></script><link rel="stylesheet" href="/script-editor.css"><script src="/script-editor.js"></script><link rel="stylesheet" href="/preview-window.css"><script src="/preview-window.js"></script><script src="/remote-files.js"></script><link rel="stylesheet" href="/file-search.css"><script src="/file-search.js"></script><script src="/nas.js"></script><link rel="stylesheet" href="/codex-center.css"><script src="/codex-center.js"></script><script src="/history-render.js"></script><script src="/terminal-panes.js"></script><link rel="stylesheet" href="/mossterm.css"><link rel="stylesheet" href="/term-home.css"><script src="/term-landscape.js"></script><script src="/term-home.js"></script><link rel="stylesheet" href="/term-workspace.css"><script src="/term-workspace.js"></script><link rel="stylesheet" href="/term-dock.css"><script src="/term-layout.js"></script><script src="/term-dock.js"></script><script src="/mossterm.js"></script><script src="/terminal.js" data-terminal-limit="{TERMINAL_LIMIT}"></script>"#, include_str!("../mosslab/mossterm.html"))));
         let csp = page.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap()
             .replace("connect-src 'self'", &format!("connect-src 'self' ws://127.0.0.1:{0} ws://localhost:{0}", app.port));
         // Only the extra, same-origin terminal view can be embedded. The main
@@ -325,6 +326,9 @@ async fn handle(app: App, request: Request) -> Result<Response> {
             "/chat.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/chat.js"))),
             "/chat-view.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/chat-view.js"))),
             "/chat-markdown.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/chat-markdown.js"))),
+            "/ui-en.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/ui-en.js"))),
+            "/ui-lab-en.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/ui-lab-en.js"))),
+            "/ui-locale.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/ui-locale.js"))),
             "/settings.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/settings.js"))),
             "/settings.css" => Some(("text/css",include_bytes!("../mosslab/settings.css"))),
             "/theme.css" => Some(("text/css",include_bytes!("../mosslab/theme.css"))),

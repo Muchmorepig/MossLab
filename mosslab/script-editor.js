@@ -203,7 +203,11 @@ window.mossScriptEditor = (() => {
         const action=dirty()?'先保存改动，再运行':'运行已保存的';
         const description=[action+'脚本？',file.paths.absolute,
           '目标　'+target+' · 新终端','工作目录　'+root,'解释器　'+program].join('\n');
-        if (!area.ownerDocument.defaultView.confirm(description)) return;
+        const message=area.ownerDocument.documentElement?.lang==='en'
+          ? [dirty()?'Save changes and run this script?':'Run the saved script?',file.paths.absolute,
+            'Target  '+target+' · New terminal','Working directory  '+root,'Interpreter  '+program].join('\n')
+          : description;
+        if (!area.ownerDocument.defaultView.confirm(message)) return;
       }
       busy=true;
       pending.add(s);
@@ -242,7 +246,8 @@ window.mossScriptEditor = (() => {
         notice('脚本操作尚未完成，请稍候。');
         return false;
       }
-      return !dirty() || area.ownerDocument.defaultView.confirm('放弃 '+file.name+' 中未保存的改动？');
+      const prompt='放弃 '+file.name+' 中未保存的改动？';
+      return !dirty() || area.ownerDocument.defaultView.confirm(window.mossLocale?.t(prompt)??prompt);
     };
     // Only discard after all navigation guards have agreed and cleanup begins.
     s.discard=()=>drafts.delete(id);
@@ -287,7 +292,8 @@ window.mossScriptEditor = (() => {
     // Refreshing a directory can detach its editor while keeping the draft.
     const hidden=[...drafts].filter(([id])=>id!==current?.draftId);
     if (!hidden.length) return true;
-    return win.confirm('放弃以下脚本中未保存的改动？\n'+hidden.map(([,d])=>d.path).join('\n'));
+    const prompt='放弃以下脚本中未保存的改动？';
+    return win.confirm((window.mossLocale?.t(prompt)??prompt)+'\n'+hidden.map(([,d])=>d.path).join('\n'));
   }
   return {mount,canLeave,hasDraft:()=>drafts.size>0,discardAll:()=>drafts.clear()};
 })();

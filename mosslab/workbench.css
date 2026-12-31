@@ -117,14 +117,9 @@ body{background:#f6f6ef}
 .desk-actions button svg,.desk-project svg { width:17px; height:17px; }
 #backHome,#storageButton,#deskShortcuts { width:var(--action); height:var(--action); }
 #backHome { position:relative; }
-#backHome .moss-mark { width:18px; height:auto; fill:var(--ml-on-primary,#fff); stroke:none; position:relative; }
-#backHome:not(:is(:hover,:focus-visible))::before {
-  content:""; position:absolute; width:24px; height:24px; border-radius:7px;
-  background:var(--ml-primary,linear-gradient(145deg,#357f60,#13503f));
-}
+#backHome .moss-mark { width:min(26px,var(--action)); height:auto; fill:var(--ml-accent,#246141); stroke:none; }
 #backHome .moss-mark path + path { opacity:.62; }
-#backHome:not(:is(:hover,:focus-visible)) .home-arrow,
-#backHome:is(:hover,:focus-visible) .moss-mark { display:none; }
+#backHome .home-arrow { display:none; }
 @media (forced-colors:active) { #backHome .moss-mark { fill:ButtonText; } }
 #deskName {
   min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
@@ -147,6 +142,7 @@ body{background:#f6f6ef}
 }
 #tabs button[aria-current=page] {
   background:var(--lab-choice); color:var(--ml-accent,#17634d); font-weight:650;
+  box-shadow:inset 0 -2px var(--ml-accent,#246141);
 }
 #tabs #terminalTab::after { top:3px; right:2px; }
 #tabs.show-keys .nav-symbol::before {

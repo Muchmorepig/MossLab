@@ -2,8 +2,9 @@
   <div class="settings-frame">
     <div class="settings-side">
       <h2 id="settingsHeading">MossLab 设置</h2>
-      <nav aria-label="设置分类">
+      <nav id="settingsNav" aria-label="设置分类">
         <button data-pref="general" aria-current="page">通用</button>
+        <button data-pref="workspace" id="settingsWorkspace" hidden>工作空间</button>
         <button data-pref="models">模型与密钥</button>
         <button data-pref="context">对话与资料</button>
         <button data-pref="ssh">SSH 终端</button>
@@ -26,6 +27,31 @@
         </div>
         <small class="credentialPolicy"></small>
       </section>
+      <section id="pref-workspace" hidden>
+        <h2>工作空间</h2>
+        <div id="mtOptions">
+          <div class="mt-options-head" id="mtPages" role="group" aria-label="布局类别">
+            <button type="button" data-page="spaces">标签与分屏</button>
+            <button type="button" data-page="rail">活动栏</button>
+            <button type="button" data-page="add">添加目录</button>
+          </div>
+          <div id="mtOptionsList"></div>
+          <form id="mtNew" hidden>
+            <label for="mtProtocol">连接方式</label>
+            <select id="mtProtocol"><option value="ssh">SSH 服务器</option><option value="local">本机</option></select>
+            <label id="mtNewHostLabel" for="mtNewHost">主机</label>
+            <input id="mtNewHost" autocomplete="off" spellcheck="false" placeholder="lab" maxlength="250">
+            <label for="mtNewRoot">工作目录</label>
+            <input id="mtNewRoot" required autocomplete="off" spellcheck="false" placeholder="/data" maxlength="4096">
+            <button class="primary" id="mtOpenSpace">打开工作空间</button>
+          </form>
+          <p id="mtOptionsHint" role="status"></p>
+          <div class="mt-options-head" id="mtLayoutActions">
+            <button type="button" id="mtReset">恢复默认布局</button>
+            <button type="button" id="mtImmersive">沉浸模式</button>
+          </div>
+        </div>
+      </section>
       <section id="pref-general">
         <h2>通用</h2>
         <div class="pref-card pref-line">
@@ -39,6 +65,13 @@
             <option value="one-dark-pro">One Dark Pro</option>
             <option value="night-flat">One Dark Pro Night Flat</option>
             <option value="clear-light">Clear Light · 晴昼</option>
+          </select>
+        </div>
+        <div class="pref-card pref-line">
+          <label for="appLanguage"><strong>界面语言 / Language</strong></label>
+          <select id="appLanguage" translate="no">
+            <option value="zh-CN" lang="zh-CN">简体中文</option>
+            <option value="en" lang="en">English</option>
           </select>
         </div>
         <label for="navIconsOnly" class="pref-card pref-line">

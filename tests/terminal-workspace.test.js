@@ -204,6 +204,30 @@ function mixedHarness(){
   return {...h,dock,changes,activeTabs};
 }
 
+test('direct Shell reuses pending and live slots and never resumes Codex or replays input',async()=>{
+  const {dock,window,sockets}=mixedHarness();
+  window.mtDock.endSession=()=>true;
+  dock.restore(['c0','s2','s1'],'c0');
+  const opening=dock.openShell();
+  await dock.openShell();
+  await opening;
+  assert.equal(sockets.length,1);
+  sockets[0].connect();
+  assert.equal(sockets[0].sent[0].mode,'shell');
+  const active=dock.active();
+  assert.match(active,/^s[12]$/);
+  await dock.openShell();
+  assert.equal(dock.active(),active);
+  assert.equal(sockets.length,1);
+  sockets[0].reply({exit:0});
+  assert.equal(sockets.length,1);
+  await dock.openShell();
+  assert.equal(sockets.length,2);
+  sockets[1].connect();
+  assert.equal(sockets[1].sent[0].mode,'shell');
+  assert.ok(!('script' in sockets[1].sent[0]));
+});
+
 test('restoring terminal slots never starts a process or replays a script',async()=>{
   const {api,dock,changes,terms,sockets}=mixedHarness();
   assert.deepEqual([...dock.restore(['s2','c0','s2','s1','c4'],'c0')],['s2','c0','s1','c4']);

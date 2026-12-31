@@ -59,7 +59,7 @@ window.mossForest=(()=>{
     const box=canvas.getBoundingClientRect(),w=box.width||canvas.parentElement.clientWidth,h=box.height||canvas.parentElement.clientHeight;
     if(!w||!h)return;
     const d=Math.min(2,canvas.ownerDocument.defaultView?.devicePixelRatio||1,3000/w,2000/h), W=1024,H=592;
-    const wide=canvas.id==='mtWorkspaceForest';
+    const wide=canvas.id==='mtWorkspaceForest'||canvas.id==='mlDeskForest'||canvas.id==='mlHomeForest';
     canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);
     const c=canvas.getContext('2d'),ratio=w/h*H/W;
     if(!c)return;
@@ -190,6 +190,14 @@ window.mossForest=(()=>{
     const motion=window.matchMedia('(prefers-reduced-motion: reduce)');
     let choice='theme',timer,frame,host=window;
     const canvases=new Set([landscape,start,live,wide]);
+    // Only one MossLab surface is visible. Reuse this clock and release the
+    // backing store of hidden surfaces through the same resize observer.
+    for(const [id,owner] of [['mlHomeForest','landing'],['mlDeskForest','desk']]){
+      const canvas=landscape.cloneNode();
+      canvas.id=id;
+      $(owner).append(canvas);
+      canvases.add(canvas);
+    }
     const previous=new WeakMap();
     function paint(){
       clearTimeout(timer);

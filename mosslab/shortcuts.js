@@ -66,6 +66,7 @@ window.mossShortcuts = (() => {
       ['editor','收起浮层或关闭文件预览','Esc','服务器文件']
     );
     if(window.projectTerminal) rows.push(
+      binding('editor','terminalFileClose','预览 脚本 文稿 关闭文件'),
       binding('terminal','terminalToggle'),
       binding('terminal','terminalTreeQuick','工作目录 文件树 侧栏 tmux'),
       binding('terminal','terminalTree','工作目录 文件树 侧栏'),
@@ -239,6 +240,7 @@ window.mossShortcuts = (() => {
     restore.hidden=record.hidden=!id;
     disable.hidden=id!=='terminalTreeQuick';
     if(!disable.hidden)error.textContent='当前为 '+keys.label(id)+'。需要终端原有按键时，可停用此快捷键。';
+    if(id==='terminalFileClose')error.textContent='当前为 '+keys.label(id)+'。浏览器占用 Ctrl+W 时，可改用其他组合键。';
     if(id){
       record.textContent='请按下新的快捷键';
       restore.disabled=keys.label(id)===keys.original(id);

@@ -1,5 +1,17 @@
-"""Run from local_terminal_browser.py with a new, project-free MossTerm window."""
+"""Shared MossTerm and MossLab appearance checks for browser fixtures."""
 from playwright.sync_api import expect
+
+
+def check_forest(page, selector):
+    forest = page.locator(selector)
+    expect(forest).to_be_visible()
+    expect(forest).to_have_css("pointer-events", "none")
+    page.wait_for_function("""selector => {
+        const canvas = document.querySelector(selector);
+        return canvas.width > 300 && canvas.height > 150 &&
+            canvas.getContext('2d').getImageData(1, 1, 1, 1).data[3] === 255;
+    }""", arg=selector)
+    return forest
 
 
 def check_home(page):
@@ -102,15 +114,8 @@ def check_home(page):
 def check_workspace_background(page):
     """A single landscape behind the live Markdown, script and terminal tiles."""
     get = page.locator
-    forest = get("#mtStage > #mtWorkspaceForest")
-    expect(forest).to_be_visible()
-    expect(forest).to_have_css("pointer-events", "none")
+    forest = check_forest(page, "#mtStage > #mtWorkspaceForest")
     expect(get("#mtLiveForest:visible, #mtStartForest:visible")).to_have_count(0)
-    page.wait_for_function("""() => {
-        const canvas = document.getElementById('mtWorkspaceForest');
-        return canvas.width > 300 && canvas.height > 150 &&
-            canvas.getContext('2d').getImageData(1, 1, 1, 1).data[3] === 255;
-    }""")
     assert forest.evaluate("""canvas => canvas.offsetWidth === canvas.parentElement.clientWidth &&
         canvas.offsetHeight === canvas.parentElement.clientHeight""")
     expect(get(".mt-deck .mt-script-source")).to_be_visible()

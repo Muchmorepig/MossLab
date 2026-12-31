@@ -13,6 +13,7 @@ import asyncssh
 from playwright.sync_api import expect, sync_playwright
 import windows_tree as fixture
 from preview_window_browser import check_home_preview, check_ssh_preview, check_native_preview
+from term_home_browser import check_forest
 
 
 @contextmanager
@@ -34,6 +35,14 @@ def loopback(tmp):
                           f' IdentitiesOnly yes\n IdentityFile "{identity.as_posix()}"\n'
                           f' UserKnownHostsFile "{known.as_posix()}"\n', encoding="utf-8")
         yield dict(os.environ, MOSSLAB_DATA_DIR=str(tmp / "data"), MOSSLAB_SSH_CONFIG=str(config))
+
+
+def expect_idle_workspace(page):
+    expect(page.locator("#mtWorkspace.mt-unified #mtSwitch .moss-mark")).to_be_visible()
+    expect(page.locator("#termStart")).to_be_hidden()
+    expect(page.locator(".mt-top-line .mt-start-tab")).to_be_hidden()
+    expect(page.locator("#termShellTabs .shell-tab")).to_have_count(0)
+    expect(page.locator("#termScreen .term-surface")).to_have_count(0)
 
 
 def finish_shell(page, tmp, with_preview=False, sibling=False):
@@ -67,10 +76,21 @@ def finish_shell(page, tmp, with_preview=False, sibling=False):
         expect(page.locator("#termScreen .term-surface:visible")).to_have_count(0)
         expect(page.locator("#fileView")).to_be_visible()
         expect(page.locator("#termStart")).to_be_hidden()
-        page.locator("#termTabShell").click()
+        expect(page.locator("#termTabShell")).to_be_hidden()
+        expect(page.locator(".mt-top-line .mt-start-tab")).to_be_hidden()
+        # Finished output is available via session history, only on request.
+        page.locator("#termStatusBar #termSessions").click()
+        page.locator("#termSessionList [aria-pressed=true]").click()
         expect(page.locator("#termScreen .term-surface:visible")).to_contain_text("shell-paste-ok")
     page.locator("#termShellTabs .shell-close").click()
     expect(page.locator("#termScreen .xterm")).to_have_count(0)
+    if with_preview:
+        expect_idle_workspace(page)
+        expect(page.locator("#fileView")).to_contain_text("Approval test")
+        expect(page.locator(".mt-deck .mt-resize")).to_have_count(0)
+        assert page.locator(".mt-file-pane:visible").evaluate("""pane =>
+            pane.clientHeight >= pane.closest('.mt-deck').clientHeight - 2
+        """), "The document should reclaim the last terminal's height"
 
 
 def check_linked_drag(popup):
@@ -137,16 +157,25 @@ def check_browser(page, link, base, tmp):
     page.locator("#mtSsh").click()
     page.locator("#mtHost").fill("test-lab")
     page.locator("#mtRoot").fill(fixture.REMOTE_ROOT)
+    sockets = []
+    page.on("websocket", lambda socket: sockets.append(socket))
     page.locator("#mtConnect").click()
     tree = page.locator("#mtWorkspace #server #tree")
     expect(tree).to_contain_text("review.md", timeout=45000)
+    expect_idle_workspace(page)
     tree.get_by_role("button", name="review.md", exact=True).click()
     expect(page.locator("#fileView")).to_contain_text("Approval test", timeout=15000)
     check_ssh_preview(page, base)
     page.locator("#fileClose").click()
-    page.locator("#mtWorkspace #terminal #termShell").click()
+    expect_idle_workspace(page)
+    assert not sockets, "Browsing files should not open a terminal"
+    # A second click during connection must reuse the pending Shell.
+    page.locator("#mtSessions").click()
+    page.locator("#mtSessions").click()
     rows = page.locator("#termScreen .xterm-rows")
     expect(rows).to_contain_text("shell-ready", timeout=25000)
+    expect(page.locator("#termScreen .xterm textarea")).to_be_focused()
+    assert len(sockets) == 1
     expect(page.locator("#mtCaption")).to_be_hidden()
     page.locator("#termNewShell").click()
     expect(page.locator('#termScreen [aria-label="Shell 2"].term-surface')).to_contain_text("shell-ready", timeout=25000)
@@ -154,13 +183,27 @@ def check_browser(page, link, base, tmp):
     expect(page.locator("#fileView")).to_contain_text("Approval test", timeout=15000)
     finish_shell(page, tmp, sibling=True)
     finish_shell(page, tmp, with_preview=True)
-    expect(page.locator("#termStart")).to_be_hidden()
+    assert len(sockets) == 2, "Closing the last shell should not reconnect"
+    page.locator("#fileView").focus()
+    page.keyboard.press("Control+Backquote")
+    expect(rows).to_contain_text("shell-ready", timeout=25000)
+    expect(page.locator("#termScreen .xterm textarea")).to_be_focused()
+    expect(page.locator("#fileView")).to_be_visible()
+    page.locator("#mtSessions").click()
+    expect(page.locator("#termScreen .xterm textarea")).to_be_focused()
+    expect(page.locator("#termShellTabs .shell-tab")).to_have_count(1)
+    assert len(sockets) == 3 and not sockets[-1].is_closed()
+    finish_shell(page, tmp, with_preview=True)
     page.locator("#fileClose").click()
+    expect_idle_workspace(page)
+    assert len(sockets) == 3
+    print("PASS direct SSH launch, connection reuse, no idle tabs, full-height preview and shortcut reopen")
     page.locator("#mtSwitch").click()
     expect(page.locator("#mtHome .mt-recent").first).to_be_visible()
     assert page.request.get(base + "/api/workspace").json()["projects"] == []
     page.locator("#mtLab").click()
     expect(page.locator("#landing")).to_be_visible()
+    check_forest(page, "#landing > #mlHomeForest")
     print("PASS standalone SSH, file preview and Shell without creating a research project")
 
     page.locator("#createStart").click()
@@ -170,9 +213,11 @@ def check_browser(page, link, base, tmp):
     page.locator("#attachHost").fill("test-lab")
     page.locator("#attachRoot").fill(fixture.REMOTE_ROOT)
     page.locator("#createProject").click()
-    page.locator("#terminalTab").click(timeout=45000)
-    sockets = []
-    page.on("websocket", lambda socket: sockets.append(socket))
+    expect(page.locator("#terminalTab")).to_be_visible(timeout=45000)
+    check_forest(page, "#desk > #mlDeskForest")
+    expect(page.locator("#mlHomeForest")).to_be_hidden()
+    page.locator("#terminalTab").click()
+    sockets.clear()
     page.locator("#termShell").click()
     expect(rows).to_contain_text("shell-ready", timeout=25000)
     page.evaluate("window.originalTerminal = document.querySelector('#termScreen .xterm'); void 0")
@@ -181,6 +226,7 @@ def check_browser(page, link, base, tmp):
     popup = opened.value
     popup.on("pageerror", lambda error: errors.append(str(error)))
     expect(popup.locator("#mtCaption")).to_be_hidden()
+    expect(popup.locator("#mtSwitch .moss-mark")).to_be_visible()
     expect(popup.locator("#mtWorkspace #termScreen .xterm-rows")).to_contain_text("shell-ready")
     expect(popup.locator("#mtFavorites")).to_be_enabled()
     popup.locator("#mtTree").click()
@@ -204,6 +250,8 @@ def check_browser(page, link, base, tmp):
     popup.locator("#fileSearchClose").click()
     popup.locator("#termSettings").click()
     expect(popup.locator("#pref-ssh")).to_be_visible()
+    popup.locator("#settingsWorkspace").click()
+    expect(popup.locator("#pref-workspace")).to_be_visible()
     popup.locator("#closeSettings").click()
     page.locator("#deskSettings").click()
     expect(page.locator("#pref-general")).to_be_visible()
@@ -230,9 +278,13 @@ def check_browser(page, link, base, tmp):
     page.locator("#mtLaunch").click()
     expect(page.locator("#mtRecent .mt-recent")).to_have_count(1)
     page.locator("#mtProjects .mt-recent").click()
-    expect(page.locator("#mtWorkspace #termShell")).to_be_visible()
+    expect_idle_workspace(page)
     assert page.evaluate("currentProject().id > 0 && currentProject().id === active")
-    expect(page.locator("#mtSwitch")).to_be_hidden()
+    page.locator("#mtSwitch").click()
+    expect(page.locator("#mtHome")).to_be_visible()
+    page.locator("#mtProjects .mt-recent").click()
+    expect_idle_workspace(page)
+    assert len(sockets) == 1
     page.locator("#mtDock").click()
     expect(page.locator("#terminalTab")).to_have_attribute("aria-current", "page")
     assert len(page.request.get(base + "/api/workspace").json()["projects"]) == 1
@@ -267,6 +319,7 @@ def assert_main_chrome(page, app, title, *, native):
         expect(page.locator("body.mt-native")).to_have_count(0)
         return
     expect(page.locator("body.mt-native #mtCaption")).to_be_visible()
+    expect(page.locator("#mtSwitch .moss-mark")).to_be_visible()
     assert page.evaluate("""() => {
         const bar = document.querySelector('#mtBar').getBoundingClientRect();
         return ['mtMinimize','mtMaximize','mtWindowClose'].every(id => {
@@ -330,10 +383,19 @@ def check_native(playwright, env, tmp):
         page.locator("#mtProjects .mt-recent").filter(has_text="MossTerm integration").click()
         expect(page.locator("#mtDock")).to_be_visible(timeout=45000)
         assert_main_chrome(page, app, title, native=False)
-        page.locator("#termShell").click()
+        page.locator("#mtSessions").click()
         rows = page.locator("#termScreen .xterm-rows")
         expect(rows).to_contain_text("shell-ready", timeout=25000)
         page.evaluate("window.originalTerminal = document.querySelector('#termScreen .xterm'); void 0")
+        # Going home from a linked project leaves its running terminal in MossLab.
+        page.locator("#mtSwitch").click()
+        expect(page.locator("#mtHome")).to_be_visible()
+        assert_main_chrome(page, app, title, native=True)
+        page.locator("#mtProjects .mt-recent").filter(has_text="MossTerm integration").click()
+        expect(page.locator("#mtDock")).to_be_visible(timeout=45000)
+        assert_main_chrome(page, app, title, native=False)
+        expect(rows).to_contain_text("shell-ready")
+        assert page.evaluate("document.querySelector('#termScreen .xterm') === window.originalTerminal")
         page.locator("#mtWindowClose").click()
         expect(page.locator("#desktopClose")).to_be_visible()
         page.locator("#keepEditing").click()

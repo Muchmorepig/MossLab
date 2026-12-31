@@ -41,6 +41,29 @@ function launcher(display={}) {
 
 const flushed=()=>new Promise(resolve=>setImmediate(resolve));
 
+test('MossLab shares workspace scenes and respects terminal-only and disabled backgrounds',async()=>{
+  const {window,$,calls,ready}=launcher({workspaceForest:true,strength:60});
+  await ready();
+  const surfaces=[$('landing'),$('desk')];
+  for(const surface of surfaces){
+    assert.equal(surface.classList['mt-with-forest'],true);
+    assert.equal(surface.classList['mt-shared-bg'],true);
+    assert.equal(surface.style['--mt-wall-strength'],'0.6');
+  }
+  await window.mossTermAppearance.reload({background:'wave',strength:25});
+  for(const [index,surface] of surfaces.entries()){
+    assert.equal(surface.classList['mt-with-forest'],false);
+    assert.equal(surface.style['--mt-wall-strength'],'0.25');
+    const id=index===0?'mlHomeHills':'mlDeskHills';
+    assert.equal(surface.children.find(el=>el.id===id).dataset.pattern,'wave');
+  }
+  for(const value of [{backgroundGlobal:false},{strength:0},{background:'off'}]){
+    await window.mossTermAppearance.reload(value);
+    for(const surface of surfaces)assert.equal(surface.classList['mt-shared-bg'],false);
+  }
+  assert.deepEqual(calls,[]);
+});
+
 test('a shared forest defaults on for fresh workspaces and retains explicit background preferences',async()=>{
   const {window,$,calls,ready}=launcher({forestMode:'natural',restoreLayout:true});
   const shared=()=>$('mtWorkspace').classList['mt-shared-bg'];
