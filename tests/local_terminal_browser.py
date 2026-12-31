@@ -311,7 +311,36 @@ def check_layout(page, link, folder):
     directory = folder / "workspace"
     directory.mkdir()
     (directory / "plot.py").write_text('print("editor")')
-    (directory / "output.md").write_text("# RESULT_VIEW")
+    (directory / "output.md").write_text("""# 分析记录
+
+同一份记录可以与脚本、数据表和图形并排打开。这里使用一组示例文件，检查不同预览之间的切换。
+
+## 输入数据
+
+| 文件 | 内容 |
+| --- | --- |
+| two.tsv | 示例数据表 |
+| plot.py | 绘图脚本 |
+
+## 输出检查
+
+打开图形前，先核对列名与数据行数。两种格式应显示相同的画布和坐标范围。
+
+### 矢量图
+
+查看 `plot.svg` 的字体与线条，放大后检查细节。
+
+### 分页报告
+
+在 `plot.pdf` 中检查页面边界和留白。保留原始比例，确保图例没有被裁切。
+
+## 复核记录
+
+- 已检查输入文件
+- 待核对图例和图注
+
+`RESULT_VIEW`
+""", encoding="utf-8")
     (directory / "two.tsv").write_text("X\tY\n2\t5\n")
     (directory / "plot.pdf").write_bytes(tiny_pdf())
     (directory / "plot.svg").write_text(
@@ -331,6 +360,10 @@ def check_layout(page, link, folder):
     expect(get("#projectFiles")).to_be_hidden()
     expect(get("#mtBar")).to_be_visible()
     expect(get(".mt-file-pane:visible")).to_have_count(1)
+    get(".mt-file-pane:visible .mt-outline-toggle").click()
+    expect(get(".mt-outline:visible .mt-outline-jump")).to_have_count(6)
+    capture_layout(page, "reading")
+    get(".mt-outline:visible .mt-outline-close").click()
     page.keyboard.press("Escape")
     expect(get("#projectFiles")).to_be_visible()
     expect(get(".mt-file-pane:visible")).to_have_count(2)

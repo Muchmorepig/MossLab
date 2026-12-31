@@ -145,8 +145,8 @@ window.mtDock=(()=>{
     select(id);setReading(id);render();terminals().fit();
   }
   function focusFile(){
-    const id=isFile(model.focus)?model.focus:
-      (files.has(showing)?showing:model.files()[0]);
+    const order=[model.focus,showing,...model.files()].filter(id=>files.has(id));
+    const id=order.find(id=>!files.get(id).away)||order[0];
     if(id){model.select(id);primary(id)}
     return id;
   }
@@ -156,7 +156,12 @@ window.mtDock=(()=>{
     if(visible){
       folded=true;
       const id=focusFile();
-      if(id)activate(id);else{render();empty.firstChild.focus({preventScroll:true})}
+      if(id&&!files.get(id).away)activate(id);
+      else{
+        render();
+        const here=id?files.get(id).placeholder:empty;
+        here.firstChild.focus({preventScroll:true});
+      }
     }else{
       folded=false;setReading(null);
       const id=terminals().active()||'start';
@@ -169,13 +174,17 @@ window.mtDock=(()=>{
   function endSession(id){
     if(!target||!model.find(id))return false;
     ended.add(id);
-    const next=sessions().find(s=>!s.ended&&s.id!==id);
+    const active=terminals().active();
+    const live=sessions().filter(s=>!s.ended&&s.id!==id);
+    const next=live.find(s=>s.id===active)||live.find(s=>model.find(s.id)===model.find(id))||live[0];
     if(model.focus===id){
-      if(files.size)focusFile();
-      else if(next)model.select(next.id);
+      if(next)model.select(next.id);
+      else if(files.size)focusFile();
     }
     if(!next&&!files.size)return false;
-    if(next&&terminals().active()===id&&model.focus===next.id)terminals().activate(next.id,false);
+    // Move status and shortcut ownership without stealing focus from a
+    // document or undoing manual folding when a background SSH shell exits.
+    if(next&&active===id)terminals().follow(next.id);
     rerender();return true;
   }
   function close(id){
@@ -199,7 +208,7 @@ window.mtDock=(()=>{
       }
       if(lastScript===id){lastScript=null;frame.classList.remove('mt-output')}
     }
-    if(!files.size)folded=false;
+    if(!files.size&&(isFile(id)||!sessions().length))folded=false;
     if(isFile(id)&&isTerm(model.focus)&&model.focus!==terminals().active())
       terminals().activate(model.focus,false);
     save();render();
@@ -602,7 +611,10 @@ window.mtDock=(()=>{
     const active=terminals().active(), live=!$('termLive').hidden;
     const width=Math.min(layer.clientWidth,(live&&screen.clientWidth)||Infinity), height=layer.clientHeight;
     const filtered=model.visible(id=>!isFile(id)&&(folded||ended.has(id)));
-    const group=filtered||model.tree;
+    // If the last split has closed, show one full-size launcher. The
+    // original split tree is still available when an output tab is reopened.
+    const idle=active||'start';
+    const group=filtered||(live?model.tree:{tabs:[idle],active:idle});
     const hidden=folded&&!filtered;
     empty.hidden=!hidden;
     const zen=frame.classList.contains('mt-zen');
@@ -867,7 +879,7 @@ window.mtDock=(()=>{
     flush();window.mtPreviewWindow?.dockAll();
   });
   return {get enabled(){return !!target},mount,unmount,open,accepts,select,close,render,scriptOutput,back,
-    hasFiles:()=>!!files.size,syncTools,exitReading,endSession,toggleTerminal,codexMenu,split,preset,beginFile,openBeside,ignoreClick,
+    hasFiles:()=>!!files.size,get folded(){return folded},syncTools,exitReading,endSession,toggleTerminal,codexMenu,split,preset,beginFile,openBeside,ignoreClick,
     order(ids){model.order(ids);rerender()},
     drag(id){dragId=id},dragEnd:clearDrag,
     refresh(){if(target)syncTabs(!$('termLive').hidden)}

@@ -36,21 +36,33 @@ def loopback(tmp):
         yield dict(os.environ, MOSSLAB_DATA_DIR=str(tmp / "data"), MOSSLAB_SSH_CONFIG=str(config))
 
 
-def finish_shell(page, tmp, with_preview=False):
+def finish_shell(page, tmp, with_preview=False, sibling=False):
     # The peer expects a synthetic clipboard probe before accepting the exit signal.
     # A successful reply after re-docking proves that the original socket is usable.
-    assert page.locator("#termScreen .xterm textarea").evaluate("""(input, png) => {
+    active = page.locator("#termScreen .term-surface:visible")
+    assert active.locator(".xterm textarea").evaluate("""(input, png) => {
         input.focus();
         const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
         const clipboardData = new DataTransfer();
         clipboardData.items.add(new File([bytes], 'fixture.png', {type:'image/png'}));
         return !input.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles:true, cancelable:true}));
     }""", fixture.WINDOWS_PASTE_PNG)
-    expect(page.locator("#termScreen .xterm-rows")).to_contain_text("shell-paste-ok", timeout=15000)
+    expect(active.locator(".xterm-rows")).to_contain_text("shell-paste-ok", timeout=15000)
     marker = tmp / "finish-shells"
     marker.touch()
     expect(page.locator(".shell-tab [data-state=closed]")).to_have_count(1, timeout=25000)
     marker.unlink()
+    if sibling:
+        expect(page.locator("#termTabShell")).to_have_attribute("aria-pressed", "true")
+        expect(active).to_have_attribute("aria-label", "Shell 1")
+        page.keyboard.press("Control+Backquote")
+        expect(active).to_have_count(0)
+        expect(page.locator("#fileView")).to_be_visible()
+        page.keyboard.press("Control+Backquote")
+        expect(active).to_have_attribute("aria-label", "Shell 1")
+        page.locator("#termShellTabs .shell-tab:has([data-state=closed]) .shell-close").click()
+        expect(page.locator("#termScreen .xterm")).to_have_count(1)
+        return
     if with_preview:
         expect(page.locator("#termScreen .term-surface:visible")).to_have_count(0)
         expect(page.locator("#fileView")).to_be_visible()
@@ -136,8 +148,11 @@ def check_browser(page, link, base, tmp):
     rows = page.locator("#termScreen .xterm-rows")
     expect(rows).to_contain_text("shell-ready", timeout=25000)
     expect(page.locator("#mtCaption")).to_be_hidden()
+    page.locator("#termNewShell").click()
+    expect(page.locator('#termScreen [aria-label="Shell 2"].term-surface')).to_contain_text("shell-ready", timeout=25000)
     tree.get_by_role("button", name="review.md", exact=True).click()
     expect(page.locator("#fileView")).to_contain_text("Approval test", timeout=15000)
+    finish_shell(page, tmp, sibling=True)
     finish_shell(page, tmp, with_preview=True)
     expect(page.locator("#termStart")).to_be_hidden()
     page.locator("#fileClose").click()
