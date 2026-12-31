@@ -5,7 +5,7 @@ use std::{
     process::Command, rc::Rc, sync::{Arc, atomic::{AtomicBool, Ordering}},
 };
 use tao::{
-    dpi::{LogicalSize, PhysicalSize},
+    dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget},
     platform::{
@@ -23,6 +23,7 @@ type DesktopResult<T> = Result<T, Box<dyn Error>>;
 #[derive(Clone)]
 enum Action {
     Terminal(WindowId, TermCommand),
+    ReleasePreview(WindowId),
     Read(Url),
     Follow(WindowId, Url),
     OpenFigure(String),
@@ -147,18 +148,18 @@ fn open_terminal_window(
     proxy: EventLoopProxy<Action>,
     popup_url: String,
     features: wry::NewWindowFeatures,
+    previews: PreviewHost,
 ) -> DesktopResult<Reader> {
     let window = build_window(target, "MossTerm", false)?;
     let id = window.id();
     let navigation = popup_url.clone();
     let title_bar = window.clone();
-    let reader = proxy.clone();
     // The child only controls its own frame. No SSH launch key, filesystem
     // commands or workbench IPC handler are installed in this WebView.
     let view = WebViewBuilder::new()
         .with_environment(features.opener.environment)
         .with_navigation_handler(move |uri| uri == navigation)
-        .with_new_window_req_handler(move |uri, _| request_reader(&reader, &uri))
+        .with_new_window_req_handler(move |uri, features| previews.request(uri, features))
         .with_document_title_changed_handler(move |title| {
             if title.starts_with("MossTerm · ") { title_bar.set_title(&title); }
         })
@@ -176,6 +177,80 @@ fn open_terminal_window(
     window.set_visible(true);
     focus(&window, &view);
     Ok(Reader { view, window })
+}
+
+// A preview is an independent, decorated WebView2 window in the same browser
+// environment as its opener. The opener moves only its existing viewer nodes.
+// Neither a path nor an access capability is embedded in the popup URL.
+#[derive(Clone)]
+struct PreviewHost {
+    url: String,
+    target: EventLoopWindowTarget<Action>,
+    proxy: EventLoopProxy<Action>,
+    active: Rc<RefCell<HashMap<WindowId, Reader>>>,
+}
+
+impl PreviewHost {
+    fn request(&self, uri: String, features: wry::NewWindowFeatures) -> NewWindowResponse {
+        if uri != self.url { return request_reader(&self.proxy, &uri); }
+        let Ok(window) = new_window(&self.target, "MossTerm · 文件预览") else {
+            return NewWindowResponse::Deny;
+        };
+        let id = window.id();
+        let title_bar = window.clone();
+        let position = window.clone();
+        let reader = self.proxy.clone();
+        let close = self.proxy.clone();
+        let navigation = self.url.clone();
+        let positioned = std::cell::Cell::new(false);
+        let view = WebViewBuilder::new()
+            .with_environment(features.opener.environment)
+            .with_navigation_handler(move |url| url == navigation)
+            .with_new_window_req_handler(move |url, _| request_reader(&reader, &url))
+            .with_document_title_changed_handler(move |title| {
+                if title.starts_with("MossTerm · ") { title_bar.set_title(&title); }
+            })
+            .with_ipc_handler(move |request| {
+                if request.uri().to_string() != uri { return; }
+                if request.body() == "close" {
+                    let _ = close.send_event(Action::ReleasePreview(id));
+                } else if !positioned.replace(true) {
+                    if let Ok([x, y]) = serde_json::from_str::<[i32; 2]>(request.body()) {
+                        position_preview(&position, x, y);
+                    }
+                }
+            })
+            .with_devtools(false)
+            .with_default_context_menus(false)
+            .with_browser_accelerator_keys(false)
+            .with_download_started_handler(|_, _| false)
+            .build(window.as_ref());
+        let Ok(view) = view else { return NewWindowResponse::Deny };
+        window.set_visible(true);
+        focus(&window, &view);
+        let webview = view.webview();
+        self.active.borrow_mut().insert(id, Reader { view, window });
+        NewWindowResponse::Create { webview }
+    }
+}
+
+// Drag coordinates are CSS pixels. Keep the title bar reachable, including
+// on monitors to the left of the primary display. Ignore invalid positions.
+fn position_preview(window: &Window, x: i32, y: i32) {
+    for screen in window.available_monitors() {
+        let scale = screen.scale_factor();
+        let origin = screen.position();
+        let size = screen.size();
+        let dx = f64::from(x) * scale - f64::from(origin.x);
+        let dy = f64::from(y) * scale - f64::from(origin.y);
+        if !(0.0..f64::from(size.width)).contains(&dx)
+            || !(0.0..f64::from(size.height)).contains(&dy) { continue; }
+        let frame = window.outer_size();
+        let left = (dx - 90.0 * scale).clamp(0.0, f64::from(size.width.saturating_sub(frame.width)));
+        let top = (dy - 16.0 * scale).clamp(0.0, f64::from(size.height.saturating_sub(frame.height)));
+        window.set_outer_position(PhysicalPosition::new(origin.x + left as i32, origin.y + top as i32));
+        break;
+    }
 }
 
 fn open_figure(
@@ -320,6 +395,11 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
     let terminal: Rc<RefCell<Option<Reader>>> = Rc::new(RefCell::new(None));
     let term_holder = terminal.clone();
     let term_target: EventLoopWindowTarget<Action> = (*events).clone();
+    let previews = Rc::new(RefCell::new(HashMap::new()));
+    let preview_host = PreviewHost {
+        url: format!("{origin}preview-window.html"),
+        target: term_target.clone(), proxy: read.clone(), active: previews.clone(),
+    };
     let mut term_maximized = false;
     let workbench = WebViewBuilder::new_with_web_context(&mut context)
         .with_initialization_script(format!(
@@ -349,9 +429,9 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
             true
         })
         .with_new_window_req_handler(move |uri, features| {
-            if uri != terminal_popup { return request_reader(&read, &uri); }
+            if uri != terminal_popup { return preview_host.request(uri, features); }
             if term_holder.borrow().is_some() { return NewWindowResponse::Deny; }
-            match open_terminal_window(&term_target, read.clone(), uri, features) {
+            match open_terminal_window(&term_target, read.clone(), uri, features, preview_host.clone()) {
                 Ok(child) => {
                     let webview = child.view.webview();
                     *term_holder.borrow_mut() = Some(child);
@@ -400,6 +480,24 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
     events.run_return(|event, target, flow| {
         *flow = ControlFlow::Wait;
         match event {
+            Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. }
+                if previews.borrow().contains_key(&window_id) =>
+            {
+                // Let the opener re-adopt the viewer before WebView2 disappears.
+                let proxy = actions.clone();
+                let result = previews.borrow()[&window_id].view.evaluate_script_with_callback(
+                    "window.mtRecallPreview?.()",
+                    move |_| { let _ = proxy.send_event(Action::ReleasePreview(window_id)); },
+                );
+                if result.is_err() { let _ = actions.send_event(Action::ReleasePreview(window_id)); }
+            }
+            Event::UserEvent(Action::ReleasePreview(id))
+            | Event::WindowEvent { window_id: id, event: WindowEvent::Destroyed, .. }
+                if previews.borrow().contains_key(&id) =>
+            {
+                let old = previews.borrow_mut().remove(&id);
+                drop(old);
+            }
             Event::UserEvent(Action::Terminal(id, cmd)) => {
                 let Some(frame) = terminal.borrow().as_ref()
                     .filter(|t| t.window.id() == id).map(|t| t.window.clone()) else { return };
@@ -502,6 +600,8 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
                 }
             }
             Event::UserEvent(Action::ResetFigure) => {
+                let old_previews = std::mem::take(&mut *previews.borrow_mut());
+                drop(old_previews);
                 let old = terminal.borrow_mut().take();
                 drop(old);
                 figure = None;

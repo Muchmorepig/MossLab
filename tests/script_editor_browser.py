@@ -15,6 +15,7 @@ def check(page, link, folder):
     page.goto(link)
     get = page.locator
     expect(get("#mtLocal")).to_have_attribute("aria-pressed", "true")
+    get("#mtLocal").click()
     expect(get("#mtConnect")).to_be_enabled()
     get("#mtRoot").fill(str(folder))
     get("#mtConnect").click()

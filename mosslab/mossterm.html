@@ -1,15 +1,16 @@
 <main id="mtHome" hidden aria-labelledby="mtBrand">
+  <canvas id="mtForest" aria-hidden="true"></canvas>
   <div class="mt-launcher">
     <div class="mt-welcome">
       <svg id="mtHills" aria-hidden="true" viewBox="0 0 680 210" preserveAspectRatio="none"></svg>
-      <h1 id="mtBrand"><svg viewBox="0 0 18 28" aria-hidden="true"><path d="M3 3l11 11L3 25"/></svg>MossTerm</h1>
+      <h1 id="mtBrand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 6 6-6 6M12 18h8"/></svg>MossTerm</h1>
       <div class="mt-actions">
         <div role="group" aria-label="连接方式">
+          <button type="button" id="mtSsh" aria-pressed="true" aria-controls="mtForm">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h1M7 17.5h1"/></svg>连接服务器
+          </button>
           <button type="button" id="mtLocal" hidden aria-pressed="false" aria-controls="mtForm">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>本机终端
-          </button>
-          <button type="button" id="mtSsh" aria-pressed="true" aria-controls="mtForm">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h1M7 17.5h1"/></svg>SSH 连接
           </button>
         </div>
         <button type="button" id="mtRead" title="在本机只读预览文件" aria-haspopup="dialog">
@@ -19,8 +20,11 @@
       </div>
     </div>
     <div class="mt-columns">
-      <form id="mtForm">
-        <h2 id="mtStartTitle">连接服务器</h2>
+      <form id="mtForm" hidden>
+        <div class="mt-form-header">
+          <h2 id="mtStartTitle">连接服务器</h2>
+          <button type="button" id="mtCloseForm" aria-label="返回最近的工作空间">×</button>
+        </div>
         <div id="mtHostRow">
           <label for="mtHost">主机别名或用户名@主机</label>
           <input id="mtHost" required maxlength="250" placeholder="lab 或 user@server" spellcheck="false" autocomplete="off">
@@ -36,20 +40,28 @@
             <button type="button" id="stopTerm" hidden>取消配置</button>
           </div>
         </div>
-        <p id="mtStatus" role="status"></p>
-        <p id="mtError" role="alert"></p>
       </form>
-      <section class="mt-history">
-        <h2>最近工作空间</h2><div id="mtRecent"></div>
+      <section class="mt-history" id="mtHistory">
+        <div class="mt-form-header">
+          <h2>最近的工作空间</h2>
+          <label class="mt-remember">恢复上次布局<input id="mtRestoreLayout" type="checkbox" role="switch" checked></label>
+        </div>
+        <div id="mtRestoreError" role="alert"></div>
+        <div id="mtRecent"></div>
         <details id="mtLinked" hidden>
           <summary id="mtProjectsTitle">从 MossLab 课题打开</summary>
           <div id="mtProjects"></div>
         </details>
       </section>
+      <p id="mtStatus" role="status"></p>
+      <p id="mtError" role="alert"></p>
     </div>
     <div class="mt-foot">
       <button type="button" id="mtAppearanceButton" aria-haspopup="dialog">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h1c2 0 3-2 2-3.5S15 14 17 14h1c5 0 4-11-6-11Z"/><path d="M7.2 11h.2m2.9-3.5h.2m4.4.1h.2"/></svg>外观
+      </button>
+      <button id="mtNatural" type="button" aria-pressed="false" title="按本机时间自动切换山林光色">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 17h20M6 21h12M6 17a6 6 0 0 1 12 0M12 2v5M3 7l3 3m12 0 3-3"/></svg>自然昼夜
       </button>
       <button id="mtLab" type="button">返回 MossLab</button>
     </div>
@@ -62,9 +74,20 @@
     <label for="mtTheme">本机主题</label>
     <select id="mtTheme"></select>
     <small>与 MossLab 共用主题。</small>
-    <label for="mtPattern">MossTerm 背景</label>
+    <label for="mtForestMode">首页山林</label>
+    <select id="mtForestMode" aria-describedby="mtForestNote">
+      <option value="theme">跟随主题</option>
+      <option value="natural">自然昼夜</option>
+      <option value="dawn">晨雾</option>
+      <option value="day">晴昼</option>
+      <option value="dusk">暮霞</option>
+      <option value="night">松月</option>
+    </select>
+    <small id="mtForestNote">自然昼夜按本机时间在晨雾、晴昼、暮霞和松月之间过渡。</small>
+    <label for="mtPattern">工作空间背景</label>
     <select id="mtPattern">
       <option value="off">无</option>
+      <option value="forest">山林 · 与首页同步</option>
       <option value="ridge">山脊</option>
       <option value="wave">潮汐</option>
     </select>

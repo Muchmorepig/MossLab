@@ -108,13 +108,13 @@ THE SOFTWARE.
 
   & dialog,
   & :is(#dialog,#storageDialog,#reader[open],#nasDialog,
-         .desk-top,.desk-header,.paper,.files,.sheet,#chatForm,#remotePreview,#termDestination) {
+         .desk-top,.desk-header,.paper,.files,.sheet,#chatForm,:is(#remotePreview,[data-mt-field="remotePreview"]),#termDestination) {
     color:var(--ml-ink); background:var(--ml-paper); border-color:var(--ml-line);
   }
   & dialog::backdrop { background:var(--ml-backdrop); }
   & :is(.card,.idea,.record,.branches,#dialog #registerServer,#reader #readBody,#server #tree,
-         .file-heading,#fileFoot,#termPath,#deskName) { border-color:var(--ml-line); }
-  & :is(.folder-card,.preview,.question,.answer pre,#contextPreview,#fileSource,#fileTools,
+         .file-heading,:is(#fileFoot,[data-mt-field="fileFoot"]),#termPath,#deskName) { border-color:var(--ml-line); }
+  & :is(.folder-card,.preview,.question,.answer pre,#contextPreview,#fileSource,:is(#fileTools,[data-mt-field="fileTools"]),
          .remote-md pre,.remote-md code) {
     color:var(--ml-ink); background:var(--ml-soft); border-color:var(--ml-line);
   }
@@ -123,7 +123,7 @@ THE SOFTWARE.
   & :is(.hint,small,.tree-note,.reply-info),
   & :is(#savedHeading,#chatGuide,#chatIncluded,#chatDestination,#folderStatus,#memoryStatus,
          #modelStatus,#contextStatus,#readSource,
-         #filePath,#fileFoot,.file-empty,.remote-md blockquote,#termIntro,#termPreference,#termPath) { color:var(--ml-muted); }
+         :is(#filePath,[data-mt-field="filePath"]),:is(#fileFoot,[data-mt-field="fileFoot"]),.file-empty,.remote-md blockquote,#termIntro,#termPreference,#termPath) { color:var(--ml-muted); }
   & :is(a,dialog summary), & #message { color:var(--ml-accent); }
   & :is(.error,#message.error,#dialog #projectError,#chatStatus,.pref-danger) { color:var(--ml-error); }
   & #storageWarning { background:color-mix(in srgb,var(--ml-warning) 12%,var(--ml-paper)); color:var(--ml-warning); }
@@ -138,13 +138,13 @@ THE SOFTWARE.
   & :where(button,.download), & :is(#storageButton,#chatSettings,.questions button,#chatContext) {
     background:var(--ml-soft); color:var(--ml-ink); border-color:var(--ml-line);
   }
-  & :is(.desk-header button,#tabs button,.project-item,.settings-trigger,.copy-chat,#clearChat,#olderChat,#fileClose,
+  & :is(.desk-header button,#tabs button,.project-item,.settings-trigger,.copy-chat,#clearChat,#olderChat,:is(#fileClose,[data-mt-field="fileClose"]),
          #unlinkNas,#fileSource button,#termStartSettings) {
     color:var(--ml-muted); background:transparent;
   }
   & :where(button:enabled,.download,.files summary,.remote-row):hover,
   & :is(#server .remote-save,#fileSource button,.desk-header button,#tabs button,#storageButton,
-         #chatContext,#chatSettings,#fileClose,#clearChat,.copy-chat,#termStartSettings,
+         #chatContext,#chatSettings,:is(#fileClose,[data-mt-field="fileClose"]),#clearChat,.copy-chat,#termStartSettings,
          #storageDialog .closeDialog,.project-item,.settings-trigger,.questions button,#olderChat):hover,
   & .remote-row:focus-within { background:var(--ml-hover); color:var(--ml-ink); }
   & :is(#tabs button[aria-current=page],#fileSource button[aria-pressed=true],#server.previewing .remote-open[aria-current]) {
@@ -155,12 +155,12 @@ THE SOFTWARE.
   & :is(.primary,#chatSend) { background:var(--ml-primary); border-color:var(--ml-primary); color:var(--ml-on-primary); }
   & :is(.primary,#chatSend):hover { background:var(--ml-primary-hover); }
 
-  & #fileView { background:var(--ml-base); scrollbar-color:var(--ml-line) var(--ml-base); }
-  & #fileTools :is(input,select,button) { border-color:var(--ml-line); }
-  & :is(#fileView.file-pdf,#fileView.file-image) { background:var(--ml-media); }
-  & #fileView :is(th,td) { background:var(--ml-paper); color:var(--ml-ink); border-color:var(--ml-line); }
-  & #fileView :is(th,tr:nth-child(even) td) { background:var(--ml-soft); }
-  & #fileView tr:hover td { background:var(--ml-hover); }
+  & :is(#fileView,[data-mt-field="fileView"]) { background:var(--ml-base); scrollbar-color:var(--ml-line) var(--ml-base); }
+  & :is(#fileTools,[data-mt-field="fileTools"]) :is(input,select,button) { border-color:var(--ml-line); }
+  & :is(:is(#fileView,[data-mt-field="fileView"]).file-pdf,:is(#fileView,[data-mt-field="fileView"]).file-image) { background:var(--ml-media); }
+  & :is(#fileView,[data-mt-field="fileView"]) :is(th,td) { background:var(--ml-paper); color:var(--ml-ink); border-color:var(--ml-line); }
+  & :is(#fileView,[data-mt-field="fileView"]) :is(th,tr:nth-child(even) td) { background:var(--ml-soft); }
+  & :is(#fileView,[data-mt-field="fileView"]) tr:hover td { background:var(--ml-hover); }
   & .remote-md h1 { border-color:var(--ml-line); }
   & :is(.remote-md,.answer) :not(pre)>code { color:var(--ml-code); }
   & .remote-md a { color:var(--ml-accent); }

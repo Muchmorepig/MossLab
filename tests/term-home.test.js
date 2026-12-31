@@ -110,3 +110,52 @@ test('local preview reads only the selected prefix and ignores closed selections
   assert.equal(picker.value,'');
   assert.deepEqual(calls,[]);
 });
+
+test('local clock blends through all four phases and reduced motion uses still palettes',()=>{
+  const window={};
+  runInNewContext(readFileSync(join(__dirname,'../mosslab/term-landscape.js'),'utf8'),{window});
+  const {colors,mode}=window.mossForest;
+  const at=(hour,minute=0,reduce=false)=>colors('natural',false,new Date(2026,4,18,hour,minute),reduce);
+  assert.equal(mode('https://invalid.invalid/'),'theme');
+  assert.equal(colors('theme',false),at(6,30));
+  assert.equal(colors('theme',true),at(23));
+  assert.equal(at(0),at(23,59));
+  assert.equal(colors('day'),at(12));
+  assert.equal(colors('dusk'),at(18));
+  const twilight=at(19,30);
+  assert.ok(twilight.stars>0&&twilight.stars<1);
+  assert.ok(twilight.ridges.every(c=>/^#[0-9a-f]{6}$/.test(c)));
+  assert.equal(at(19,12,true),at(18));
+  assert.equal(at(20,1,true),at(23));
+  for(let i=0;i<1440;i++){
+    const palette=at(0,i);
+    assert.ok(palette.height>=100&&palette.height<=210);
+    assert.ok(palette.stars>=0&&palette.stars<=1);
+  }
+});
+
+test('restore choice and forest toggles patch the display record independently',async()=>{
+  const {window,$,ready,calls}=launcher({restoreLayout:false});
+  await ready();
+  assert.equal(window.mossTermAppearance.restoreLayout,false);
+  $('mtRestoreLayout').checked=true;
+  $('mtRestoreLayout').onchange();
+  $('mtNatural').onclick();
+  $('mtPattern').value='forest';
+  $('mtPattern').onchange();
+  $('mtPattern').value='wave';
+  $('mtPattern').onchange();
+  await flushed();
+  assert.deepEqual(calls.map(x=>x[2]),[
+    {restoreLayout:true},{forestMode:'natural'},
+    {background:'off',strength:42,workspaceForest:true},
+    {background:'wave',strength:42,workspaceForest:false}
+  ]);
+  assert.equal(window.mossTermAppearance.restoreLayout,true);
+  window.mossTerm.command=async()=>{throw Error('write failed')};
+  $('mtRestoreLayout').checked=false;
+  $('mtRestoreLayout').onchange();
+  await flushed();
+  assert.equal(window.mossTermAppearance.restoreLayout,true);
+  assert.equal($('mtRestoreError').textContent,'write failed');
+});

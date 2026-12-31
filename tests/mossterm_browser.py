@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 import asyncssh
 from playwright.sync_api import expect, sync_playwright
 import windows_tree as fixture
+from preview_window_browser import check_home_preview, check_ssh_preview, check_native_preview
 
 
 @contextmanager
@@ -63,6 +64,9 @@ def check_browser(page, link, base, tmp):
     page.goto(link)
     expect(page.locator("#mtHome")).to_be_visible()
     assert not urlsplit(page.url).fragment
+    check_home_preview(page, base)
+    expect(page.locator("#mtForm")).to_be_hidden()
+    page.locator("#mtSsh").click()
     page.locator("#mtHost").fill("test-lab")
     page.locator("#mtRoot").fill(fixture.REMOTE_ROOT)
     page.locator("#mtConnect").click()
@@ -70,6 +74,7 @@ def check_browser(page, link, base, tmp):
     expect(tree).to_contain_text("review.md", timeout=45000)
     tree.get_by_role("button", name="review.md", exact=True).click()
     expect(page.locator("#fileView")).to_contain_text("Approval test", timeout=15000)
+    check_ssh_preview(page, base)
     page.locator("#fileClose").click()
     page.locator("#mtWorkspace #terminal #termShell").click()
     rows = page.locator("#termScreen .xterm-rows")
@@ -162,6 +167,7 @@ def check_native(playwright, env, tmp):
         f"--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"))
     with fixture.running([fixture.EXE], env=env, stdout=subprocess.DEVNULL) as app:
         page = fixture.desktop_page(playwright, app, port)
+        check_native_preview(page, app, fixture.close_window)
         page.locator("#projectList").get_by_role("button", name="MossTerm integration").click()
         page.locator("#terminalTab").click()
         page.locator("#termShell").click()

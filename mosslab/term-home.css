@@ -1,111 +1,162 @@
-/* Keep the launch surface independent of the project dashboard. */
+/* Dawn and night have their own contrast pairs on the launcher. Keeping
+   these scoped avoids changing the shared project theme or editor colours. */
 #mtHome {
-  background:var(--ml-base,#f9faf6);padding:clamp(18px,5vw,66px);
-  grid-template-columns:minmax(0,1fr);
+  --mt-sky:#f6f8f5;--ml-ink:#1f302b;--ml-muted:#5b6e67;--ml-accent:#147154;
+  --ml-paper:#ffffffd9;--ml-line:#d5dfd8;--ml-hover:#e5efe7;--ml-error:#a33624;
+  --mt-on:#fff;--mt-tile:#e8efe9;
+  position:relative;isolation:isolate;grid-template-columns:minmax(0,1fr);
+  justify-items:start;padding:56px 7vw 88px clamp(36px,8.2vw,188px);
+  background:var(--mt-sky);color:var(--ml-ink);color-scheme:light
 }
-.mt-launcher {width:min(860px,100%);min-width:0}
-.mt-welcome {position:relative;isolation:isolate;padding:30px 0 34px}
+#mtHome.mt-dim {
+  --mt-sky:#121a1b;--ml-ink:#e1eae7;--ml-muted:#a1b2ae;--ml-accent:#87dcb9;
+  --ml-paper:#202c2ef5;--ml-line:#344043;--ml-hover:#253b38;--ml-error:#f6b385;
+  --mt-on:#0d2b21;--mt-tile:#203030;color-scheme:dark
+}
+#mtHome[hidden],#mtHome [hidden] {display:none!important}
+#mtForest {
+  position:fixed;inset:0;z-index:-1;width:100%;height:100%;pointer-events:none;
+  user-select:none
+}
+.mt-launcher {width:min(100%,clamp(410px,43vw,490px));min-width:0}
 #mtHome #mtBrand {
-  display:flex;align-items:center;gap:10px;font:650 clamp(32px,5vw,46px)/1.2 system-ui,sans-serif;
-  letter-spacing:-.05em;margin-bottom:24px
-}
-#mtHome #mtBrand::after {
-  content:"";background:var(--ml-accent);width:.48em;height:.1em;align-self:flex-end;margin:0 0 .16em -.12em
+  display:flex;align-items:center;gap:.34em;margin:0 0 32px;
+  font:600 clamp(34px,4.1vw,46px)/1.15 "Segoe UI",system-ui,sans-serif;letter-spacing:-.045em
 }
 #mtHome button svg,#mtHome #mtBrand svg {
   display:block;flex:none;width:17px;height:17px;stroke:currentColor;stroke-width:1.7;
   fill:none;stroke-linecap:round;stroke-linejoin:round
 }
-#mtHome #mtBrand svg {width:.44em;height:.7em;stroke-width:3.6;color:var(--ml-accent)}
-.mt-actions,.mt-actions [role=group],.mt-submit,.mt-foot,.mt-dialog-heading {
+#mtHome #mtBrand svg {
+  width:1.2em;height:1.2em;padding:.22em;stroke-width:2.3;color:#ddf8d7;
+  background:linear-gradient(140deg,#419573 0%,#14604a 79%);border-radius:.34em;
+  box-shadow:0 3px 5px #0c432012,inset 0 1px 0 #ffffff44
+}
+.mt-actions,.mt-submit,.mt-foot,.mt-dialog-heading,.mt-form-header {
   display:flex;align-items:center;gap:10px;flex-wrap:wrap
 }
+.mt-actions [role=group] {display:contents}
 #mtHome .mt-actions button,#mtHome .mt-foot button {
   display:inline-flex;align-items:center;justify-content:center;gap:8px;color:var(--ml-ink)
 }
 #mtHome .mt-actions button {
-  background:var(--ml-paper);border:1px solid var(--ml-line);
-  border-radius:8px;padding:10px 16px;font-size:14px;font-weight:500
+  flex:1;background:var(--ml-paper);border:1px solid var(--ml-line);white-space:nowrap;
+  border-radius:8px;padding:10px;font-size:13.5px;font-weight:500;min-height:40px
 }
-#mtHome .mt-actions [aria-pressed=true] {
-  background:var(--ml-primary,#305b43);color:var(--ml-on-primary,#fff);border-color:transparent
+#mtHome .mt-actions button[aria-pressed=true],#mtHome #mtConnect {
+  background:var(--ml-accent);color:var(--mt-on);border-color:transparent
 }
-#mtHome .mt-actions [aria-pressed=true]:hover {background:var(--ml-primary-hover,#204530)}
-.mt-columns {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(32px,7vw,74px)}
+#mtHome .mt-actions button[aria-pressed=true]:hover,#mtHome #mtConnect:hover {
+  background:color-mix(in srgb,var(--ml-accent) 88%,var(--ml-ink));color:var(--mt-on)
+}
+.mt-columns {margin-top:36px}
 #mtHome #mtForm,.mt-history {min-width:0;padding:0}
-#mtHome .mt-columns h2 {
-  border-bottom:1px solid var(--ml-line);padding:0 0 12px;font-size:15px;
-  font-weight:600;color:var(--ml-ink);margin:0
-}
-#mtHome #mtForm label {font-size:13px;font-weight:500;margin:16px 0 6px}
+#mtHome #mtForm label {font-size:13px;font-weight:500;margin:14px 0 6px}
 #mtHome #mtForm input {
   min-width:0;border-radius:7px;font:14px/1.4 ui-monospace,Consolas,monospace;
-  padding:10px 12px;background:var(--ml-input,var(--ml-paper))
+  padding:10px 12px;background:var(--ml-paper);border-color:var(--ml-line)
 }
 #mtHome #mtHelp {font-size:12px;line-height:1.7}
 #mtHome p:empty {margin:0}
 #mtHome .mt-submit {margin-top:16px;gap:7px}
 #mtHome #mtCheck {display:flex;flex-wrap:wrap;gap:4px;margin:0}
 #mtHome #mtConnect {
-  width:auto;padding:10px 16px;margin:0;font-size:14px;border-radius:7px;
-  font-weight:550;border:1px solid var(--ml-line);background:var(--ml-paper);color:var(--ml-accent)
+  width:auto;padding:10px 16px;margin:0;font-size:14px;border-radius:7px;font-weight:550
 }
-#mtHome #mtConnect:hover {background:var(--ml-hover)}
-#mtLinked {margin-top:16px}
+#mtHome .mt-form-header {justify-content:space-between;min-height:32px}
+#mtHome .mt-form-header h2 {font-size:13px;font-weight:500;color:var(--ml-muted);margin:0}
+#mtHome #mtStartTitle {color:var(--ml-ink);font-size:15px}
+#mtHome #mtCloseForm {padding:0 8px;height:30px;font-size:20px;color:var(--ml-muted)}
+#mtHome .mt-remember {
+  display:flex;align-items:center;gap:8px;margin:0;font-size:12px;font-weight:400;
+  color:var(--ml-muted);cursor:pointer;padding:6px 0
+}
+#mtRestoreLayout {
+  appearance:none;cursor:pointer;width:28px;height:16px;border:0;border-radius:12px;
+  margin:0;padding:3px;display:flex;align-items:center;background:var(--ml-muted)
+}
+#mtRestoreLayout::after {
+  content:"";display:block;width:10px;height:10px;border-radius:50%;background:var(--mt-sky)
+}
+#mtRestoreLayout:checked {background:var(--ml-accent);justify-content:end}
+#mtRestoreError {font-size:12px;color:var(--ml-error);overflow-wrap:anywhere}
+#mtLinked {margin-top:12px}
 #mtHome #mtProjectsTitle {
   width:fit-content;max-width:100%;font-size:13px;font-weight:500;
   color:var(--ml-muted);padding-block:6px;margin:0;cursor:pointer
 }
 #mtHome #mtProjectsTitle:hover {color:var(--ml-accent)}
-#mtHome .mt-row {
-  padding:4px 0;border-bottom:1px solid color-mix(in srgb,var(--ml-line) 65%,transparent)
+#mtHome .mt-row {border:0;min-width:0}
+#mtHome .mt-row+.mt-row {border-top:1px solid color-mix(in srgb,var(--ml-line) 70%,transparent)}
+#mtHome .mt-row .mt-recent {
+  padding:11px 7px;display:grid;grid-template-columns:33px minmax(0,1fr);
+  align-items:center;column-gap:12px;border-radius:9px;min-height:64px
 }
-#mtHome .mt-row .mt-recent {padding:8px 9px}
-#mtHome .mt-row strong {font-weight:550;margin-bottom:3px}
-#mtHome .mt-row small {font-size:12px}
-#mtRecent,#mtProjects {max-height:min(32dvh,320px);overflow:auto}
+#mtHome .mt-row .mt-recent svg {
+  width:32px;height:32px;grid-row:1/3;padding:7px;border-radius:8px;
+  background:var(--mt-tile);color:var(--ml-accent)
+}
+#mtHome .mt-row strong {font-weight:550;margin-bottom:3px;font-size:14.5px;color:var(--ml-ink)}
+#mtHome .mt-row small {font-size:12px;color:var(--ml-muted)}
+#mtRecent,#mtProjects {max-height:min(32dvh,320px);overflow:auto;scrollbar-width:thin}
 #mtHome .mt-foot {
-  margin-top:38px;justify-content:space-between;color:var(--ml-muted);
-  padding-top:12px;border-top:1px solid var(--ml-line)
+  position:absolute;bottom:15px;left:18px;right:18px;gap:3px;color:var(--ml-muted)
 }
-#mtHome .mt-foot button {color:inherit;padding-inline:7px}
+#mtHome .mt-foot button {color:inherit;padding-inline:8px;font-size:12px}
+#mtHome .mt-foot #mtNatural[aria-pressed=true] {color:var(--ml-accent);background:var(--mt-tile)}
+#mtHome .mt-foot #mtLab {background:var(--mt-sky);border-radius:8px}
+#mtHome .mt-foot #mtLab:hover {background:var(--ml-hover)}
 #mtHome #mtAppearanceButton svg path:nth-child(2) {stroke-width:3}
 @media(hover:hover) and (pointer:fine) {
   #mtHome .mt-row:not(:hover,:focus-within) .mt-forget {opacity:0}
 }
-@media(max-width:660px) {
-  .mt-welcome {padding:16px 0 30px}
-  .mt-columns {grid-template-columns:minmax(0,1fr);gap:32px}
-  #mtRecent,#mtProjects {max-height:none}
-  .mt-actions,.mt-actions [role=group] {gap:7px}
-  #mtHome .mt-actions button {font-size:13px;padding:9px 10px;gap:6px}
-  #mtHome .mt-foot {margin-top:22px}
+@media(max-width:885px) {
+  #mtHome {padding-left:6vw}
+  #mtForest {left:13%;width:87%}
 }
-@media(max-width:395px) {
-  .mt-actions [role=group] {display:contents}
-  #mtHome .mt-actions button {flex:1;padding-inline:6px;white-space:nowrap}
-  #mtHome .mt-actions button svg {display:none}
+@media(max-width:730px) {
+  #mtHome {padding:52px 7vw 153px;align-items:start}
+  #mtForest {
+    width:100%;height:58%;left:0;top:auto;
+    mask-image:linear-gradient(transparent 5%,#0002 50%,black 94%)
+  }
+  #mtHome .mt-foot {left:9px;right:9px;gap:0;bottom:9px}
+  #mtHome .mt-foot button {background:var(--mt-sky)}
+  #mtHome #mtForm input {font-size:16px}
+  #mtHome .mt-foot button:hover {background:var(--ml-hover)}
+}
+@media(max-width:466px) {
+  #mtHome .mt-actions {gap:6px}
+  #mtHome .mt-actions button {padding:9px 4px;gap:6px;font-size:12px;flex-direction:column}
+  #mtHome .mt-columns {margin-top:26px}
+  #mtHome .mt-form-header {gap:3px}
+  #mtHome .mt-form-header h2 {font-size:12px}
+  #mtHome .mt-foot button {padding:8px 5px;gap:5px;font-size:11px}
+}
+@media(forced-colors:active) {
+  #mtRestoreLayout {appearance:auto;width:auto}
+  #mtRestoreLayout::after {display:none}
 }
 
-/* Static contours use the current theme. Bound terminal opacity to keep
-   text legible and do not intercept the pointer, selection or drag handles. */
-#mtHills,#mtWorkspace #mtStartHills,#mtWorkspace #termLive #mtTermHills {
-  position:absolute;pointer-events:none;user-select:none;
-  width:83%;height:100%;right:0;top:0;z-index:-1;stroke-width:1.15;
-  color:var(--ml-accent);fill:none;stroke:currentColor;opacity:var(--mt-strength,.42);
-  mask-image:linear-gradient(to right,transparent 12%,#000 77%,transparent)
-}
-#mtStartHills,#termLive #mtTermHills {display:none}
+/* Shared terminal surfaces are moved between documents. The backdrop stays
+   with the terminal and never participates in pointer or keyboard handling. */
+#mtHills,#mtStartHills,#mtTermHills,#mtStartForest,#mtLiveForest {display:none}
 #mtWorkspace #termStart {position:relative}
 #mtWorkspace #mtStartHills,#mtWorkspace #termLive #mtTermHills {
-  display:block;inset:auto 0 0 auto;z-index:1;width:min(77%,840px);
-  height:min(40%,270px);opacity:calc(.16 * var(--mt-strength,.42))
+  display:block;position:absolute;pointer-events:none;user-select:none;
+  inset:auto 0 0 auto;z-index:1;width:min(77%,840px);height:min(40%,270px);
+  color:var(--ml-accent);fill:none;stroke:currentColor;stroke-width:1.15;
+  mask-image:linear-gradient(to right,transparent 12%,#000 77%,transparent);
+  opacity:calc(.16 * var(--mt-strength,.42))
 }
 #mtWorkspace #termLive #mtTermHills {
   color:var(--term-accent,#cbefb9);opacity:calc(.10 * var(--mt-strength,.42))
 }
-@media(max-width:660px) {#mtHills {width:62%;height:68%;mask-image:linear-gradient(to right,transparent 20%,#000)}}
-
+#mtWorkspace.mt-with-forest :is(#mtStartForest,#mtLiveForest) {
+  display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none;
+  user-select:none;z-index:1;opacity:var(--mt-forest-opacity,.055);
+  mask-image:linear-gradient(to right,transparent 12%,#000 70%)
+}
 #mtAppearance,#mtReadDialog {
   width:min(360px,94vw);max-width:94vw;max-height:92dvh;overflow:auto;padding:20px;
   background:var(--ml-paper);color:var(--ml-ink);border:1px solid var(--ml-line);

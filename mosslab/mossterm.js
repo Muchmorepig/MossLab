@@ -17,14 +17,14 @@ window.mossTerm=(()=>{
   let target=null, popup=null, pending=null, local=false, version=0;
   let syncStyle, caption, busy=false;
   const fields=serverCheck(host,root,'Term',$('mtStatus'),$('mtError'),
-    [$('mtConnect'),$('mtLab'),$('mtSsh'),$('mtLocal')]);
+    [$('mtConnect'),$('mtLab'),$('mtSsh'),$('mtLocal'),$('mtCloseForm')]);
   const error=err=>{$('mtError').textContent=err.message};
   const mounted=()=>!frame.hidden;
   const element=id=>popup?.getElementById(id);
   async function command(action,p,fields={}){
     const payload={...fields,action};
     if(p)Object.assign(payload,{project:p.id,host:p.host,root:p.root});
-    const res=await fetch('/api/mossterm',{method:'POST',
+    const res=await fetch('/api/mossterm',{method:'POST',keepalive:!!fields.layout?.deck,
       headers:{'Content-Type':'application/json','X-MossLab-SSH':key},body:JSON.stringify(payload)});
     const data=await res.json();
     if(!res.ok)throw Object.assign(Error(data.error||'无法完成连接操作'),{sshSetup:data.ssh_setup===true});
@@ -47,8 +47,27 @@ window.mossTerm=(()=>{
     $('mtHelp').textContent=on?'在此电脑上使用 Shell 和已安装的 Codex。需要 Python 3，无需 SSH。':
       '使用本机 OpenSSH 配置。'+(canSetUpSsh?'首次连接可用密码配置免密登录。':'请先配置免密登录。');
   }
-  $('mtLocal').onclick=()=>select(true);
-  $('mtSsh').onclick=()=>select(false);
+  function showForm(visible){
+    form.hidden=!visible;
+    $('mtHistory').hidden=visible;
+    for(const [button,selected] of [[$('mtLocal'),local],[$('mtSsh'),!local]]){
+      button.setAttribute('aria-expanded',String(visible&&selected));
+    }
+  }
+  function chooseConnection(on){
+    select(on);
+    showForm(true);
+    (on?root:host).focus();
+  }
+  $('mtLocal').onclick=()=>chooseConnection(true);
+  $('mtSsh').onclick=()=>chooseConnection(false);
+  $('mtCloseForm').onclick=()=>{
+    fields.clear();showForm(false);
+    $(local?'mtLocal':'mtSsh').focus();
+  };
+  form.addEventListener('keydown',e=>{
+    if(e.key==='Escape')$('mtCloseForm').click();
+  });
   async function run(task){
     if(busy || $('mtConnect').disabled)return;
     busy=true;fields.clear();fields.busy(true);
@@ -69,7 +88,8 @@ window.mossTerm=(()=>{
       const name=project?p.name:p.root.split('/').filter(Boolean).at(-1)||'/';
       const path=(p.local_shell?'本机':p.host)+' · '+p.root;
       open.title=name+' · '+path;
-      open.append(textNode('strong',name),textNode('small',path));row.append(open);
+      const icon=$(p.local_shell?'mtLocal':'mtSsh').querySelector('svg').cloneNode(true);
+      open.append(icon,textNode('strong',name),textNode('small',path));row.append(open);
       open.onclick=()=>{
         if(busy || $('mtConnect').disabled)return;
         if(project)return run(async()=>{
@@ -99,6 +119,7 @@ window.mossTerm=(()=>{
     const seq=++version, fromLab=!$('landing').hidden;
     document.title='MossTerm';
     $('landing').hidden=$('desk').hidden=true;
+    showForm(false);
     home.hidden=false;
     run(async()=>{
       const [data,lab]=await Promise.all([command('list'),request('/api/workspace').catch(()=>null)]);
@@ -119,10 +140,15 @@ window.mossTerm=(()=>{
     run(async()=>{
       const spec={root:root.value.trim(),host:host.value.trim()};
       $('mtStatus').textContent=local?'正在读取目录…':'正在连接并读取目录…';
-      const result=local?await command('local',null,{root:spec.root}):
-        await fields.save('connect',spec,(action,data)=>command(action,null,data));
-      target=result.target;
-      mount(result.page);
+      try{
+        const result=local?await command('local',null,{root:spec.root}):
+          await fields.save('connect',spec,(action,data)=>command(action,null,data));
+        target=result.target;
+        mount(result.page);
+      }catch(err){
+        showForm(true);
+        throw err;
+      }
     });
   };
   $('mtLab').onclick=()=>{
@@ -133,6 +159,7 @@ window.mossTerm=(()=>{
     if(!spaces.canLeave()||!remoteFiles.canLeave())return;
     if(projectTerminal.connected()&&!confirm(projectTerminal.disconnectNotice()+'确定切换目录？'))return;
     if(remoteFiles.busy()&&!confirm('下载还在进行。确定切换工作目录？'))return;
+    window.mtDock.unmount();
     remoteFiles.cancelTransfer();
     remoteFiles.closePreview(true);projectTerminal.leave();unmount();showHome();
   };
@@ -151,10 +178,12 @@ window.mossTerm=(()=>{
   const sidebar=mosstermSidebar(frame,command);
   function scriptOutput(show){
     frame.classList.toggle('mt-output',show);
+    window.mtDock.scriptOutput(show);
   }
   $('mtScriptBack').onclick=()=>{
     scriptOutput(false);
-    $('fileView').querySelector('.mt-script-source')?.focus({preventScroll:true});
+    if(window.mtDock.back())return;
+    $('fileView')?.querySelector('.mt-script-source')?.focus({preventScroll:true});
   };
   $('mtSearch').onclick=()=>window.openMossTermSearch($('mtSearch').ownerDocument);
   // Copy static styles and mirror lazy xterm/figure stylesheet loads only.
@@ -273,12 +302,14 @@ window.mossTerm=(()=>{
       choosePanel('overview');
     }
     projectTerminal.show('terminal');
+    window.mtDock.mount(p);
     win.requestAnimationFrame(()=>projectTerminal.layout());
   }
   function unmount(close=true){
     if(pending){closeDetached(pending);pending=null}
     if(!mounted())return;
     const win=popup?.defaultView;
+    window.mtDock.unmount();
     spaces.unmount();
     if($('termLive').classList.contains('expanded'))$('termFocus').click();
     caption?.abort();caption=null;

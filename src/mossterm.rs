@@ -66,6 +66,45 @@ fn remember(db: &Connection, host: &str, root: &str, page: Value) -> Result<Valu
     Ok(json!({"targets":list,"target":list.first(),"page":page}))
 }
 
+// The only file references accepted for reopening are visible paths relative
+// to the verified directory. Sessions are slot numbers, never commands.
+fn valid_deck(value: &Value) -> bool {
+    use std::collections::HashSet;
+    fn visit(n: &Value, depth: usize, ids: &mut HashSet<String>) -> bool {
+        let Some(fields) = n.as_object() else { return false };
+        if depth > 9 { return false; }
+        if let Some(tabs) = n["tabs"].as_array() {
+            return fields.len() == 2 && !tabs.is_empty() && tabs.contains(&n["active"]) &&
+                tabs.iter().all(|raw| {
+                    let Some(id) = raw.as_str() else { return false };
+                    let valid = match id.strip_prefix("f:") {
+                        Some(path) => path.len() <= 4096 && !path.chars().any(char::is_control)
+                            && path.split('/').all(|p| !p.is_empty() && !p.starts_with('.')),
+                        None => id == "start" || matches!(id.as_bytes(), [b's', b'1'..=b'5'] | [b'c', b'0'..=b'4']),
+                    };
+                    valid && ids.insert(id.to_owned())
+                });
+        }
+        fields.len() == 4 && matches!(n["axis"].as_str(), Some("x" | "y")) &&
+            n["ratio"].as_f64().is_some_and(|r| (0.05..=0.95).contains(&r)) &&
+            visit(&n["a"], depth + 1, ids) && visit(&n["b"], depth + 1, ids)
+    }
+    let mut ids = HashSet::new();
+    if value.to_string().len() > 32768 || !visit(&value["tree"], 0, &mut ids) { return false; }
+    let session = |s: &String| s.starts_with('c') || s.starts_with('s') && s != "start";
+    let count = ids.iter().filter(|s| session(s)).count();
+    let Some(order) = value["order"].as_array() else { return false };
+    let Some(zoom) = value["zoom"].as_object() else { return false };
+    value.as_object().is_some_and(|obj| obj.len() == 5) &&
+        value["focus"].as_str().is_some_and(|s| ids.contains(s)) && value["solo"].is_boolean() &&
+        count <= 5 && (count == 0) == ids.contains("start") &&
+        ids.iter().filter(|s| s.starts_with("f:")).count() <= 16 &&
+        order.len() == count && order.iter().all(|v| v.as_str().is_some_and(|s| {
+            ids.get(s).is_some_and(session) && order.iter().filter(|x| *x == v).count() == 1
+        })) && zoom.iter().all(|(id, v)| id.starts_with("f:") && ids.contains(id)
+            && v.as_f64().is_some_and(|x| (0.4..=3.1).contains(&x)))
+}
+
 // WebView and browser origins use a random port on each launch. Store display
 // preferences with the verified local binding, never on the research server.
 fn tree_layout(db: &Connection, obj: &Value) -> Result<Value> {
@@ -83,6 +122,7 @@ fn tree_layout(db: &Connection, obj: &Value) -> Result<Value> {
         for (name, value) in fields {
             let valid = match name.as_str() {
                 "visible" | "follow" => value.is_boolean(),
+                "deck" => valid_deck(value),
                 "width" => value.is_null() || value.as_u64().is_some_and(|w| (190..=560).contains(&w)),
                 "favorites" => value.as_array().is_some_and(|rows| rows.len() <= 24 &&
                     rows.iter().all(|v| v.as_str().is_some_and(|s| s.len() <= 4096 &&
@@ -116,7 +156,8 @@ fn display(db: &Connection, obj: &Value) -> Result<Value> {
         let entries = patch.as_object().ok_or_else(|| bad("布局设置无效"))?;
         for (name, value) in entries {
             let valid = match name.as_str() {
-                "top" | "rail" => value.is_boolean(),
+                "top" | "rail" | "restoreLayout" | "workspaceForest" => value.is_boolean(),
+                "forestMode" => matches!(value.as_str(), Some("theme" | "natural" | "dawn" | "day" | "dusk" | "night")),
                 "strength" => value.as_u64().is_some_and(|n| n <= 100),
                 "background" => matches!(value.as_str(), Some("off" | "ridge" | "wave")),
                 "tools" | "hiddenTools" => value.as_array().is_some_and(|v| v.len() <= 8 &&
@@ -208,6 +249,23 @@ pub(super) async fn handle(app: App, body: &[u8]) -> Result<Response> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deck_schema_never_stores_script_contents_or_commands() {
+        let mut deck = json!({"tree":{"axis":"x","ratio":0.45,
+            "a":{"tabs":["s1","c0"],"active":"c0"},
+            "b":{"tabs":["f:results/plot.pdf"],"active":"f:results/plot.pdf"}},
+            "order":["s1","c0"],"focus":"s1","solo":false,"zoom":{"f:results/plot.pdf":1.25}});
+        assert!(valid_deck(&deck));
+        for bad in [json!("f:../secret"),json!("f:/tmp/report"),json!("f:dir/.hidden"),json!("s2"),json!(""),json!("c0")] {
+            let mut altered = deck.clone();
+            altered["tree"]["b"] = json!({"tabs":[bad],"active":bad});
+            altered["zoom"] = json!({});
+            assert!(!valid_deck(&altered));
+        }
+        deck["tree"]["a"]["command"] = json!("echo unexpected");
+        assert!(!valid_deck(&deck));
+    }
 
     fn database() -> Connection {
         let db = Connection::open_in_memory().unwrap();

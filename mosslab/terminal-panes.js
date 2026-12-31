@@ -2,7 +2,7 @@
 
 // A layout contains references to existing tabs only. No cloning xterm, moving
 // its DOM, or reconnecting a PTY when two panes trade places.
-window.createTerminalPanes = function({screen, sessions, active, activate, launch, capacity,
+window.createTerminalPanes = function({screen, sessions, active, activate, launch, capacity, dock=()=>null, dockId,
                                       redraw, focus, status, title, canLaunchCodex}) {
   const trigger=$('termSplit'), menu=$('paneMenu');
   const gap=10, header=30, minWidth=245, minHeight=119;
@@ -84,6 +84,7 @@ window.createTerminalPanes = function({screen, sessions, active, activate, launc
     sessions.splice(index,0,s);
     s.tab.parentElement.insertBefore(s.tab,sessions[index+1]?.tab || null);
     s.tab.scrollIntoView({block:'nearest',inline:'nearest'});
+    dock()?.order?.(sessions.map(dockId));
   }
   function clearHints(){
     for(const s of sessions){
@@ -92,16 +93,18 @@ window.createTerminalPanes = function({screen, sessions, active, activate, launc
     }
   }
   function clearDrag(){
+    if(dragging?.dock)dragging.dock.dragEnd();
     dragging=null;
     clearHints();
   }
   function beginDrag(e,s,tab){
     if(!sessions.includes(s) || !e.dataTransfer)return;
-    dragging={s,tab};
+    dragging={s,tab,dock:dock()};
     e.dataTransfer.effectAllowed='move';
     // An in-memory identity is required at drop time. No path, command,
     // remote output or user-defined label is put on the system clipboard.
     e.dataTransfer.setData('application/x-mosslab-pane','pane');
+    if(dragging.dock)dragging.dock.drag(dockId(s),e);
   }
   function bindTab(s){
     const {button,tab}=s;
@@ -153,7 +156,7 @@ window.createTerminalPanes = function({screen, sessions, active, activate, launc
     return edges.length && edges[0][0]<.25?edges[0][1]:'center';
   }
   function paneDrop(e){
-    if(!dragging)return;
+    if(!dragging || dragging.dock)return;
     clearHints();
     const target=sessions.find(s=>s.surface.contains(e.target) || s.heading?.bar.contains(e.target));
     const source=dragging.s;
@@ -295,6 +298,8 @@ window.createTerminalPanes = function({screen, sessions, active, activate, launc
     refresh();
   }
   function open(){
+    const workspace=dock();
+    if(workspace)return workspace.split();
     const s=active(), leaf=find(s);
     if(!leaf)return;
     if(menu.matches(':popover-open')){dismiss();focus();return}

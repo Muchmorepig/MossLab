@@ -207,6 +207,42 @@ def check(page, link, folder):
     assert not errors, errors
 
 
+def check_layout(page, link, folder):
+    directory = folder / "workspace"
+    directory.mkdir()
+    (directory / "plot.py").write_text('print("editor")')
+    (directory / "output.md").write_text("# RESULT_VIEW")
+    (directory / "two.tsv").write_text("X\\tY\\n2\\t5\\n")
+    page.goto(link)
+    get = page.locator
+    get("#mtLocal").click()
+    get("#mtRoot").fill(str(directory))
+    get("#mtConnect").click()
+    for name in ("plot.py", "output.md", "two.tsv"):
+        get("#tree .remote-open").filter(has_text=name).click()
+    expect(get(".mt-deck .mt-file-pane")).to_have_count(3)
+    expect(get(".mt-deck .mt-strip")).to_have_count(3)
+    expect(get(".mt-deck .mt-script-source")).to_have_value('print("editor")')
+    get(".mt-tab-target").filter(has_text="output.md").click()
+    expect(get(".mt-file-pane:visible")).to_have_count(2)
+    expect(get("#fileView")).to_contain_text("RESULT_VIEW")
+    # Merge a file into a different group. A switch must flush even a pending save.
+    tab = get(".mt-tab-target").filter(has_text="output.md")
+    tab.drag_to(get(".mt-script-source"))
+    expect(get(".mt-script-source")).to_be_hidden()
+    expect(get(".mt-file-pane:visible")).to_have_count(2)
+    get("#mtSwitch").click()
+    get("#mtRecent .mt-recent").filter(has_text="workspace").first.click()
+    expect(get(".mt-file-pane")).to_have_count(3)
+    expect(get(".mt-script-source")).to_be_hidden()
+    expect(get(".mt-file-pane:visible")).to_have_count(2)
+    expect(get("#fileView")).to_contain_text("RESULT_VIEW")
+    expect(get("#termScreen .xterm")).to_have_count(0)
+    get(".mt-tab-target").filter(has_text="plot.py").click()
+    expect(get(".mt-script-source")).to_have_value('print("editor")')
+    print("PASS independent views, tab drag, per-directory restoration without automatic launch")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         folder, env = fixture(Path(tmp).resolve())
@@ -218,6 +254,7 @@ if __name__ == "__main__":
                 browser = pw.chromium.launch(channel="chrome", args=["--no-sandbox"])
                 try:
                     check(browser.new_page(), url, folder)
+                    check_layout(browser.new_page(), url, folder)
                     check_editor(browser.new_page(), url, folder)
                 finally:
                     browser.close()

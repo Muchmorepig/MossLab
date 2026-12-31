@@ -1,0 +1,215 @@
+'use strict';
+
+// All colours and geometry are bundled with the app. The clock is local:
+// there is no location request, network lookup or continuously animated scene.
+window.mossForest=(()=>{
+  const phases={
+    dawn:{
+      sky:['#b8d1cc','#eeeede','#f7f6ed'], haze:'#fff1c7ed', halo:'#fff8dccc',
+      disk:'#fffef0', mist:'#f5f6ea', stars:0, height:167,
+      ridges:['#bdcfc4','#a0bcb2','#84a9a0','#639086','#42756e','#285953','#1f4944','#103631']
+    },
+    day:{
+      sky:['#a0ccd7','#d9ebeb','#f2f7f0'], haze:'#fffddcbf', halo:'#fffff8d8',
+      disk:'#fffffd', mist:'#eaf6f6', stars:0, height:100,
+      ridges:['#b0d1c9','#98beb4','#7eaba8','#529689','#3d7c71','#256053','#164743','#103733']
+    },
+    dusk:{
+      sky:['#746886','#edaa83','#f5ce9d'], haze:'#ffb764e8', halo:'#ffda99df',
+      disk:'#fff0c7', mist:'#f8c099', stars:0, height:210,
+      ridges:['#cc9482','#b18178','#946e72','#755d68','#514e5a','#344454','#243641','#122936']
+    },
+    night:{
+      sky:['#122933','#315456','#96a99a'], haze:'#d0dfba43', halo:'#dae7ce54',
+      disk:'#e9f2db', mist:'#a1b7ad', stars:1, height:167,
+      ridges:['#526f70','#426361','#405f61','#2d5254','#24484a','#163837','#132e30','#0a2224']
+    }
+  };
+  const anchors=[
+    [0,'night'],[270,'night'],[360,'dawn'],[450,'dawn'],[570,'day'],
+    [960,'day'],[1050,'dusk'],[1125,'dusk'],[1215,'night'],[1440,'night']
+  ];
+  function mode(value) {
+    return ['theme','natural','dawn','day','dusk','night'].includes(value)?value:'theme';
+  }
+  function colors(value,dark,now=new Date(),reduce=false){
+    const choice=mode(value);
+    if(choice!=='natural')return phases[choice==='theme'?(dark?'night':'dawn'):choice];
+    const minute=now.getHours()*60+now.getMinutes();
+    const index=anchors.findIndex(([m])=>m>minute);
+    const [lo,a]=anchors[index-1],[hi,b]=anchors[index];
+    if(a===b||minute===lo)return phases[a];
+    const f=(minute-lo)/(hi-lo), t=f*f*(3-2*f);
+    if(reduce)return phases[t<.5?a:b];
+    const mix=(x,y)=>x+(y-x)*t;
+    const blend=(x,y)=>{
+      if(Array.isArray(x))return x.map((v,i)=>blend(v,y[i]));
+      if(typeof x==='number')return mix(x,y);
+      let hex='#';
+      for(let i=1;i<x.length;i+=2){
+        const part=color=>parseInt(color.slice(i,i+2),16);
+        hex+=Math.round(mix(part(x),part(y))).toString(16).padStart(2,'0');
+      }
+      return hex;
+    };
+    return Object.fromEntries(Object.keys(phases[a]).map(k=>[k,blend(phases[a][k],phases[b][k])]));
+  }
+
+  function draw(canvas,scene,dark){
+    const box=canvas.getBoundingClientRect(),w=box.width||canvas.parentElement.clientWidth,h=box.height||canvas.parentElement.clientHeight;
+    if(!w||!h)return;
+    const d=Math.min(2,window.devicePixelRatio||1,3000/w,2000/h), W=1024,H=592;
+    canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);
+    const c=canvas.getContext('2d'),ratio=w/h*H/W;
+    if(!c)return;
+    c.scale(canvas.width/W,canvas.height/H);
+    let seed=1298;
+    const alpha=(a,b)=>Math.round(a+(b-a)*scene.stars).toString(16).padStart(2,'0');
+    const rnd=()=> (seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296,
+    base=dark?'#121a1b':'#f6f8f5',
+    grad=(g,...stops)=>{stops.forEach((s,i)=>g.addColorStop(i/(stops.length-1),s));return g},
+    fill=(v)=>{c.fillStyle=v;c.fillRect(0,0,W,H)},
+    circle=(x,y,r,v)=>{c.beginPath();c.ellipse(x,y,r/ratio,r,0,0,Math.PI*2);c.fillStyle=v;c.fill()},
+    haze=(x,y,rx,ry,rgba)=>{c.save();c.translate(x,y);c.scale(rx,ry);c.fillStyle=grad(c.createRadialGradient(0,0,0,0,0,1),rgba,rgba.slice(0,7)+'00');c.fillRect(-1,-1,2,2);c.restore()};
+    fill(grad(c.createLinearGradient(0,0,0,410),...scene.sky));
+    haze(813,scene.height+12,288/ratio,280,scene.haze);
+    haze(813,scene.height,97/ratio,97,scene.halo);
+    circle(813,scene.height,34,scene.disk);
+    for(let i=0;i<94;i++){
+      const x=430+rnd()*595,y=rnd()*216;
+      if(scene.stars&&Math.hypot((x-813)*ratio,y-scene.height)>48){
+        c.globalAlpha=scene.stars*(.2+rnd()*.5);circle(x,y,.3+rnd()*.63,'#fafff3')
+      }
+    }
+    c.globalAlpha=1;seed=239811;
+    // Midpoint displacement adds rough stone edges at several scales.
+    const crags=(anchors,amp)=>{
+      const a=[];
+      function join(x,y,u,v){
+        if(u-x<1.3){a.push([x,y]);return}
+        const k=.38+.24*rnd(),s=x+k*(u-x),t=y+k*(v-y)+(rnd()+rnd()-1)*amp*Math.pow(u-x,.63);
+        join(x,y,s,t);join(s,t,u,v)
+      }
+      for(let i=2;i<anchors.length;i+=2)join(anchors[i-2],anchors[i-1],anchors[i],anchors[i+1]);
+      return a
+    };
+    // An uneven fir, with a bent leader and ragged layered boughs.
+    function fir(x,y,size){
+      c.save();c.translate(x,y+2);c.scale(size/Math.sqrt(ratio),size);
+      const wind=rnd()*.064-.032,spread=.128+rnd()*.091;
+      c.beginPath(); c.moveTo(-.012,.02);c.lineTo(wind,-1);c.lineTo(.014,.02);c.fill();
+      for(let side of [-1,1]){
+          c.beginPath();
+          for(let t=.04;t<.97;t+=.034+rnd()*.048){
+            const stem=wind*(1-t),l=spread*(.15+.92*t)*(.41+.81*rnd()),tilt=.025+.69*l;
+            c.moveTo(stem-side*.009,t-1-.041);
+            for(let i=1;i<=6;i++){
+              const k=i/6;c.lineTo(stem+side*l*k,t-1-.041+(tilt+.027)*k-(k*k)*.022-rnd()*.016)
+            }
+            for(let i=6;i>=0;i--){
+              const k=i/6;c.lineTo(stem+side*(l*k+.012*rnd()),t-1+tilt*k+rnd()*.045)
+            }
+          }
+          c.fill()
+      }
+      c.restore()
+    }
+    const ridges=[
+    [392,327,533,244,590,263,651,208,694,224,736,257,774,251,815,276,855,248,896,230,939,193,970,208,1028,158],
+    [388,251,469,231,541,267,590,260,655,298,683,284,714,302,768,321,809,296,873,282,905,265,935,264,994,211,1028,225],
+    [381,310,502,269,542,277,628,228,662,253,698,271,747,327,811,352,883,391,960,393,1028,414],
+    [400,369,511,342,582,397,642,411,730,385,778,363,813,355,863,316,909,304,941,286,975,292,1028,253],
+    [377,327,485,365,583,344,645,370,687,394,728,405,779,440,840,452,907,488,988,481,1028,469],
+    [373,547,575,515,666,481,729,488,811,451,875,429,959,372,1028,348],
+    [400,558,548,533,608,485,660,504,729,546,827,592,938,616,1028,660],
+    [420,636,618,658,782,599,858,553,917,530,955,505,1028,472]
+    ];
+    ridges.forEach((line,j)=>{
+      const path=crags(line,[1.2,.94,1.36,1,.81,.51,.45,.4][j]),ink=scene.ridges[j],sky=scene.mist;
+      c.fillStyle=ink;
+      c.beginPath();c.moveTo(380,H+120);for(const [x,y] of path)c.lineTo(x,y);
+      c.lineTo(1030,H+120);c.fill();
+      let next=0;
+      for(const [x,y] of path){
+        if(j<2||x<next)continue;
+        let s=[0,0,2.7,7,11,26,44,81][j]*(.37+.83*rnd())*(.84+.23*Math.sin(x/23));
+        if(j===7&&x>925)s*=1.3;
+        if(s<12){
+          c.beginPath();c.moveTo(x-s*.19,y+2);c.lineTo(x,y-s);c.lineTo(x+s*.22,y+2);c.fill()
+        }else fir(x,y,s);
+        next=x+.085*s+.118*s*rnd()
+      }
+      if(j===7){fir(888,548,94);fir(971,500,166);fir(1012,482,126);return}
+      let wash=grad(c.createLinearGradient(0,[225,283,253,302,379,403,475][j],0,[330,375,390,453,508,576,602][j]),sky+'00',sky+alpha(80,38),sky+alpha(187,98));
+      c.fillStyle=wash;c.fillRect(380,0,660,H);
+      for(let i=0;i<12;i++){
+        const x=476+rnd()*627,y=[265,302,339,392,448,541,592][j]+20*(rnd()-.5)+Math.sin(x/61+j)*16;
+        haze(x,y,80+rnd()*160,9+rnd()*39,sky+alpha(33,13))
+      }
+    });
+    const paper=canvas.ownerDocument.createElement('canvas');paper.width=paper.height=180;
+    const p=paper.getContext('2d'),pixels=p.createImageData(180,180);
+    for(let i=0;i<pixels.data.length;i+=4){
+      const n=rnd()>.5?255:0;pixels.data[i]=pixels.data[i+1]=pixels.data[i+2]=n;pixels.data[i+3]=rnd()*(dark?6:9);
+    }
+    p.putImageData(pixels,0,0);fill(c.createPattern(paper,'repeat'));
+    fill(grad(c.createLinearGradient(415,0,795,0),base,base+'ed',base+'a5',base+'39',base+'00'));
+  }
+
+  function mount(){
+    const home=$('mtHome'),landscape=$('mtForest'),panel=$('mtWorkspace');
+    const start=landscape.cloneNode(),live=landscape.cloneNode();
+    start.id='mtStartForest';live.id='mtLiveForest';
+    $('termScreen').after(live);
+    $('termStart').append(start);
+    const motion=window.matchMedia('(prefers-reduced-motion: reduce)');
+    let choice='theme',timer,frame;
+    const canvases=[landscape,start,live];
+    const previous=new WeakMap();
+    function paint(){
+      clearTimeout(timer);
+      const dark=['dark','night-flat','one-dark-pro'].includes(document.documentElement.dataset.theme);
+      const now=new Date(),scene=colors(choice,dark,now,motion.matches);
+      // Keep the launcher text on a solid, contrasting base throughout a
+      // transition. Never recolour the user's editor, terminal or MossLab.
+      const dim=choice==='theme'?dark:scene.stars>=.5;
+      home.classList.toggle('mt-dim',dim);
+      let visible=false;
+      for(const canvas of canvases){
+        if(!canvas.clientWidth||!canvas.clientHeight){
+          // A 4K launcher should not keep its backing store during a long
+          // terminal session. A resize notification repaints it on return.
+          if(previous.delete(canvas))canvas.width=canvas.height=1;
+          continue;
+        }
+        if(canvas.ownerDocument.hidden)continue;
+        visible=true;
+        const base=canvas===landscape?dim:dark;
+        const key=[canvas.clientWidth,canvas.clientHeight,window.devicePixelRatio,base,...scene.sky,scene.height].join('/');
+        if(previous.get(canvas)===key)continue;
+        draw(canvas,scene,base);
+        previous.set(canvas,key);
+      }
+      if(choice==='natural'&&visible){
+        timer=setTimeout(paint,60000-now.getSeconds()*1000-now.getMilliseconds()+20);
+      }
+    }
+    function schedule(){
+      cancelAnimationFrame(frame);
+      frame=requestAnimationFrame(paint);
+    }
+    const size=new ResizeObserver(schedule);
+    for(const canvas of canvases)size.observe(canvas);
+    window.addEventListener('mossthemechange',schedule);
+    motion.addEventListener('change',schedule);
+    document.addEventListener('visibilitychange',schedule);
+    window.addEventListener('focus',schedule);
+    return (time,workspace,strength)=>{
+      choice=mode(time);
+      panel.classList.toggle('mt-with-forest',workspace&&strength>0);
+      panel.style.setProperty('--mt-forest-opacity',String(strength*.0013));
+      schedule();
+    };
+  }
+  return {mount,mode,colors};
+})();

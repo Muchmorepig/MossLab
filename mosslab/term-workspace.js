@@ -237,7 +237,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
     if(!w.remoteFiles.canLeave())return;
     if((w.projectTerminal.connected()||w.remoteFiles.busy())&&
        !owner().confirm('关闭「'+name(s.target)+'」？该工作空间的普通终端及下载会中断。'))return;
-    w.remoteFiles.cancelTransfer();w.remoteFiles.closePreview(true);w.projectTerminal.leave();
+    w.mtDock?.unmount?.();w.remoteFiles.cancelTransfer();w.remoteFiles.closePreview(true);w.projectTerminal.leave();
     spaces.delete(s.target.id);
     s.view.remove();
     if(active===s.target.id)activate(primary.id);
@@ -285,6 +285,15 @@ function createTermWorkspace({frame, command, display, child, key}) {
     }
     const isRail=page==='rail',order=isRail?toolOrder():viewOrder();
     const channel=isRail?'hiddenTools':'hiddenSpaces',kind=isRail?'tools':'order';
+    const dock=win(visible()).mtDock;
+    if(!isRail && dock?.enabled){
+      const pick=document.createElement('div');pick.className='mt-presets';
+      for(const [mode,title] of [['four','四窗格'],['wide','下方终端'],['side','右侧预览'],['single','合并标签']]){
+        const apply=button(title,()=>{options.close();dock.preset(mode)});
+        apply.dataset.preset=mode;pick.append(apply);
+      }
+      list.append(pick);
+    }
     toggleLayout(isRail?'rail':'top',isRail?'显示左侧活动栏':'显示顶部工作空间标签');
     order.forEach((id,i)=>{
       const s=isRail?null:spaces.get(id);
@@ -388,7 +397,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
     frame.ownerDocument.removeEventListener('keydown',shortcut);
     for(const s of spaces.values())if(s.view){
       clearTimeout(s.timer);
-      if(s.ready){win(s).remoteFiles.cancelTransfer();win(s).remoteFiles.closePreview(true);win(s).projectTerminal.leave()}
+      if(s.ready){win(s).mtDock?.unmount?.();win(s).remoteFiles.cancelTransfer();win(s).remoteFiles.closePreview(true);win(s).projectTerminal.leave()}
       s.view.remove();
     }
     stage.hidden=false;
