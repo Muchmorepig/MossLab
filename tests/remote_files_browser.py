@@ -114,6 +114,10 @@ def check_file_toolbar(page, *, nas):
                 expect(row.locator("time[datetime]")).to_be_visible()
                 if not nas:
                     expect(row.locator(".tree-bytes")).to_have_text("3.0 MiB")
+                shots = os.getenv("MOSSLAB_OVERVIEW_SCREENSHOTS")
+                if shots and not nas and os.getenv("GITHUB_EVENT_NAME") == "pull_request":
+                    page.screenshot(path=os.path.join(shots, "mosslab-files.png"),
+                                    mask=[page.locator(".xterm-rows")])
                 path = row.locator(".remote-path")
                 path.focus()
                 expect(path).to_have_css("opacity","1")

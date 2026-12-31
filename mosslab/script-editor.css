@@ -24,6 +24,10 @@
   border-radius:0; color:inherit; background:transparent; outline-offset:-2px;
 }
 @media (forced-colors:none) {
+  #mtWorkspace .mt-script-view .mt-script-source:focus-visible {
+    outline:1px solid color-mix(in srgb,var(--ml-accent) 55%,var(--ml-paper));
+    outline-offset:-1px;
+  }
   :is(#fileView,[data-mt-field="fileView"]).mt-script-view .mt-script-paint:not([hidden]) + .mt-script-source {
     color:transparent; -webkit-text-fill-color:transparent; caret-color:var(--ml-accent);
   }

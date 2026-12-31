@@ -397,6 +397,26 @@ def check_layout(page, link, folder):
     script.click()
     expect(source).to_have_value('print("unsaved")')
     capture_layout(page, "workspace")
+    # Return the same live PTY below the editor. Exercise the real ANSI
+    # renderer with fixed text; never export prompts or shell history.
+    get("#mtLayout").click()
+    get("#mtOptions [data-preset=bottom]").click()
+    get("#termTabShell").click()
+    expect(source).to_have_value('print("unsaved")')
+    terminal = get("#termScreen .term-surface:visible")
+    assert terminal.bounding_box()["y"] > source.bounding_box()["y"]
+    terminal.locator("textarea").focus()
+    page.keyboard.type(r"printf '\033[2J\033[H\033[90mLocal  \033[33mworkspace\033[0m\n"
+                       r"\033[32m> \033[0mls\n\033[34mplot.py   plot.pdf   plot.svg   output.md   two.tsv\033[0m\n"
+                       r"\033[32m> \033[0m'; read -r response")
+    page.keyboard.press("Enter")
+    rows = terminal.locator(".xterm-rows")
+    expect(rows).to_contain_text("Local  workspace", timeout=10000, use_inner_text=True)
+    lines = ["Local  workspace", "> ls", "plot.py   plot.pdf   plot.svg   output.md   two.tsv", ">"]
+    if (os.getenv("GITHUB_EVENT_NAME") == "pull_request" and os.getenv("RUNNER_TEMP")
+            and rows.evaluate("el=>Array.from(el.children,r=>r.innerText.trim()).filter(Boolean)") == lines):
+        page.screenshot(path=Path(os.environ["RUNNER_TEMP"]) / "overview" / "mossterm-bottom.png")
+    page.keyboard.press("Enter")
     print("PASS independent views, tab drag, draft and PTY preservation, layout restore, SVG zoom")
 
 
