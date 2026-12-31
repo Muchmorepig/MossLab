@@ -97,6 +97,23 @@
 .chat-turn { margin:14px 0 24px; }
 .chat-turn:last-child { margin-bottom:12px; }
 .question { max-width:84%; width:fit-content; margin:0 0 14px auto; color:#204431; background:#e1eddb; white-space:pre-wrap; padding:9px 15px; border-radius:15px 15px 4px 15px; }
+.chat-turn:has(.chat-question-tools) .question { margin-bottom:2px; }
+.chat-question-tools { display:flex; gap:4px; justify-content:flex-end; margin-bottom:6px; }
+#chat .chat-question-tools button,#chatExperienceHint {
+  color:var(--ml-muted,#536d5d); background:transparent; border:0; font-size:13px; padding:4px 7px;
+}
+#chat .chat-question-tools button:hover,#chatExperienceHint:hover { background:var(--ml-hover,#e7f0e3); color:var(--ml-accent,#245839); }
+#chat #chatExperienceHint {
+  display:block; max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  margin-bottom:4px; text-align:left; color:var(--ml-accent,#245839); background:var(--ml-soft,#f3f5ef);
+}
+#chat #chatExperienceHint:hover { background:var(--ml-hover,#e7f0e3); }
+#experienceChoices { max-height:min(230px,30dvh); overflow:auto; }
+#experienceChoices .pick { align-items:flex-start; background:var(--ml-soft,#f3f5ef); border-radius:8px; padding:9px; }
+#experienceChoices .pick:has(:checked) { background:var(--ml-hover,#e5f0de); }
+#experienceChoices input { flex:none; margin:4px 2px 0; accent-color:var(--ml-primary,#305b43); }
+#experienceChoices span { white-space:pre-wrap; min-width:0; }
+#experienceTarget { overflow-wrap:anywhere; }
 .reply-info { display:flex; align-items:center; gap:4px; color:#45634c; font-size:13px; }
 .reply-info strong { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--ml-accent,#246141); margin-right:6px; }
 .copy-chat { display:inline-flex; align-items:center; gap:5px; flex:none; padding:5px 7px; font-size:13px; }

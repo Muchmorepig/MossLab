@@ -191,7 +191,18 @@ window.resultBook=(()=>{
       window.hypothesisHistory.related();
       const link=btn('关联假设',()=>window.hypothesisHistory.fromResult(r,link));
       link.id='resultHypothesis';bar.append(link);
-      if(!$('fileQuickPreview')?.open)window.evidenceReviews?.attachResult(r,detail,bar);
+      if(!$('fileQuickPreview')?.open){
+        window.evidenceReviews?.attachResult(r,detail,bar);
+        if(r.note?.trim()){
+          const capture=manual=>{
+            if(!valid(s))return;
+            dialog.close();
+            window.experience.extractResult(r,versions.at(-1).id,manual);
+          };
+          bar.append(btn('提炼经验',()=>capture(true)));
+          if(window.experience.canMarkResult())bar.append(btn('从备注学习',()=>capture(false)));
+        }
+      }
     }
     if(r.bound && authorized()){
       const check=btn('核对来源',async()=>{

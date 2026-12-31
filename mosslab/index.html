@@ -17,6 +17,7 @@
 <link rel="stylesheet" href="/research-workspace.css">
 <link rel="stylesheet" href="/hypothesis-history.css">
 <link rel="stylesheet" href="/evidence-reviews.css">
+<link rel="stylesheet" href="/experience.css">
 <main id="landing" class="landing">
   <button id="homePersonal" type="button" class="personal-trigger" aria-haspopup="dialog" aria-label="个人空间" title="个人空间">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20a7.5 6 0 0 1 15 0"/></svg><span class="pc-count" hidden></span>
@@ -204,6 +205,7 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-7-7 7 7 7-7"/></svg>
     </button>
     <div id="chatStatus" role="status"></div>
+    <button id="chatExperienceHint" type="button" aria-haspopup="dialog" aria-controls="contextDialog" hidden></button>
     <form id="chatForm">
       <textarea id="chatInput" rows="1" maxlength="12000" aria-label="向模型提问" placeholder="输入问题，Shift + Enter 换行"></textarea>
       <div class="chat-controls">
@@ -255,8 +257,8 @@
       <button id="projectMemoryTab" data-view="memory" role="tab" aria-controls="memory" tabindex="-1" aria-selected="false" aria-keyshortcuts="Alt+4">记忆与权限</button>
       <span class="project-group" aria-hidden="true">研究助理</span>
       <button id="projectReviewTab" data-view="review" role="tab" aria-controls="projectReview" tabindex="-1" aria-selected="false" title="查看判断变化与待确认的更新"><span>判断变化</span><span id="pendingCount" hidden></span></button>
+      <button id="projectExperience" type="button" role="tab" data-view="lessons" aria-controls="projectLessons" tabindex="-1" aria-selected="false"><span>研究经验</span><span id="lessonCount" hidden></span></button>
     </div>
-    <button id="projectExperience" type="button" aria-haspopup="dialog" title="打开个人空间中当前课题的研究经验">研究经验</button>
     <button id="projectValidation" type="button" title="在研究工作区查看验证方案">验证方案</button>
     <button id="projectPersonal" type="button" aria-haspopup="dialog">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>个人空间
@@ -446,6 +448,7 @@
     <div id="suggestionList"></div>
     </div>
   </div>
+  <div id="projectLessons" class="project-page" role="tabpanel" aria-labelledby="projectExperience" hidden></div>
   <div id="projectHistory" class="project-page" role="tabpanel" aria-labelledby="projectHistoryTab" hidden>
     <div class="project-intro"><h1>研究历程</h1><small>恢复会生成新版本，原记录保留。</small></div>
     <div id="historyList"></div><button id="moreProjectHistory" hidden>查看更早的记录</button>
@@ -1280,6 +1283,11 @@
   <label class="pick"><input id="includeHistory" type="checkbox"><span id="chatLimitHint">附带当前模型最近的对话（最多 6 轮）</span></label>
   <label class="pick"><input id="includeBrief" type="checkbox"><span id="briefLabel">已保存的课题概况</span></label>
   <label class="pick"><input id="includeMemory" type="checkbox"><span id="memoryLabel">课题记忆</span></label>
+  <section id="experienceSources" hidden>
+    <h3>研究经验</h3>
+    <small id="experienceTarget"></small>
+    <div id="experienceChoices"></div>
+  </section>
   <section id="personalSources" hidden>
     <div class="pc-source-heading"><h3>个人记忆</h3><button id="pickRelevant" type="button" hidden>选用推荐</button></div>
     <small id="personalInfo"></small>
@@ -1545,4 +1553,7 @@ draw();
 <script src="/project-home.js"></script>
 <script src="/hypothesis-history.js"></script>
 <script src="/evidence-reviews.js"></script>
+<script src="/experience-core.js"></script>
+<script src="/experience-view.js"></script>
+<script src="/experience.js"></script>
 <script src="/research-workspace.js"></script><script src="/shortcuts.js"></script></html>

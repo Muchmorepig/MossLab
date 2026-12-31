@@ -163,6 +163,8 @@ def run(folder, python):
             page.screenshot(path=Path(output) / "compact.png", animations="disabled")
             page.set_viewport_size({"width": 1280, "height": 800})
         get("#projectExperience").click()
+        expect(get("#projectLessons")).to_be_visible()
+        get('#projectLessons [data-go="legacy"]').click()
         expect(get("#pcFilter")).to_have_value("experience")
         expect(get("#pcProject")).to_have_value(str(pid))
         page.keyboard.press("Escape")

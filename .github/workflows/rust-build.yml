@@ -38,6 +38,11 @@ jobs:
         run: python tests/evidence_reviews_smoke.py
       - name: Check evidence review parity in the compatibility server
         run: python tests/evidence_reviews_smoke.py --python
+      - name: Check project experience, grants and one-turn chat consent
+        run: |
+          python tests/experience_smoke.py
+          python tests/experience_smoke.py --python
+          node --test tests/experience-core.test.js tests/experience-chat.test.js
       - name: Check local project folders, memory and recovery
         run: python tests/storage_smoke.py
       - name: Check Python compatibility for project archives
@@ -61,6 +66,8 @@ jobs:
           "$RUNNER_TEMP/tree-browser/bin/python" tests/hypothesis_browser.py --python
           "$RUNNER_TEMP/tree-browser/bin/python" tests/evidence_reviews_browser.py
           "$RUNNER_TEMP/tree-browser/bin/python" tests/evidence_reviews_browser.py --python
+          "$RUNNER_TEMP/tree-browser/bin/python" tests/experience_browser.py
+          "$RUNNER_TEMP/tree-browser/bin/python" tests/experience_browser.py --python
           "$RUNNER_TEMP/tree-browser/bin/python" tests/tree_browser.py
       - name: Keep the project overview fixture for visual review
         if: runner.os == 'Linux' && always() && github.event_name == 'pull_request'
@@ -95,6 +102,8 @@ jobs:
           & $python tests/hypothesis_browser.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $python tests/evidence_reviews_browser.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $python tests/experience_browser.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $python tests/windows_tree.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
