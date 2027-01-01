@@ -67,7 +67,13 @@ fn payload(obj: &Value, streaming: bool) -> Result<Value> {
         }
         messages.push(json!({"role": role, "content": content}));
     }
-    Ok(json!({"model": model, "messages": messages, "stream": streaming}))
+    let mut body = json!({"model": model, "messages": messages, "stream": streaming});
+    // Only the fixed, local agenda endpoint opts into Ollama JSON mode.
+    if !streaming && obj["agenda_json"] == true && obj["provider"] == "ollama"
+        && obj["base_url"] == "http://127.0.0.1:11434" {
+        body["format"] = json!("json");
+    }
+    Ok(body)
 }
 
 fn upstream(message: &'static str) -> Problem {
@@ -108,7 +114,8 @@ fn extract(data: &Value, ollama: bool, listing: bool) -> Result<Value> {
             if name.trim().is_empty() || name.chars().count() > 256 || name.chars().any(char::is_control) {
                 continue;
             }
-            if ollama && (item["remote_host"].as_str().is_some_and(|s| !s.is_empty()) || name.ends_with(":cloud")) {
+            if ollama && (item["remote_host"].as_str().is_some_and(|s| !s.is_empty())
+                || item["remote_model"].as_str().is_some_and(|s| !s.is_empty()) || name.ends_with(":cloud")) {
                 continue;
             }
             models.push(name);
@@ -193,4 +200,35 @@ pub(super) fn handle(path: &str, obj: &Value, stored: Option<&str>,
         return Err(upstream(REFLECTED));
     }
     Ok(json_response(StatusCode::OK, result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agenda_json_requires_fixed_local_ollama_and_explicit_opt_in() {
+        let mut obj = json!({
+            "provider":"ollama", "base_url":"http://127.0.0.1:11434", "model":"local",
+            "messages":[{"role":"user", "content":"fixture"}], "format":"unsafe", "tools":[{}]
+        });
+        assert!(payload(&obj, false).ok().unwrap().get("format").is_none());
+        obj["agenda_json"] = json!(true);
+        let body = payload(&obj, false).ok().unwrap();
+        assert_eq!(body["format"], "json");
+        assert!(body.get("agenda_json").is_none() && body.get("tools").is_none());
+        assert!(payload(&obj, true).ok().unwrap().get("format").is_none());
+        obj["provider"] = json!("openai");
+        assert!(payload(&obj, false).ok().unwrap().get("format").is_none());
+        obj["provider"] = json!("ollama");
+        obj["base_url"] = json!("https://example.invalid");
+        assert!(payload(&obj, false).ok().unwrap().get("format").is_none());
+    }
+
+    #[test]
+    fn ollama_list_omits_remote_aliases() {
+        let registry = json!({"models":[{"name":"local"}, {"name":"tagged:cloud"},
+            {"name":"hosted","remote_host":"https://example.invalid"}, {"name":"alias","remote_model":"other"}]});
+        assert_eq!(extract(&registry, true, true).ok().unwrap()["models"], json!(["local"]));
+    }
 }

@@ -8,6 +8,11 @@ const blankBrief = {direction:'', plan:'', datasets:'', revision:0};
 async function api(action, fields={}, project=active){
   const gen=epoch, data=await request('/api/research/'+action,{...fields,project});
   if(gen===epoch&&project===active&&data.storage_warning)showStorageWarning(data.storage_warning);
+  if(gen===epoch&&project===active&&(
+    ['brief','import','save-hypothesis'].includes(action) ||
+    (['results','hypothesis-history','evidence-reviews','experience','project-state'].includes(action)
+      && ['save','write','create','revise'].includes(fields.action))
+  ))window.studyAgenda?.changed();
   return data;
 }
 const btn = (name, fn) => { const b=textNode('button',name); b.type='button'; b.onclick=fn; return b };
