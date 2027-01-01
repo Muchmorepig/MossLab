@@ -3,7 +3,7 @@ const projectStartPanel = document.querySelector('#tabs [aria-current="page"]').
 let active = 0, epoch = 0, tab = projectStartPanel, brief = {}, documents = [], hypotheses = [];
 let projectFolder='', projectMemory='', memoryRevision=0, memoryDirty=false;
 let picked = new Set(), dirty = false, querySerial = 0;
-const panels = [...document.querySelectorAll('#tabs button')];
+const panels = [...document.querySelectorAll('#tabs button[data-panel]')];
 const blankBrief = {direction:'', plan:'', datasets:'', revision:0};
 async function api(action, fields={}, project=active){
   const gen=epoch, data=await request('/api/research/'+action,{...fields,project});
@@ -29,6 +29,7 @@ function submit(form, status, task){
 function choosePanel(section,view){
   if(window.mossTerm?.route(section))return;
   if(section==='overview')projectHome.show(view);
+  else projectHome.closeDesk();
 
   tab=section;
   if ($('reader').open) $('reader').hidden=$('reader').dataset.owner!==section;

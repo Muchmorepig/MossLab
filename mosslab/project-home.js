@@ -39,6 +39,7 @@ const projectHome=(()=>{
     const requested=next;
     next=next||view;
     if(!next)return;
+    closeDesk();
     view=next;
     for(const [key,id] of Object.entries(views))$(id).hidden=key!==next;
     $('projectSummaryTab').setAttribute('aria-controls',next==='edit'?'briefForm':'projectSummary');
@@ -122,19 +123,114 @@ const projectHome=(()=>{
     const heading=[...$('savedIdeas').querySelectorAll('h3')].find(h=>h.textContent===question);
     if(heading){heading.tabIndex=-1;heading.focus();heading.scrollIntoView({block:'center'})}
   }
-  function focusCard(label,version,title,text,action,open,item){
+  let primaryResult=null,figureKey='',inDesk=false,homeScroll=0;
+  function clearFigure(){
+    if(!figureKey)return;
+    window.studyFigures.dispose();
+    $('studyFigure').replaceChildren();
+    figureKey='';
+  }
+  function closeDesk(){
+    clearFigure();
+    if(!inDesk)return;
+    window.studyDesk.hide();
+    inDesk=false;
+    $('studyDesk').hidden=true;
+    $('studyOverview').hidden=false;
+    $('studyGo').removeAttribute('aria-current');
+    $('projectSummary').scrollTop=homeScroll;
+    window.mossStudy?.draw();
+  }
+  function openTerm(){
+    if(!window.mossTerm?.openProjectWorkspace?.())choosePanel('terminal');
+  }
+  function enterDesk(tab='notes'){
+    if(!active)return;
+    if(view!=='summary')show('summary');
+    if(!inDesk)homeScroll=$('projectSummary').scrollTop;
+    toggleMenu(false);
+    clearFigure();
+    inDesk=true;
+    $('studyOverview').hidden=true;
+    $('studyDesk').hidden=false;
+    $('studyGo').setAttribute('aria-current','page');
+    $('projectSummary').scrollTop=0;
+    window.studyDesk.show({host:$('studyDesk'),project:active,result:primaryResult,tab,
+      openTerm:$('terminalTab').hidden?null:openTerm,
+      onBack:()=>{show('summary');$('studyContinue').focus({preventScroll:true})}});
+  }
+  $('studyContinue').onclick=$('studyGo').onclick=()=>enterDesk();
+  $('studyDiscuss').onclick=()=>enterDesk('chat');
+  $('studyNotes').onclick=()=>enterDesk('notes');
+  $('studyPapers').onclick=()=>enterDesk('papers');
+  $('studyHistory').onclick=()=>show('history');
+  $('studyGallery').onclick=()=>{toggleMenu(false);$('allResults').click()};
+  $('studyRegister').onclick=()=>$('newResult').click();
+  $('studyTheme').hidden=!window.mossThemeCenter;
+  $('studyTheme').onclick=()=>window.mossThemeCenter?.open(document);
+  $('studyTerm').onclick=openTerm;
+  function setRail(collapsed){
+    $('overview').classList.toggle('study-compact',collapsed);
+    $('studyRail').setAttribute('aria-expanded',String(!collapsed));
+  }
+  $('studyRail').onclick=()=>setRail(!$('overview').classList.contains('study-compact'));
+  setRail(false);
+  function setFocus(on){
+    $('desk').classList.toggle('study-focus',on);
+    $('studyFocus').setAttribute('aria-pressed',String(on));
+  }
+  $('studyFocus').onclick=()=>setFocus(!$('desk').classList.contains('study-focus'));
+  document.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&!e.defaultPrevented&&!document.querySelector('dialog[open]')&&
+        !$('overview').hidden && $('desk').classList.contains('study-focus'))setFocus(false);
+  });
+  function focusCard(label,version,title,text,action,open){
     stat('focusLabel',label);stat('focusVersion',version);
     stat('focusTitle',title);$('focusTitle').title=title;
     stat('focusText',text);$('focusText').title=text;
-    stat('focusOpen',action);$('focusOpen').onclick=open;
+    stat('studySource',action);$('studySource').onclick=open;
+  }
+  function observation(item){
     const later=$('focusLater');
     later.hidden=!item;
     later.title='本次打开课题期间暂缓这条提醒，仍可在「MossLab 关注」中核对。';
     later.onclick=item?()=>{
-      snoozed.add(item.id);
-      updateAgenda();
+      snoozed.add(item.id);updateAgenda();
       $('focusOpen').focus({preventScroll:true});
     }:null;
+    $('studyClue').translate=!item;
+    stat('studyClue',item?.text||(!available?'暂时无法读取课题建议。':!data.enabled?
+      '自动整理已暂停。':data.suggestions.length?'本次已暂缓提醒，仍可查看待确认的记录。':
+      '新对话中明确的计划和决定，会先在这里等你核对。'));
+    stat('studyOrigin',item?[kinds[item.kind],item.source,date(item.createdAt)].filter(Boolean).join(' · '):'');
+    stat('focusOpen',item?'核对更新':'查看判断变化');
+    $('focusOpen').onclick=item?()=>startReview(item):()=>show('review');
+  }
+  function progress(results){
+    const events=[
+      ...results.slice(0,3).map(r=>({name:r.path.split('/').at(-1)+' · v'+r.version,time:r.created,
+        open:e=>window.resultBook.showRecord(r,e.currentTarget)})),
+      ...history.slice(0,3).map(h=>({name:versionName(h),time:h.created,open:()=>openVersion(h)}))
+    ].sort((a,b)=>Date.parse(b.time)-Date.parse(a.time)).slice(0,3);
+    const list=$('studyEvents');
+    list.replaceChildren();
+    for(const entry of events){
+      const row=btn('',entry.open);row.title=entry.name;row.translate=false;
+      row.append(textNode('span',entry.name),textNode('time',date(entry.time)));
+      list.append(row);
+    }
+    if(!events.length)list.append(btn('记录研究方向与计划',()=>$('editProjectBrief').click()));
+  }
+  function preview(results){
+    primaryResult=results.find(r=>window.studyFigures?.supports(r))||results[0]||null;
+    if(inDesk||view!=='summary')return;
+    const host=$('studyFigure'),supported=window.studyFigures?.supports(primaryResult);
+    const next=supported?JSON.stringify([primaryResult.project,primaryResult.id,primaryResult.version,
+      primaryResult.path,primaryResult.bound,primaryResult.fingerprint]):'';
+    host.hidden=!next;$('studyEmpty').hidden=!!next;
+    if(figureKey===next)return;
+    clearFigure();
+    if(next){window.studyFigures.mount(host,primaryResult);figureKey=next}
   }
   function updateAgenda(){
     if(!data||!active)return;
@@ -172,11 +268,11 @@ const projectHome=(()=>{
     stat('openQuestions',tracked.length?tracked.length+' 条假设':hypotheses.length+' 个问题');
     const pending=data.suggestions.find(item=>!snoozed.has(item.id));
     const recent=questions.values().next().value;
-    if(pending){
-      focusCard('待确认 · '+kinds[pending.kind],date(pending.createdAt),pending.text,pending.source,
-        '核对更新',()=>startReview(pending),pending);
-    }else if(recent){
-      focusCard('继续研究',recent.version,recent.title,recent.text,recent.action,recent.open);
+    observation(pending);
+    progress(results);
+    preview(results);
+    if(recent){
+      focusCard('当前问题',recent.version,recent.title,recent.text,recent.action,recent.open);
     }else if(plans.length){
       focusCard('当前研究计划','v'+brief.revision,plans[0].title,plans[1]?.title||'打开研究计划，查看或调整下一步安排。',
         '查看计划',()=>editPlan(plans[0]));
@@ -325,6 +421,10 @@ const projectHome=(()=>{
     for(const id of ['projectSummary','projectHistory','projectReview'])$(id).scrollTop=0;
   }
   function leave(){
+    closeDesk();setFocus(false);
+    $('studyEvents').replaceChildren();
+    $('studySource').onclick=null;
+    primaryResult=null;
     window.evidenceReviews?.leave();
     window.experience.leave();
     window.resultBook.leave();
@@ -639,6 +739,6 @@ const projectHome=(()=>{
     }catch(e){if(task===digest)stat('digestStatus','整理失败。'+e.message)}
     finally{if(task===digest)$('digestChoices').inert=$('digestModel').disabled=$('digestConnect').disabled=$('runDigest').disabled=false}
   };
-  return {open,leave,refresh,show,currentView:()=>view,saved,propose,learn,updateAgenda,editing:()=>$('reviewDialog').open||window.experience.editing(),
+  return {open,leave,refresh,show,closeDesk,currentView:()=>view,saved,propose,learn,updateAgenda,editing:()=>$('reviewDialog').open||window.experience.editing(),
     notes:()=>data?.notes||[],saveNotes:notes=>write(d=>({...d,notes}))};
 })();

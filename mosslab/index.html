@@ -76,12 +76,15 @@
     </svg>
     <svg class="home-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
   </button>
-  <strong id="deskName"></strong>
+  <span class="study-word" aria-hidden="true">Moss</span>
+  <button type="button" id="studyRail" aria-controls="projectSidebar" aria-label="切换侧栏" title="切换侧栏"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM9 4v16"/></svg></button>
+  <strong id="deskName" translate="no"></strong>
 </div>
 <nav id="tabs" aria-label="课题工作区">
   <button data-panel="overview" aria-current="page">
     <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 10h18M10 10v11"/></svg></span><span class="nav-label">课题</span>
   </button>
+  <button type="button" id="studyTerm" title="打开 MossTerm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM7 9l3 3-3 3M13 15h4"/></svg>MossTerm</button>
   <button data-panel="chat">
     <span class="nav-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 3V6a2 2 0 0 1 2-2ZM7 9h10M7 13h6"/></svg></span><span class="nav-label">对话</span>
   </button>
@@ -105,6 +108,8 @@
   <button id="deskFileSearch" type="button" hidden title="搜索课题文件 (Ctrl+Alt+P)" aria-label="搜索课题文件" aria-keyshortcuts="Control+Alt+P" aria-haspopup="dialog" aria-controls="fileSearchDialog">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
   </button>
+  <button type="button" id="studyTheme" aria-label="主题中心" title="主题中心"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3a9 9 0 1 0 8 10 7 7 0 1 1-8-10zM18 2v6M15 5h6"/></svg></button>
+  <button type="button" id="studyFocus" aria-label="专注模式" title="专注模式"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
   <button id="deskShortcuts" hidden type="button" class="shortcut-trigger" title="查看快捷键 (Ctrl+Shift+/)" aria-label="查看快捷键" aria-keyshortcuts="Control+Shift+/" aria-haspopup="dialog" aria-controls="shortcutDialog">
     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M6 12h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M9 15.5h6"/></svg>
   </button>
@@ -252,7 +257,11 @@
     <div id="projectTabs" role="tablist" aria-label="课题视图" aria-orientation="vertical">
       <span class="project-group" aria-hidden="true">当前课题</span>
       <button id="projectSummaryTab" data-view="summary" role="tab" aria-controls="projectSummary" aria-selected="true">概览<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 10h18M10 10v11"/></svg></button>
+      <button type="button" id="studyGo">研究桌面<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM3 9h18M14 9v11"/></svg></button>
       <button id="projectHistoryTab" data-view="history" role="tab" aria-controls="projectHistory" tabindex="-1" aria-selected="false">研究历程<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2"/></svg></button>
+      <button type="button" id="studyGallery">成果图册<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M15 8h1"/></svg></button>
+      <button type="button" id="studyPapers">文献库<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg></button>
+      <button type="button" id="studyNotes">研究笔记<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v12l-6 6H5zM13 21v-6h6M8 8h8M8 12h5"/></svg></button>
       <button id="projectMemoryTab" data-view="memory" role="tab" aria-controls="memory" tabindex="-1" aria-selected="false" aria-keyshortcuts="Alt+4">记忆与权限<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 3v18M12 8h4M12 12h3"/></svg></button>
       <span class="project-group" aria-hidden="true">研究助理</span>
       <button id="projectReviewTab" data-view="review" role="tab" aria-controls="projectReview" tabindex="-1" aria-selected="false" title="查看判断变化与待确认的更新"><span>判断变化</span><span id="pendingCount" hidden></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16l-4-4m4 14H4l4 4M4 7v4m16 6v-4"/></svg></button>
@@ -266,26 +275,64 @@
   <div class="project-content">
     <div id="projectStatus" role="status"></div>
     <div id="projectSummary" class="project-page" role="tabpanel" aria-labelledby="projectSummaryTab">
-      <div class="project-intro">
-        <div>
-          <h1 id="projectName"></h1>
-          <p id="overviewMeta"></p>
-        </div>
+      <div id="studyDesk" hidden></div>
+      <div id="studyOverview">
+      <section id="projectFocus" aria-labelledby="focusTitle">
+        <div id="studyHero">
+          <div class="study-scene" aria-hidden="true"><canvas></canvas></div>
+          <div class="study-copy">
+            <div class="study-kicker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3l7 7-5 1-4 5v3l-7-7h3l5-4zM9 15l-6 6"/></svg><span id="focusLabel"></span><i></i><span id="projectName"></span><small id="focusVersion"></small></div>
+            <h1 id="focusTitle" translate="no"></h1>
+            <p id="focusText" translate="no"></p>
+            <p id="overviewMeta" translate="no"></p>
+            <div class="study-actions">
+              <button id="studyContinue" class="primary" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM3 9h18M14 9v11"/></svg>继续研究</button>
+              <button id="studyDiscuss" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v13H9l-5 4zM8 10h8"/></svg>讨论问题</button>
+              <button id="studySource" type="button"></button>
+            </div>
+          </div>
         <div class="overview-tools">
           <button id="editProjectBrief" title="编辑概况"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12a2.83 2.83 0 0 1 4 4L8 20l-5 1zM14 6l4 4"/></svg><span>编辑概况</span></button>
           <button id="shareContext" type="button" aria-haspopup="dialog" aria-controls="contextShare" aria-label="共享给 Codex" title="共享给 Codex · 预览并发布到当前课题的 Linux 服务器">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-5 5 5-5 5 5M5 12H3v8h18v-8h-2"/></svg>
           </button>
         </div>
-      </div>
-      <section id="projectFocus" aria-labelledby="focusTitle">
-        <div class="project-title"><span id="focusLabel"></span><small id="focusVersion"></small></div>
-        <h2 id="focusTitle"></h2>
-        <p id="focusText"></p>
-        <div class="focus-actions">
-          <button id="focusOpen" type="button" class="primary"></button>
-          <button id="focusLater" type="button" title="本次打开课题期间暂缓提醒，仍可在 MossLab 关注中核对">暂缓提醒</button>
         </div>
+        <div class="study-columns">
+          <div id="studyLead">
+            <div id="studyFigure" hidden></div>
+            <div id="studyEmpty">
+              <h2>关键图表</h2>
+              <div class="study-empty-body">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M15 8h1"/></svg>
+                <strong>把第一份结果放到桌面上</strong>
+                <p>登记已有的图表或数据表，随时回看它对应的问题和版本。</p>
+                <button id="studyRegister" type="button">登记研究结果</button>
+              </div>
+            </div>
+          </div>
+          <aside class="study-progress">
+            <div class="project-title"><h2>研究进展</h2><button id="studyHistory" type="button">全部历程</button></div>
+            <div id="studyEvents"></div>
+            <section class="study-observation">
+              <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3c1 7 2 8 9 9-7 1-8 2-9 9-1-7-2-8-9-9 7-1 8-2 9-9zM19 2v6M16 5h6"/></svg>Moss 的观察</h3>
+              <p id="studyClue"></p>
+              <small id="studyOrigin" translate="no"></small>
+              <div class="focus-actions">
+                <button id="focusOpen" type="button"></button>
+                <button id="focusLater" type="button">暂缓提醒</button>
+              </div>
+            </section>
+          </aside>
+        </div>
+      </section>
+      <div class="study-below">
+      <section id="resultHome" aria-labelledby="homeResultLabel">
+        <div class="result-bar">
+          <h2 id="homeResultLabel">研究结果</h2>
+          <button type="button" id="allResults" class="result-link">查看全部</button>
+        </div>
+        <div id="recentResults"></div>
       </section>
       <section id="projectAgenda" aria-labelledby="agendaHeading">
         <div class="project-title">
@@ -297,13 +344,6 @@
           </div>
         </div>
         <div id="agendaList"></div>
-      </section>
-      <section id="resultHome" aria-labelledby="homeResultLabel">
-        <div class="result-bar">
-          <h2 id="homeResultLabel">研究结果</h2>
-          <button type="button" id="allResults" class="result-link">查看全部</button>
-        </div>
-        <div id="recentResults"></div>
       </section>
       <section id="projectResources">
         <div class="project-title">
@@ -333,6 +373,8 @@
           <button id="summarizeChat">整理近期对话</button>
         </section>
       </details>
+      </div>
+      </div>
     </div>
   <div id="projectReview" class="project-page" role="tabpanel" aria-labelledby="projectReviewTab" hidden>
     <div class="project-intro">
@@ -1546,7 +1588,13 @@ draw();
 <script src="/chat-view.js"></script><script src="/chat.js"></script><script src="/keybindings.js"></script><!--context-compat--><script src="/context-share.js"></script>
 <script>
   for(const id of ['shareContext','memoryShare','terminalShareContext'])$(id).onclick=()=>window.contextShare.open();
-</script><!--native-terminal--><script src="/project-suggestions.js"></script>
+</script><!--native-terminal-->
+<link rel="stylesheet" href="/study-language.css">
+<link rel="stylesheet" href="/study-home.css">
+<link rel="stylesheet" href="/study-figures.css">
+<link rel="stylesheet" href="/study-desk.css">
+<link rel="stylesheet" href="/study-term.css">
+<script src="/project-suggestions.js"></script>
 <script src="/research.js"></script>
 <script src="/results.js"></script>
 <script src="/project-home.js"></script>
@@ -1555,4 +1603,7 @@ draw();
 <script src="/experience-core.js"></script>
 <script src="/experience-view.js"></script>
 <script src="/experience.js"></script>
-<script src="/research-workspace.js"></script><script src="/shortcuts.js"></script></html>
+<script src="/research-workspace.js"></script>
+<script src="/study-figures.js"></script>
+<script src="/study-desk.js"></script>
+<script src="/shortcuts.js"></script></html>

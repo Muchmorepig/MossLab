@@ -1,9 +1,54 @@
 """Keep a local CSV and its script history connected to the project overview."""
 import hashlib
+import os
+import random
 from pathlib import Path
 import tempfile
 
 from playwright.sync_api import expect
+
+
+def matrix_fixture():
+    """A deterministic, strictly synthetic figure for the isolated test project."""
+    rng = random.Random(19)
+    columns = [f"{label}_{d}d" for label in ("A", "B") for d in (0, 1, 3, 6, 11, 20)]
+    lines = [",".join(["id", "module", *columns])]
+    for i, shape in enumerate(((6, 5, 4, 2, 1, 1), (1, 2, 6, 6, 2, 1),
+                               (1, 1, 2, 3, 5, 6), (1, 1, 2, 2, 6, 6)), 1):
+        for j in range(48):
+            name = "ML_EARLY" if (i, j) == (1, 0) else f"row_{i}_{j}"
+            other = (1, 1, 2, 2, 1, 1) if i == 4 else shape
+            data = [str(v + rng.randint(-1, 1)) for v in shape + other]
+            lines.append(",".join([name, f"M{i}", *data]))
+    return ("\n".join(lines) + "\n").encode()
+
+
+def check_figure(page):
+    panel = page.locator("#studyFigure")
+    panel.locator(".sf-load").click()
+    chart = panel.locator("canvas.sf-plot")
+    expect(chart).to_be_visible(timeout=12000)
+    # Select the fourth module in the heatmap. Its mean profile must have
+    # the labels from the registered CSV rather than example chart text.
+    box = chart.bounding_box()
+    chart.click(position={"x": box["width"] * .5, "y": box["height"] * .71})
+    expect(panel.locator(".sf-trend")).to_have_attribute("aria-pressed", "true")
+    assert chart.get_attribute("aria-label").startswith("M4 · A_0d")
+    panel.locator(".sf-heat").click()
+    panel.locator(".sf-thumb").click()
+    expect(panel.locator(".sf-thumb")).to_have_text("移除缩略图")
+    panel.locator(".sf-thumb").click()
+    expect(panel.locator(".sf-thumb")).to_have_text("保存缩略图")
+    panel.locator(".sf-enlarge").click()
+    viewer = page.locator("dialog.sf-dialog")
+    expect(viewer.locator("canvas.sf-plot")).to_be_visible()
+    output = os.environ.get("MOSSLAB_OVERVIEW_SCREENSHOTS")
+    if output:
+        Path(output).mkdir(exist_ok=True, parents=True)
+        viewer.screenshot(path=Path(output) / "study-heatmap.png", animations="disabled")
+    page.keyboard.press("Escape")
+    expect(viewer).to_have_count(0)
+    expect(chart).to_be_visible()
 
 
 def check_results(page, project):
@@ -15,7 +60,7 @@ def check_results(page, project):
         csv = folder / "ml-output.csv"
         script = folder / "ml-plot.R"
         samples = folder / "ml-samples.tsv"
-        csv.write_bytes(b"stage,count\nML_EARLY,1\n")
+        csv.write_bytes(matrix_fixture())
         samples.write_bytes(b"id\tstage\n1\tML_EARLY\n")
         old = b"threshold <- 1\n"
         new = b"threshold <- 2\n"
@@ -49,6 +94,7 @@ def check_results(page, project):
 
         home.click()
         expect(get("#recentResults")).to_contain_text(question)
+        check_figure(page)
         expect(get("#agendaList")).to_contain_text(question)
         get("#agendaList .agenda-row").filter(has_text=question).click()
         expect(get("#resultDetail")).to_contain_text(csv.name)

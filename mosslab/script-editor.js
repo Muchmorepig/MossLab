@@ -112,12 +112,16 @@ window.mossScriptEditor = (() => {
     let composing = false;
     function syncScroll() {
       lines.scrollTop = area.scrollTop;
+      view.style.setProperty?.('--mt-scroll-offset',area.scrollTop+'px');
       if (paint.hidden) return;
       paint.scrollTop = area.scrollTop;
       paint.scrollLeft = area.scrollLeft;
     }
     // Match the text viewport even when Windows reserves space for scrollbars.
     function align() {
+      if (area.clientWidth) {
+        lines.style.marginBottom = area.offsetHeight - area.clientHeight + 'px';
+      }
       if (!paint.hidden && area.clientWidth) {
         paint.style.marginRight = area.offsetWidth - area.clientWidth + 'px';
         paint.style.marginBottom = area.offsetHeight - area.clientHeight + 'px';
@@ -158,8 +162,10 @@ window.mossScriptEditor = (() => {
       hint.classList.toggle('mt-script-error',error);
     }
     function cursor() {
-      const prefix=area.value.slice(0,area.selectionStart);
+      const head=area.selectionDirection==='backward'?area.selectionStart:area.selectionEnd;
+      const prefix=area.value.slice(0,head);
       const count=prefix.split('\n').length;
+      view.style.setProperty?.('--mt-caret-row',String(count-1));
       position.textContent=count+' : '+(prefix.length-prefix.lastIndexOf('\n'));
     }
     function update() {
@@ -253,6 +259,8 @@ window.mossScriptEditor = (() => {
     s.discard=()=>drafts.delete(id);
     s.dispose=()=>{
       resize?.disconnect();
+      view.style.removeProperty?.('--mt-caret-row');
+      view.style.removeProperty?.('--mt-scroll-offset');
       pane?.removeAttribute('data-dirty');
       window.mossTerm?.scriptOutput?.(false);
       hint.classList.remove('mt-script-error');
@@ -269,8 +277,34 @@ window.mossScriptEditor = (() => {
       edit();
     });
     area.onselect=area.onkeyup=area.onclick=cursor;
+    // Escape then Tab releases focus for keyboard navigation. Changing
+    // indentation goes through the same draft and save guards as typing.
+    let releaseTab=false;
+    area.setAttribute('aria-description',area.ownerDocument.documentElement?.lang==='en'
+      ? 'Tab indents. Press Escape then Tab to leave the editor.'
+      : 'Tab 缩进。按 Esc 后再按 Tab 可离开编辑器。');
     area.onkeydown=e=>{
-      if (composing || e.isComposing || e.keyCode===229 || e.altKey || e.shiftKey || !(e.ctrlKey||e.metaKey) ||
+      if (composing || e.isComposing || e.keyCode===229)return;
+      if(e.key==='Escape'){releaseTab=true;return}
+      const leave=releaseTab;
+      if(e.key!=='Shift')releaseTab=false;
+      if(!leave&&!area.readOnly&&e.key==='Tab'&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+        e.preventDefault();e.stopPropagation();
+        const a=area.selectionStart,b=area.selectionEnd,code=area.value;
+        const indent=file.ext==='py'?'    ':'  ';
+        if(a===b&&!e.shiftKey)area.setRangeText(indent,a,b,'end');
+        else{
+          const l=a?code.lastIndexOf('\n',a-1)+1:0;
+          const r=b>a&&code[b-1]==='\n'?b-1:b;
+          const fragment=code.slice(l,r);
+          const next=e.shiftKey?fragment.replace(file.ext==='py'?/^(?: {1,4}|\t)/gm:/^(?: {1,2}|\t)/gm,''):
+            fragment.replace(/^/gm,indent);
+          area.setRangeText(next,l,r,'end');
+          if(a!==b)area.setSelectionRange(l,b+next.length-fragment.length);
+        }
+        edit();return;
+      }
+      if (e.altKey || e.shiftKey || !(e.ctrlKey||e.metaKey) ||
           !(e.code==='KeyS'||e.key==='Enter')) return;
       e.preventDefault();
       e.stopPropagation();

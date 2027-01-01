@@ -17,7 +17,7 @@ window.mossTerm=(()=>{
   const title=document.title, defaults={local:'',ssh:''};
   const moves=new Map();
   let target=null, popup=null, pending=null, parked=null, local=false, version=0;
-  let syncStyle, unlinkLocale, caption, busy=false;
+  let syncStyle, unlinkLocale, caption, busy=false, origin=null;
   const fields=serverCheck(host,root,'Term',$('mtStatus'),$('mtError'),
     [$('mtConnect'),$('mtLab'),$('mtSsh'),$('mtLocal'),$('mtCloseForm')]);
   const error=err=>{$('mtError').textContent=err.message};
@@ -183,8 +183,10 @@ window.mossTerm=(()=>{
     $('landing').hidden=false;
     loadProjects();
   };
-  $('mtSwitch').append($('backHome').querySelector('.moss-mark').cloneNode(true));
-  $('mtSwitch').onclick=()=>{
+  $('mtSwitch').prepend($('backHome').querySelector('.moss-mark').cloneNode(true));
+  $('mtSwitch').onclick=()=>leaveWorkspace(false);
+  $('mtReturnLab').onclick=()=>leaveWorkspace(true);
+  function leaveWorkspace(toLab){
     if(!spaces.canLeave()||!remoteFiles.canLeave())return;
     if(!target){
       parked=currentProject();
@@ -197,8 +199,10 @@ window.mossTerm=(()=>{
     if(remoteFiles.busy()&&!confirm('下载还在进行。确定切换工作目录？'))return;
     window.mtDock.unmount();
     remoteFiles.cancelTransfer();
-    remoteFiles.closePreview(true);projectTerminal.leave();unmount();showHome();
-  };
+    remoteFiles.closePreview(true);projectTerminal.leave();unmount();
+    if(toLab)$('mtLab').click();
+    else showHome();
+  }
   function move(node,destination){
     if(!node)return;
     if(!moves.has(node)){
@@ -294,7 +298,7 @@ window.mossTerm=(()=>{
       let origin;
       const blank=e=>{
         if(!e.isTrusted || e.button!==0 ||
-          e.target.closest('button,input,textarea,select,a,[draggable=true],#mtCaption,.mt-doc-tab,.session-tab'))return false;
+          e.target.closest('button,input,textarea,select,a,[draggable=true],#mtCaption,.mt-doc-tab,.session-tab,.mt-console-strip'))return false;
         return !!e.target.closest('#mtBar,.mt-top-line') ||
           (nested && e.target===scope && e.clientY<bar.getBoundingClientRect().height);
       };
@@ -366,6 +370,7 @@ window.mossTerm=(()=>{
     frame.hidden=terminal.hidden=server.hidden=false;
     caption=installCaption(display);
     $('mtDock').hidden=!!target;
+    $('mtReturnLab').hidden=!target||!!child;
     $('mtKind').textContent=p.local_shell?'本机':'SSH · '+p.host;
     $('mtPath').textContent=$('mtPath').title=p.root;
     if(!remoteFiles.previewing() && (!server.querySelector('#tree details') || page || nasPanel?.selected()))renderTree(page);
@@ -395,16 +400,40 @@ window.mossTerm=(()=>{
     unlinkLocale?.();unlinkLocale=null;
     if(popup)popup.querySelectorAll('dialog[open]').forEach(d=>d.close());
     for(const [node,mark] of [...moves].reverse())mark.replaceWith(node);
-    moves.clear();popup=null;target=null;
+    moves.clear();popup=null;target=null;origin=null;
     document.body.classList.remove('mt-only','mt-local');
     frame.hidden=server.hidden=true;
     document.title=title;
     if(returning)projectTerminal.dock.resume(returning.tree,returning.focus);
     if(close)closeDetached(win);
   }
+  // Inline switching borrows the live tree and PTYs, leaving the selected
+  // project view (including its open desk tab and scroll position) in place.
+  function openProjectWorkspace(){
+    if(popup){popup.defaultView.focus();return true}
+    if(pending||child||mounted()||!currentProject()?.root||$('desk').hidden)return false;
+    if($('termLive').classList.contains('expanded'))$('termFocus').click();
+    origin={
+      section:document.querySelector('#tabs [data-panel][aria-current="page"]')?.dataset.panel||'overview',
+      focus:document.activeElement,
+      scroll:$('projectSummary').scrollTop
+    };
+    mount();
+    return mounted();
+  }
   function dock(close=true){
-    unmount(close);choosePanel('terminal');
-    window.focus();projectTerminal.focusTerminal();
+    const back=origin;
+    unmount(close);
+    if(back?.section==='overview'){
+      projectTerminal.show('overview');
+      $('projectSummary').scrollTop=back.scroll;
+      window.focus();
+      (back.focus?.isConnected && back.focus!==document.body ? back.focus : $('studyTerm'))?.focus({preventScroll:true});
+      return;
+    }
+    choosePanel(back?.section||'terminal');
+    window.focus();
+    if(!back||back.section==='terminal')projectTerminal.focusTerminal();
   }
   $('mtDock').onclick=()=>dock();
   function detach(){
@@ -493,7 +522,7 @@ window.mossTerm=(()=>{
     $('landing').hidden=true;
     document.addEventListener('DOMContentLoaded',showHome,{once:true});
   }
-  return {command,display,element,route,scriptOutput,takeSpace:spaces.takeSpace,forwardTransfer:spaces.forwardTransfer,toggleZen:spaces.toggleZen,
+  return {command,display,element,route,openProjectWorkspace,scriptOutput,takeSpace:spaces.takeSpace,forwardTransfer:spaces.forwardTransfer,toggleZen:spaces.toggleZen,
     openLayout:spaces.openOptions,exitZen:spaces.exitZen,applyDisplay:spaces.applyDisplay,otherWork:spaces.otherWork,toggleTree:sidebar.toggle,previewPath:sidebar.previewPath,unmount,placeDialog,get target(){return target},
     get foreground(){return !mounted() || (!$('mtStage').hidden && !window.frameElement?.hidden)},
     get mounted(){return mounted()},get floating(){return !!popup}};

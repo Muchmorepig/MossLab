@@ -244,7 +244,6 @@
 #mtWorkspace .mt-top-line #termTabs .mt-doc-tab[data-dirty]:not(:hover,:focus-within) .mt-tab-x {font-size:0;opacity:1}
 #mtWorkspace .mt-top-line .session-tab span {min-width:0;overflow:hidden;text-overflow:ellipsis}
 #mtWorkspace .mt-top-line .session-tab small {font:11px/16px Consolas,monospace}
-#mtWorkspace .mt-top-line #termTabs > #termCodexGroup:not(:has([data-kind])) {order:1}
 #mtWorkspace .mt-doc-tab[data-insert=before] {border-left:2px solid var(--ml-accent)}
 #mtWorkspace .mt-doc-tab[data-insert=after] {border-right:2px solid var(--ml-accent)}
 #mtWorkspace .mt-top-line #termInline {flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}
@@ -258,7 +257,6 @@
 }
 @media(max-width:700px) {
   #mtWorkspace.mt-unified:not(.mt-top-off),#mtWorkspace.mt-unified:is(.mt-inside,:has(> .mt-child:not([hidden]))):not(.mt-top-off) {--mt-directory-size:clamp(78px,21vw,146px)}
-  #mtWorkspace .mt-top-line #termTabs > #termCodexGroup:not(:has([data-kind])),
   #mtWorkspace #termStatusBar .mt-file-meta {display:none}
   #mtWorkspace .mt-top-line #termTabs [data-kind] {padding-inline:5px 1px}
   #mtWorkspace .mt-top-line button {padding-inline:4px}
@@ -275,7 +273,7 @@
 }
 
 /* Codex launches from the rail. Running sessions stay in the shared tab strip. */
-#mtWorkspace.mt-unified .mt-top-line #termTabs > #termCodexGroup:not(:has([data-kind])) {display:none!important}
+#mtWorkspace.mt-unified .mt-top-line #termTabs #termCodexGroup:not(:has([data-kind])) {display:none!important}
 #mtRail #mtCodex {position:relative}
 #mtRail #mtCodex.mt-codex-live::after {
   content:"";position:absolute;right:3px;top:3px;width:6px;height:6px;

@@ -25,7 +25,11 @@ window.mtDock=(()=>{
   const empty=make('div','mt-folded-empty');
   empty.hidden=true;
   const openButton=button('打开 Shell','打开 Shell',()=>toggleTerminal());
-  empty.append(openButton);
+  const welcome=make('strong','mt-idle-name');
+  const idleTools=make('div','mt-idle-tools');
+  idleTools.append(openButton,button('Codex','Codex',()=>codexMenu()),
+    button('搜索文件','搜索文件',()=>$('mtSearch').click()));
+  empty.append(welcome,idleTools);
   layer.append(empty);
   const isFile=id=>id?.startsWith('f:');
   const isTerm=id=>/^[sc]\d$/.test(id);
@@ -160,7 +164,7 @@ window.mtDock=(()=>{
       else{
         render();
         const here=id?files.get(id).placeholder:empty;
-        here.firstChild.focus({preventScroll:true});
+        (here===empty?openButton:here.firstChild).focus({preventScroll:true});
       }
     }else{
       const active=current(terminals().active());
@@ -308,6 +312,9 @@ window.mtDock=(()=>{
     // by the detached workspace. Never replace or reconnect those sessions.
     const prior=terminals().snapshot();
     target=project;model=createMossLayout(prior);touched=changed=false;restoring=false;restore=true;
+    welcome.dir='auto';
+    welcome.textContent=project.id>0?project.name:project.root.split('/').filter(Boolean).at(-1)||'/';
+    welcome.title=project.root;
     ended.clear();reading.clear();readingChanged=folded=false;
     const prefs=writes.then(()=>window.mossTerm.command('tree-layout',project));
     readingReady=prefs.then(saved=>{
@@ -443,6 +450,15 @@ window.mtDock=(()=>{
   // time. Keep their click, keyboard, drag, accessibility and reconnect
   // handlers intact through a detach/return cycle.
   const line=make('div','mt-top-line'),meta=make('span','mt-file-meta');
+  // Keep session buttons in the same DOM branch through layout changes,
+  // including while dragging a tab. Only their visual placement changes.
+  const strip=make('div','mt-session-strip');
+  const fold=button('−','收起终端窗格',toggleTerminal,'mt-hide-console');
+  const layout=button('','工作空间与布局',()=>window.mossTerm.openLayout(),'mt-layout-shortcut');
+  layout.setAttribute('aria-haspopup','dialog');
+  layout.append($('termSplit').querySelector('svg').cloneNode(true));
+  const showTerm=button('','显示终端窗格',toggleTerminal,'mt-show-console');
+  showTerm.append($('mtSessions').querySelector('svg').cloneNode(true));
   const more=button('···','更多操作',()=>workspaceMenu(more),'mt-more');
   more.id='mtMore';more.setAttribute('aria-haspopup','true');
   const fileTools=button('···','文件树操作',()=>treeMenu(fileTools),'mt-tree-more');
@@ -470,14 +486,17 @@ window.mtDock=(()=>{
     $('termSessions').before(meta);
     borrow($('termTabs'),line);
     $('termTabs').setAttribute('aria-label','终端与文件');
-    $('termShellTabs').after(headers);
+    strip.append(...$('termTabs').children,fold);
+    // The comment left by borrow(termSessions) still marks the final slot.
+    $('termTabs').prepend(strip,headers);
     for(const name of ['termInline','termAlert','termCollapse'])borrow($(name),line);
-    line.append(more);
+    line.append(showTerm,layout,more);
     syncTools();
   }
   function releaseLine(){
     for(const id of ['mtTree','mtSearch'])if(!$('mtRail').contains($(id)))$('mtRail').append($(id));
-    fileTools.remove();headers.remove();meta.remove();
+    fileTools.remove();headers.remove();meta.remove();fold.remove();
+    strip.replaceWith(...strip.children);
     $('termTabs').setAttribute('aria-label','SSH 会话');
     while(origins.length){const [mark,node]=origins.pop();mark.replaceWith(node)}
     for(const s of sessions()){
@@ -619,6 +638,26 @@ window.mtDock=(()=>{
       [null,'终端设置',()=>$('termSettings').click()]
     ]);
   }
+  // A full-width console below the documents gets its own session strip.
+  // Small, side-by-side or freely mixed layouts keep the unified tab row.
+  function placeSessions(width){
+    const consoles=boxes.filter(b=>isTerm(b.id));
+    showTerm.hidden=!!consoles.length||!files.size;
+    const low=consoles.length===1&&consoles[0];
+    const below=!!low&&low.y>0&&low.w===width&&low.h>=162&&width>=410;
+    strip.classList.toggle('mt-console-strip',below);
+    fold.hidden=!below;
+    if(!below)return 0;
+    const origin=line.getBoundingClientRect(), deck=layer.getBoundingClientRect();
+    const height=36;
+    // The optional activity bar, parent frame and resizable directory all
+    // affect the origin. Measure the live deck rather than duplicating CSS.
+    strip.style.left=(deck.left-origin.left)+'px';
+    strip.style.top=(deck.top-origin.top+low.y)+'px';
+    strip.style.width=width+'px';
+    strip.style.height=height+'px';
+    return height;
+  }
   function render(){
     if(!target)return;
     const live=!$('termLive').hidden;
@@ -672,13 +711,15 @@ window.mtDock=(()=>{
       }
     }
     place(shown,0,0,width,height);
+    const stripHeight=placeSessions(width);
+    layer.classList.toggle('mt-multi-view',boxes.length>1);
     syncTabs(live);
     for(const [n,el] of handles)if(!bars.has(n)){el.remove();handles.delete(n)}
     for(const s of sessions()){
       const box=at.get(s.id);
       s.surface.hidden=!box||!live;
       s.surface.classList.toggle('mt-pane-focus',multi&&s.id===model.focus);
-      if(box){let [x,y,w,h]=box;rect(s.surface,x+10,y+7,w-16,h-12)}
+      if(box){let [x,y,w,h]=box;rect(s.surface,x+10,y+7+stripHeight,w-16,h-12-stripHeight)}
     }
     for(const [id,f] of files){
       const pane=f.viewer.pane,box=at.get(id);

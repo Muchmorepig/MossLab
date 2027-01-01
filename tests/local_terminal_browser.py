@@ -134,6 +134,8 @@ def check(page, link, folder):
     expect(get("#termResume")).to_have_attribute("title", "从本机 Codex 的会话列表中选择")
     expect(get("#mtBar #mtLayout")).to_have_count(0)
     expect(get("#mtSwitch .moss-mark")).to_be_visible()
+    expect(get("#mtReturnLab")).to_be_visible()
+    expect(get(".mt-layout-shortcut")).to_be_visible()
     expect(get("#termStart")).to_be_hidden()
     expect(get(".mt-start-tab")).to_have_count(0)
     get("#mtSessions").click()
@@ -506,14 +508,21 @@ def check_layout(page, link, folder):
     get("#termTabShell").click()
     expect(source).to_have_value('print("unsaved")')
     terminal = get("#termScreen .term-surface:visible")
+    expect(get(".mt-console-strip #termTabShell")).to_be_visible()
+    expect(get(".mt-console-strip .mt-hide-console")).to_be_visible()
     source.focus()
     page.keyboard.press("Control+Backquote")
     expect(terminal).to_have_count(0)
+    expect(get(".mt-console-strip")).to_have_count(0)
+    expect(get(".mt-show-console")).to_be_visible()
     expect(source).to_have_value('print("unsaved")')
     page.keyboard.press("Control+Backquote")
     expect(terminal).to_have_count(1)
     expect(source).to_have_value('print("unsaved")')
     assert terminal.bounding_box()["y"] > source.bounding_box()["y"]
+    strip = get(".mt-console-strip").bounding_box()
+    assert source.bounding_box()["y"] < strip["y"]
+    assert strip["y"] + strip["height"] <= terminal.bounding_box()["y"] + 1
     terminal.locator("textarea").focus()
     page.keyboard.type(r"printf '\033[2J\033[H\033[90mLocal  \033[33mworkspace\033[0m\n"
                        r"\033[32m> \033[0mls\n\033[34mplot.py   plot.pdf   plot.svg   output.md   two.tsv\033[0m\n"

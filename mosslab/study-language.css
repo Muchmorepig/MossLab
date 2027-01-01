@@ -1,0 +1,71 @@
+/* The theme centre owns the palette. All work surfaces and detached documents
+   take semantic values from it, including custom palettes and natural night. */
+:root {
+  --study-paper:var(--ml-paper,#fffefa);
+  --study-ink:var(--ml-ink,#1b352e);
+  --study-muted:var(--ml-muted,#536c62);
+  --study-rail:color-mix(in srgb,var(--ml-soft,#f3f6ef) 80%,var(--ml-base,#eef3ea));
+  --study-soft:var(--ml-hover,#e1ebdf);
+  --study-line:color-mix(in srgb,var(--ml-line,#d5dfd1) 78%,var(--study-paper));
+  --study-accent:var(--ml-accent,#245c48);
+  --study-serif:Georgia,"Songti SC","Noto Serif CJK SC","Source Han Serif SC",STSong,SimSun,serif;
+  --study-sans:"Segoe UI","PingFang SC","Microsoft YaHei UI","Noto Sans CJK SC",system-ui,sans-serif;
+  --study-mono:"Cascadia Code","SFMono-Regular",Consolas,"Liberation Mono",monospace;
+  --study-sidebar:clamp(202px,16vw,248px);
+  --study-bar:58px;
+  --study-radius:8px;
+}
+#landing,.desk-top,#overview,#chat,#templates,#research,#appSettings {
+  font-family:var(--study-sans);
+  --lab-rule:var(--study-line);
+  --lab-quiet:var(--study-muted);
+}
+#desk :is(#research,#templates,#projectReview,#projectHistory,#projectLessons,#briefForm,#memory) h1 {
+  font-family:var(--study-serif); letter-spacing:.025em;
+}
+#desk :is(#overview,#research,#chat,#templates) :is(button,a):focus-visible {
+  outline:2px solid var(--study-accent); outline-offset:2px;
+}
+#desk .desk-header :is(.study-word,#studyRail,#studyTerm,#studyTheme,#studyFocus) {display:none}
+@media(min-width:960px) {
+  #desk .desk-top {--row:var(--study-bar);--gutter:17px;--icon-size:17px;--symbol:17px;--action:34px}
+  #desk .desk-header .study-word {
+    display:block; font:600 25px/1 var(--study-serif); letter-spacing:-.045em;
+    color:var(--study-ink);padding-right:12px;
+  }
+  #desk:has(#overview:not([hidden])) .desk-header :is(#studyFocus,#studyRail),
+  #desk .desk-header #studyTheme {display:inline-flex;width:32px;height:32px}
+  #desk .desk-header #studyRail {margin-right:5px}
+  #desk .desk-header #studyFocus[aria-pressed=true] {background:var(--study-soft);color:var(--study-accent)}
+  #deskName {font-weight:500; font-size:13px}
+  #desk .desk-header #tabs button {border-radius:var(--study-radius)}
+  #desk .desk-header #tabs button[aria-current] {
+    background:var(--study-soft);color:var(--study-accent);box-shadow:none;
+  }
+}
+@media(min-width:1110px) {
+  :root:not([data-nav-icons=true]) #desk .desk-header #tabs:has(#terminalTab:not([hidden])) {
+    & #studyTerm {display:inline-flex;font-size:14px;padding-inline:13px;margin-right:8px}
+    & button[data-panel=overview] {padding-inline:13px}
+    & button[data-panel=overview] .nav-label {font-size:0;line-height:0}
+    & button[data-panel=overview] .nav-label::before {content:"MossLab";font:600 14px/20px var(--study-sans)}
+    & button[data-panel=chat] {border-left:1px solid var(--study-line);border-radius:0}
+  }
+}
+@media(min-width:880px) {
+  #landing:has(#mtLaunch:not([hidden])) {justify-items:start;padding-inline:clamp(60px,9vw,176px)}
+  #landing:has(#mtLaunch:not([hidden])) .start {width:min(46vw,510px)}
+  body:not(.mt-only) > #landing.mt-shared-bg > #mlHomeForest {
+    mask-image:linear-gradient(90deg,#0002,#0006 36%,#000 76%);
+    opacity:min(1,calc(2.35 * var(--mt-wall-strength)));
+  }
+}
+.study-scene {
+  display:none;position:absolute;inset:0;overflow:hidden;pointer-events:none;user-select:none;
+  opacity:min(1,calc(2.38 * var(--mt-wall-strength,.42)));
+  mask-image:linear-gradient(90deg,transparent 18%,#0001 37%,#000 78%);
+}
+.study-scene canvas {display:block;width:100%;height:100%}
+@media (forced-colors:none) and (not (prefers-reduced-transparency:reduce)) {
+  #desk.mt-shared-bg.mt-with-forest .study-scene {display:block}
+}
