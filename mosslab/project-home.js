@@ -13,6 +13,7 @@ const projectHome=(()=>{
     $('projectStatus').classList.toggle('error',error);
   };
   const menu=$('projectMenuToggle'),sidebar=$('projectSidebar');
+  for(const button of sidebar.querySelectorAll('button:not([title])'))button.title=button.textContent.trim();
   const narrow=matchMedia('(max-width:730px)');
   function toggleMenu(open,restore=false){
     menu.setAttribute('aria-expanded',String(open));
@@ -329,6 +330,8 @@ const projectHome=(()=>{
     const linked=recent && results.some(r=>r.question===recent.title);
     previewFigure(linked?results.filter(r=>r.question===recent.title):results);
     if(view==='gallery'&&clearGallery)gallery();
+    $('studyBriefLabel').hidden=!!recent;
+    $('studySource').classList.toggle('add-plan',!!brief.direction&&!recent&&!plans.length);
     if(recent){
       focusCard('当前问题',recent.version,recent.title,recent.text,recent.action,recent.open);
     }else if(plans.length){
@@ -336,7 +339,7 @@ const projectHome=(()=>{
         '查看计划',()=>editPlan(plans[0]));
     }else{
       focusCard('研究方向',brief.revision?'v'+brief.revision:'',brief.direction||'这项研究想回答什么问题？',
-        brief.direction?'写下下一步要做的比较或验证。':'从课题概况开始，记录研究方向、计划和已有数据。',
+        brief.direction?(brief.datasets?'':'写下下一步要做的比较或验证。'):'从课题概况开始，记录研究方向、计划和已有数据。',
         brief.direction?'添加计划':'编辑概况',()=>brief.direction?editPlan():$('editProjectBrief').click());
     }
     const meta=[brief.direction,brief.datasets].filter(Boolean).map(s=>s.split('\n')[0])

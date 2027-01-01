@@ -97,10 +97,14 @@
       <path d="M9 28c5.5-2.5 9-11 15.3-9.3 3.2.8 4.7 3.6 4.7 5.7-5.7 5.6-12.4 1.5-20 3.6Z"/>
     </svg>
     <svg class="home-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
+    <span class="study-word" aria-hidden="true">Moss</span>
   </button>
-  <span class="study-word" aria-hidden="true">Moss</span>
+  <button id="deskProjectPicker" type="button" popovertarget="deskProjects" aria-labelledby="deskName" title="当前课题">
+    <strong id="deskName" translate="no"></strong>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+  </button>
+  <div id="deskProjects" popover="auto" aria-label="已有课题"></div>
   <button type="button" id="studyRail" aria-controls="projectSidebar" aria-label="切换侧栏" title="切换侧栏"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM9 4v16"/></svg></button>
-  <strong id="deskName" translate="no"></strong>
 </div>
 <nav id="tabs" aria-label="课题工作区">
   <button data-panel="overview" aria-current="page">
@@ -294,6 +298,9 @@
       <button id="projectExperience" type="button" role="tab" data-view="lessons" aria-controls="projectLessons" tabindex="-1" aria-selected="false"><span>研究经验</span><span id="lessonCount" hidden></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21v-5C12 8 16 6 21 6c0 7-3 10-9 10Zm0-4C5 17 3 14 3 9c4 0 9 2 9 8Z"/></svg></button>
     </div>
     <button id="projectValidation" type="button" title="在研究工作区查看验证方案">验证方案<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><rect x="9" y="2" width="6" height="4" rx="1"/><path d="m8 13 3 3 5-6"/></svg></button>
+    <div class="study-rail-art" aria-hidden="true">
+      <div class="study-scene"><canvas></canvas></div>
+    </div>
     <button id="studyLanguage" type="button" aria-controls="studySpec" aria-haspopup="dialog">设计语言<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c5 0 0-6 4-6 7 0 7-12-4-12zM7 10v1M10 7v1M15 7v1M17 10v1"/></svg></button>
     <button id="projectPersonal" type="button" aria-haspopup="dialog">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>个人空间
@@ -308,7 +315,8 @@
         <div id="studyHero">
           <div class="study-scene" aria-hidden="true"><canvas></canvas></div>
           <div class="study-copy">
-            <div class="study-kicker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3l7 7-5 1-4 5v3l-7-7h3l5-4zM9 15l-6 6"/></svg><span id="focusLabel"></span><i></i><span id="projectName"></span><small id="focusVersion"></small></div>
+            <div class="study-kicker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3l7 7-5 1-4 5v3l-7-7h3l5-4zM9 15l-6 6"/></svg><span id="focusLabel"></span>
+              <i></i><span id="projectName"></span><span id="studyBriefLabel">课题概况</span><small id="focusVersion"></small></div>
             <h1 id="focusTitle" translate="no"></h1>
             <p id="focusText" translate="no"></p>
             <p id="overviewMeta" translate="no"></p>
@@ -334,7 +342,7 @@
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M15 8h1"/></svg>
                 <strong>把第一份结果放到桌面上</strong>
                 <p>登记已有的图表或数据表，随时回看它对应的问题和版本。</p>
-                <button id="studyRegister" type="button">登记研究结果</button>
+                <button id="studyRegister" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>登记研究结果</button>
               </div>
             </div>
           </div>

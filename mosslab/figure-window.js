@@ -49,8 +49,12 @@
     function post(p,data) {
       if (isCurrent(p)) p.channel.postMessage(data);
     }
+    function palette(){
+      const {theme,mossTerminalTone}=document.documentElement.dataset;
+      return {theme,tone:mossTerminalTone||'theme'};
+    }
     function display(p) {
-      post(p,{type:'show',root:p.project.root,theme:document.documentElement.dataset.theme,
+      post(p,{type:'show',root:p.project.root,...palette(),
         searchKey:window.mossKeys.label('fileSearch'),allowed,generation,state:p.state});
     }
     function focusParent(p) {
@@ -205,9 +209,11 @@
     setLayout(layout);
     $('figureLayout').onchange=e=>options.change(e.target.value);
     opener.onclick=()=>panel.hidden?show():close();
-    window.addEventListener('mossthemechange',()=>{
-      if(popup?.ready)post(popup,{type:'theme',theme:document.documentElement.dataset.theme});
-    });
+    function syncPalette(){
+      if(popup?.ready)post(popup,{type:'theme',...palette()});
+    }
+    window.addEventListener('mossthemechange',syncPalette);
+    document.addEventListener('moss-workbench-change',syncPalette);
     window.addEventListener('mosskeyschange',()=>{
       if(popup?.ready)post(popup,{type:'key',searchKey:window.mossKeys.label('fileSearch')});
     });
@@ -281,9 +287,11 @@
     });
     $('figureLayout').onchange=e=>send({type:'layout',value:e.target.value});
     channel.onmessage=({data:m})=>{
-      if(m.type==='theme'){
-        document.documentElement.dataset.theme=m.theme;
-        return;
+      if(m.type==='theme'||m.type==='show'){
+        const {dataset}=document.documentElement;
+        dataset.theme=m.theme||'';
+        dataset.mossTerminalTone=['pine','light'].includes(m.tone)?m.tone:'theme';
+        if(m.type==='theme')return;
       }
       if (m.type==='show'||m.type==='key') {
         searchKey=m.searchKey;
@@ -294,7 +302,6 @@
       if (m.type==='show') {
         root=m.root;
         generation=m.generation;
-        document.documentElement.dataset.theme=m.theme || '';
         $('startup').hidden=true;
         review.sync(true,m.allowed);
         review.show(m.state.path,m.state);

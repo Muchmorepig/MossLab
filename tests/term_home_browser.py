@@ -235,6 +235,7 @@ def check_theme_center(page, link):
     expect(page.locator("html")).to_have_attribute("data-moss-tone", tone)
     expect(page.locator("html")).to_have_attribute("data-theme", "light")
     page.locator("#landingSettings").click()
+    page.locator("[data-pref=appearance]").click()
     page.locator("#labThemes").click()
     expect(center).to_have_attribute("data-scene", palette_id)
     get("#mtDeleteTheme").click()

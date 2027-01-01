@@ -24,6 +24,7 @@ window.mtPreviewWindow = (() => {
     const theme=()=>{
       doc.documentElement.dataset.theme=source.documentElement.dataset.theme||'light';
       window.mossThemeCenter?.mirror(doc);
+      window.MossWorkbench?.mirror(doc);
     };
     theme();
     s.pendingStyles = 0;
@@ -38,7 +39,7 @@ window.mtPreviewWindow = (() => {
       doc.head.append(copy);
     }
     const observer = new MutationObserver(theme);
-    observer.observe(source.documentElement, {attributes:true, attributeFilter:['data-theme','data-moss-scene','data-moss-tone']});
+    observer.observe(source.documentElement, {attributes:true, attributeFilter:['data-theme','data-moss-scene','data-moss-tone','data-moss-presentation']});
     const detach=window.mossLocale?.attach(doc);
     return {disconnect(){observer.disconnect();detach?.()}};
   }

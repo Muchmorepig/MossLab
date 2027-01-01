@@ -58,9 +58,13 @@ def check_preview_controls(page):
         const rect = el.getBoundingClientRect();
         const view = el.querySelector('[data-mt-field=fileView]').getBoundingClientRect();
         const bar = el.querySelector('.file-heading').getBoundingClientRect();
-        return Math.abs(view.top - rect.top) < 2 && bar.top >= view.bottom - 1 &&
-            bar.bottom <= rect.bottom && bar.right <= rect.right;
-    }"""), "The preview toolbar obscures document content"
+        const floating = getComputedStyle(el.querySelector('.file-heading')).position === 'absolute';
+        const inside = bar.left >= rect.left && bar.right <= rect.right + 1 &&
+            bar.top >= rect.top && bar.bottom <= rect.bottom + 1;
+        return inside && Math.abs(view.top - rect.top) < 2 && (floating
+            ? bar.top < rect.top + 16 && view.bottom >= rect.bottom - 2
+            : bar.top >= view.bottom - 1);
+    }"""), "The toolbar must stay inside the preview and floating tools must not reserve a bottom row"
     menu.press("Enter")
     expect(pane.locator("[data-mt-field=fileDownload]")).to_be_visible()
     expect(pane.locator("[data-mt-field=fileFoot]")).to_be_visible()

@@ -139,6 +139,8 @@ def check_center(page, url, project, tmp):
         page.locator("#terminalTab").click()
         # The previous SSH probe may have cached a missing Codex.
         page.locator("#termStartSettings").click()
+        expect(page.locator("#pref-general")).to_be_visible()
+        page.locator("[data-pref=ssh]").click()
         page.locator("#termRecheckCodex").click()
         expect(page.locator("#termCodex")).to_be_enabled(timeout=20000)
         page.locator("#closeSettings").click()

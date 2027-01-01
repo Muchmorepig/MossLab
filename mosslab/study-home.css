@@ -6,24 +6,50 @@
 #overview .project-content>#projectSummary {
   max-width:none; padding:0; min-width:0; margin:0;
 }
-#projectSummary {--gutter:clamp(24px,3.15vw,66px);container:study-page / inline-size}
+#projectSummary {--gutter:clamp(24px,3.6vw,80px);container:study-page / inline-size}
 #studyOverview {min-height:100%;background:color-mix(in srgb,var(--study-paper) 94%,transparent)}
 #desk #projectSidebar {padding-inline:13px}
-#desk #projectSidebar button {border-radius:var(--study-radius);min-height:36px;gap:11px}
+#desk #projectSidebar button {border-radius:var(--study-radius);min-height:clamp(32px,4.1vh,46px);gap:11px}
 #desk #projectSidebar .project-group {font-weight:500;letter-spacing:.06em;margin-bottom:7px}
 #projectSidebar:has(#studyGo[aria-current]) #projectSummaryTab:not(:hover) {background:transparent;color:inherit;font-weight:400}
 #projectSidebar #studyGo[aria-current] {background:var(--study-soft);color:var(--accent);font-weight:600}
 #projectSidebar #projectPersonal {margin-top:0}
-#projectSidebar::before {content:"";order:1;flex:1 1 auto;pointer-events:none}
+#projectSidebar .study-rail-art {order:1;flex:1 1 auto;pointer-events:none}
 #desk #projectSidebar #projectPersonal {order:2;border-top:1px solid var(--edge);border-radius:0;min-height:46px}
 @media(min-width:731px) {
   #desk #overview {--rail:var(--study-sidebar)}
   #desk.mt-shared-bg #overview #projectSidebar {background:color-mix(in srgb,var(--side) 91%,transparent)}
-  #desk.mt-shared-bg.mt-with-forest #projectSidebar::before {
-    background:url('/scenes/fern-ink.webp') no-repeat 78% bottom / cover;
-    mask-image:linear-gradient(transparent,#000 70%,transparent);
-    opacity:calc(.65 * var(--mt-wall-strength));mix-blend-mode:multiply;
+  /* Reuse the hero's artwork, clock and opacity controls. Crop the clear
+     right edge of the landscape and fade it beneath the navigation. */
+  #desk #projectSidebar {isolation:isolate}
+  #desk #projectSidebar :is(#projectPersonal,#studyLanguage):not(:hover) {
+    background:color-mix(in srgb,var(--side) 78%,transparent);
   }
+  #projectSidebar .study-rail-art {position:relative;z-index:-1;margin-inline:-13px}
+  #projectSidebar .study-scene {
+    inset:auto 0 -85px; height:min(42vh,480px);
+    opacity:min(.84,calc(1.7 * var(--mt-wall-strength,.42)));
+    mask-image:linear-gradient(transparent 4%,#0002 28%,#000c 73%,#0001);
+  }
+  #projectSidebar .study-scene canvas {position:absolute;right:0;width:210%}
+  html[data-nav-icons=true] #desk #overview {
+    --rail:60px;
+    & #projectSidebar {padding-inline:9px}
+    & .study-rail-art {margin-inline:-9px}
+    & #projectSidebar .project-group {font-size:0;padding:0;border-bottom:1px solid var(--edge)}
+    & #projectSidebar .project-group:first-child {display:none}
+    & #projectSidebar button {
+      position:relative;justify-content:center;gap:0;min-height:40px;font-size:0;padding-inline:0;
+    }
+    & #projectSidebar button svg {width:18px;height:18px}
+    & #projectSidebar :is(#pendingCount,#lessonCount) {
+      position:absolute;right:1px;top:1px;font-size:10px;line-height:14px;padding-inline:3px;
+      color:var(--paper);background:var(--accent);border-radius:7px;
+    }
+  }
+}
+@media(max-width:730px) {
+  #projectSidebar .study-rail-art {display:none}
 }
 @media(min-width:960px) {
   #desk.study-focus #overview,#desk #overview.study-compact {grid-template-columns:minmax(0,1fr)}
@@ -38,7 +64,7 @@
 #projectSummary #projectFocus {padding:0;border:0;background:none;border-radius:0}
 #studyHero {
   display:flex;align-items:center;isolation:isolate;position:relative;
-  padding:clamp(24px,3.8vh,46px) var(--gutter);min-height:clamp(212px,28vh,288px);
+  padding:clamp(24px,3.8vh,46px) var(--gutter);min-height:clamp(252px,29.4vh,392px);
   background:linear-gradient(100deg,var(--study-paper) 16%,var(--study-rail));
   border-bottom:1px solid var(--study-line);
 }
@@ -50,31 +76,50 @@
   display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--sub);
   font:italic 14px/1.45 var(--study-serif);letter-spacing:.02em;
 }
+@media(min-width:601px) {
+  #overview .study-kicker #projectName,.study-kicker:has(#studyBriefLabel[hidden]):has(#focusVersion:empty) i {display:none}
+  #studyBriefLabel {color:var(--sub)}
+  #studyBriefLabel:not([hidden])+#focusVersion:not(:empty)::before {content:"· ";color:var(--sub)}
+}
+@media(max-width:600px) {
+  #studyBriefLabel {display:none}
+}
 #studyHero :is(#focusLabel,#focusVersion) {white-space:nowrap;flex:none}
 #studyHero #focusVersion {font-size:12px;opacity:.8}
 #overview #projectFocus #focusTitle {
   display:-webkit-box;margin:10px 0 7px;white-space:normal;overflow-wrap:anywhere;
-  font:600 clamp(25px,2.25vw,42px)/1.38 var(--study-serif);color:var(--study-ink);letter-spacing:.018em;
+  font:600 clamp(26px,2.45vw,47px)/1.44 var(--study-serif);color:var(--study-ink);letter-spacing:.045em;
 }
 #studyHero #focusText,#studyHero #overviewMeta {color:var(--sub);font-size:14px;line-height:1.65;margin:2px 0 0}
-#studyHero #overviewMeta {font-size:13px}
-.study-actions {display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:20px}
+#studyHero #overviewMeta {
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere;
+  white-space:normal;max-width:40em;font-size:clamp(14px,1.07vw,18px);
+}
+.study-actions {display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:clamp(20px,2.7vh,36px)}
 #studyHero .study-actions button,#studyRegister {
   display:inline-flex;align-items:center;gap:8px;border:1px solid var(--edge);background:var(--paper);
   border-radius:var(--study-radius);padding:8px 15px;font:500 14px/1.5 var(--study-sans);color:var(--study-ink);
 }
-#studyHero .study-actions #studyContinue {background:var(--accent);border-color:var(--accent);color:var(--paper)}
+#studyHero .study-actions #studyContinue {
+  background:var(--ml-primary,var(--accent));border-color:var(--ml-primary,var(--accent));color:var(--ml-on-primary,var(--paper));
+}
+#studyHero #studySource.add-plan::before {content:"+";font-size:16px;line-height:1}
+#studyHero #studySource.add-plan {gap:5px}
 #studyHero .study-actions #studySource,#studyHistory,#overview #focusOpen {
   color:var(--accent);background:transparent;font:500 13px/1.6 var(--study-sans);border:0;padding:5px;
 }
 #studyHero .study-actions button:hover,#studyRegister:hover {background:var(--study-soft)}
-#studyHero .study-actions #studyContinue:hover {background:color-mix(in srgb,var(--accent),var(--study-ink) 18%)}
+#studyHero .study-actions #studyContinue:hover {background:var(--ml-primary-hover,color-mix(in srgb,var(--accent),var(--study-ink) 18%))}
 #studyHero #studySource:hover,#studyHistory:hover,#overview #focusOpen:hover {text-decoration:underline;text-underline-offset:4px}
 #studyHero .overview-tools {
   position:absolute;top:16px;right:18px;display:flex;gap:3px;align-items:center;border-radius:8px;
-  background:color-mix(in srgb,var(--study-paper) 90%,transparent);
+  border:1px solid var(--study-line);padding:1px 3px;background:color-mix(in srgb,var(--study-paper) 90%,transparent);
 }
 #studyHero .overview-tools button {font-size:13px}
+#studyHero .overview-tools #shareContext {position:relative}
+#studyHero .overview-tools #shareContext::before {
+  content:"";position:absolute;left:-2px;height:14px;border-left:1px solid var(--study-line);
+}
 #studyOverview .study-columns,.study-below {
   padding:clamp(23px,3.5vh,42px) var(--gutter);display:grid;gap:clamp(22px,2.5vw,50px);
   grid-template-columns:minmax(0,1.63fr) minmax(290px,1fr);max-width:1720px;margin-inline:auto;
@@ -110,7 +155,7 @@
   display:flex;align-items:center;justify-content:center;flex-direction:column;padding:28px;
   background:linear-gradient(160deg,var(--study-rail),transparent);
 }
-#overview .study-empty-body svg {width:32px;height:32px;color:var(--accent);stroke-width:1.25;margin-bottom:14px}
+#overview .study-empty-body>svg {width:32px;height:32px;color:var(--accent);stroke-width:1.25;margin-bottom:14px}
 .study-empty-body p {color:var(--sub);font-size:14px;line-height:1.7;max-width:30em;margin:8px 0 17px}
 #studyOverview .study-below {grid-template-columns:minmax(0,1fr);border-top:1px solid var(--edge);padding-bottom:48px}
 #studyOverview .study-below .project-card h2 {font:600 15px/1.5 var(--study-sans)}
@@ -134,10 +179,6 @@
   .study-observation {padding:14px}
   .study-empty-body {padding:21px 14px;min-height:208px}
 }
-@media(forced-colors:active),(prefers-reduced-transparency:reduce) {
-  #desk #projectSidebar::before {background:none}
-}
-
 #desk #projectSidebar #studyLanguage {order:2;font-size:13px;color:var(--study-muted)}
 .study-history {display:grid;grid-template-columns:minmax(0,1.65fr) minmax(240px,1fr);gap:32px}
 .study-history aside {border-left:1px solid var(--study-line);padding-left:24px;align-self:start}

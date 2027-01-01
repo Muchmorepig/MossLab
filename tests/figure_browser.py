@@ -165,9 +165,13 @@ def check_figure(page, visible, project):
     detached.evaluate("canvas => window.themeCanvas = canvas")
     page.bring_to_front()
     page.locator("#deskSettings").click()
-    page.locator("[data-pref=general]").click()
+    page.locator("[data-pref=appearance]").click()
     theme = page.locator("#appTheme")
     original_theme = theme.input_value()
+    # Exercise the original six terminal palettes explicitly. The new pine
+    # default on a warm forest workspace is an independent preference.
+    tones = page.locator("#appSettings .pref-tones")
+    tones.locator("[data-tone=theme]").click()
     for name, background in (("one-dark-pro", "rgb(40, 44, 52)"),
                              ("night-flat", "rgb(22, 25, 29)"),
                              ("clear-light", "rgb(248, 250, 253)"),
@@ -192,11 +196,21 @@ def check_figure(page, visible, project):
         expect(popup.locator("#figureFit")).to_have_text("125%")
         assert detached.evaluate("c => c === window.themeCanvas")
         assert detached.evaluate(pixel) == [0, 0, 255, 255]
+    for tone, background in (("pine", "rgb(20, 38, 34)"), ("light", "rgb(241, 245, 237)"),
+                             ("theme", "rgb(32, 33, 31)")):
+        tones.locator(f"[data-tone={tone}]").click()
+        for surface in (page, popup):
+            expect(surface.locator("html")).to_have_attribute("data-moss-terminal-tone", tone)
+            expect(surface.locator("#termLive")).to_have_css("background-color", background)
+        expect(popup.locator("#figurePage")).to_have_value("2")
+        expect(popup.locator("#figureFit")).to_have_text("125%")
+        assert detached.evaluate("c => c === window.themeCanvas")
+        assert detached.evaluate(pixel) == [0, 0, 255, 255]
     theme.select_option(original_theme)
     expect(theme).to_be_enabled()
     page.locator("#closeSettings").click()
     popup.bring_to_front()
-    print("PASS six workspace and terminal palettes, detached theme sync, original PDF pixels")
+    print("PASS six original palettes, independent pine and warm white terminal, detached theme sync and PDF pixels")
     # Downloads stay with the main page, which owns the SSH file capability.
     with page.expect_download() as result:
         popup.locator("#figureDownload").click()

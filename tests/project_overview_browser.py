@@ -139,7 +139,7 @@ def run(folder, python):
         check_overview(page)
         if not python:
             get("#deskSettings").click()
-            get("[data-pref=general]").click()
+            get("[data-pref=appearance]").click()
             theme = get("#appTheme")
             expect(theme).to_be_enabled()
             original = theme.input_value()

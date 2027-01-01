@@ -2,7 +2,9 @@
 
 // A leaf selects one tab. Views and live PTYs are deliberately not part of
 // the model, so a layout operation cannot move, fork or restart a process.
-function createMossLayout(initial) {
+function createMossLayout(initial, preferredRatio=.6) {
+  const validRatio=n=>Number.isFinite(n)&&n>=.05&&n<=.95;
+  if(!validRatio(preferredRatio))preferredRatio=.6;
   const leaf = id => ({tabs:[id],active:id});
   const branch = (a,b,axis,ratio=.5) => ({a,b,axis,ratio});
   const isFile = id => id.startsWith('f:');
@@ -89,9 +91,10 @@ function createMossLayout(initial) {
     if(anchor)return move(id,anchor);
     // Reserve the lower part of the first group for a real terminal.
     // The dormant 'start' leaf is never painted or given its own tab.
-    const first=ids().find(t=>!isFile(t))||focus;
-    move(id,first,isFile(id)?'top':'bottom');
-    if(tree.axis==='y' && (tree.a===find(id)||tree.b===find(id)))tree.ratio=.63;
+    const added=leaf(id);
+    tree=isFile(id)?branch(added,tree,'y',preferredRatio):branch(tree,added,'y',preferredRatio);
+    solo=false;
+    select(id);
   }
   // Collapse a pane visually without altering split ratios, tab groups,
   // dormant sessions or their restore targets. Keep resize handles stable.
@@ -104,6 +107,33 @@ function createMossLayout(initial) {
     const a=visible(hidden,n.a),b=visible(hidden,n.b);
     if(!a||!b)return a||b;
     return a===n.a&&b===n.b?n:{...n,a,b,source:n};
+  }
+  // Keep independent file and terminal groups intact. Reproject a custom
+  // arrangement only when the user explicitly asks for a horizontal preset.
+  function rowSplit(){
+    if(tree.axis==='y' && leaves(tree.a).every(n=>n.tabs.every(isFile)) &&
+       leaves(tree.b).every(n=>n.tabs.every(t=>!isFile(t))))return tree;
+    return null;
+  }
+  function setPreferredRatio(ratio){
+    if(validRatio(ratio))preferredRatio=ratio;
+  }
+  function setRatio(ratio){
+    if(!validRatio(ratio))return;
+    preferredRatio=ratio;
+    solo=false;
+    if(rowSplit()){tree.ratio=ratio;return}
+    if(!ids().some(isFile)||ids().every(isFile))return;
+    function project(n,file){
+      if(n.tabs){
+        const tabs=n.tabs.filter(id=>isFile(id)===file);
+        if(!tabs.length)return null;
+        return {tabs,active:tabs.includes(n.active)?n.active:tabs[0]};
+      }
+      const a=project(n.a,file), b=project(n.b,file);
+      return a&&b?branch(a,b,n.axis,n.ratio):a||b;
+    }
+    tree=branch(project(tree,true),project(tree,false),'y',ratio);
   }
   function preset(mode) {
     const list=ids(), original=focus;
@@ -120,7 +150,7 @@ function createMossLayout(initial) {
     else if(['bottom','top','left','right'].includes(mode)){
       const docs=join(files,previews,'x',.52), first=mode==='top'||mode==='left';
       const axis=mode==='top'||mode==='bottom'?'y':'x';
-      const size=axis==='y' ? .63 : .55;
+      const size=axis==='y' ? preferredRatio : .55;
       tree=first?join(bottom,docs,axis,1-size):join(docs,bottom,axis,size);
     }
     else if(mode==='side')tree=join(join(files,bottom,'y',.57),previews,'x',.54);
@@ -151,7 +181,7 @@ function createMossLayout(initial) {
     if(order.some((id,i)=>id!==list[i]))deck.documents=order;
     return deck;
   }
-  return {leaves,ids,files,reorderFile,visible,find,add,remove,select,move,substitute,preset,order,serialize,
+  return {leaves,ids,files,reorderFile,visible,find,add,remove,select,move,substitute,preset,order,serialize,rowSplit,setRatio,setPreferredRatio,
     get tree(){return tree},get focus(){return focus},get solo(){return solo},
     maximize(id){if(find(id)){solo=!solo||id!==focus;select(id)}},
     unzoom(){solo=false}};
