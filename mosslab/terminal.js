@@ -179,6 +179,7 @@ window.projectTerminal = (() => {
       host:p?.host||'', root:p?.root||'', local:!!p?.local_shell,
       cwd:s?.ready && s.mode==='shell' && s.cwd || p?.root || '',
       name:s?.name||'', mode:s?.mode||'', state:s?.state||'idle',
+      cli:s?.cli||'',persistent:!!s?.persistent,wechat:!!s?.wechat,
       ready:!!s?.ready, ended:!!s?.ended
     };
   }
@@ -437,7 +438,7 @@ window.projectTerminal = (() => {
     const cliLabel={codex:'Codex',claude:'Claude Code',gemini:'Gemini CLI'}[session?.cli];
     $('termProgram').textContent = activeReport && !activeReport.blocked ? 'Codex · ' + activeReport.label :
       session?.ready && cliLabel ? cliLabel + (session.cli==='codex' && session.wechatConfigured ?
-        (session.wechat?' · 微信审批已接入':' · 微信审批未确认'):'') : '';
+        (session.wechat?' · 请核对 /hooks':' · 微信审批未确认'):'') : '';
     const p = currentProject();
     const label = $('termPeekLabel'), indicator = $('termPeekState');
     const action = $('termAction'), hint = $('termPeekKey');
@@ -470,7 +471,9 @@ window.projectTerminal = (() => {
       b.setAttribute('aria-pressed',String(s===session));
       b.dataset.state = needsAttention(s) ? 'attention' : s.ended ? s.state :
         s===session ? 'active' : s.backgroundOutput ? 'unread' : s.state;
-      b.title = tabName(s)+' · '+s.host+' · '+s.root+' · '+(program(s)?.label || (s.attention ? '待查看' : s.message))+
+      b.title = tabName(s)+' · '+s.host+' · '+(s.cwd||s.root)+
+        (s.persistent?' · tmux':'')+(s.cli==='codex'&&s.wechatConfigured?
+          (s.wechat?' · 已加载微信参数，请在 /hooks 核对信任':' · 微信审批未确认'):'')+' · '+(program(s)?.label || (s.attention ? '待查看' : s.message))+
         (s.backgroundOutput ? ' · 有新输出' : '')+' · '+hotkey(s)+' · 双击重命名 · 拖动或聚焦后 Alt+Shift+←/→ 排序 · 拖至窗格边缘分屏';
     }
     panes.refresh();
@@ -978,6 +981,7 @@ window.projectTerminal = (() => {
     if (s.scrollFrame) cancelAnimationFrame(s.scrollFrame);
     paneSize.unobserve(s.surface);
     s.links?.dispose();
+    for (const point of s.pendingDirectories || []) point.marker.dispose();
     s.beforeFit?.dispose();
     s.term?.dispose();
     s.heading?.bar.remove();
@@ -1449,6 +1453,7 @@ window.projectTerminal = (() => {
       surface:s.surface,
       visit:()=>term===s.term && visible(s) && sameTarget(s) ? s.visited : null,
       osc:()=>s.previewUri,
+      pending:s.pendingDirectories,
       open:(path,line,endLine)=>openOutputFile(s,path,line,endLine)
     };
   }
@@ -1587,6 +1592,23 @@ window.projectTerminal = (() => {
         if(data.length<=12288 && url.protocol==='file:' && !url.search && !url.hash &&
             path.length<=4096 && path.startsWith('/') && !/[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069\\]/.test(path))cwd=path;
       }catch{}
+      // Preserve the exact row even if the link provider is still loading.
+      // URL normalizes dot segments and backslashes. Never use a rewritten
+      // path as an origin for a project-relative preview.
+      let origin=null;
+      try {
+        const raw=/^file:\/\/[\w.-]*(\/[^?#\\]*)$/i.exec(data);
+        if (cwd && raw && decodeURIComponent(raw[1])===cwd) origin=cwd;
+      } catch {}
+      if (s.links) s.links.recordDirectory(origin);
+      else if (term.registerMarker) {
+        const pending=s.pendingDirectories??=[], buffer=term.buffer.active;
+        if (pending.at(-1)?.buffer!==buffer || pending.at(-1)?.cwd!==origin) {
+          if (pending.length>=64) pending.shift().marker.dispose();
+          const marker=term.registerMarker();
+          if (marker) pending.push({cwd:origin,buffer,column:buffer.cursorX,marker});
+        }
+      }
       if(cwd!==s.cwd){
         s.cwd=cwd;
         if(s===session){
@@ -1717,6 +1739,13 @@ window.projectTerminal = (() => {
           return;
         }
         const result = JSON.parse(event.data);
+        if (result.shellChoice) {
+          if(!sameTarget(s))return ws.close();
+          const question='这个工作空间已启用微信审批。要让新建的持久 Shell 在绑定根目录运行 codex 时也接入微信审批吗？确定后沿用审批设置，取消则保留手动命令原样。可在终端设置中更改。';
+          const enabled=panel.ownerDocument.defaultView.confirm(host+' · '+root+'\n'+(window.mossLocale?.t(question)??question));
+          if(present(s) && sameTarget(s))send(s,JSON.stringify({shellHook:enabled}));
+          return;
+        }
         if (result.image) imageReply(s,result.image);
         else if (result.foreground) {
           cancelImage(s);
@@ -1746,6 +1775,9 @@ window.projectTerminal = (() => {
           s.term.options.disableStdin = false;
           send(s, JSON.stringify({cols:s.term.cols, rows:s.term.rows}));
           state(s,'ready', s.persistent ? '已连接 · tmux' : '已连接');
+          if(intent==='attach' && s.persistent){
+            imageNotice('已接回原会话，仅恢复服务器保留的近期输出。');
+          }
           notifyTabs();
           const focused=panel.ownerDocument.activeElement;
           if (visible(s) && (focused===s.button || panel.contains(focused) ||

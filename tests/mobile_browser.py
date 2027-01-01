@@ -145,6 +145,8 @@ def check_mobile(page):
         loc("#mobileHistory summary").click()
         expect(loc("#mobileHistory")).to_contain_text("拒绝")
         wechat.check()
+        hook = loc("#mobileShellHook")
+        expect(hook).to_be_checked()
         expect(native).to_be_visible()
         expect(native).not_to_be_checked()
         expect(tasks).to_be_visible()
@@ -157,7 +159,7 @@ def check_mobile(page):
         expect(loc("#mobileSetup ol")).to_be_visible()
         save.click()
         expect(loc("#mobileNote")).to_contain_text("/hooks")
-        assert calls[-2]["action"] == "save" and not calls[-2]["native"] and not calls[-2]["tasks"]
+        assert calls[-2]["shellHook"] and calls[-2]["action"] == "save" and not calls[-2]["native"] and not calls[-2]["tasks"]
         assert calls[-1]["action"] == "status"
         assert state == {"persistent": True, "wechat": True}
         expect(quick).to_be_visible()

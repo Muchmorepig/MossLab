@@ -268,6 +268,34 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
     })
         .await
         .map_err(|_| INVALID)??;
+    // Existing bindings may predate shell integration. Only a new interactive
+    // shell should prompt. Never change a running pane, or infer consent from a
+    // pre-existing setting for the legacy launcher.
+    if shell_first && mode == "shell" && intent != "attach" && prefs.wechat {
+        if prefs.shell_hook.is_none() {
+            socket.send(Message::Text(json!({"shellChoice":true}).to_string().into()))
+                .await.map_err(|_| LOST)?;
+            let Some(Ok(Message::Text(answer))) = timeout(Duration::from_secs(120), socket.recv())
+                .await.map_err(|_| INVALID)? else { return Err(INVALID) };
+            let enabled = serde_json::from_str::<Value>(&answer).map_err(|_| INVALID)?
+                ["shellHook"].as_bool().ok_or(INVALID)?;
+            let db = app.db.clone();
+            let slot = prefs.slot.clone();
+            let request = v.clone();
+            prefs = tokio::task::spawn_blocking(move || {
+                target(&db, &request)?;
+                let conn = connection(&db).map_err(|_| INVALID)?;
+                conn.execute("INSERT OR IGNORE INTO shell_integration(slot,enabled) VALUES(?,?)",
+                    rusqlite::params![slot,enabled]).map_err(|_| INVALID)?;
+                let p = super::mobile::settings(&db, &request, false).map_err(|_| INVALID)?;
+                if p.slot != slot || p.shell_hook != Some(enabled) || !p.wechat {
+                    return Err("微信设置已更改，请重新打开 Shell。");
+                }
+                Ok(p)
+            }).await.map_err(|_| INVALID)??;
+        }
+        prefs.wechat = prefs.shell_hook == Some(true);
+    }
     let script = match v.get("script") {
         Some(spec) if mode == "shell" && !super::remote_files::unsafe_script_path(&root) => {
             Some(super::remote_files::script_spec(spec).map_err(|_| INVALID)?)

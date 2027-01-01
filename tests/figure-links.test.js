@@ -400,3 +400,82 @@ test('OSC 8 checks the bound absolute destination and rejects stale or deceptive
   assert.equal(click(label,ctrl),true);
   assert.deepEqual(opened,[['actual.R',10,13]]);
 });
+
+function reported(rows,tracking=false) {
+  const fixture=terminal(rows,120,tracking,false);
+  const {term,binding}=fixture, markers=[];
+  const normal=term.buffer.normal=term.buffer.active;
+  Object.assign(normal,{type:'normal',baseY:0,cursorY:0,cursorX:0});
+  term.registerMarker=()=>{
+    const b=term.buffer.active;
+    const marker={line:b.baseY+b.cursorY,isDisposed:false,
+      onDispose(f){ this.release=f; },
+      dispose(){ this.line=-1; this.isDisposed=true; this.release(); }};
+    markers.push(marker);
+    return marker;
+  };
+  function report(y,cwd,column=0) {
+    Object.assign(term.buffer.active,{cursorY:y-1,cursorX:column});
+    binding.recordDirectory(cwd);
+  }
+  return {...fixture,markers,normal,report};
+}
+
+test('Ctrl+click resolves each relative reference at its original OSC 7 directory',()=>{
+  const ctrl={ctrlKey:true};
+  const {report,links,click,opened,binding,markers}=reported([
+    'before.md', 'run.py:11', '[读图](./图%20A.pdf) data.xlsx', 'old.md new.md', 'run.py:11'
+  ],true);
+  report(2,root+'/子 目录/');
+  for (let i=0;i<100;i++) report(3,root+'/子 目录/');
+  report(4,root+'/after',7);
+  assert.equal(markers.length,2);
+  for (let y=1;y<=5;y++) for (const link of links(y)) {
+    assert.equal(click(link),false);
+    assert.equal(click(link,ctrl),true);
+  }
+  assert.deepEqual(opened,['before.md',['子 目录/run.py',11,null],'子 目录/图 A.pdf','子 目录/data.xlsx',
+                           '子 目录/old.md','after/new.md',['after/run.py',11,null]]);
+  binding.dispose();
+  assert.ok(markers.every(m=>m.isDisposed));
+});
+
+test('directory markers follow reflow and trimming, without leaking between xterm buffers',()=>{
+  const ctrl={ctrlKey:true};
+  const {term,report,normal,links,click,opened,markers}=reported(['x.md','x.md','x.md','x.md','x.md']);
+  report(1,root+'/first');
+  report(3,root+'/second');
+  markers[1].line=3;
+  click(links(3)[0],ctrl);
+  click(links(4)[0],ctrl);
+  normal.baseY=1;
+  markers[0].dispose();
+  markers[1].line--;
+  click(links(1)[0],ctrl);
+  click(links(3)[0],ctrl);
+  term.buffer.active={...normal,type:'alternate',baseY:0};
+  click(links(1)[0],ctrl);
+  report(1,root+'/tui');
+  click(links(1)[0],ctrl);
+  term.buffer.active=normal;
+  click(links(1)[0],ctrl);
+  assert.deepEqual(opened,['first/x.md','second/x.md','first/x.md','second/x.md',
+                           'second/x.md','tui/x.md','first/x.md']);
+});
+
+test('out-of-workspace reports cannot rebase relative links or alter absolute and OSC 8 targets',()=>{
+  for (const cwd of ['/elsewhere',root+'-other',root+'/.ssh',root+'/bad/..',null]) {
+    const {report,links,click,opened,state}=reported([
+      'secret.md', root+'/absolute.pdf', 'file://'+root+'/file.md', '../test.md'
+    ]);
+    report(1,cwd);
+    assert.deepEqual(links(1),[]);
+    assert.deepEqual(links(4),[]);
+    click(links(2)[0],{ctrlKey:true});
+    click(links(3)[0],{ctrlKey:true});
+    const label={range:{start:{x:1,y:1},end:{x:9,y:1}},activate(){}};
+    state.hover={uri:'file://'+root+'/target.md#L3',range:label.range};
+    click(label,{ctrlKey:true});
+    assert.deepEqual(opened,['absolute.pdf','file.md',['target.md',3,null]]);
+  }
+});

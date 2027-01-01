@@ -162,6 +162,40 @@ class ShellIntegration(unittest.TestCase):
             self.assertEqual(t.until(), 0)
 
     @unittest.skipUnless(fixture.TMUX, 'tmux required')
+    def test_new_shell_never_takes_over_existing_panes(self):
+        with self.connect() as first:
+            original = first.event("channel")
+            first.until(b"MS-shell>")
+            first.send(b"export SAMPLE=stable; codex\r")
+            first.until(b"fixture-cli-ready")
+            record, = self.host.records("cli.jsonl")
+            self.check_route(record, "attached")
+            # A second client can view the same instance without changing
+            # routing when only one of the two detaches.
+            with self.connect(original["instance"]) as viewer:
+                self.assertEqual(viewer.event("channel")["instance"], original["instance"])
+                self.check_route(record, "attached")
+            self.check_route(record, "attached")
+        self.check_route(record, "detached")
+        with self.connect() as fresh:
+            info = fresh.event("channel")
+            self.assertEqual(info["lane"], 1)
+            self.assertNotEqual(info["instance"], original["instance"])
+            self.check_route(record, "detached")
+            fresh.until(b"MS-shell>")
+            fresh.send(b"exit 0\r")
+            self.assertEqual(fresh.until(), 0)
+        with self.connect(original["instance"]) as last:
+            last.event('foreground', lambda e: e['cli'] == 'codex')
+            self.check_route(record, "attached")
+            last.output = b""
+            last.send(b"q")
+            last.until(b"MS-shell>")
+            last.send(b"exit 0\r")
+            self.assertEqual(last.until(), 0)
+        self.assertEqual(len(self.host.records("cli.jsonl")), 1)
+
+    @unittest.skipUnless(fixture.TMUX, 'tmux required')
     def test_shell_codex_detach_and_resume(self):
         with self.connect() as first:
             channel = first.event('channel')

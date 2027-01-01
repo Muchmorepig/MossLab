@@ -78,7 +78,7 @@ def session_diagnostic(root, slot):
     except (OSError, RuntimeError, TypeError, ValueError):
         return unknown
 
-    enabled, disabled, uncertain = [], [], []
+    enabled, disabled, uncertain, configured, plain = [], [], [], [], []
     deadline = time.monotonic() + 1.2
     for lane in range(5):
         label = "Codex " + str(lane + 1) if lane else "主会话"
@@ -97,12 +97,15 @@ def session_diagnostic(root, slot):
             # Read exactly one marker from the original server. Attaching a
             # client with new settings cannot change an existing Codex process.
             args = [tmux, "-S", str(sock), "display-message", "-p", "-t", "=" + name + ":",
-                    "#{session_name} #{MOSSLAB_WECHAT}"]
+                    "#{session_name} #{MOSSLAB_WECHAT} #{MOSSLAB_SHELL}"]
             reply = subprocess.run(args, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                    stderr=subprocess.DEVNULL, timeout=min(left, 0.4), check=True)
-            if reply.stdout == (name + " 1\n").encode("ascii"):
+            info = reply.stdout.decode("ascii", "replace").split()
+            if info[:1] == [name] and info[1:] in (["1","1"], ["0","1"]):
+                (configured if info[1] == "1" else plain).append("主会话" if not lane else "会话 " + str(lane+1))
+            elif info in ([name, "1"], [name, "1", "0"]):
                 enabled.append(label)
-            elif reply.stdout == (name + " 0\n").encode("ascii"):
+            elif info in ([name, "0"], [name, "0", "0"]):
                 disabled.append(label)
             else:
                 uncertain.append(label)
@@ -110,6 +113,10 @@ def session_diagnostic(root, slot):
             uncertain.append(label)
 
     notes = []
+    if configured:
+        notes.append("、".join(configured) + "已配置 Shell 集成。请在绑定目录启动 Codex，并在 /hooks 核对审批钩子。")
+    if plain:
+        notes.append("、".join(plain) + "未配置 Shell 集成。更改设置后需新建 Shell。")
     if disabled:
         notes.append("、".join(disabled) + "未带微信启动参数。请在当前操作完成后 /exit，再继续该会话。")
     if enabled:

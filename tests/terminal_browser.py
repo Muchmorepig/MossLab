@@ -442,6 +442,25 @@ def check_windows_terminal(page, tmp, close_native):
     expect(rows).to_contain_text("codex-ready")
     expect(page.locator("#termTabShell")).to_have_attribute("data-cli", "codex")
     expect(page.locator(".shell-close")).to_have_accessible_name("关闭 Shell 1")
+    # Resolve the asynchronous clipboard read only after a replacement Codex
+    # has appeared in this very tab. Neither job should receive the old file.
+    page.evaluate("""() => {
+        const item = {types:['image/png'], getType:()=>new Promise(resolve=>{
+            window.releaseTestImage = () => resolve(new Blob(['stale'], {type:'image/png'}));
+        })};
+        Object.defineProperty(navigator, 'clipboard', {
+            configurable:true, value:{read:async()=>[item]}
+        });
+    }""")
+    try:
+        page.keyboard.press("Control+Shift+v")
+        page.wait_for_function("typeof window.releaseTestImage === 'function'")
+        page.keyboard.type("x")
+        expect(rows).to_contain_text("new-codex-ready")
+        page.evaluate("window.releaseTestImage()")
+        expect(page.locator("#termImageStatus")).to_be_hidden()
+    finally:
+        page.evaluate("() => { delete navigator.clipboard; delete window.releaseTestImage; }")
     paste_windows_fixture(page)
     expect(rows).to_contain_text("image-pasted", timeout=15000)
     print("PASS WebView2 verified CLI, image paste and targeted insertion over Windows OpenSSH", flush=True)

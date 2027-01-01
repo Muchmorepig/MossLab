@@ -141,9 +141,12 @@ async def serve(tmp):
             assert command == b"codex\r"
             control(foreground=dict(cli="codex", hooked=False, generation=1))
             output(b"\x1b[?2004hcodex-ready\r\n")
+            assert await read_input() == b"x"
+            control(foreground=dict(cli="codex", hooked=False, generation=2))
+            output(b"new-codex-ready\r\n")
             probe = json.loads(await read_input(control=True))["image"]
             number = probe["id"]
-            assert type(number) is int and number > 0 and probe == {"id": number, "probe": True, "generation": 1}
+            assert type(number) is int and number > 0 and probe == {"id": number, "probe": True, "generation": 2}
             control(image=dict(id=number, ready=True))
             image = json.loads(await read_input(control=True))["image"]
             assert image == dict(id=number, offset=0, data=WINDOWS_PASTE_PNG,

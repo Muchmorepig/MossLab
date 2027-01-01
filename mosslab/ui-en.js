@@ -2,6 +2,12 @@
 
 // UI labels only. Do not translate user files, paths, session names or terminal output.
 window.mossTermEnglish = {
+  "在 Shell 手动启动时接入微信审批": "Use WeChat approvals for manual Codex launches",
+  "仅影响新建的持久 Shell。关闭后手动输入的 codex 命令保持原样。": "Applies to new persistent shells. Turn off to leave manual codex commands unchanged.",
+  "已保存。手动输入的 codex 命令保持原样。": "Saved. Manual codex commands will stay unchanged.",
+  "已接回原会话，仅恢复服务器保留的近期输出。": "Reattached. Only recent output retained by the server has been restored.",
+  "无法插入路径，请检查文件和当前 Codex 会话。": "Could not insert path. Check the file and the current Codex session.",
+  "这个工作空间已启用微信审批。要让新建的持久 Shell 在绑定根目录运行 codex 时也接入微信审批吗？确定后沿用审批设置，取消则保留手动命令原样。可在终端设置中更改。": "WeChat approvals are enabled for this workspace. Use them for codex run from the bound root of new persistent shells? Choose OK to apply these settings or Cancel to keep manual commands unchanged. You can change this in terminal settings.",
 
   // mossterm.html
   "主题中心": "Theme center",

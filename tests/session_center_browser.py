@@ -493,8 +493,20 @@ def check_tmux_scrollback(page, base, headers, body, home):
     assert not original["wechat"]
     try:
         mobile("save", persistent=True, wechat=False)
+        # Simulate a pre-upgrade preference in the disposable desktop DB.
+        # No account, remote service, or messages are created for this check.
+        dbfile = home.parent / "db" / "workspace.sqlite3"
+        with closing(sqlite3.connect(dbfile)) as db, db:
+            db.execute("UPDATE mobile_terminal SET wechat=1 WHERE project=?", (body["project"],))
+        choices = []
+        def keep_manual_commands(dialog):
+            choices.append(dialog.message)
+            dialog.dismiss()
+        page.once("dialog", keep_manual_commands)
         page.locator("#termShell").click()
         expect(page.locator("#termState")).to_have_text("已连接 · tmux", timeout=25000)
+        assert len(choices)==1 and "手动命令原样" in choices[0]
+        assert mobile("prefs")["shellHook"] is False
         expect(page.locator("#termPasteImage")).to_have_js_property("hidden", True)
         enter("codex")
         expect(rows).to_contain_text("center-ready-0", timeout=25000)

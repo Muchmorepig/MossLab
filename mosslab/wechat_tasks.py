@@ -21,7 +21,7 @@ TARGET = "task_target"
 PANE = "task_pane"
 RECENT = "task_ids"
 SETUP = "请在 MossLab 为一个课题开启「接收微信任务」。"
-REOPEN = "请从 MossLab 重新启动 Codex。已有会话请先 /exit，再选「继续会话」。"
+REOPEN = "请在持久 Shell 主会话中启动 codex。已有会话请先 /exit，再输入 codex resume 继续会话。"
 USAGE = "发送「任务 具体要求」提交一条消息。「任务状态」查看进度，「取消排队」撤回最近一条未开始的微信任务。"
 COMMAND = re.compile(r"任务(?: +|[：:] *)(.+)")
 
@@ -233,7 +233,7 @@ def dispatch(db, epoch, action):
                 note = "当前任务结束后按顺序处理。" if busy or items else "已提交给当前会话。"
                 return f"MossLab · {label} · Codex 已接收 #{mid[:8]}。{note}\n发「任务状态」查看队列。"
     except NoTarget:
-        return "无法唯一确定本课题的 Codex 会话，未处理。请 /exit 后用「继续会话」只打开目标会话。"
+        return "无法唯一确定本课题的 Codex 会话，未处理。请 /exit 后用 codex resume 只打开目标会话。"
     except Exception:
         if uncertain:
             return "未确认操作结果。请先发「任务状态」并核对终端，避免重复提交。"

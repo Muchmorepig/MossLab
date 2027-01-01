@@ -57,6 +57,9 @@ CREATE TABLE IF NOT EXISTS mobile_terminal(
  slot TEXT NOT NULL UNIQUE, persistent INTEGER NOT NULL DEFAULT 0, wechat INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(project,host,root)
 );
+CREATE TABLE IF NOT EXISTS shell_integration(
+ slot TEXT PRIMARY KEY, enabled INTEGER NOT NULL CHECK(enabled IN (0,1))
+);
 CREATE TABLE IF NOT EXISTS codex_terminal_names(
  slot TEXT NOT NULL REFERENCES mobile_terminal(slot) ON DELETE CASCADE,
  lane INTEGER NOT NULL CHECK(lane BETWEEN 0 AND 4), name TEXT NOT NULL,

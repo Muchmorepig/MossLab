@@ -23,11 +23,16 @@ pub(super) struct Settings {
     pub slot: String,
     pub persistent: bool,
     pub wechat: bool,
+    // None denotes an existing binding whose manual shell commands have
+    // never been covered by the user's choice for the old Codex launcher.
+    pub shell_hook: Option<bool>,
 }
 
 impl Settings {
     fn public(&self) -> Value {
-        json!({"persistent":self.persistent,"wechat":self.wechat})
+        let mut settings = json!({"persistent":self.persistent,"wechat":self.wechat});
+        if self.wechat { settings["shellHook"] = json!(self.shell_hook); }
+        settings
     }
 }
 
@@ -41,9 +46,10 @@ pub(super) fn settings(path: &Path, v: &Value, create: bool) -> Result<Settings>
     if !directory::valid_host(host) { return Err(bad("此项功能仅支持 SSH 连接。")); }
     if id < 0 {
         return db.query_row(
-            "SELECT slot,persistent,wechat FROM mossterm_target WHERE id=-? AND host=? AND root=?",
+            "SELECT slot,persistent,wechat,
+                (SELECT enabled FROM shell_integration i WHERE i.slot=mossterm_target.slot) FROM mossterm_target WHERE id=-? AND host=? AND root=?",
             params![id,host,root],
-            |r| Ok(Settings {slot:r.get(0)?, persistent:r.get(1)?, wechat:r.get(2)?}),
+            |r| Ok(Settings {slot:r.get(0)?, persistent:r.get(1)?, wechat:r.get(2)?, shell_hook:r.get(3)?}),
         ).optional()?.ok_or_else(|| bad("独立连接已移除，请重新连接。"));
     }
     if create {
@@ -51,9 +57,10 @@ pub(super) fn settings(path: &Path, v: &Value, create: bool) -> Result<Settings>
                     VALUES(?,?,?,lower(hex(randomblob(16))))", params![id,host,root])?;
     }
     Ok(db.query_row(
-        "SELECT slot,persistent,wechat FROM mobile_terminal WHERE project=? AND host=? AND root=?",
+        "SELECT slot,persistent,wechat,
+                (SELECT enabled FROM shell_integration i WHERE i.slot=mobile_terminal.slot) FROM mobile_terminal WHERE project=? AND host=? AND root=?",
         params![id,host,root],
-        |r| Ok(Settings {slot:r.get(0)?, persistent:r.get(1)?, wechat:r.get(2)?}),
+        |r| Ok(Settings {slot:r.get(0)?, persistent:r.get(1)?, wechat:r.get(2)?, shell_hook:r.get(3)?}),
     ).optional()?.unwrap_or_default())
 }
 
@@ -143,8 +150,20 @@ pub(super) async fn handle(app: App, body: &[u8]) -> Result<Response> {
             } else {
                 "UPDATE mobile_terminal SET persistent=?,wechat=? WHERE slot=?"
             };
-            db.execute(update, params![persistent,wechat,prefs.slot])?;
-            Ok(json_response(StatusCode::OK, json!({"persistent":persistent,"wechat":wechat})))
+            let tx = db.unchecked_transaction()?;
+            if tx.execute(update, params![persistent,wechat,prefs.slot])? != 1 {
+                return Err(bad("工作空间已变更，请重新打开设置。"));
+            }
+            if wechat {
+                if let Some(enabled) = v["shellHook"].as_bool() {
+                    tx.execute("INSERT OR REPLACE INTO shell_integration(slot,enabled) VALUES(?,?)",
+                               params![prefs.slot,enabled])?;
+                }
+            } else {
+                tx.execute("DELETE FROM shell_integration WHERE slot=?", [&prefs.slot])?;
+            }
+            tx.commit()?;
+            Ok(json_response(StatusCode::OK, settings(&app.db, &v, false)?.public()))
         }).await.map_err(internal)?;
     }
     Ok(json_response(StatusCode::OK, result))

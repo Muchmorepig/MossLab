@@ -1237,6 +1237,10 @@
       </span>
       <input id="mobileWechat" type="checkbox" role="switch" disabled>
     </label>
+    <label id="mobileShellHookRow" for="mobileShellHook" hidden>
+      <span>在 Shell 手动启动时接入微信审批<small>仅影响新建的持久 Shell。关闭后手动输入的 codex 命令保持原样。</small></span>
+      <input id="mobileShellHook" type="checkbox" role="switch" disabled>
+    </label>
     <label id="mobileNativeRow" for="mobileNative" hidden>
       <span>转发复合命令与文件补丁<small>微信将收到完整 Bash 命令和补丁，可能含课题数据。仅转发从课题根目录发起的操作，仍可向目录外写入或删除。超过 1800 字节或疑含凭据则交回 Codex。</small></span>
       <input id="mobileNative" type="checkbox" role="switch" disabled>
