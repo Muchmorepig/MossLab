@@ -57,7 +57,9 @@ function harness(){
     open(surface){this.surface=surface}
     hasSelection(){return false}
     onRender(){return {dispose(){}}}
-    loadAddon(){} onBell(){} onKey(){} onData(){} onBinary(){} onScroll(){}
+    loadAddon(addon){this.fit=addon}
+    resize(cols,rows){this.cols=cols;this.rows=rows}
+    onBell(){} onKey(){} onData(){} onBinary(){} onScroll(){}
     onWriteParsed(){} attachCustomKeyEventHandler(){} refresh(){} dispose(){}
     focus(){this.surface.focus()}
   }
@@ -81,7 +83,7 @@ function harness(){
     Event:class {constructor(type,opts){this.type=type;Object.assign(this,opts)}},
     fetch:async()=>({ok:false}),getComputedStyle:()=>({getPropertyValue:()=>''}),
     requestAnimationFrame:()=>0,ResizeObserver:Observer,IntersectionObserver:Observer,
-    Terminal,WebSocket,FitAddon:{FitAddon:class {proposeDimensions(){return null}}}};
+    Terminal,WebSocket,FitAddon:{FitAddon:class {proposeDimensions(){return this.dims??null}}}};
   ctx.CustomEvent=ctx.Event;
   runInNewContext(asset('terminal-panes'),ctx);
   runInNewContext(asset('terminal'),ctx);
@@ -318,7 +320,9 @@ test('a live project split keeps its ratio, hidden tabs, focus and PTYs across a
   assert.equal(screen.querySelectorAll('.pane-divider').length,0);
   model.add('f:result.pdf');
   model.select('s2');
-  model.tree.ratio=.64;
+  assert.equal(model.tree.a.active,'f:result.pdf');
+  assert.equal(model.tree.b.axis,'x');
+  model.tree.b.ratio=.64;
   window.mtDock.enabled=false;
   one.surface.focus();
   dock.resume(model.tree,model.focus);
@@ -391,4 +395,28 @@ test('a resize frame queued in a detached window cannot block the project window
   assert.ok(!first.surface.hidden&&!second.surface.hidden);
   projectFrame();
   assert.ok(!first.surface.hidden&&second.surface.hidden);
+});
+
+test('a surface-only resize updates the live PTY once, skipping hidden or zero-size panes',async()=>{
+  const {open,terms,sockets,$}=harness();
+  await open();
+  const [term]=terms,[ws]=sockets;
+  const initial=ws.sent.length;
+  term.fit.dims={cols:123,rows:45};
+  term.surface.observed();
+  assert.equal(ws.sent.length,initial+1);
+  assert.deepEqual(ws.sent.at(-1),term.fit.dims);
+  assert.equal($('termSize').textContent,'123 × 45');
+  term.surface.observed();
+  term.fit.dims={cols:98,rows:22};
+  term.surface.clientHeight=0;
+  term.surface.observed();
+  term.surface.clientHeight=560;
+  term.surface.hidden=true;
+  term.surface.observed();
+  assert.equal(ws.sent.length,initial+1);
+  term.surface.hidden=false;
+  term.surface.observed();
+  assert.equal(ws.sent.length,initial+2);
+  assert.deepEqual(ws.sent.at(-1),term.fit.dims);
 });

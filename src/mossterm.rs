@@ -163,6 +163,8 @@ fn tree_layout(db: &Connection, obj: &Value) -> Result<Value> {
         for (name, value) in fields {
             let valid = match name.as_str() {
                 "visible" | "follow" => value.is_boolean(),
+                "workRatio" => value.as_u64().is_some_and(|n| (10..=90).contains(&n)),
+                "outlineWidth" => value.is_null() || value.as_u64().is_some_and(|n| (170..=500).contains(&n)),
                 "deck" => valid_deck(value),
                 "reading" => valid_reading(value),
                 "width" => value.is_null() || value.as_u64().is_some_and(|w| (190..=560).contains(&w)),
@@ -204,6 +206,12 @@ fn display(db: &Connection, obj: &Value) -> Result<Value> {
             let valid = match name.as_str() {
                 "top" | "rail" | "restoreLayout" | "workspaceForest" | "backgroundGlobal"
                     | "followScene" => value.is_boolean(),
+                "terminalTone" => matches!(value.as_str(), Some("theme" | "pine" | "light")),
+                "terminalSize" => matches!(value.as_str(), Some("small" | "auto" | "large")),
+                "readerSize" => value.as_u64().is_some_and(|n| (13..=24).contains(&n)),
+                "readerSerif" => value.is_boolean(),
+                "readerSpacing" => matches!(value.as_u64(), Some(160 | 185 | 210)),
+                "readerWidth" => matches!(value.as_u64(), Some(36 | 47 | 68)),
                 "scene" => themes::exists(&tx, value)?,
                 "art" => themes::valid_art(value),
                 "forestMode" => themes::valid_light(value),
@@ -363,11 +371,17 @@ mod tests {
         let save = |layout| run(&db, &json!({"action":"display","layout":layout}));
         assert!(save(json!({"rail":false,"tools":["files","spaces"],"order":[-3,-1]})).is_ok());
         assert!(save(json!({"strength":42,"background":"wave"})).is_ok());
-        for patch in [json!({"strength":101}),json!({"tools":["unknown"]}),json!({"order":[1]}),
+        assert!(save(json!({"terminalTone":"pine","terminalSize":"auto","readerSize":17,
+                           "readerSerif":true,"readerWidth":47,"readerSpacing":185})).is_ok());
+        for patch in [json!({"terminalTone":"blue"}),json!({"terminalSize":13}),
+                      json!({"readerSize":25}),json!({"readerSerif":1}),json!({"readerWidth":400}),
+                      json!({"readerSpacing":185.3}),json!({"workRatio":70}),json!({"strength":101}),json!({"tools":["unknown"]}),json!({"order":[1]}),
                       json!({"rail":true,"command":"invalid"})] {
             assert!(save(patch).is_err());
         }
         let prefs = run(&db, &json!({"action":"display"})).ok().unwrap();
+        assert_eq!(prefs["readerSize"], 17);
+        assert_eq!(prefs["terminalTone"], "pine");
         assert_eq!(prefs["rail"], false);
         assert_eq!(prefs["strength"], 42);
         assert_eq!(prefs["order"], json!([-3,-1]));
@@ -495,9 +509,10 @@ mod tests {
         assert_eq!(run(&db, &q).ok(), Some(json!({})));
         q["layout"] = json!({"visible":false,"favorites":["figures/plot 1.pdf"]});
         assert!(run(&db, &q).is_ok());
-        q["layout"] = json!({"width":280});
+        q["layout"] = json!({"width":280,"workRatio":60,"outlineWidth":251});
         assert_eq!(run(&db, &q).ok().unwrap()["visible"], false);
-        for bad in [json!({"width":570}), json!({"follow":1}), json!({"favorites":["../elsewhere"]})] {
+        for bad in [json!({"workRatio":95}), json!({"workRatio":0}), json!({"outlineWidth":100}),
+                    json!({"terminalTone":"pine"}), json!({"width":570}), json!({"follow":1}), json!({"favorites":["../elsewhere"]})] {
             q["layout"] = bad;
             assert!(run(&db, &q).is_err());
         }

@@ -41,11 +41,9 @@ def check_fold(page, marker):
 
 def set_status_bar(page, opener, visible):
     page.locator(opener).click()
-    if opener == "#deskSettings":
-        page.locator("[data-pref=ssh]").click()
     dialog = page.locator("#appSettings")
-    expect(dialog.locator("#pref-ssh")).to_be_visible()
-    expect(dialog.locator("[data-pref=ssh]")).to_have_attribute("aria-current", "page")
+    expect(dialog.locator("#pref-general")).to_be_visible()
+    expect(dialog.locator("[data-pref=general]")).to_have_attribute("aria-current", "page")
     toggle = dialog.locator("#settingsBar")
     expect(toggle).to_be_checked(checked=not visible)
     with page.expect_response(lambda r: r.url.endswith("/api/preferences") and

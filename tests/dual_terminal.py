@@ -256,6 +256,8 @@ def check_dual(page, project_path, tmp):
     for value, result in [(None, "无法确认"), (False, "没有找到 Codex")]:
         page.route(endpoint, lambda route: route.fulfill(json={"available": value}))
         page.locator("#termStartSettings").click()
+        expect(page.locator("#pref-general")).to_be_visible()
+        page.locator("[data-pref=ssh]").click()
         expect(page.locator("#appSettings #pref-ssh")).to_be_visible()
         page.locator("#termRecheckCodex").click()
         expect(page.locator("#termRecheckCodex")).to_be_enabled()

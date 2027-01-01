@@ -612,7 +612,6 @@ window.projectTerminal = (() => {
     $('termMobile').disabled=!bound || loadingMobile || !!project?.local_shell;
     const heading=project?.local_shell?'本机终端':'SSH 终端';
     $('pref-ssh').querySelector('h2').textContent=heading;
-    settings.querySelector('[data-pref=ssh]').textContent=heading;
     $('sshProjectName').parentNode.firstChild.textContent=project?.id<0?'当前目录':'当前课题';
     if(bound)checkCodex();
   }
@@ -939,8 +938,9 @@ window.projectTerminal = (() => {
     for(const s of sessions)if(shown(s) && s.fit && !s.beforeFit)fitPane(s);
   }
   function fitPane(s) {
+    if (!s.surface.clientWidth || !s.surface.clientHeight) return;
     const dims = s.fit.proposeDimensions();
-    if (!dims) return;
+    if (!dims || !Number.isFinite(dims.cols) || !Number.isFinite(dims.rows)) return;
     const cols = Math.min(500, Math.max(2, dims.cols));
     const rows = Math.min(300, Math.max(2, dims.rows));
     if (s.term.cols !== cols || s.term.rows !== rows) {
@@ -949,6 +949,10 @@ window.projectTerminal = (() => {
     }
     if(s===session)$('termSize').textContent = cols + ' × ' + rows;
   }
+  // Opening or closing a document, or maximizing a split, resizes an
+  // individual surface without necessarily changing the outer #termScreen.
+  // Refit only exposed PTYs. fitPane sends a resize only on a cell change.
+  const paneSize = new ResizeObserver(fitScreen);
   // The project window may be minimized or the detached window closed
   // before its queued animation frame. A new owner must never wait for it.
   let resizeWindow = null;
@@ -1023,6 +1027,7 @@ window.projectTerminal = (() => {
     panes.unbindTab(s);
     s.socket?.close();
     if (s.scrollFrame) cancelAnimationFrame(s.scrollFrame);
+    paneSize.unobserve(s.surface);
     s.links?.dispose();
     s.beforeFit?.dispose();
     s.term?.dispose();
@@ -1764,19 +1769,29 @@ window.projectTerminal = (() => {
       theme['bright'+name[0].toUpperCase()+name.slice(1)]=value;
     }
     // Let xterm lift faint foregrounds without changing ANSI background colours.
-    return {theme, minimumContrastRatio:Number(color('min-contrast')) || 1};
+    return {theme, minimumContrastRatio:Number(color('min-contrast')) || 1,
+      fontSize:Number(color('font-size')) || 15};
   }
-  window.addEventListener('mossthemechange',()=>{
+  let appliedPalette;
+  function refreshAppearance(){
     const appearance=terminalAppearance();
+    const signature=JSON.stringify(appearance);
+    if(signature===appliedPalette)return;
+    appliedPalette=signature;
     for (const s of sessions) {
       if (s.term) s.term.options=appearance;
       if (s.historyView) window.mossHistory?.palette(s.historyView);
     }
-  });
+    // A new glyph size changes cell counts even in a stationary window.
+    fitScreen();
+    screen.ownerDocument.defaultView?.requestAnimationFrame?.(fitScreen);
+  }
+  window.addEventListener('mossthemechange',refreshAppearance);
+  document.addEventListener('moss-workbench-change',refreshAppearance);
   function createScreen(s) {
     const term = s.term = new Terminal({
       scrollback: 50000, smoothScrollDuration: 0, scrollOnUserInput: false,
-      cursorBlink: true, cursorStyle: 'bar', fontSize: 15, lineHeight: 1.24,
+      cursorBlink: true, cursorStyle: 'bar', lineHeight: 1.24,
       fontFamily: '"Cascadia Mono", Consolas, "DejaVu Sans Mono", "Microsoft YaHei", monospace',
       disableStdin: true, linkHandler: {allowNonHttpProtocols:true, activate(event,uri) {
         if (s.mode==='shell' && !(event.ctrlKey || event.metaKey)) return;
@@ -1788,6 +1803,7 @@ window.projectTerminal = (() => {
     s.fit = new FitAddon.FitAddon();
     term.loadAddon(s.fit);
     term.open(s.surface);
+    paneSize.observe(s.surface);
     if (s.mode!=='shell') enableHistory(s);
     previewGestures(s);
     loadLinks().then(()=>{

@@ -24,22 +24,136 @@
   background:var(--ml-paper); color:var(--ml-ink); border:1px solid var(--ml-line);
   font-size:14px; box-shadow:0 22px 64px var(--ml-panel-shadow,#122a2030); border-radius:16px; overflow-wrap:anywhere;
 }
-#appSettings { width:min(890px,95vw); max-width:95vw; padding:0; max-height:none; overflow:hidden; }
-.settings-frame { display:grid; grid-template-columns:174px minmax(0,1fr); height:min(618px,90dvh); }
-.settings-side { padding:26px 12px; background:var(--ml-soft); border-right:1px solid var(--ml-line); }
-#settingsHeading { font-size:16px; font-weight:650; padding:0 10px; margin:0 0 22px; }
-.settings-side nav { display:grid; gap:3px; }
-.settings-side button {
-  background:transparent; color:var(--ml-muted); border:0; padding:9px 10px; text-align:left;
+#appSettings {
+  --pref-gap:clamp(14px,4.5vw,24px);
+  position:fixed;inset:0 0 0 auto;margin:0;padding:0;overflow:hidden;
+  width:min(432px,100vw);max-width:none;height:100dvh;max-height:100dvh;
+  border:0;border-left:1px solid var(--ml-line);border-radius:0;
+  box-shadow:-8px 0 36px color-mix(in srgb,var(--ml-backdrop,#142c2180) 28%,transparent);
 }
-.settings-side button:hover { background:var(--ml-hover); color:var(--ml-accent); }
-.settings-side button[aria-current] { background:var(--lab-choice); color:var(--ml-accent); font-weight:650; }
-#settingsMain {
-  overflow:auto; padding:26px 30px; min-width:0; background:var(--ml-paper);
-  scrollbar-width:thin; scrollbar-color:var(--ml-line) transparent;
+#appSettings::backdrop {background:color-mix(in srgb,var(--ml-backdrop,#142c2180) 25%,transparent)}
+@media(prefers-reduced-motion:no-preference) {
+  #appSettings[open] {animation:settings-slide .17s ease-out}
+  @keyframes settings-slide {from{transform:translateX(100%)}to{transform:none}}
 }
-#closeSettings { position:absolute; right:18px; top:16px; margin:0; background:var(--ml-paper); }
-#settingsMain h2 { font-size:19px; line-height:1.4; margin:0 44px 10px 0; }
+.settings-frame {display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100%}
+.settings-side {padding:18px var(--pref-gap) 0;border-bottom:1px solid var(--ml-line);background:var(--ml-paper)}
+#settingsHeading {font:600 21px/1.5 var(--study-serif,serif);margin:0 32px 6px 0}
+#settingsNav {display:flex;gap:8px;align-items:stretch;justify-content:space-between}
+#appSettings #settingsNav button {
+  position:relative;color:var(--ml-muted);background:none;border:0;padding:10px 0;
+  min-height:43px;font-size:clamp(12px,3.4vw,14px);line-height:1.35;white-space:normal;
+}
+#appSettings #settingsNav button:is(:hover,[aria-current]) {color:var(--ml-accent)}
+#appSettings #settingsNav button[aria-current] {font-weight:650}
+#settingsNav [aria-current]::after {
+  position:absolute;content:"";bottom:-1px;inset-inline:0;height:2.5px;
+  background:currentColor;border-radius:2px 2px 0 0;
+}
+#settingsMain {overflow:auto;padding:0 var(--pref-gap) 20px;scrollbar-width:thin;overscroll-behavior:contain}
+#settingsMain section {min-width:0}
+#closeSettings {position:absolute;right:calc(var(--pref-gap) - 5px);top:16px;margin:0}
+#settingsMain h2 {font-size:17px;line-height:1.5;margin:18px 0 10px}
+#settingsMain h3 {
+  display:flex;align-items:center;font-size:14px;font-weight:650;gap:8px;
+  margin:20px 0 5px;color:var(--ml-accent);line-height:1.6;
+}
+#settingsMain h3 :is(small,#sshProjectName) {
+  margin:0 0 0 auto;font-weight:400;color:var(--ml-muted);font-size:12px;
+  max-width:60%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+#settingsMain h3 svg,#settingsWorkspace svg,#settingsBack svg,.pref-scenery svg {
+  width:16px;height:16px;flex:none;stroke:currentColor;fill:none;
+  stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;
+}
+#settingsMain :is(strong,label){font-weight:500}
+#settingsMain .pref-line>label {margin:0}
+#settingsMain :is(input:not([type=checkbox]),select) {font-size:13px}
+.pref-footer {
+  display:flex;gap:10px;align-items:center;justify-content:space-between;
+  padding:12px var(--pref-gap);border-top:1px solid var(--ml-line);background:var(--ml-soft);
+}
+#settingsDone {margin-left:auto;flex:none}
+#settingsError:empty {display:none}
+#settingsNotice,#settingsError {margin:0;font-size:13px;line-height:1.5;overflow:auto;max-height:16vh}
+#settingsHints .pref-line {font-size:13px;min-height:36px}
+#settingsHints kbd,#settingsRatio {font:12px/1.4 var(--study-mono,monospace);color:var(--ml-muted)}
+#settingsHints kbd {background:var(--ml-soft);border:1px solid var(--ml-line);border-radius:5px;padding:2px 6px}
+#settingsMain :is(#settingsShortcuts,#settingsBack,#settingsWorkspace,#labThemes) {
+  padding:7px 0;border:none;font-weight:500;background:none;color:var(--ml-accent);
+  display:inline-flex;align-items:center;gap:7px;
+}
+#settingsMain :is(#settingsShortcuts,#settingsBack,#settingsWorkspace,#labThemes)[hidden] {display:none}
+#settingsMain :is(#settingsShortcuts,#settingsBack,#settingsWorkspace,#labThemes):hover {text-decoration:underline}
+#settingsMain :is(#settingsWorkspace,#settingsShortcuts) {
+  display:flex;width:100%;justify-content:space-between;border-top:1px solid var(--ml-line);
+  border-radius:0;padding-top:14px;margin-top:14px;
+}
+#settingsMain #settingsBack {margin-top:10px}
+#settingsMain #settingsBack+h2 {margin:4px 0 12px}
+#settingsBackground {margin:0 0 17px}
+#settingsMain .pref-grid {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin-top:8px}
+#settingsMain .pref-grid button {
+  display:flex;flex-direction:column;gap:5px;align-items:center;justify-content:center;min-width:0;
+  border:1px solid var(--ml-line);padding:8px 2px;border-radius:7px;
+  background:var(--ml-paper);color:var(--ml-muted);font-size:13px;line-height:1.4;
+}
+#settingsMain .pref-grid button:is([aria-pressed=true],:enabled:hover) {
+  color:var(--ml-accent);border-color:var(--ml-accent);background:var(--ml-hover);
+}
+#settingsMain .pref-grid button[aria-pressed=true] {font-weight:650}
+#settingsMain .pref-grid button:disabled {opacity:.55;cursor:not-allowed}
+#settingsMain .pref-grid.pref-scenery button {padding:0;background:none;border:0}
+.pref-scenery i {
+  position:relative;width:100%;aspect-ratio:1.3;border:1px solid var(--ml-line);
+  border-radius:6px;background:var(--ml-soft) center bottom/cover no-repeat;
+}
+.pref-scenery [data-background=forest] i {background-image:url('/scenes/forest-ink.webp')}
+.pref-scenery [data-background=print] i {background-image:url('/scenes/forest-print.webp')}
+.pref-scenery [data-background=fern] i {background-image:url('/scenes/fern-ink.webp')}
+.pref-scenery button:is(:hover,[aria-pressed=true]) i {outline:2px solid var(--ml-accent);outline-offset:1px}
+.pref-scenery svg {
+  display:none;position:absolute;right:4px;top:4px;padding:2px;
+  color:var(--ml-paper);background:var(--ml-accent);border-radius:50%;
+}
+.pref-scenery [aria-pressed=true] svg {display:block}
+#settingsMain :is(.pref-tones,.pref-segment){grid-template-columns:repeat(3,minmax(0,1fr))}
+#settingsMain .pref-tones button {flex-direction:row;flex-wrap:wrap}
+.pref-tones i {
+  font:600 14px/24px var(--study-mono,monospace);width:29px;text-align:center;
+  color:var(--ml-ink);background:var(--ml-soft);border-radius:4px;box-shadow:inset 0 0 0 1px var(--ml-line);
+}
+#settingsMain [data-tone=pine] i {background:#142622;color:#a5d5b4}
+#settingsMain [data-tone=light] i {background:#f1f5ed;color:#246548;box-shadow:inset 0 0 0 1px #d7e0d2}
+#settingsTerminalSample {
+  padding:10px 13px;border-radius:6px;font:calc(var(--term-font-size,15)*1px)/1.45 var(--study-mono,monospace);
+  color:var(--term-fg);background:var(--term-bg);
+}
+#settingsTerminalSample span:first-child {color:var(--term-cursor)}
+#settingsMain summary {cursor:pointer;font-weight:500;color:var(--ml-accent)}
+#settingsMain details[open] summary {margin-bottom:10px}
+#settingsConnection {padding:10px 0;border-bottom:1px solid var(--ml-line)}
+#settingsConnection .pref-line {align-items:baseline;padding:4px 0;font-size:13px;color:var(--ml-muted)}
+#settingsConnection span {flex:none}
+#settingsConnection code {overflow-wrap:anywhere;user-select:text;text-align:right;color:var(--ml-ink)}
+#settingsMain .pref-segment {margin:0;flex:none;gap:3px;padding:3px;border-radius:7px;background:var(--ml-soft)}
+#settingsMain .pref-segment button {padding:4px 8px;border-color:transparent;background:transparent}
+#settingsMain .pref-segment button[aria-pressed=true] {background:var(--ml-paper);box-shadow:0 1px 3px #15271d1c}
+.pref-layout [data-ratio="70"] {--top:70%}
+.pref-layout [data-ratio="60"] {--top:60%}
+.pref-layout [data-ratio="50"] {--top:50%}
+.pref-layout [data-ratio="25"] {--top:25%}
+.pref-layout i {
+  width:min(44px,80%);height:31px;border:1px solid var(--ml-muted);border-radius:4px;
+  background:linear-gradient(to bottom,var(--ml-soft) var(--top),var(--ml-muted) var(--top));
+  box-shadow:inset 0 0 0 2px var(--ml-paper);
+}
+.pref-layout [aria-pressed=true] i {border-color:var(--ml-accent);background:linear-gradient(to bottom,var(--ml-paper) var(--top),var(--ml-accent) var(--top))}
+#settingsMain .pref-layout small {font:12px/1.4 var(--study-mono,monospace);margin:0}
+#settingsMain #settingsUnbound {margin-top:10px}
+#settingsLayout {margin:16px 0 0}
+#settingsMain #settingsResetWidths {padding:5px 9px;font-size:13px}
+#appSettings.pref-terminal label[for=navIconsOnly],#appSettings.pref-terminal #defaultFolderForm {display:none}
 #appSettings small,#keyDialog small,.pref-info small {
   display:block; color:var(--ml-muted); line-height:1.5; font-weight:400; font-size:13px; margin-top:3px;
 }
@@ -49,11 +163,6 @@
   border:1px solid var(--ml-line); background:var(--ml-paper); border-radius:12px;
   padding:16px; margin:14px 0; overflow:hidden;
 }
-/* Use simple rows here. Model and connection groups still need their own frames. */
-:is(#pref-general,#pref-context)>.pref-card {
-  margin:0; padding:16px 2px; border:0; border-radius:0; overflow:visible;
-}
-:is(#pref-general,#pref-context)>.pref-card+.pref-card { border-top:1px solid var(--ml-line); }
 .pref-line { display:flex; gap:12px; align-items:center; justify-content:space-between; }
 .pref-line > :is(button,span.pref-current) { flex:none; }
 .pref-line > div,.pref-info { min-width:0; flex:1; overflow-wrap:anywhere; }
@@ -69,22 +178,11 @@
 :is(#navIconsOnly,#settingsBar,#settingsAutoCollapse,#mtOptions .mt-toggle input):checked { background:var(--ml-primary,#33754f); }
 :is(#navIconsOnly,#settingsBar,#settingsAutoCollapse,#mtOptions .mt-toggle input):checked::before { transform:translateX(15px); background:var(--ml-on-primary,white); }
 :is(#navIconsOnly,#settingsBar,#settingsAutoCollapse,#mtOptions .mt-toggle input):focus-visible { outline:2px solid var(--ml-accent); outline-offset:3px; }
-#defaultFolderForm .pref-line,#pref-context .pref-card div.pref-line { margin-top:16px; }
-#settingsShortcuts {
-  display:flex; align-items:center; justify-content:space-between; gap:5px;
-}
+#defaultFolderForm .pref-line,#pref-context .pref-card div.pref-line { margin-top:10px; }
 #settingsShortcuts svg,#termMobile svg {
   flex:none; width:16px; height:16px; fill:none; stroke:currentColor;
   stroke-linecap:round; stroke-linejoin:round; stroke-width:1.7;
 }
-#pref-ssh h3 {
-  display:flex; align-items:baseline; gap:10px; color:var(--ml-accent); font-size:13px;
-  font-weight:600; margin:20px 0 7px; white-space:nowrap;
-}
-#sshProjectName {
-  overflow:hidden; text-overflow:ellipsis; font-weight:400; color:var(--ml-muted);
-}
-#appSettings .ssh-options { padding:0 16px; margin:0; }
 .ssh-options > .pref-line {
   margin:0; padding:14px 0; flex-wrap:nowrap; cursor:pointer; font-size:14px;
   color:var(--ml-ink); font-weight:400; line-height:1.5;
@@ -146,30 +244,38 @@
 }
 #modelMenu button[aria-current],#modelMenu button:hover { background:var(--ml-hover); color:var(--ml-accent); }
 #modelMenu #quickAddModel { margin-top:4px; font-weight:600; color:var(--ml-accent); }
-@media (max-width:700px) {
-  .settings-frame { grid-template-columns:100%; grid-template-rows:auto minmax(0,1fr); }
-  .settings-side { padding:13px 8px 8px; border-right:0; border-bottom:1px solid var(--ml-line); }
-  #settingsHeading { margin-bottom:12px; }
-  #closeSettings { top:4px; right:6px; background:var(--ml-soft); }
-  .settings-side nav { display:flex; justify-content:space-between; gap:2px; flex-wrap:wrap; }
-  #settingsShortcuts svg { display:none; }
-  #appSettings .ssh-options { padding-inline:12px; }
-  .ssh-options > .pref-line { padding:12px 0; }
-  #appSettings #termRecheckCodex { padding-inline:7px; }
-  #appSettings .settings-side button { padding:8px 3px; font-size:13px; line-height:1.35; }
-  #settingsMain,#modelDialog,#keyDialog { padding:16px; }
-  .pref-line { gap:6px; flex-wrap:wrap; }
-  .pref-line select { max-width:100%; }
-  .pref-line > div { min-width:min(100%,118px); }
-  .pref-head,.pref-model { padding:10px; }
-  .pref-head { gap:7px; }
-  .pref-head .pref-info { min-width:90px; }
-  .pref-model .pref-info { display:block; min-width:90px; }
-  #defaultFolder { flex:1 0 100%; }
-  #landingSettings { top:8px; right:8px; }
+#appSettings .pref-card {padding:12px;margin:11px 0;border-radius:8px}
+#appSettings .pref-service {padding:0}
+#appSettings .pref-head,#appSettings .pref-model {padding:10px;gap:7px}
+#appSettings .pref-model {padding-left:16px}
+#appSettings :is(.pref-model,.pref-head) button {font-size:13px;padding-inline:6px}
+#appSettings :is(#pref-general,#pref-appearance,#pref-context)>.pref-card {
+  margin:0;padding:13px 0;border:none;overflow:visible;border-radius:0;
 }
-@media (max-width:405px) {
-  #appSettings .settings-side button { font-size:12px; }
-  #modelMenu { max-width:87vw; }
-  #modelDialog .actions button { padding:8px 9px; }
+#appSettings :is(#pref-general,#pref-context)>.pref-card+.pref-card {border-top:1px solid var(--ml-line)}
+#appSettings small {font-size:12px}
+#appSettings .ssh-options {margin:0;padding:0;border:none}
+#appSettings .ssh-options .pref-line {cursor:default}
+#appSettings .ssh-options label,#appSettings #termMobile:enabled {cursor:pointer}
+#appSettings .pref-line {gap:9px}
+#appSettings .pref-line>select {min-width:0}
+#appSettings #appTheme {width:60%;max-width:60%}
+#appSettings #defaultFolder {flex:1}
+#appSettings .pref-line :is(#chooseDefault,.primary) {padding:7px 11px}
+#appSettings .pref-line #defaultFolder {flex:1;min-width:0}
+#appSettings #mtOptions .mt-layout-row {gap:3px}
+#appSettings #mtOptions .mt-layout-row button:not(:first-child){padding-inline:5px}
+@media (max-width:560px) {
+  #modelDialog,#keyDialog {padding:16px}
+  #modelDialog .actions button {padding:8px 9px}
+  #modelMenu {max-width:87vw}
+  #landingSettings {top:8px;right:8px}
+  #settingsNav {gap:4px}
+  #appSettings #settingsNav button {font-size:12px}
+  #appSettings .pref-line {gap:6px}
+  #appSettings .pref-head .pref-mark {display:none}
+  #settingsMain .pref-grid {gap:4px}
+  #settingsMain .pref-grid button {font-size:12px}
+  #settingsMain .pref-layout small {font-size:11px}
+  #settingsMain .pref-segment button {padding-inline:4px}
 }

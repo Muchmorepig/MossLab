@@ -413,35 +413,145 @@ window.mossSettings = (() => {
     savePrefs({location:$('defaultFolder').value.trim()},e.submitter||$('defaultFolder'));
   };
   $('toChat').onclick=()=>{dialog.close();choosePanel('chat');$('chatInput').focus()};
-  // Layout toggles inside the workspace pane also use data-pref. Only the
-  // navigation buttons name setting sections.
-  const sections=$('settingsNav').querySelectorAll('[data-pref]');
+  // Keep the same pane when a terminal moves between windows. The dialog,
+  // not its original document, owns every control and keyboard event.
+  const sections=[...$('settingsNav').querySelectorAll('[data-pref]')];
+  function renderHints(){
+    const keys=window.mossKeys, keysBox=$('settingsHints');
+    const names=$('settingsWorkspace').hidden
+      ? ['fileSearch','terminalToggle','help'] : ['terminalTreeQuick','terminalToggle','terminalFocus','help'];
+    const settings=item('div','pref-line');
+    settings.append(textNode('span','显示设置'),textNode('kbd','Ctrl+,'));
+    keysBox.replaceChildren(settings,...names.map(name=>{
+      const row=item('div','pref-line');
+      row.append(textNode('span',keys.title(name)),textNode('kbd',keys.label(name)));
+      return row;
+    }));
+  }
+  function updateAppearance(){
+    const center=window.mossThemeCenter;
+    $('settingsBackground').hidden=!center || !window.mossTerm;
+    if(!$('settingsBackground').hidden){
+      const {scene,art,image}=center.appearance();
+      const background=$('mtPattern').value;
+      const preset=background==='off'||!$('mtStrength').valueAsNumber?'off':
+        background!=='forest'||image||$('mtBackgroundScope').value!=='workspace'?'':
+        scene==='forest'&&art==='print'?'print':art==='ink'?scene:'';
+      for(const b of dialog.querySelectorAll('[data-background]'))
+        b.setAttribute('aria-pressed',String(b.dataset.background===preset));
+    }
+    const values=window.MossWorkbench?.get();
+    for(const box of dialog.querySelectorAll('.pref-workbench'))box.hidden=!values;
+    if(!values)return;
+    for(const name of ['tone','size','ratio']){
+      for(const b of dialog.querySelectorAll('[data-'+name+']'))
+        b.setAttribute('aria-pressed',String(b.dataset[name]===String(values[name])));
+    }
+    for(const b of dialog.querySelectorAll('[data-ratio]'))b.disabled=!values.bound;
+    $('settingsUnbound').hidden=values.bound;
+    $('settingsResetWidths').disabled=!values.bound;
+    const project=$('desk').hidden?null:currentProject();
+    $('layoutScope').textContent=!project?'默认布局':project.id<0?'当前目录':'当前课题';
+    $('layoutProject').textContent=project?.id<0?project.root:project?.name||'';
+    const ratio=Math.round(values.ratio);
+    $('settingsRatio').textContent=values.bound?ratio+' ∶ '+(100-ratio):'';
+  }
+  // Use the theme centre's display queue: this changes only the artwork, not
+  // the selected UI palette, account, custom themes or day/night schedule.
+  async function paintBackground(id){
+    const patch={background:'off',workspaceForest:id!=='off'};
+    if(patch.workspaceForest){
+      patch.scene=id==='fern'?'fern':'forest';
+      patch.art=id==='print'?'print':'ink';
+      patch.backgroundGlobal=true;
+      if(!$('mtStrength').valueAsNumber)patch.strength=42;
+    }
+    await window.mossTermAppearance.commit(patch);
+  }
+  for(const b of dialog.querySelectorAll('.pref-grid button')){
+    b.onclick=async()=>{
+      const {background,tone,size,ratio}=b.dataset;
+      b.disabled=true;
+      try{
+        notice('');
+        if(background)await paintBackground(background);
+        else await window.MossWorkbench.update(tone?{tone}:size?{size}:{ratio:Number(ratio)});
+      }catch(e){notice(e.message,true)}
+      finally{b.disabled=false;updateAppearance()}
+    };
+  }
+  $('settingsResetWidths').onclick=async()=>{
+    notice('');
+    try{await window.MossWorkbench.resetWidths()}
+    catch(e){notice(e.message,true)}
+  };
+  const refresh=()=>{if(dialog.open)updateAppearance()};
+  document.addEventListener('moss-workbench-change',refresh);
+  document.body.addEventListener('mosstermappearancechange',refresh);
+  window.addEventListener('mosskeyschange',()=>{if(dialog.open)renderHints()});
   function panel(section){
     notice('');
+    // Keep old deep links valid without a second tab for the same controls.
+    const group=section==='workspace'?'appearance':section==='context'?'models':section;
     for(const b of sections){
-      const current=b.dataset.pref===section;
-      $('pref-'+b.dataset.pref).hidden=!current;
+      const current=b.dataset.pref===group;
+      $('pref-'+b.dataset.pref).hidden=!current || section==='workspace';
       if(current)b.setAttribute('aria-current','page');
       else b.removeAttribute('aria-current');
     }
-    if(section==='ssh')window.projectTerminal.prepareSettings();
+    $('pref-workspace').hidden=section!=='workspace';
+    if(section==='ssh'){
+      window.projectTerminal.prepareSettings();
+      const project=$('desk').hidden?null:currentProject();
+      $('settingsConnection').hidden=!project?.root;
+      $('settingsHost').textContent=project?.local_shell?'本机':project?.host||'';
+      $('settingsPath').textContent=project?.root||'';
+    }
+    if(section==='general')renderHints();
+    updateAppearance();
     $('settingsMain').scrollTop=0;
+    if(section==='context')$('pref-context').scrollIntoView({block:'nearest'});
   }
-  for(const b of sections)b.onclick=()=>{
-    if(b.dataset.pref==='workspace')window.mossTerm.openLayout();
-    else panel(b.dataset.pref);
+  for(const b of sections)b.onclick=()=>panel(b.dataset.pref);
+  $('settingsWorkspace').onclick=()=>window.mossTerm.openLayout();
+  $('settingsBack').onclick=()=>{
+    if($('settingsNav').inert)return;
+    panel('appearance');
+    $('settingsWorkspace').focus();
   };
+  $('settingsNav').onkeydown=e=>{
+    if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
+    const visible=sections.filter(b=>b.getClientRects().length);
+    const index=visible.indexOf(e.target);
+    if(index===-1)return;
+    e.preventDefault();
+    const n=e.key==='Home'?0:e.key==='End'?visible.length-1:
+      (index+(e.key==='ArrowLeft'?-1:1)+visible.length)%visible.length;
+    visible[n].focus();
+    visible[n].click();
+  };
+  // Closing by backdrop or Done respects the terminal layout's busy state.
+  function dismiss(){
+    if(!busy&&!$('closeSettings').inert&&!dialog.querySelector('.settings-frame').inert)dialog.close();
+  }
+  let outside=false;
+  dialog.addEventListener('pointerdown',e=>{outside=e.target===dialog&&e.clientX<dialog.getBoundingClientRect().left});
+  dialog.addEventListener('click',e=>{if(outside&&e.target===dialog)dismiss();outside=false});
+  $('settingsDone').onclick=dismiss;
   let opening=0;
   async function openSettings(section='general',owner=document){
     if(dialog.open){
-      if(owner===dialog.ownerDocument&&section==='workspace')panel(section);
+      if(owner===dialog.ownerDocument && !$('settingsNav').inert)panel(section);
       dialog.ownerDocument.defaultView.focus();
       return;
     }
     window.mossTerm?.placeDialog(dialog,owner);
     const term=window.mossTerm?.mounted && owner===$('mtWorkspace').ownerDocument;
     $('settingsWorkspace').hidden=!term;
+    dialog.classList.toggle('pref-terminal',!!term);
     $('settingsHeading').textContent=term?'MossTerm 设置':'MossLab 设置';
+    window.MossWorkbench?.bind($('desk').hidden?null:currentProject());
+    for(const advanced of dialog.querySelectorAll('details[open]'))advanced.open=false;
     const generation=++opening;
     closeMenu();
     $('toChat').hidden=!active;
@@ -456,6 +566,8 @@ window.mossSettings = (() => {
       accept(data);
       $('addModel').disabled=$('defaultModel').disabled=false;
       preferences(settings);
+      renderHints();
+      updateAppearance();
       renderModels();
     }catch(e){
       if(!dialog.open||generation!==opening)return;
@@ -476,8 +588,21 @@ window.mossSettings = (() => {
   }
   for(const button of [$('termStartSettings'),$('termSettings')]){
     button.hidden=false;
-    button.onclick=()=>openSettings('ssh',button.ownerDocument);
+    button.onclick=()=>openSettings('general',button.ownerDocument);
   }
+  function attach(owner){
+    const onKey=e=>{
+      if(e.defaultPrevented||e.isComposing||e.keyCode===229||!e.ctrlKey||e.altKey||e.shiftKey||e.metaKey)return;
+      if(e.code!=='Comma'&&e.key!==',')return;
+      if(owner.querySelector('dialog[open],:popover-open'))return;
+      e.preventDefault();
+      e.stopPropagation();
+      openSettings('general',owner);
+    };
+    owner.addEventListener('keydown',onKey,true);
+    return ()=>owner.removeEventListener('keydown',onKey,true);
+  }
+  attach(document);
   const label = t => choices(t.service_id).find(m=>m.model===t.model)?.label;
   async function saveShortcuts(shortcuts){
     await initial;
@@ -505,5 +630,5 @@ window.mossSettings = (() => {
     }
     return data.theme;
   }
-  return {load,complete,closeMenu,label,syncFigureLayout,saveShortcuts,syncTheme,syncLanguage,openSettings,refreshTheme:applyTheme,get preferredTheme(){return prefs?.theme}};
+  return {attach,load,complete,closeMenu,label,syncFigureLayout,saveShortcuts,syncTheme,syncLanguage,openSettings,refreshTheme:applyTheme,get preferredTheme(){return prefs?.theme}};
 })();

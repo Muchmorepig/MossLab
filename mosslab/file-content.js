@@ -113,6 +113,7 @@ window.fileContent = (() => {
     list.tabIndex=-1;
     list.setAttribute('aria-label','章节导航');
     head.append(title,pin,close);side.append(head,list);
+    window.MossWorkbench?.outlineGrip(body,side);
     view.before(body);body.append(view,side);
     let entries=[],current,article,jumpToHeading,source=false,loaded=false,dead=false,timer;
     let doc,goPage,thumbs,looking=false,painted=false,restoring=false;

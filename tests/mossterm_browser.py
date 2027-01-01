@@ -261,7 +261,10 @@ def check_browser(page, link, base, tmp):
     expect(popup.locator("#fileSearchDialog")).to_be_visible()
     popup.locator("#fileSearchClose").click()
     popup.locator("#termSettings").click()
+    expect(popup.locator("#pref-general")).to_be_visible()
+    popup.locator("[data-pref=ssh]").click()
     expect(popup.locator("#pref-ssh")).to_be_visible()
+    popup.locator("[data-pref=appearance]").click()
     popup.locator("#settingsWorkspace").click()
     expect(popup.locator("#pref-workspace")).to_be_visible()
     popup.locator("#closeSettings").click()
@@ -304,7 +307,7 @@ def check_browser(page, link, base, tmp):
     print("PASS saved project in MossTerm reuses the original project without creating a copy")
 
 
-def assert_main_chrome(page, app, title, *, native):
+def assert_main_chrome(page, app, title, *, native, lab=False):
     """Measure the real workbench frame, including when its WebView is unchanged."""
     user = ctypes.WinDLL("user32", use_last_error=True)
     user.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
@@ -328,18 +331,25 @@ def assert_main_chrome(page, app, title, *, native):
     expect(page.locator(".mt-edge")).to_have_count(0 if native else 8)
     if native:
         expect(page.locator("#mtCaption")).to_be_hidden()
-        expect(page.locator("body.mt-native")).to_have_count(0)
+        expect(page.locator("#labCaption")).to_be_hidden()
+        expect(page.locator("body.mt-native, body.ml-native")).to_have_count(0)
         return
-    expect(page.locator("body.mt-native #mtCaption")).to_be_visible()
-    expect(page.locator("#mtSwitch .moss-mark")).to_be_visible()
-    assert page.evaluate("""() => {
-        const bar = document.querySelector('#mtBar').getBoundingClientRect();
-        return ['mtMinimize','mtMaximize','mtWindowClose'].every(id => {
-            const el=document.getElementById(id), box=el.getBoundingClientRect();
+    if lab:
+        expect(page.locator("body.ml-native #labCaption")).to_be_visible()
+        expect(page.locator("#backHome .moss-mark")).to_be_visible()
+        expect(page.locator("#mtCaption")).to_be_hidden()
+    else:
+        expect(page.locator("body.mt-native #mtCaption")).to_be_visible()
+        expect(page.locator("#mtSwitch .moss-mark")).to_be_visible()
+        expect(page.locator("#labCaption")).to_be_hidden()
+    assert page.evaluate("""prefix => {
+        const bar = document.querySelector(prefix==='lab'?'.desk-header':'#mtBar').getBoundingClientRect();
+        return ['Minimize','Maximize','WindowClose'].every(id => {
+            const el=document.getElementById(prefix+id), box=el.getBoundingClientRect();
             return box.top>=bar.top && box.bottom<=bar.bottom && box.width>0 &&
               el.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2));
         });
-    }""")
+    }""", "lab" if lab else "mt")
 
 
 def check_native_launcher(playwright, env, tmp):
@@ -413,7 +423,16 @@ def check_native(playwright, env, tmp):
         page.locator("#keepEditing").click()
         page.locator("#mtDock").click()
         expect(page.locator("#terminalTab")).to_have_attribute("aria-current", "page")
-        assert_main_chrome(page, app, title, native=True)
+        assert_main_chrome(page, app, title, native=False, lab=True)
+        page.locator("#labMaximize").click()
+        expect(page.locator("html.mt-maximized")).to_have_count(1)
+        expect(page.locator(".mt-edge:visible")).to_have_count(0)
+        page.locator("#labMaximize").click()
+        expect(page.locator("html.mt-maximized")).to_have_count(0)
+        expect(page.locator(".mt-edge:visible")).to_have_count(8)
+        page.locator("#labWindowClose").click()
+        expect(page.locator("#desktopClose")).to_be_visible()
+        page.locator("#keepEditing").click()
         assert page.evaluate("document.querySelector('#termScreen .xterm') === window.originalTerminal")
         # Access the child through its opener. A WebView2 child need not appear
         # in the debugger's list of Playwright pages.

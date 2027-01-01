@@ -20,7 +20,7 @@ window.mtDock=(()=>{
   layer.append(marks,indicator,status,menu);
   const terminals=()=>window.projectTerminal.dock;
   const files=new Map(), handles=new Map();
-  let reader=null,folded=false,readingChanged=false,readingReady=Promise.resolve();
+  let reader=null,folded=false,terminalOnly=false,readingChanged=false,readingReady=Promise.resolve();
   const ended=new Set(), reading=new Map();
   const empty=make('div','mt-folded-empty');
   empty.hidden=true;
@@ -107,7 +107,10 @@ window.mtDock=(()=>{
     touched=true;
     if(reader&&reader!==id)setReading(null);
     if(!isFile(id)){folded=false;ended.delete(id)}
-    if(isFile(id))frame.classList.remove('mt-output');
+    if(isFile(id)){
+      terminalOnly=false;
+      frame.classList.remove('mt-output');
+    }
     const same=model.focus===id;
     if(!model.find(id))model.add(id,isFile(id)?showing:model.focus);
     else model.select(id);
@@ -158,7 +161,7 @@ window.mtDock=(()=>{
     if(!target)return;
     const visible=boxes.some(b=>!isFile(b.id));
     if(visible){
-      folded=true;
+      terminalOnly=false;folded=true;
       const id=focusFile();
       if(id&&!files.get(id).away)activate(id);
       else{
@@ -194,6 +197,7 @@ window.mtDock=(()=>{
     }
     // Move status and shortcut ownership without stealing focus from a
     // document or undoing manual folding when a background SSH shell exits.
+    if(!live.length)terminalOnly=false;
     if(next&&active===id)terminals().follow(next.id);
     rerender();return true;
   }
@@ -219,6 +223,7 @@ window.mtDock=(()=>{
       if(lastScript===id){lastScript=null;frame.classList.remove('mt-output')}
     }
     if(files.size&&(model.focus==='start'||ended.has(model.focus)))focusFile();
+    if(!files.size||!sessions().length)terminalOnly=false;
     if(!files.size&&!sessions().length)folded=false;
     if(isFile(id)&&isTerm(model.focus)&&model.focus!==terminals().active())
       terminals().activate(model.focus,false);
@@ -284,6 +289,7 @@ window.mtDock=(()=>{
     if(placement&&!canArrange(...placement))return;
     const f=createFile(file,origin);
     if(placement){
+      terminalOnly=false;
       model.move(id,...placement);
       primary(id);
       frame.classList.remove('mt-output');
@@ -311,11 +317,11 @@ window.mtDock=(()=>{
     // Linked projects can already own live PTYs when their DOM is adopted
     // by the detached workspace. Never replace or reconnect those sessions.
     const prior=terminals().snapshot();
-    target=project;model=createMossLayout(prior);touched=changed=false;restoring=false;restore=true;
+    target=project;model=createMossLayout(prior,preferredRatio());touched=changed=false;restoring=false;restore=true;
     welcome.dir='auto';
     welcome.textContent=project.id>0?project.name:project.root.split('/').filter(Boolean).at(-1)||'/';
     welcome.title=project.root;
-    ended.clear();reading.clear();readingChanged=folded=false;
+    ended.clear();reading.clear();readingChanged=folded=terminalOnly=false;
     const prefs=writes.then(()=>window.mossTerm.command('tree-layout',project));
     readingReady=prefs.then(saved=>{
       if(version===epoch)for(const [id,value] of Object.entries(saved.reading||{}))reading.set(id,value);
@@ -334,6 +340,10 @@ window.mtDock=(()=>{
       restore=window.mossTermAppearance?.restoreLayout!==false;
       let deck=restore?saved.deck:null;
       if(touched||files.size)return;
+      // The directory preference is read asynchronously. Keep a restored
+      // custom split intact, but reuse this ratio for future document tabs.
+      const ratio=Number.isFinite(saved.workRatio)?saved.workRatio/100:preferredRatio();
+      model.setPreferredRatio(ratio);
       const incoming=parked&&accepts(parked.file)?parked:null;
       if(!deck||(prior&&!createMossLayout(deck).ids().some(isFile))||
          (!deck.tree.axis&&deck.tree.tabs.length===1&&deck.tree.tabs[0]==='s1')){
@@ -341,7 +351,7 @@ window.mtDock=(()=>{
         return;
       }
       restoring=true;
-      model=createMossLayout(deck);
+      model=createMossLayout(deck,ratio);
       if(prior){
         const live=sessions().map(s=>s.id);
         // Keep saved document groups. A PTY closed in MossLab stays closed;
@@ -380,6 +390,7 @@ window.mtDock=(()=>{
   function unmount(){
     window.mtPreviewWindow?.dockAll();
     if(!target)return;
+    terminalOnly=false;
     const returning=target.id>0?{tree:model.tree,focus:model.focus}:null;
     for(const f of files.values())f.viewer.captureReading?.();
     flush();setReading(null);epoch++;target=null;restoring=false;showing=null;lastScript=null;pending=null;
@@ -387,7 +398,7 @@ window.mtDock=(()=>{
     for(const f of files.values()){f.detach();f.viewer.close(false);f.viewer.pane.remove();f.placeholder.remove()}
     releaseLine();files.clear();handles.clear();marks.replaceChildren();headers.replaceChildren();
     menu.hidePopover?.();layer.remove();status.textContent='';
-    frame.classList.remove('mt-unified','mt-output','mt-mixed','mt-solo');
+    frame.classList.remove('mt-unified','mt-output','mt-mixed','mt-solo','mt-terminal-only');
     window.remoteFiles.dockMode(false);
     return returning;
   }
@@ -410,24 +421,49 @@ window.mtDock=(()=>{
     for(const [i,k] of ['left','top','width','height'].entries())if(el.style[k]!==a[i])el.style[k]=a[i];
   }
   function rerender(){render();terminals().fit();save()}
+  function preferredRatio(){
+    return (window.MossWorkbench?.get()?.ratio||60)/100;
+  }
+  function getRatio(){
+    const row=target&&model?.rowSplit();
+    return row?Math.round(row.ratio*100):null;
+  }
+  function setRatio(percent){
+    if(!target||!Number.isFinite(percent)||percent<5||percent>95)return;
+    setReading(null);folded=terminalOnly=false;
+    model.setRatio(percent/100);
+    const active=terminals().active(), n=model.find(active);
+    if(n && n!==model.find(model.focus))n.active=active;
+    // A row preset is a view change, never permission to open a new PTY.
+    rerender();
+  }
   function resizeHandle(n){
     let bar=handles.get(n);
     if(bar)return bar;
     bar=make('div','mt-resize');
     handles.set(n,bar);marks.append(bar);
     bar.tabIndex=0;bar.setAttribute('role','separator');
-    bar.title='拖动调整比例，双击均分';
+    bar.title=n===model.rowSplit()?'拖动调整比例，双击恢复协作布局':'拖动调整比例，双击均分';
     bar.setAttribute('aria-label','调整窗格大小');
     bar.dataset.axis=n.axis;
     bar.setAttribute('aria-orientation',n.axis==='x'?'vertical':'horizontal');
-    const set=r=>{n.ratio=Math.min(bar.max,Math.max(bar.min,r));rerender()};
+    const commit=()=>{
+      if(n===model.rowSplit())document.dispatchEvent(new CustomEvent('moss-split-change',{detail:{ratio:getRatio()}}));
+    };
+    const set=(r,drag=false)=>{
+      n.ratio=Math.min(bar.max,Math.max(bar.min,r));
+      if(n===model.rowSplit())model.setPreferredRatio(n.ratio);
+      rerender();
+      if(!drag)commit();
+    };
+    bar.onlostpointercapture=commit;
     bar.onpointerdown=e=>{if(e.button===0){e.preventDefault();bar.setPointerCapture(e.pointerId)}};
     bar.onpointermove=e=>{
       if(!bar.hasPointerCapture(e.pointerId))return;
       const r=layer.getBoundingClientRect();
-      set(((n.axis==='x'?e.clientX-r.left:e.clientY-r.top)-bar.base-2)/bar.space);
+      set(((n.axis==='x'?e.clientX-r.left:e.clientY-r.top)-bar.base-2)/bar.space,true);
     };
-    bar.ondblclick=()=>set(.5);
+    bar.ondblclick=()=>set(n===model.rowSplit() ? .6 : .5);
     bar.onkeydown=e=>{
       const i=(n.axis==='x'?['ArrowLeft','ArrowRight']:['ArrowUp','ArrowDown']).indexOf(e.key);
       if(i>=0){e.preventDefault();set(n.ratio+(i?.04:-.04))}
@@ -441,7 +477,7 @@ window.mtDock=(()=>{
   }
   function maximize(id){
     if(files.get(id)?.viewer.pane.dataset.mtReadKind)return readFocus(id);
-    model.maximize(id);
+    terminalOnly=false;model.maximize(id);
     if(isTerm(id))terminals().activate(id);
     else primary(id);
     rerender();
@@ -453,7 +489,69 @@ window.mtDock=(()=>{
   // Keep session buttons in the same DOM branch through layout changes,
   // including while dragging a tab. Only their visual placement changes.
   const strip=make('div','mt-session-strip');
+  const tools=make('div','mt-terminal-actions');
   const fold=button('−','收起终端窗格',toggleTerminal,'mt-hide-console');
+  const tone=button('','切换为暖白终端',()=>{
+    window.MossWorkbench.update({tone:lightTerminal()?'pine':'light'});
+    projectTerminal.focusTerminal();
+  },'mt-console-tone');
+  const expand=button('','最大化终端',maximizeTerminal,'mt-max-console');
+  const pair=button('','左右分屏',togglePair,'mt-split-console');
+  pair.append($('termSplit').querySelector('svg').cloneNode(true));
+  tools.append(tone,pair,expand,fold);
+  function lightTerminal(){
+    const mode=window.MossWorkbench?.get()?.tone;
+    return mode==='light'||(mode==='theme'&&['mist','clear-light'].includes(document.documentElement.dataset.theme));
+  }
+  function icon(btn,label,path){
+    if(btn.dataset.symbol===path)return;
+    btn.dataset.symbol=path;
+    btn.title=label;btn.setAttribute('aria-label',label);
+    const ns='http://www.w3.org/2000/svg';
+    const svg=doc().createElementNS(ns,'svg'),p=doc().createElementNS(ns,'path');
+    svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
+    p.setAttribute('d',path);svg.append(p);btn.replaceChildren(svg);
+  }
+  function palette(){
+    tone.hidden=!window.MossWorkbench;
+    if(tone.hidden)return;
+    if(lightTerminal())icon(tone,'切换为深松绿终端','M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z');
+    else icon(tone,'切换为暖白终端','M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5');
+  }
+  document.addEventListener('moss-workbench-change',palette);
+  window.addEventListener('mossthemechange',palette);
+  // Hiding documents is a projection of the split tree. The full pane
+  // arrangement, terminal groups and unsaved editors all stay mounted.
+  function maximizeTerminal(){
+    if(!target)return;
+    const active=terminals().active();
+    if(!active||!model.find(active))return;
+    if(!files.size)return;
+    terminalOnly=!terminalOnly;
+    model.unzoom();setReading(null);folded=false;
+    if(terminalOnly)activate(active);
+    render();terminals().fit();projectTerminal.focusTerminal();
+  }
+  function togglePair(){
+    const id=terminals().active(), n=model.find(id);
+    const visible=boxes.filter(b=>isTerm(b.id));
+    if(!n)return;
+    if(visible.length===2 && !model.solo){
+      const other=visible.find(b=>b.id!==id);
+      const adjacent=other&&model.find(other.id);
+      if(adjacent&&adjacent!==n&&adjacent.tabs.every(isTerm)){
+        for(const tab of [...adjacent.tabs])model.move(tab,id,'center');
+        model.select(id);rerender();projectTerminal.focusTerminal();return;
+      }
+    }
+    const other=n.tabs.find(t=>isTerm(t)&&t!==id&&current(t)?.ended===false);
+    if(visible.length!==1||!other||compact||model.leaves().length>=9||visible[0].w<360)
+      return options(id,pair);
+    // Prefer Shell on the left. Reuse the second live tab without issuing
+    // a command, launching another lane, or moving the keyboard focus.
+    model.move(other,id,id.startsWith('c')&&other.startsWith('s')?'left':'right');
+    model.select(id);rerender();projectTerminal.focusTerminal();
+  }
   const layout=button('','工作空间与布局',()=>window.mossTerm.openLayout(),'mt-layout-shortcut');
   layout.setAttribute('aria-haspopup','dialog');
   layout.append($('termSplit').querySelector('svg').cloneNode(true));
@@ -486,16 +584,18 @@ window.mtDock=(()=>{
     $('termSessions').before(meta);
     borrow($('termTabs'),line);
     $('termTabs').setAttribute('aria-label','终端与文件');
-    strip.append(...$('termTabs').children,fold);
+    strip.append(...$('termTabs').children,tools);
+    palette();
     // The comment left by borrow(termSessions) still marks the final slot.
     $('termTabs').prepend(strip,headers);
     for(const name of ['termInline','termAlert','termCollapse'])borrow($(name),line);
     line.append(showTerm,layout,more);
+    window.MossWorkbench?.controls(line,layout);
     syncTools();
   }
   function releaseLine(){
     for(const id of ['mtTree','mtSearch'])if(!$('mtRail').contains($(id)))$('mtRail').append($(id));
-    fileTools.remove();headers.remove();meta.remove();fold.remove();
+    fileTools.remove();headers.remove();meta.remove();tools.remove();
     strip.replaceWith(...strip.children);
     $('termTabs').setAttribute('aria-label','SSH 会话');
     while(origins.length){const [mark,node]=origins.pop();mark.replaceWith(node)}
@@ -520,6 +620,7 @@ window.mtDock=(()=>{
         const pin=button(label(id),id.slice(2)+' · 拖动分屏，双击聚焦',event=>{
           if(!ignoreClick(event,pin))activate(id);
         },'mt-tab-target');
+        window.MossWorkbench?.filename?.(pin,label(id));
         pin.dataset.format=files.get(id)?.file.ext||'';
         if(['md','markdown','pdf'].includes(pin.dataset.format))pin.title=id.slice(2)+' · 双击专注阅读';
         pin.dataset.kind='file';
@@ -543,7 +644,7 @@ window.mtDock=(()=>{
         headers.append(group);
       }
     }
-    headers.hidden=!ids.length;
+    headers.hidden=!ids.length||terminalOnly;
     line.classList.toggle('mt-idle',!live);
     const tabs=sessions();
     const runningShell=tabs.some(s=>s.kind==='shell'&&!s.script&&!s.ended);
@@ -556,8 +657,10 @@ window.mtDock=(()=>{
       s.tab.classList.toggle('mt-selected',s.id===selected);
       s.button.addEventListener('contextmenu',sessionOptions);
     }
+    const activeDoc=boxes.find(b=>b.id===showing)||boxes.find(b=>isFile(b.id));
     for(const group of headers.children){
       const on=group.dataset.id===selected;
+      group.classList.toggle('mt-current-doc',group.dataset.id===activeDoc?.id);
       group.firstElementChild.setAttribute('aria-pressed',String(on));
       if(!on)continue;
       const left=group.offsetLeft,right=left+group.offsetWidth;
@@ -630,6 +733,7 @@ window.mtDock=(()=>{
         [null,'全部会话与重命名',()=>$('termSessions').click()],
         ['termExcerpt','摘录终端内容'],['termPasteImage','粘贴图片'],['termFigure','按路径查看文件'],
       ]:[]),
+      ...(files.size && live?[[null,terminalOnly?'恢复文稿':'最大化终端',maximizeTerminal]]:[]),
       [null,'当前标签与分屏',()=>options(model.focus,anchor)],
       ['termFocus','沉浸模式'],
       [null,'搜索文件',()=>$('mtSearch').click()],
@@ -643,10 +747,19 @@ window.mtDock=(()=>{
   function placeSessions(width){
     const consoles=boxes.filter(b=>isTerm(b.id));
     showTerm.hidden=!!consoles.length||!files.size;
-    const low=consoles.length===1&&consoles[0];
-    const below=!!low&&low.y>0&&low.w===width&&low.h>=162&&width>=410;
+    const low=consoles[0];
+    const below=!!low&&low.y>0&&low.h>=150&&width>=410&&
+      consoles.every(c=>c.y===low.y&&c.h===low.h)&&
+      boxes.every(b=>isTerm(b.id)||b.y+b.h<=low.y);
     strip.classList.toggle('mt-console-strip',below);
-    fold.hidden=!below;
+    tools.hidden=!consoles.length||(!below&&files.size>0&&!terminalOnly);
+    expand.hidden=!files.size;
+    const label=consoles.length===2?'合并分屏':'左右分屏';
+    if(pair.dataset.label!==label){
+      pair.dataset.label=pair.title=label;pair.setAttribute('aria-label',label);
+    }
+    if(terminalOnly)icon(expand,'恢复文稿','M3 9h12v12H3zM9 6V3h12v12h-3');
+    else icon(expand,'最大化终端','M8 4H4v4m12-4h4v4M4 16v4h4m8 0h4v-4');
     if(!below)return 0;
     const origin=line.getBoundingClientRect(), deck=layer.getBoundingClientRect();
     const height=36;
@@ -664,7 +777,15 @@ window.mtDock=(()=>{
     const width=Math.min(layer.clientWidth,(live&&screen.clientWidth)||Infinity), height=layer.clientHeight;
     // 'start' only remembers where to put the next PTY. Never reserve
     // screen space or a tab for it, even in previously saved layouts.
-    const group=model.visible(id=>id==='start'||(!isFile(id)&&(!live||folded||ended.has(id))));
+    const visible=id=>id==='start'||(!isFile(id)&&(!live||folded||ended.has(id)));
+    let group=model.visible(id=>visible(id)||(terminalOnly&&isFile(id)));
+    if(!group&&terminalOnly){
+      terminalOnly=false;group=model.visible(visible);
+    }
+    if(frame.classList.contains('mt-terminal-only')!==terminalOnly){
+      frame.classList.toggle('mt-terminal-only',terminalOnly);
+      window.MossWorkbench?.refresh?.();
+    }
     empty.hidden=!!group;
     if(!group){
       const label=sessions().some(s=>!s.ended)?'恢复终端':'打开 Shell';
@@ -675,7 +796,7 @@ window.mtDock=(()=>{
       }
     }
     const zen=frame.classList.contains('mt-zen');
-    const multi=!!group?.axis, mixed=multi||files.size>0;
+    const multi=!!group?.axis, mixed=multi||(!terminalOnly&&files.size>0);
     frame.classList.toggle('mt-mixed',mixed);
     const limits=new Map(), gap=4;
     function measure(n){
@@ -794,7 +915,7 @@ window.mtDock=(()=>{
   }
   function preset(mode){
     if(!target)return;
-    setReading(null);folded=false;
+    setReading(null);folded=terminalOnly=false;
     model.preset(mode);
     const id=terminals().active(), n=model.find(id);
     if(n && n!==model.find(model.focus))n.active=id;
@@ -938,6 +1059,7 @@ window.mtDock=(()=>{
     if(frame.classList.contains('mt-zen')||!$('mtShade').hidden||doc().querySelector(':popover-open'))return;
     if(e.target.closest?.('.xterm,textarea,input,select'))return;
     if(reader){exitReading();e.preventDefault();return}
+    if(terminalOnly){maximizeTerminal();e.preventDefault();return}
     if(model.solo){model.unzoom();rerender();e.preventDefault()}
     else if(isFile(model.focus)){e.preventDefault();closeTab(model.focus)}
   }
@@ -958,6 +1080,7 @@ window.mtDock=(()=>{
     flush();window.mtPreviewWindow?.dockAll();
   });
   return {get enabled(){return !!target},mount,unmount,open,accepts,select,close,render,scriptOutput,back,
+    getRatio,setRatio,maximizeTerminal,get maximized(){return terminalOnly},
     hasFiles:()=>!!files.size,get folded(){return folded},syncTools,exitReading,endSession,openShell,toggleTerminal,codexMenu,split,preset,beginFile,openBeside,ignoreClick,
     order(ids){model.order(ids);rerender()},
     drag(id){dragId=id},dragEnd:clearDrag,

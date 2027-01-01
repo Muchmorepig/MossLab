@@ -11,8 +11,8 @@
   --study-serif:Georgia,"Songti SC","Noto Serif CJK SC","Source Han Serif SC",STSong,SimSun,serif;
   --study-sans:"Segoe UI","PingFang SC","Microsoft YaHei UI","Noto Sans CJK SC",system-ui,sans-serif;
   --study-mono:"Cascadia Code","SFMono-Regular",Consolas,"Liberation Mono",monospace;
-  --study-sidebar:clamp(202px,16vw,248px);
-  --study-bar:58px;
+  --study-sidebar:clamp(206px,16.5vw,310px);
+  --study-bar:clamp(52px,3.7vw,62px);
   --study-radius:8px;
 }
 #landing,.desk-top,#overview,#chat,#templates,#research,#appSettings {
@@ -26,16 +26,33 @@
 #desk :is(#overview,#research,#chat,#templates) :is(button,a):focus-visible {
   outline:2px solid var(--study-accent); outline-offset:2px;
 }
+#desk .desk-header #deskProjectPicker {
+  min-width:0;flex:0 1 auto;gap:4px;padding-inline:5px;height:var(--action);
+}
+#deskProjectPicker svg {width:13px;height:13px;flex:none}
+#desk #deskProjects {
+  position:fixed;inset:auto;margin:0;width:min(292px,calc(100vw - 16px));max-height:60vh;
+  padding:5px;border:1px solid var(--study-line);border-radius:var(--study-radius);
+  color:var(--study-ink);background:var(--study-paper);box-shadow:0 8px 26px #112b211c;
+}
+#desk #deskProjects button {
+  display:block;width:100%;padding:7px 10px;text-align:left;overflow:hidden;text-overflow:ellipsis;color:inherit;
+}
+#desk #deskProjects button[aria-current] {color:var(--study-accent);background:var(--study-soft);font-weight:600}
+@media(max-width:440px) {
+  #desk .desk-header #deskProjectPicker {display:none}
+}
 #desk .desk-header :where(.study-word,#studyRail,#studyTerm,#studyTheme,#studyFocus) {display:none}
 @media(min-width:960px) {
   #desk .desk-top {--row:var(--study-bar);--gutter:17px;--icon-size:17px;--symbol:17px;--action:34px}
+  #desk .desk-header #backHome {width:auto;gap:5px}
   #desk .desk-header .study-word {
-    display:block; font:600 25px/1 var(--study-serif); letter-spacing:-.045em;
-    color:var(--study-ink);padding-right:12px;
+    display:block; font:600 22px/1 var(--study-serif); letter-spacing:-.045em;
+    color:var(--study-ink);padding-right:12px;border-right:1px solid var(--study-line);
   }
   #desk:has(#overview:not([hidden])) .desk-header :is(#studyFocus,#studyRail),
   #desk .desk-header #studyTheme {display:inline-flex;width:32px;height:32px}
-  #desk .desk-header #studyRail {margin-right:5px}
+  #desk .desk-header #studyRail {width:28px}
   #desk .desk-header #studyFocus[aria-pressed=true] {background:var(--study-soft);color:var(--study-accent)}
   #deskName {font-weight:500; font-size:13px}
   #desk .desk-header #tabs button {border-radius:var(--study-radius)}
@@ -51,6 +68,30 @@
     & button[data-panel=overview] .nav-label::before {content:"MossLab";font:600 14px/20px var(--study-sans)}
     & button[data-panel=chat] {border-left:1px solid var(--study-line);border-radius:0}
   }
+}
+/* Only the trusted Windows host supplies a custom caption. Launcher pages
+   and regular browser windows keep their system title bars. */
+#labCaption {display:none}
+.ml-native {
+  --lab-caption-height:var(--study-bar);
+  & #desk .desk-top {position:sticky;top:0;z-index:12}
+  & #desk .desk-header {padding-right:0;user-select:none;max-width:none}
+  & #labCaption {display:flex;flex:none;width:clamp(102px,9vw,132px);height:var(--row);margin-left:6px}
+  & #labCaption button {width:calc(100% / 3);border-radius:0;color:var(--study-ink)}
+  & #labCaption button:focus-visible {outline:2px solid var(--study-accent);outline-offset:-3px}
+  & #labCaption svg {width:16px;height:16px;stroke-width:1.1;stroke-linecap:butt}
+  & #labCaption #labWindowClose:hover {background:#c42b1c;color:white}
+  & #termLive.expanded {top:calc(var(--lab-caption-height) + 1px)}
+  & .mt-edge {position:fixed;z-index:1000;user-select:none;touch-action:none}
+}
+html:not(.mt-maximized) #labMaximize path,.mt-maximized #labMaximize rect {display:none}
+@media(max-width:959px) {
+  .ml-native {--lab-caption-height:43px}
+}
+@media(max-width:600px) {
+  .ml-native {--lab-caption-height:76px}
+  .ml-native #desk .desk-header {grid-template-columns:minmax(0,1fr) auto;grid-template-rows:43px 33px;height:76px}
+  .ml-native #tabs {grid-area:2/1/3/-1}
 }
 @media(min-width:880px) {
   #landing:has(#mtLaunch:not([hidden])) {justify-items:start;padding-inline:clamp(60px,9vw,176px)}

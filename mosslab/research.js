@@ -403,6 +403,32 @@ async function openProject(id){
   document.querySelectorAll('dialog[open]').forEach(d=>d.close());$('landing').hidden=true;$('desk').hidden=false;
   projectChat.open(id);
 }
+async function enterProject(id){
+  $('landing').inert=true;
+  stat('startStatus');
+  try{await openProject(id)}
+  catch(err){stat('startStatus',err.message)}
+  finally{$('landing').inert=false}
+}
+$('deskProjects').addEventListener('beforetoggle',e=>{
+  if(e.newState!=='open')return;
+  const menu=e.currentTarget, trigger=$('deskProjectPicker').getBoundingClientRect();
+  menu.style.left=Math.max(8,Math.min(trigger.left,innerWidth-300))+'px';
+  menu.style.top=trigger.bottom+6+'px';
+  menu.replaceChildren();
+  for(const p of [...workspace.projects].reverse()){
+    const item=btn(p.name,()=>{
+      menu.hidePopover();
+      if(p.id===active)return;
+      // Keep all of the normal unsaved work and live connection checks.
+      if(leaveProject())enterProject(p.id);
+    });
+    item.translate=false;
+    item.title=p.root?p.name+' · '+p.host+' · '+p.root:p.name;
+    if(p.id===active)item.setAttribute('aria-current','true');
+    menu.append(item);
+  }
+});
 function renderProjects(projects){
   const list=$('projectList');
   list.replaceChildren();
@@ -410,13 +436,7 @@ function renderProjects(projects){
     const item=$('projectEntry').content.firstElementChild.cloneNode(true);
     item.querySelector('.project-name').textContent=p.name;
     item.title=p.root?p.name+' · '+p.host+' · '+p.root:p.name;
-    item.onclick=async()=>{
-      $('landing').inert=true;
-      stat('startStatus');
-      try{await openProject(p.id)}
-      catch(err){stat('startStatus',err.message)}
-      finally{$('landing').inert=false}
-    };
+    item.onclick=()=>enterProject(p.id);
     list.append(item);
   }
   $('savedProjects').hidden=!projects.length;
@@ -438,7 +458,8 @@ async function loadProjects(){
 }
 loadProjects();
 function unsavedProject(){return dirty||memoryDirty||window.researchWorkspace?.dirty()||window.resultBook?.editing()||window.hypothesisHistory?.editing()||window.evidenceReviews?.editing()||projectHome.editing()}
-$('backHome').onclick=()=>{
+$('backHome').onclick=leaveProject;
+function leaveProject(){
   if(window.remoteFiles?.canLeave && !window.remoteFiles.canLeave())return;
   if(unsavedProject()&&!confirm('课题还有未保存的修改。返回首页并放弃这些修改？'))return;
   if(window.projectTerminal?.connected()&&!confirm(window.projectTerminal.disconnectNotice()+'确定返回首页？'))return;
@@ -449,7 +470,8 @@ $('backHome').onclick=()=>{
   projectChat.leave();projectHome.leave();window.hypothesisHistory?.leave();
   epoch++;active=0;dirty=memoryDirty=false;projectMemory='';$('memoryText').value='';memoryView(false);$('desk').hidden=true;$('landing').hidden=false;
   stat('startStatus');renderProjects(workspace.projects);$('createStart').focus();
-};
+  return true;
+}
 function confirmDesktopClose(){
   const live=window.projectTerminal?.connected();
   const downloading=window.remoteFiles?.busy();

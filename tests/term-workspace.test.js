@@ -47,6 +47,7 @@ function setup(){
   const document=window.document={body:new Element(),defaultView:window,createElement:()=>new Element(),
     getElementById:$,querySelector:()=>null,addEventListener(k,cb){this[k]=cb},removeEventListener(){}};
   window.mossSettings={openSettings(section,owner){
+    if(section==='general'){assert.equal(owner,document);calls.push('general');return}
     assert.equal(section,'workspace');
     assert.equal(owner,document);
     $('pref-workspace').hidden=false;
@@ -128,6 +129,8 @@ test('sorting and hiding controls never replace a running view and a canceled ex
   assert.equal($('mtTabs').children.length,1);
   assert.ok(frame.flags.has('mt-top-off') && $('mtRail').hidden);
   $('mtPreferences').click();
+  assert.equal(calls.at(-1),'general');
+  $('mtSpaces').click();
   assert.ok($('appSettings').open);
   assert.equal($('mtOptions').open,undefined);
   $('mtReset').click();

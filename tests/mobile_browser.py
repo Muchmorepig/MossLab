@@ -69,6 +69,8 @@ def check_mobile(page):
         loc = page.locator
         loc("#terminalTab").click()
         loc("#termStartSettings").click()
+        expect(loc("#pref-general")).to_be_visible()
+        loc("[data-pref=ssh]").click()
         expect(loc("#appSettings #pref-ssh")).to_be_visible()
         assert not calls
         loc("#termMobile").click()

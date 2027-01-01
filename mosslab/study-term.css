@@ -36,8 +36,8 @@
    geometry. Only the outer workspace has a direct route back to MossLab. */
 #mtWorkspace.mt-unified {
   --mt-chrome:var(--study-rail,var(--ml-soft));
-  --mt-title-height:44px;
-  --mt-rail-size:45px;
+  --mt-title-height:46px;
+  --mt-rail-size:46px;
   color:var(--study-ink,var(--ml-ink))
 }
 #mtWorkspace #mtBar #mtSwitch span, #mtWorkspace #mtBar #mtReturnLab {display:none}
@@ -46,7 +46,7 @@
     width:auto;gap:5px;padding-right:8px
   }
   #mtWorkspace.mt-unified:not(.mt-top-off) #mtBar #mtSwitch span {
-    display:block;font:600 21px/1 var(--study-serif);letter-spacing:-.04em;color:var(--study-ink)
+    display:block;font:650 23px/1 var(--study-serif);letter-spacing:-.04em;color:var(--study-ink)
   }
   #mtWorkspace.mt-unified:not(:has(> .mt-child:not([hidden]))):has(#mtReturnLab:not([hidden])) {
     --mt-return-size:100px
@@ -163,18 +163,13 @@
 /* Put the original live session bar at the seam above a bottom console.
    Its height is reserved in the PTY geometry, not overlaid on output. */
 .mt-session-strip {display:contents}
-:root[data-theme=light] #mtWorkspace.mt-unified {
-  --term-bg:#172c28;--term-fg:#e3ede6;
-  --mt-glass:color-mix(in srgb,var(--term-bg) calc(100% - 15% * var(--mt-wall-strength,0)),transparent)
-}
-:root[data-theme=light] #mtWorkspace.mt-unified:not(.mt-shared-bg) #termScreen
-  :is(.xterm,.xterm-viewport,.xterm-screen,.xterm-rows) {background-color:var(--term-bg)!important}
 #mtWorkspace.mt-unified .mt-top-line #termTabs .mt-console-strip {
-  --term-ready:#99d6b5;--term-error:#ffc4b8;--term-info:#a4cde0;--term-pending:#ecc17f;
-  --term-subtle:color-mix(in srgb,var(--term-fg) 80%,var(--term-bg));
+  --term-ready:var(--moss-pty-accent,#99d6b5);--term-error:var(--moss-pty-error,#ffc4b8);
+  --term-info:#a4cde0;--term-pending:var(--moss-pty-warn,#ecc17f);
+  --term-subtle:var(--moss-pty-muted,color-mix(in srgb,var(--term-fg) 80%,var(--term-bg)));
   --mt-current:var(--term-ready);--mt-over:color-mix(in srgb,var(--term-fg) 12%,transparent);
   position:absolute;display:flex;align-items:center;
-  color:var(--term-subtle);background:var(--term-bg);padding:0 6px;
+  color:var(--term-subtle);background:var(--moss-pty-bar,var(--term-bg));padding:0 6px;
   border-bottom:1px solid color-mix(in srgb,var(--term-fg) 15%,transparent);
   box-sizing:border-box;pointer-events:auto;gap:5px;
   & .session-tab {color:var(--term-subtle)}
@@ -187,7 +182,7 @@
   & .mt-hide-console {margin-left:auto;font-size:20px}
   & button:focus-visible {outline:2px solid var(--mt-current);outline-offset:-2px}
 }
-:root:is([data-theme=clear-light],[data-theme=mist]) #mtWorkspace.mt-unified .mt-top-line #termTabs .mt-console-strip {
+:root:not([data-moss-terminal-tone=pine]):is([data-theme=clear-light],[data-theme=mist]) #mtWorkspace.mt-unified .mt-top-line #termTabs .mt-console-strip {
   --term-ready:#23664d;--term-error:#9f422a;--term-info:#356687;--term-pending:#8d511e
 }
 /* A quieter toolbar in each inactive tile. Keep the full hit area and tab
@@ -224,8 +219,20 @@
   & [data-mt-field=fileView].file-image img {box-shadow:0 2px 13px #0e251b17}
   & .mt-outline {font-family:var(--study-sans)}
   & .mt-outline .mt-outline-jump {font-size:13.5px}
-  & .remote-md {font:400 16px/1.85 var(--study-sans)}
-  & .remote-md :is(h1,h2) {font-family:var(--study-serif);line-height:1.45}
+  & .remote-md {
+    font:400 var(--moss-reader-size,17px)/var(--moss-reader-spacing,1.85) var(--moss-reader-face,var(--study-sans));
+    max-width:calc(var(--moss-reader-width,47em) + 2 * clamp(16px,3.5cqw,52px));
+    padding:clamp(26px,3.3vh,44px) clamp(16px,3.5cqw,52px) 56px;
+    line-break:strict;font-kerning:normal;color:var(--study-ink)
+  }
+  & .remote-md :is(h1,h2,h3,h4) {font-family:var(--study-serif);line-height:1.5;text-wrap:pretty}
+  & .remote-md h1 {font-size:1.62em}
+  & .remote-md h2 {font-size:1.4em}
+  & .remote-md h3 {font-size:1.23em}
+  & .remote-md p {margin-block:.9em}
+  & .remote-md em {font-family:var(--study-serif)}
+  & .remote-md :is(sub,sup) {line-height:0}
+  & .remote-md a {text-underline-offset:4px}
   & .remote-md :is(pre,code) {font-family:var(--study-mono)}
 }
 @media (hover:hover) and (pointer:fine) and (forced-colors:none) {
@@ -258,4 +265,151 @@
   #mtWorkspace.mt-unified #mtBody .mt-deck .mt-clean-viewer .file-heading button:not([hidden]) {
     min-width:34px;min-height:34px
   }
+}
+
+/* MossTerm shares the desk's paper and landscape. Only the lower tree reveals
+   the scene at full contrast, independent of the terminal's cell background. */
+@media(min-width:761px) {
+  #mtWorkspace.mt-unified {
+    --mt-tree-size:clamp(190px,var(--mt-width,clamp(204px,19vw - var(--mt-rail-size),340px)),min(42vw,560px))
+  }
+  #mtWorkspace.mt-unified.mt-shared-bg #mtBody #server #projectFiles {
+    background:linear-gradient(180deg,var(--mt-chrome) 0%,var(--mt-chrome) 48%,
+      color-mix(in srgb,var(--mt-chrome) calc(100% - 24% * var(--mt-wall-strength)),transparent) 73%,
+      color-mix(in srgb,var(--mt-chrome) calc(100% - 69% * var(--mt-wall-strength)),transparent))
+  }
+  #mtWorkspace.mt-unified.mt-shared-bg {
+    --mt-sheet:color-mix(in srgb,var(--study-paper) calc(100% - 9% * var(--mt-wall-strength)),transparent)
+  }
+}
+#mtWorkspace.mt-unified #server #tree .remote-row:has([aria-current]),
+#mtWorkspace.mt-unified #server #tree .remote-row[data-mt-current] {
+  box-shadow:inset 2px 0 var(--study-accent);background:var(--mt-study-tint);border-radius:5px
+}
+#mtWorkspace.mt-unified #server #tree summary::after {color:var(--study-accent);background:currentColor;opacity:.78}
+#mtWorkspace.mt-unified #server #tree summary {font-weight:500}
+#mtWorkspace.mt-unified .mt-top-line #termTabs .mt-doc-tab {
+  max-width:min(320px,26vw,100%);font-family:var(--study-sans)
+}
+#mtWorkspace.mt-unified .mt-top-line #termTabs .mt-doc-tab.mt-current-doc {
+  color:var(--study-ink);background:var(--study-paper);box-shadow:inset 0 -2px var(--study-accent);font-weight:600
+}
+#mtWorkspace.mt-unified .mt-top-line #termTabs .mt-doc-tab.mt-current-doc .mt-tab-x {opacity:1}
+#mtWorkspace.mt-unified #server #tree .remote-open.mw-long,
+#mtWorkspace.mt-unified .mt-top-line #termTabs .mt-tab-target.mw-long {
+  display:flex;align-items:center;justify-content:start;min-width:0;
+  &::before {flex:none}
+  & .mw-prefix {display:block;min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+  & .mw-suffix {display:block;flex:0 0 auto;max-width:68%;text-overflow:ellipsis;overflow:hidden}
+}
+#mtWorkspace.mt-unified .mt-top-line #termTabs .mt-tab-target.mw-long {gap:0}
+#mtWorkspace.mt-unified .mt-top-line .mw-controls {
+  display:flex;gap:3px;align-items:center;flex:none;min-width:0;
+  & > button {
+    height:29px;color:var(--study-muted);min-width:28px;display:inline-flex;align-items:center;
+    justify-content:center;gap:5px;padding:0 5px;border-radius:6px
+  }
+  & .mw-mode {
+    color:var(--study-accent);background:var(--study-soft);
+    border:1px solid var(--study-line);padding-inline:8px;font:500 13px var(--study-sans)
+  }
+  & svg {width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linejoin:round;stroke-linecap:round}
+  & .mw-mode svg:last-child {width:13px}
+  & .mw-aa {font:500 17px Georgia,serif;letter-spacing:-.04em}
+  & .mw-pop {
+    color:var(--study-ink);background:var(--study-paper);border:1px solid var(--study-line);
+    box-shadow:0 8px 28px #0b281e26;border-radius:10px;padding:6px;position:fixed;inset:auto;
+    margin:0;max-width:calc(100vw - 12px);max-height:calc(100dvh - 12px);
+    overflow:auto;width:246px;font:14px/1.45 var(--study-sans);pointer-events:auto
+  }
+  & .mw-pop strong {display:block;color:var(--study-muted);font-size:12px;padding:7px 10px}
+  & .mw-pop button {
+    display:flex;gap:11px;align-items:center;justify-content:flex-start;height:auto;max-width:none;
+    width:100%;margin:0;padding:9px 10px;color:inherit;white-space:nowrap;
+    text-align:start;border:0;border-radius:5px;background:transparent;font:inherit
+  }
+  & .mw-pop button:is(:enabled:hover,[aria-pressed=true]) {background:var(--study-soft);color:var(--study-accent)}
+  & .mw-mode-item small {color:var(--study-muted);margin-left:auto;font-size:12px}
+  & .mw-mode-item:not([aria-pressed=true]) svg {visibility:hidden}
+  & .mw-tile {
+    flex:none;width:29px;height:22px;border:1px solid var(--study-muted);border-radius:4px;
+    background:linear-gradient(90deg,var(--study-rail) 19%,var(--study-muted) 19% 22%,transparent 22%),
+      linear-gradient(var(--study-paper) var(--pct),var(--study-accent) var(--pct))
+  }
+  & .mw-pop .mw-action {border-top:1px solid var(--study-line);margin-top:3px}
+  & .mw-row {display:flex;gap:2px;padding:6px;align-items:center}
+  & .mw-row span {flex:1;color:var(--study-muted)}
+  & .mw-row button {flex:none;justify-content:center;width:auto;min-width:32px;padding:5px 8px;font-size:13px}
+  & .mw-row output {text-align:center;min-width:60px}
+}
+#mtWorkspace.mt-unified:not(:has(.mt-file-pane:not([hidden]) .remote-md)) .mw-controls .mw-aa,
+#mtWorkspace.mt-unified:not(:has(.mt-file-pane[data-mt-read-kind]:not([hidden]))) .mw-controls :is(.mw-focus,.mw-outline),
+#mtWorkspace.mt-unified.mt-reading .mt-top-line .mw-controls .mw-mode {display:none}
+#mtWorkspace .mt-top-line .mw-controls button:focus-visible {outline:2px solid var(--study-accent);outline-offset:-2px}
+@media(max-width:1120px) {
+  #mtWorkspace .mw-controls :is(.mw-caption,.mw-mode svg:last-child) {display:none}
+  #mtWorkspace.mt-unified .mt-top-line .mw-controls .mw-mode {padding-inline:5px}
+}
+@media(max-width:980px) {
+  #mtWorkspace.mt-unified .mt-top-line .mw-controls :is(.mw-focus,.mw-outline) {display:none}
+}
+@media(max-width:700px) {
+  #mtWorkspace.mt-unified .mt-top-line .mw-controls .mw-aa {display:none}
+}
+@media(max-width:500px) {
+  #mtWorkspace.mt-unified .mt-top-line .mw-controls {display:none}
+}
+
+/* Scripts keep Save and Run docked. Long tables, images and PDF retain their
+   own navigation. Markdown and empty toolbars no longer consume a full row. */
+:is(#mtWorkspace.mt-unified #mtBody .mt-deck,body.mt-preview-child) .mt-file-pane.mt-clean-viewer {
+  & .mw-quick-download {display:none}
+  & .mw-quick-download svg {
+    width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.65;
+    stroke-linejoin:round;stroke-linecap:round;display:block
+  }
+  & .mt-outline-head {height:38px;gap:3px;border-bottom:1px solid var(--study-line)}
+  & .mt-outline-head strong {color:var(--study-accent);font:600 14px var(--study-sans)}
+  & .mt-outline-jump {font:400 13.5px/1.6 var(--study-sans);padding-block:5px}
+  & .mt-outline-row:has([aria-current]){
+    background:var(--study-soft);box-shadow:inset 2px 0 var(--study-accent);color:var(--study-accent)
+  }
+  & .mt-outline-list div:has(> .mt-outline-row) {margin-inline-start:0}
+}
+.mw-outline-grip {display:none}
+@container(min-width:641px){
+  :is(#mtWorkspace,body.mt-preview-child) .mt-clean-viewer .mt-outline:not(.mt-unpinned){
+    position:relative;width:min(43cqw,var(--moss-outline-width,clamp(205px,20cqw,338px)))
+  }
+  .mt-outline:not(.mt-unpinned) .mw-outline-grip {
+    position:absolute;left:0;top:0;bottom:0;width:6px;cursor:col-resize;display:block;touch-action:none
+  }
+  .mw-outline-grip:is(:focus-visible,:hover,:active){box-shadow:inset 2px 0 var(--study-accent)}
+}
+@media (hover:hover) and (pointer:fine) and (forced-colors:none) {
+  :is(#mtWorkspace.mt-unified #mtBody .mt-deck,body.mt-preview-child)
+    .mt-file-pane.mt-clean-viewer:is([data-mt-read-kind=md],:has([data-mt-field=fileTools][hidden])):not(:has(.mt-script-view)) {
+    & .file-heading {
+      position:absolute;top:7px;right:15px;z-index:2;margin:0;max-width:calc(100% - 24px);
+      min-height:30px;padding:2px 4px;gap:1px;border:1px solid var(--study-line);border-radius:7px;
+      background:var(--study-paper);box-shadow:0 3px 12px #142f2217
+    }
+    & .file-heading .mw-quick-download:not([hidden]) {display:inline-flex;align-items:center;justify-content:center}
+    & .file-heading button:enabled:hover {color:var(--study-accent);background:var(--study-soft)}
+    & .file-heading:focus-within, & .file-heading:hover {opacity:1}
+    & .file-heading .mt-outline-toggle {display:inline-flex;align-items:center}
+    & .file-heading:not(:hover,:focus-within,:has(.mt-file-more[aria-expanded=true])) {opacity:0}
+    & .file-heading:has(.mt-file-more[aria-expanded=true]) {opacity:1}
+    & .mt-reader-body:has(.mt-outline:not([hidden])) {isolation:auto}
+    & .mt-outline:not([hidden]) {z-index:3}
+  }
+  @container(min-width:641px) {
+    :is(#mtWorkspace.mt-unified #mtBody .mt-deck,body.mt-preview-child)
+      .mt-file-pane.mt-clean-viewer[data-mt-read-kind=md]:has(.mt-outline:not([hidden],.mt-unpinned)) .file-heading {
+      right:calc(15px + min(43cqw,var(--moss-outline-width,clamp(205px,20cqw,338px))))
+    }
+  }
+}
+@media(prefers-reduced-motion:no-preference){
+  .mt-file-pane.mt-clean-viewer[data-mt-read-kind=md] .file-heading {transition:opacity .14s}
 }

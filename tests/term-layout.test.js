@@ -90,7 +90,7 @@ test('one header keeps file order across pane moves, presets and restore',()=>{
   l.add('s1');l.add('f:plot.pdf');
   assert.equal(l.tree.axis,'y');
   assert.equal(l.tree.a,l.find('f:plot.pdf'));
-  assert.equal(l.tree.ratio,.63);
+  assert.equal(l.tree.ratio,.6);
   l.add('f:stats.csv');
   l.reorderFile('f:stats.csv','f:plot.pdf');
   const order=['f:stats.csv','f:plot.pdf'];
@@ -149,4 +149,55 @@ test('file clicks reuse the active group, explicit splits keep their shape and i
   l.substitute('s1','start');
   assert.equal(l.visible(hidden),split);
   assert.equal(l.visible(hidden).axis,'x');
+});
+
+test('reading, collaboration, coding and terminal presets reuse the same panes',()=>{
+  const l=workspace(), ids=l.ids();
+  l.preset('duo');
+  const docs=l.tree.a, consoles=l.tree.b;
+  for(const ratio of [.7,.6,.5,.25]){
+    l.setRatio(ratio);
+    assert.equal(l.rowSplit().ratio,ratio);
+    assert.equal(l.tree.a,docs);
+    assert.equal(l.tree.b,consoles);
+    coherent(l,ids);
+  }
+  l.setRatio(NaN);l.setRatio(10);
+  assert.equal(l.tree.ratio,.25);
+  l.maximize('s1');l.setRatio(.7);
+  assert.equal(l.solo,false);
+  const next=layout(l.serialize(['s1','s2','c0'],{}));
+  assert.equal(next.rowSplit().ratio,.7);
+  coherent(next,ids);
+});
+
+test('an explicit preset separates mixed tabs, preserving focus and document order',()=>{
+  const l=workspace(), ids=l.ids();
+  l.reorderFile('f:table.csv','f:analysis/plot.R');
+  const docs=l.files();
+  for(const mode of ['single','four','left','right','top']){
+    l.select('f:heatmap.pdf');
+    l.preset(mode);
+    assert.equal(l.rowSplit(),null);
+    l.setRatio(.5);
+    assert.equal(l.rowSplit(),l.tree);
+    assert.equal(l.focus,'f:heatmap.pdf');
+    assert.deepEqual(l.files(),docs);
+    coherent(l,ids);
+  }
+});
+
+test('first file spans a pre-existing terminal split and deferred ratio applies to it',()=>{
+  const l=layout();
+  l.add('s1');l.add('c0');
+  l.move('c0','s1','right');
+  const terminals=l.tree;
+  l.setRatio(.7);
+  assert.equal(l.tree,terminals);
+  l.add('f:notes.md');
+  assert.equal(l.rowSplit().ratio,.7);
+  assert.equal(l.tree.b,terminals);
+  l.remove('f:notes.md');
+  assert.equal(l.tree,terminals);
+  coherent(l,['s1','c0']);
 });

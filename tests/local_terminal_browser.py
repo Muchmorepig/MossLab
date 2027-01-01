@@ -244,7 +244,7 @@ def check(page, link, folder):
     get("#mtTabs button").first.click()
     expect(get("#mtPath")).to_have_text(str(folder))
     expect(get("#termScreen .xterm-rows")).to_contain_text("MOCK_CODEX")
-    get("#mtPreferences").click()
+    get("#mtSpaces").click()
     expect(get("#appSettings #pref-workspace")).to_be_visible()
     get("#mtOptions [aria-label='上移 results']").click()
     expect(get("#mtTabs button").first).to_have_text("results")
@@ -263,7 +263,7 @@ def check(page, link, folder):
     get("#mtTabs button").filter(has_text="results").click()
     expect(child.locator("#termScreen .xterm-rows")).to_contain_text("CHILD_OK")
     expect(child.locator("#mtRail #mtTree")).to_be_visible()
-    child.locator("#mtPreferences").click()
+    child.locator("#mtSpaces").click()
     page.once("dialog", lambda dialog: dialog.accept())
     get("#mtOptions [aria-label='关闭 results']").click()
     expect(get(".mt-child")).to_have_count(0)
@@ -367,6 +367,13 @@ def check_layout(page, link, folder):
     expect(get(".mt-top-line .mt-tab-target")).to_have_text(["plot.py", "output.md"])
     expect(get("#termStart")).to_be_hidden()
     expect(get(".mt-start-tab")).to_have_count(0)
+    # Reader controls are local UI. They must not mutate the Markdown.
+    get(".mw-aa").click()
+    get(".mw-font [aria-label=增大字号]").click()
+    expect(get("#fileView .remote-md")).to_have_css("font-size", "18px")
+    get(".mw-font .mw-action").click()
+    expect(get("#fileView .remote-md")).to_have_css("font-size", "17px")
+    page.keyboard.press("Escape")
     # Settings are shared. Even an exact label match inside a document is user content.
     get("#mtPreferences").click()
     get("#settingsNav [data-pref=general]").click()
@@ -503,13 +510,35 @@ def check_layout(page, link, folder):
     capture_layout(page, "workspace")
     # Return the same live PTY below the editor. Exercise the real ANSI
     # renderer with fixed text; never export prompts or shell history.
-    get("#mtPreferences").click()
+    get("#mtSpaces").click()
     get("#mtOptions [data-preset=bottom]").click()
     get("#termTabShell").click()
     expect(source).to_have_value('print("unsaved")')
     terminal = get("#termScreen .term-surface:visible")
     expect(get(".mt-console-strip #termTabShell")).to_be_visible()
     expect(get(".mt-console-strip .mt-hide-console")).to_be_visible()
+    get(".mw-mode").click()
+    get(".mw-modes [data-ratio='60']").click()
+    expect(get(".mw-caption")).to_have_text("协作模式")
+    surface = terminal.locator(".xterm").element_handle()
+    old_height = terminal.bounding_box()["height"]
+    initial = get("html").get_attribute("data-moss-terminal-tone")
+    get(".mt-console-strip .mt-console-tone").click()
+    expect(get("html")).not_to_have_attribute("data-moss-terminal-tone", initial)
+    get(".mt-console-strip .mt-console-tone").click()
+    get(".mt-max-console").click()
+    expect(source).to_be_hidden()
+    page.wait_for_function("""height => {
+        const el = document.querySelector('#termScreen .term-surface:not([hidden]) .xterm-screen');
+        const pane = el?.closest('.term-surface');
+        return pane && pane.clientHeight > height + 50 && el.clientHeight >= pane.clientHeight * 0.88;
+    }""", arg=old_height, timeout=10000)
+    get(".mt-max-console").click()
+    expect(source).to_be_visible()
+    expect(source).to_have_value('print("unsaved")')
+    assert surface.evaluate("el=>el.isConnected && el.getBoundingClientRect().width>0")
+    expect(get("#termState")).to_have_text("已连接")
+    print("PASS same PTY, palette, document draft and full-height terminal resize")
     source.focus()
     page.keyboard.press("Control+Backquote")
     expect(terminal).to_have_count(0)

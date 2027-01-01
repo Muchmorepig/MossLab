@@ -2,32 +2,100 @@
   <div class="settings-frame">
     <div class="settings-side">
       <h2 id="settingsHeading">MossLab 设置</h2>
-      <nav id="settingsNav" aria-label="设置分类">
-        <button data-pref="general" aria-current="page">通用</button>
-        <button data-pref="workspace" id="settingsWorkspace" hidden>工作空间</button>
-        <button data-pref="models">模型与密钥</button>
-        <button data-pref="context">对话与资料</button>
-        <button data-pref="ssh">SSH 终端</button>
-        <button id="settingsShortcuts" type="button" aria-haspopup="dialog" aria-controls="shortcutDialog" title="查看快捷键 (Ctrl+Shift+/)" aria-keyshortcuts="Control+Shift+/">
-          快捷键<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg>
-        </button>
-      </nav>
-    </div>
-    <div id="settingsMain">
       <button class="closeDialog" id="closeSettings" aria-label="关闭设置" title="关闭 (Esc)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
       </button>
-      <section id="pref-models" hidden>
-        <h2>模型与密钥</h2>
-        <div class="pref-line"><small id="modelScope"></small><button id="addModel" class="primary">添加模型</button></div>
-        <div id="modelGroups"></div>
+      <nav id="settingsNav" aria-label="设置分类">
+        <button data-pref="general" aria-current="page" aria-controls="pref-general">通用</button>
+        <button data-pref="appearance" aria-controls="pref-appearance">外观与布局</button>
+        <button data-pref="ssh" aria-controls="pref-ssh">终端与连接</button>
+        <button data-pref="models" aria-controls="pref-models">模型与资料</button>
+      </nav>
+    </div>
+    <div id="settingsMain">
+      <section id="pref-general">
+        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3zM12 17v4m-4 0h8"/></svg>本机偏好<small>所有课题</small></h3>
         <div class="pref-card pref-line">
-          <div><strong>新课题默认模型</strong><small>已有课题保持原选择。</small></div>
-          <select id="defaultModel" aria-label="新课题默认模型"></select>
+          <label for="appLanguage"><strong>界面语言 / Language</strong></label>
+          <select id="appLanguage" translate="no">
+            <option value="zh-CN" lang="zh-CN">简体中文</option>
+            <option value="en" lang="en">English</option>
+          </select>
         </div>
-        <small class="credentialPolicy"></small>
+        <label for="navIconsOnly" class="pref-card pref-line">
+          <span><strong>导航栏只显示图标</strong><small>顶部与侧栏同步，悬停查看名称。</small></span>
+          <input id="navIconsOnly" type="checkbox" role="switch">
+        </label>
+        <label class="pref-card pref-line" for="settingsBar">
+          <span><strong>显示底部状态栏</strong><small>显示连接、工作目录和终端提醒。</small></span>
+          <input type="checkbox" role="switch" id="settingsBar">
+        </label>
+        <form id="defaultFolderForm" class="pref-card">
+          <label for="defaultFolder">新课题的默认保存位置</label>
+          <small>已有课题的文件保留在原位置。</small>
+          <div class="pref-line"><input id="defaultFolder" maxlength="4096" required spellcheck="false">
+            <button type="button" id="chooseDefault" hidden>浏览</button><button class="primary">保存</button></div>
+        </form>
+        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h20v14H2zM5 9h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1M5 12h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1M8 15h8"/></svg>快捷键</h3>
+        <div id="settingsHints"></div>
+        <button id="settingsShortcuts" type="button" aria-haspopup="dialog" aria-controls="shortcutDialog" title="查看快捷键 (Ctrl+Shift+/)" aria-keyshortcuts="Control+Shift+/">
+          管理快捷键<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg>
+        </button>
+      </section>
+      <section id="pref-appearance" hidden>
+        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3zM12 17v4m-4 0h8"/></svg>本机偏好<small>所有课题</small></h3>
+        <div class="pref-card pref-line">
+          <label for="appTheme">界面配色</label>
+          <select id="appTheme" aria-label="外观">
+            <option value="auto">跟随系统</option>
+            <option value="light">浅色 · 暖白</option>
+            <option value="dark">深色 · 苔夜</option>
+            <option value="mist">浅色 · 雾灰</option>
+            <option value="one-dark-pro">One Dark Pro</option>
+            <option value="night-flat">One Dark Pro Night Flat</option>
+            <option value="clear-light">Clear Light · 晴昼</option>
+          </select>
+        </div>
+        <div id="settingsBackground" hidden>
+          <div class="pref-line">
+            <strong>工作区背景</strong>
+            <button type="button" id="labThemes" aria-haspopup="dialog" hidden>主题中心</button>
+          </div>
+          <div class="pref-grid pref-scenery" role="group" aria-label="工作区背景">
+            <button data-background="forest"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg></i>山林</button>
+            <button data-background="print"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg></i>清绘</button>
+            <button data-background="fern"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg></i>蕨影</button>
+            <button data-background="off"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg></i>纯色</button>
+          </div>
+        </div>
+        <div class="pref-workbench">
+          <strong>终端配色</strong>
+          <div class="pref-grid pref-tones" role="group" aria-label="终端配色">
+            <button data-tone="theme"><i aria-hidden="true">›_</i>跟随主题</button>
+            <button data-tone="pine"><i aria-hidden="true">›_</i>深松绿</button>
+            <button data-tone="light"><i aria-hidden="true">›_</i>暖白</button>
+          </div>
+          <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6l2 2h10v13H3zM3 10h18"/></svg><span id="layoutScope">当前课题</span><small id="layoutProject" translate="no"></small></h3>
+          <div class="pref-line"><strong>文稿与终端比例</strong><span id="settingsRatio"></span></div>
+          <div class="pref-grid pref-layout" role="group" aria-label="文稿与终端比例">
+            <button data-ratio="70"><i></i>阅读<small>70 ∶ 30</small></button>
+            <button data-ratio="60"><i></i>协作<small>60 ∶ 40</small></button>
+            <button data-ratio="50"><i></i>编程<small>50 ∶ 50</small></button>
+            <button data-ratio="25"><i></i>终端<small>25 ∶ 75</small></button>
+          </div>
+          <small id="settingsUnbound" hidden>打开工作空间后可调整比例。</small>
+          <details id="settingsLayout">
+            <summary>高级布局</summary>
+            <div class="pref-line">
+              <span>文件树与目录宽度</span>
+              <button id="settingsResetWidths" type="button" disabled>恢复自适应</button>
+            </div>
+          </details>
+        </div>
+        <button id="settingsWorkspace" aria-controls="pref-workspace" hidden>工作空间与布局<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
       </section>
       <section id="pref-workspace" hidden>
+        <button id="settingsBack"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>外观与布局</button>
         <h2>工作空间</h2>
         <div id="mtOptions">
           <div class="mt-options-head" id="mtPages" role="group" aria-label="布局类别">
@@ -52,62 +120,21 @@
           </div>
         </div>
       </section>
-      <section id="pref-general">
-        <h2>通用</h2>
-        <div class="pref-card pref-line">
-          <div><strong>外观</strong><small>应用于本机所有课题。</small></div>
-          <button type="button" id="labThemes" aria-haspopup="dialog" hidden>主题中心</button>
-          <select id="appTheme" aria-label="外观">
-            <option value="auto">跟随系统</option>
-            <option value="light">浅色 · 暖白</option>
-            <option value="dark">深色 · 苔夜</option>
-            <option value="mist">浅色 · 雾灰</option>
-            <option value="one-dark-pro">One Dark Pro</option>
-            <option value="night-flat">One Dark Pro Night Flat</option>
-            <option value="clear-light">Clear Light · 晴昼</option>
-          </select>
-        </div>
-        <div class="pref-card pref-line">
-          <label for="appLanguage"><strong>界面语言 / Language</strong></label>
-          <select id="appLanguage" translate="no">
-            <option value="zh-CN" lang="zh-CN">简体中文</option>
-            <option value="en" lang="en">English</option>
-          </select>
-        </div>
-        <label for="navIconsOnly" class="pref-card pref-line">
-          <span><strong>导航栏只显示图标</strong><small>同时收起课题、对话和研究的文字。悬停查看名称和快捷键。</small></span>
-          <input id="navIconsOnly" type="checkbox" role="switch">
-        </label>
-        <form id="defaultFolderForm" class="pref-card">
-          <label for="defaultFolder">新课题的默认保存位置</label>
-          <small>已有课题的文件保留在原位置。</small>
-          <div class="pref-line"><input id="defaultFolder" maxlength="4096" required spellcheck="false">
-            <button type="button" id="chooseDefault" hidden>浏览</button><button class="primary">保存</button></div>
-        </form>
-      </section>
-      <section id="pref-context" hidden>
-        <h2>对话与资料</h2>
-        <div class="pref-card pref-line">
-          <div><strong>附带最近对话</strong><small>只发送同一课题、连接和模型下连续的问答。</small></div>
-          <select id="chatHistoryLimit" aria-label="附带最近对话">
-            <option value="0">不附带</option><option value="1">最多 1 轮</option>
-            <option value="3">最多 3 轮</option><option value="6">最多 6 轮</option>
-          </select>
-        </div>
-        <div class="pref-card">
-          <strong>切换模型</strong><small>保留草稿和对话记录。先前勾选的课题资料需要重新选择。</small>
-          <div class="pref-line"><div><strong>引用课题资料</strong><small>发送前可预览课题概况、记忆和文献片段。</small></div>
-            <button id="toChat">去对话</button></div>
-        </div>
-      </section>
       <section id="pref-ssh" hidden>
         <h2>SSH 终端</h2>
         <h3>所有课题</h3>
         <div class="pref-card ssh-options">
-          <label class="pref-line" for="settingsBar">
-            <span><strong>显示底部状态栏</strong><small>显示连接、工作目录和终端提醒。</small></span>
-            <input type="checkbox" role="switch" id="settingsBar">
-          </label>
+          <div class="pref-line pref-workbench">
+            <strong>终端字号</strong>
+            <div class="pref-grid pref-segment" role="group" aria-label="终端字号">
+              <button data-size="small">小</button>
+              <button data-size="auto">标准</button>
+              <button data-size="large">大</button>
+            </div>
+          </div>
+          <div class="pref-workbench" id="settingsTerminalSample" aria-label="终端字号预览">
+            <span aria-hidden="true">›_</span> <span translate="no">Aa Bb Cc&nbsp; 01 23 45&nbsp; ~/</span>
+          </div>
           <label class="pref-line" for="termFigureLayout">
             <span><strong>文件预览布局</strong><small>上方展开保留终端宽度，独立窗口可自由缩放。</small></span>
             <select id="termFigureLayout" aria-label="文件预览布局">
@@ -120,6 +147,11 @@
         <h3>当前课题<span id="sshProjectName"></span></h3>
         <div class="pref-card ssh-options">
           <small id="sshProjectHint"></small>
+          <details id="settingsConnection" hidden>
+            <summary>连接详情</summary>
+            <div class="pref-line"><span>主机</span><code id="settingsHost" translate="no"></code></div>
+            <div class="pref-line"><span>工作目录</span><code id="settingsPath" translate="no"></code></div>
+          </details>
           <div class="pref-line" id="termProbeSettings" hidden>
             <div><strong>Codex CLI</strong><small id="termProbeResult" role="status"></small></div>
             <button type="button" id="termRecheckCodex">重新检测</button>
@@ -136,7 +168,40 @@
         </div>
         <div id="termSettingsError" role="alert" class="error"></div>
       </section>
-      <p role="status" id="settingsNotice"></p>
+      <section id="pref-models" hidden>
+        <h2>模型与密钥</h2>
+        <div class="pref-line"><small id="modelScope"></small><button id="addModel" class="primary">添加模型</button></div>
+        <div id="modelGroups"></div>
+        <div class="pref-card pref-line">
+          <div><strong>新课题默认模型</strong><small>已有课题保持原选择。</small></div>
+          <select id="defaultModel" aria-label="新课题默认模型"></select>
+        </div>
+        <small class="credentialPolicy"></small>
+
+        <div id="pref-context">
+          <h2>对话与资料</h2>
+          <div class="pref-card pref-line">
+            <div><strong>附带最近对话</strong><small>只发送同一课题、连接和模型下连续的问答。</small></div>
+            <select id="chatHistoryLimit" aria-label="附带最近对话">
+              <option value="0">不附带</option><option value="1">最多 1 轮</option>
+              <option value="3">最多 3 轮</option><option value="6">最多 6 轮</option>
+            </select>
+          </div>
+          <details class="pref-card">
+            <summary>资料范围</summary>
+            <strong>切换模型</strong><small>保留草稿和对话记录。先前勾选的课题资料需要重新选择。</small>
+            <div class="pref-line"><div><strong>引用课题资料</strong><small>发送前可预览课题概况、记忆和文献片段。</small></div>
+              <button id="toChat">去对话</button></div>
+          </details>
+        </div>
+      </section>
+    </div>
+    <div class="pref-footer">
+      <div>
+        <p role="status" id="settingsNotice"></p>
+        <p role="alert" id="settingsError" class="pref-danger"></p>
+      </div>
+      <button type="button" id="settingsDone" class="primary">完成</button>
     </div>
   </div>
 </dialog>

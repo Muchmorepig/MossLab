@@ -9,6 +9,25 @@ def check_study_desk(page):
     get = page.locator
     initial = page.viewport_size
     page.set_viewport_size({"width": 1280, "height": 800})
+    expect(get("#backHome .study-word")).to_have_text("Moss")
+    expect(get("#labCaption")).to_have_count(0)
+    picker, projects = get("#deskProjectPicker"), get("#deskProjects")
+    picker.click()
+    expect(projects).to_be_visible()
+    expect(projects.locator("button[aria-current]")).to_have_text(get("#deskName").inner_text())
+    page.keyboard.press("Escape")
+    expect(projects).to_be_hidden()
+    expect(get("#projectSidebar .study-scene canvas")).to_have_count(1)
+    assert get("#projectSidebar").evaluate(
+        "el => !getComputedStyle(el, '::before').backgroundImage.includes('fern-ink')")
+    before = get("#projectSidebar").bounding_box()["width"]
+    old = get("html").get_attribute("data-nav-icons")
+    get("html").evaluate("el => el.dataset.navIcons = 'true'")
+    assert get("#projectSidebar").bounding_box()["width"] < 80
+    expect(get("#projectMemoryTab svg")).to_be_visible()
+    expect(get("#projectMemoryTab")).to_have_attribute("title", "记忆与权限")
+    get("html").evaluate("(el, old) => old===null ? delete el.dataset.navIcons : el.dataset.navIcons=old", old)
+    assert get("#projectSidebar").bounding_box()["width"] == before
     desk = get("#studyDesk")
     original = get("#researchNoteForm").element_handle()
     chat = get("#chat").element_handle()

@@ -381,7 +381,7 @@ def check_desktop(env):
         expect(help_sheet.locator(".shortcut-row:visible")).to_contain_text("Codex")
         page.locator("#shortcutClose").click()
         page.locator("#deskSettings").click()
-        page.locator("[data-pref=general]").click()
+        page.locator("[data-pref=appearance]").click()
         page.locator("#appTheme").select_option("night-flat")
         expect(page.locator("html")).to_have_attribute("data-theme", "night-flat")
         expect(page.locator("#appSettings .settings-side")).to_have_css("background-color", "rgb(22, 25, 29)")

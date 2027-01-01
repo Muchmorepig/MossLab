@@ -165,7 +165,7 @@ def check_figure(page, visible, project):
     detached.evaluate("canvas => window.themeCanvas = canvas")
     page.bring_to_front()
     page.locator("#deskSettings").click()
-    page.locator("[data-pref=general]").click()
+    page.locator("[data-pref=appearance]").click()
     theme = page.locator("#appTheme")
     original_theme = theme.input_value()
     for name, background in (("one-dark-pro", "rgb(40, 44, 52)"),

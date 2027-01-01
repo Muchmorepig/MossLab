@@ -26,7 +26,7 @@ window.mossTerm=(()=>{
   async function command(action,p,fields={}){
     const payload={...fields,action};
     if(p)Object.assign(payload,{project:p.id,host:p.host,root:p.root});
-    const res=await fetch('/api/mossterm',{method:'POST',keepalive:!!(fields.layout?.deck||fields.layout?.reading),
+    const res=await fetch('/api/mossterm',{method:'POST',keepalive:!!(fields.layout?.deck||fields.layout?.reading||fields.layout?.workRatio||fields.layout?.outlineWidth!==undefined),
       headers:{'Content-Type':'application/json','X-MossLab-SSH':key},body:JSON.stringify(payload)});
     const data=await res.json();
     if(!res.ok)throw Object.assign(Error(data.error||'无法完成连接操作'),{sshSetup:data.ssh_setup===true});
@@ -229,13 +229,15 @@ window.mossTerm=(()=>{
   // Copy static styles and mirror lazy xterm/figure stylesheet loads only.
   // No application scripts, capability, terminal data or API keys are copied.
   function linkWindow(doc){
-    unlinkLocale=window.mossLocale?.attach(doc);
+    const locale=window.mossLocale?.attach(doc),keys=window.mossSettings?.attach?.(doc);
+    unlinkLocale=()=>{locale?.();keys?.()};
     const copy=node=>{
       if(node.matches?.('style,link[rel=stylesheet]'))doc.head.append(node.cloneNode(true));
     };
     const theme=()=>{
       doc.documentElement.dataset.theme=document.documentElement.dataset.theme||'light';
       window.mossThemeCenter?.mirror(doc);
+      window.MossWorkbench?.mirror(doc);
     };
     theme();
     document.querySelectorAll('style,link[rel=stylesheet]').forEach(copy);
@@ -244,7 +246,7 @@ window.mossTerm=(()=>{
       theme();
     });
     syncStyle.observe(document.head,{childList:true});
-    syncStyle.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','data-moss-scene','data-moss-tone']});
+    syncStyle.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','data-moss-scene','data-moss-tone','data-moss-presentation']});
     for(const id of ['termSessionsDialog','termRenameDialog','mobileDialog','codexCenter','termLimitNotice',
         'fileTransfer']){
       move($(id),doc.body);
@@ -277,28 +279,30 @@ window.mossTerm=(()=>{
     }catch{}
     win.close();
   }
-  function installCaption(doc){
+  function installCaption(doc,lab=false){
     const win=doc.defaultView;
     if(!nativeFrame || !win.ipc?.postMessage)return;
-    const main=doc===document;
+    const main=doc===document, kind=lab?'ml-native':'mt-native';
+    const control=id=>doc.getElementById((lab?'lab':'mt')+id);
     const send=action=>{
-      if(frame.ownerDocument===doc && (main || popup===doc))
+      if(lab || (frame.ownerDocument===doc && (main || popup===doc)))
         win.ipc.postMessage(main?'mt-frame:'+action:action);
     };
-    doc.body.classList.add('mt-native');
-    const bar=doc.getElementById('mtBar');
-    const close=doc.getElementById('mtWindowClose');
+    doc.body.classList.add(kind);
+    const bar=lab?doc.querySelector('.desk-header'):doc.getElementById('mtBar');
+    const close=control('WindowClose');
     close.title=main?'关闭窗口':'关闭独立窗口并收回终端';
     close.setAttribute('aria-label',close.title);
     const listeners=new AbortController(), options={signal:listeners.signal};
-    doc.getElementById('mtMinimize').addEventListener('click',()=>send('minimize'),options);
-    doc.getElementById('mtMaximize').addEventListener('click',()=>send('maximize'),options);
+    control('Minimize').addEventListener('click',()=>send('minimize'),options);
+    control('Maximize').addEventListener('click',()=>send('maximize'),options);
     close.addEventListener('click',()=>main?send('close'):dock(),options);
     function dragRegion(scope,nested=false){
       let origin;
       const blank=e=>{
         if(!e.isTrusted || e.button!==0 ||
           e.target.closest('button,input,textarea,select,a,[draggable=true],#mtCaption,.mt-doc-tab,.session-tab,.mt-console-strip'))return false;
+        if(lab)return bar.contains(e.target);
         return !!e.target.closest('#mtBar,.mt-top-line') ||
           (nested && e.target===scope && e.clientY<bar.getBoundingClientRect().height);
       };
@@ -313,10 +317,10 @@ window.mossTerm=(()=>{
       scope.addEventListener('mouseup',()=>{origin=null},options);
       scope.addEventListener('dblclick',e=>{if(blank(e))send('maximize')},options);
     }
-    dragRegion(frame);
+    dragRegion(lab?bar:frame);
     // Additional directories paint the middle of the same title row.
     // Bind their empty area in the owner, without exposing any IPC to them.
-    if(main)frame.addEventListener('load',e=>{
+    if(main&&!lab)frame.addEventListener('load',e=>{
       const view=e.target;
       if(!view.matches?.('iframe.mt-child') || view.parentElement!==frame)return;
       const childDoc=view.contentDocument;
@@ -341,12 +345,38 @@ window.mossTerm=(()=>{
     }
     listeners.signal.addEventListener('abort',()=>{
       for(const el of edges)el.remove();
-      doc.body.classList.remove('mt-native');
-      doc.documentElement.classList.remove('mt-maximized');
-      if(main)send('leave');
+      doc.body.classList.remove(kind);
+      if(!main)doc.documentElement.classList.remove('mt-maximized');
     },{once:true});
-    if(main)send('enter');
     return listeners;
+  }
+
+  // Both workspaces share the same Windows frame. Changing the active workspace
+  // swaps only the controls, so a maximised or docked window keeps its bounds.
+  if(nativeFrame&&window.ipc?.postMessage){
+    const desk=$('desk'), controls=$('mtCaption').cloneNode(true);
+    controls.id='labCaption';
+    for(const button of controls.querySelectorAll('button'))button.id=button.id.replace(/^mt/,'lab');
+    desk.querySelector('.desk-actions').append(controls);
+    let visible=false, labCaption;
+    function syncFrame(){
+      const now=!desk.hidden;
+      if(visible!==now){
+        visible=now;
+        window.ipc.postMessage(now?'mt-frame:enter':'mt-frame:leave');
+        if(!now)document.documentElement.classList.remove('mt-maximized');
+      }
+      if(now&&!document.body.classList.contains('mt-only')){
+        labCaption??=installCaption(document,true);
+      }else if(labCaption){
+        labCaption.abort();
+        labCaption=null;
+      }
+    }
+    const observer=new MutationObserver(syncFrame);
+    observer.observe(desk,{attributes:true,attributeFilter:['hidden']});
+    observer.observe(document.body,{attributes:true,attributeFilter:['class']});
+    syncFrame();
   }
   function mount(page,doc){
     const p=currentProject();
@@ -374,6 +404,7 @@ window.mossTerm=(()=>{
     $('mtKind').textContent=p.local_shell?'本机':'SSH · '+p.host;
     $('mtPath').textContent=$('mtPath').title=p.root;
     if(!remoteFiles.previewing() && (!server.querySelector('#tree details') || page || nasPanel?.selected()))renderTree(page);
+    window.MossWorkbench.bind(p);
     sidebar.mount(p);
     move($('mtLocation'),$('termStatusBar'));
     $('termStatusBar').prepend($('mtLocation'));
@@ -395,6 +426,7 @@ window.mossTerm=(()=>{
     spaces.unmount();
     if($('termLive').classList.contains('expanded'))$('termFocus').click();
     caption?.abort();caption=null;
+    window.MossWorkbench.unbind();
     sidebar.unmount();
     syncStyle?.disconnect();
     unlinkLocale?.();unlinkLocale=null;
@@ -523,7 +555,7 @@ window.mossTerm=(()=>{
     document.addEventListener('DOMContentLoaded',showHome,{once:true});
   }
   return {command,display,element,route,openProjectWorkspace,scriptOutput,takeSpace:spaces.takeSpace,forwardTransfer:spaces.forwardTransfer,toggleZen:spaces.toggleZen,
-    openLayout:spaces.openOptions,exitZen:spaces.exitZen,applyDisplay:spaces.applyDisplay,otherWork:spaces.otherWork,toggleTree:sidebar.toggle,previewPath:sidebar.previewPath,unmount,placeDialog,get target(){return target},
+    openLayout:spaces.openOptions,exitZen:spaces.exitZen,applyDisplay:spaces.applyDisplay,otherWork:spaces.otherWork,toggleTree:sidebar.toggle,resetTreeWidth:sidebar.resetWidth,previewPath:sidebar.previewPath,unmount,placeDialog,get target(){return target},
     get foreground(){return !mounted() || (!$('mtStage').hidden && !window.frameElement?.hidden)},
     get mounted(){return mounted()},get floating(){return !!popup}};
 })();
@@ -841,5 +873,5 @@ function mosstermSidebar(frame,command){
     ctx.doc.removeEventListener('keydown',shortcut,true);
     ctx=null;
   }
-  return {toggle,show,previewPath,mount,unmount};
+  return {toggle,show,previewPath,mount,unmount,resetWidth(){if(ctx)setWidth(null,true)}};
 }

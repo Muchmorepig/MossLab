@@ -108,6 +108,23 @@ def check_settings(page, url):
     expect(settings).to_be_visible()
     expect(settings.locator("[data-pref=general]")).to_have_attribute("aria-current", "page")
     expect(settings.locator("#pref-general")).to_be_visible()
+    expect(settings.locator("#settingsNav [data-pref]")).to_have_count(4)
+    expect(settings.locator("#settingsBar")).to_be_visible()
+    assert settings.evaluate("""async s => {
+        await Promise.all(s.getAnimations().map(a => a.finished));
+        const box = s.getBoundingClientRect();
+        return Math.abs(box.right - innerWidth) < 2 && box.width <= 435 &&
+            Math.abs(box.height - innerHeight) < 2 &&
+            s.querySelector('#settingsMain').scrollWidth <= s.querySelector('#settingsMain').clientWidth + 1;
+    }""")
+    expect(settings.locator(".settings-frame")).to_have_js_property("inert", False)
+    settings.locator("[data-pref=general]").press("ArrowRight")
+    expect(settings.locator("[data-pref=appearance]")).to_have_attribute("aria-current", "page")
+    expect(settings.locator("#pref-appearance")).to_be_visible()
+    expect(settings.locator("[data-ratio='60']")).to_be_disabled()
+    expect(settings.locator("#settingsResetWidths")).to_be_disabled()
+    expect(settings.locator("[data-tone=pine]")).to_be_visible()
+    expect(settings.locator("#labThemes")).to_be_visible()
     html = page.locator("html")
     for theme, color in (("one-dark-pro", "#282c34"), ("night-flat", "#16191d"),
                          ("clear-light", "#f4f6fa"), ("mist", "#f2f3f5"), ("dark", "#151c1e")):
@@ -121,11 +138,12 @@ def check_settings(page, url):
             expect(page.locator("#appTheme option:checked")).to_have_text("One Dark Pro Night Flat")
             assert html.evaluate("el => getComputedStyle(el).getPropertyValue('--ml-paper').trim().toLowerCase()") == color
             expect(settings).to_have_css("background-color", "rgb(22, 25, 29)")
-    check_shortcut_icons(page)
     page.locator("#appTheme").select_option("light")
     expect(page.locator("html")).to_have_attribute("data-theme", "light")
     expect(settings).to_have_css("background-color", "rgb(255, 254, 250)")
     expect(page.locator("#appTheme option:checked")).to_contain_text("暖白")
+    settings.locator("[data-pref=general]").click()
+    check_shortcut_icons(page)
     icons = page.locator("#navIconsOnly")
     expect(icons).not_to_be_checked()
     icons.check()
@@ -143,7 +161,8 @@ def check_settings(page, url):
             layout.select_option(value)
         assert saved.value.ok and saved.value.json()["figure_layout"] == value
         expect(layout).to_be_enabled()
-    page.locator("[data-pref=context]").click()
+    page.locator("[data-pref=models]").click()
+    expect(settings.locator("#pref-context")).to_be_visible()
     page.locator("#chatHistoryLimit").select_option("1")
     expect(page.locator("#chatHistoryLimit")).to_be_enabled()
     page.locator("#closeSettings").click()
@@ -189,6 +208,19 @@ def check_settings(page, url):
             collapse.set_checked(target)
         assert saved.value.ok and saved.value.json()["auto_collapse"] is target
         expect(page.locator("#termAutoCollapse")).to_be_checked(checked=target)
+    settings.locator("[data-pref=appearance]").click()
+    expect(settings.locator("[data-ratio='60']")).to_be_enabled()
+    expect(settings.locator("#settingsResetWidths")).to_be_enabled()
+    settings.locator("[data-ratio='70']").click()
+    expect(settings.locator("[data-ratio='70']")).to_have_attribute("aria-pressed", "true")
+    settings.locator("#settingsDone").click()
+    expect(settings).to_be_hidden()
+    page.keyboard.press("Control+,")
+    expect(settings.locator("#pref-general")).to_be_visible()
+    settings.locator("[data-pref=appearance]").click()
+    expect(settings.locator("[data-ratio='70']")).to_have_attribute("aria-pressed", "true")
+    settings.locator("[data-ratio='60']").click()
+    settings.locator("[data-pref=general]").click()
     page.locator("#settingsBar").uncheck()
     expect(page.locator("#termStatusBar")).to_be_hidden()
     page.locator("#settingsBar").check()

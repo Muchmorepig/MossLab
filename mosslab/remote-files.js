@@ -136,6 +136,7 @@ window.remoteFiles = (() => {
     });
     open.title = '预览 '+entry.name;
     open.className = 'remote-open';
+    window.MossWorkbench?.filename(open,entry.name);
     open.setAttribute('aria-label',entry.name);
     open.dataset.mtType=/^(r|py|sh|md|pdf|csv|tsv|xlsx)$/.test(ext)?ext:
       /^(svg|webp|png|jpe?g|tiff?)$/.test(ext)?'image':'file';
@@ -462,7 +463,11 @@ window.remoteFiles = (() => {
     result.append('记为研究结果');
     panel.append(identity,extras,result,download,foot);
     pane.append(warning,bar,panel);
-    actions.append(more);
+    // The original button remains in the menu for keyboard and compact views.
+    const quick=button('',()=>download.click(),'下载原文件');
+    quick.className='mw-quick-download';
+    quick.append(icon('M4 16v4h16v-4M12 3v12m-5-5 5 5 5-5'));
+    actions.append(quick,more);
     actions.before(tools,focus);
     // The preview child does not own the opener's path dialog. Make the
     // path selectable there, without requesting a second native dialog.
@@ -493,6 +498,7 @@ window.remoteFiles = (() => {
     for(const el of [more,panel])el.addEventListener('keydown',closeMenu);
     const state=new MutationObserver(()=>{
       if(pane.hidden)dismiss();
+      quick.hidden=download.hidden;quick.disabled=download.disabled;
       const format=field('fileBadge').textContent;
       const meta=[format,size.textContent].filter(Boolean).join(' · ');
       if(pane.dataset.mtMeta!==meta)pane.dataset.mtMeta=meta;
@@ -506,6 +512,7 @@ window.remoteFiles = (() => {
       warning.textContent=message;
     });
     state.observe(pane,{attributeFilter:['hidden']});
+    state.observe(download,{attributeFilter:['hidden','disabled']});
     for(const el of [size,hint,title,field('fileBadge')])state.observe(el,{childList:true,attributeFilter:['class','title']});
     return {
       extras,
