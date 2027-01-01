@@ -133,6 +133,7 @@ const projectHome=(()=>{
     });
   }
   function judgments(){
+    if(active&&history)progress(window.resultBook.latest().filter(r=>r.project===active));
     const list=$('studyJudgments');
     list.replaceChildren();
     for(const review of (window.evidenceReviews?.records()||[]).slice(0,4)){
@@ -258,6 +259,8 @@ const projectHome=(()=>{
   }
   function progress(results){
     const events=[
+      ...(window.evidenceReviews?.records()||[]).slice(0,3).map(r=>({name:r.title,time:r.created,
+        open:()=>window.evidenceReviews.revisit(r)})),
       ...results.slice(0,3).map(r=>({name:r.path.split('/').at(-1)+' · v'+r.version,time:r.created,
         open:e=>window.resultBook.showRecord(r,e.currentTarget)})),
       ...history.slice(0,3).map(h=>({name:versionName(h),time:h.created,open:()=>openVersion(h)}))
@@ -336,6 +339,9 @@ const projectHome=(()=>{
         brief.direction?'写下下一步要做的比较或验证。':'从课题概况开始，记录研究方向、计划和已有数据。',
         brief.direction?'添加计划':'编辑概况',()=>brief.direction?editPlan():$('editProjectBrief').click());
     }
+    const meta=[brief.direction,brief.datasets].filter(Boolean).map(s=>s.split('\n')[0])
+      .filter(line=>line!==focusQuestion&&line!==$('focusText').title).join('　/　');
+    stat('overviewMeta',meta);$('overviewMeta').title=meta;$('overviewMeta').hidden=!meta;
     const rows=[];
     if(watching){
       for(const item of data.suggestions)rows.push({title:item.text,state:'待确认',open:()=>startReview(item)});
@@ -385,8 +391,6 @@ const projectHome=(()=>{
   $('agendaAdd').onclick=()=>watching?show('review'):editPlan();
   function summary(){
     stat('projectName',currentProject().name);
-    const meta=[brief.direction,brief.datasets].filter(Boolean).map(s=>s.split('\n')[0]).join('　/　');
-    stat('overviewMeta',meta);$('overviewMeta').title=meta;$('overviewMeta').hidden=!meta;
     updateAgenda();
     stat('projectUpdated',history.length?'最近更新　'+date(history[0].created):'从研究方向、计划或已有数据开始记录');
     $('editProjectBrief').title=$('editProjectBrief').querySelector('span').textContent=dirty?'继续编辑概况':'编辑概况';

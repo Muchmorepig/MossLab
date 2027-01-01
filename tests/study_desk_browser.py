@@ -19,7 +19,7 @@ def check_study_desk(page):
     expect(desk.locator(".sd-empty button")).to_be_visible()
     expect(get("#studyTab-notes")).to_have_attribute("aria-selected", "true")
     output = os.environ.get("MOSSLAB_OVERVIEW_SCREENSHOTS")
-    if output:
+    if output and get("#mtLaunch").count():
         page.evaluate("document.fonts.ready")
         page.screenshot(path=Path(output) / "study-desk.png", animations="disabled")
 
