@@ -29,7 +29,7 @@ test('prevent editing conflicts and keep immutable shortcuts out of the registry
   const {keys}=registry();
   for(const key of ['Ctrl+C','Ctrl+Alt+3','Ctrl+Shift+V','Ctrl+S','Alt+4','p','Alt+F4'])
     assert.ok(keys.conflict('fileSearch',key));
-  assert.match(keys.conflict('fileSearch','Ctrl+Alt+M'),/Codex/);
+  assert.match(keys.conflict('fileSearch','Ctrl+Alt+M'),/会话中心/);
   assert.equal(keys.conflict('fileSearch','Ctrl+Shift+F'),'');
   assert.equal(keys.action({key:'?',ctrlKey:true,shiftKey:true}),'help');
   keys.apply({help:'Ctrl+Alt+P'});

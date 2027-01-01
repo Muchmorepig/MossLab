@@ -26,38 +26,59 @@ def isolated_codex(tmp, project):
     with tempfile.TemporaryDirectory(dir=tmp) as directory:
         home = Path(directory)
         binary = home / "codex"
-        binary.write_text("""#!/bin/sh
-if [ "$1" = "--help" ]; then echo '  --no-daemon'; exit; fi
-echo "center-ready-$MOSSLAB_LANE"
-while [ "$#" -gt 1 ]; do
-    if [ "$1" = fork ]; then echo "forked-$2"; break; fi
-    shift
-done
-while IFS= read -r text; do
-    case "$text" in
-        history-test)
-            echo '<em>tmux-early-output</em>'
-            echo '  > Group A > 0'
-            echo '  > report.md'
-            echo '  >'
-            echo '  > Group B'
-            echo 'n >= 1'
-            echo '  > out.txt'
-            echo '  >> log.txt'
-            echo 'review (notes.md#L3)'
-            printf '\\033[1;4;31mstyled-text\\033[0m\\n'
-            echo '## Markdown heading'
-            echo '**Strong** and `inline` [Review](notes.md#L3)'
-            echo '```sh'
-            echo 'echo **literal**'
-            echo '```'
-            seq -f 'tmux-line-%03g' 1 180
-            echo tmux-tail ;;
-        /exit) exit 0 ;;
-        *) echo "received-$text" ;;
-    esac
-done
+        # Make the foreground executable and raw TTY verifiable without
+        # installing a real CLI or contacting an external service.
+        native = home / "bin" / "codex"
+        native.parent.mkdir()
+        shutil.copy("/usr/bin/python3", native)
+        driver = home / "driver.py"
+        driver.write_text(r"""
+import os, sys, termios, tty
+
+def reply(s):
+    os.write(1, (s + "\r\n").encode())
+
+def input_line():
+    line = bytearray()
+    while True:
+        c = os.read(0, 1)
+        if c in (b"", b"\r", b"\n"):
+            return line.decode()
+        line.extend(c)
+
+if "--help" in sys.argv:
+    print("  --no-daemon")
+    sys.exit()
+saved = termios.tcgetattr(0)
+try:
+    tty.setraw(0)
+    reply("center-ready-" + os.environ.get("MOSSLAB_LANE", "shell"))
+    for op in ("fork", "resume"):
+        if op in sys.argv:
+            reply(op + "-" + sys.argv[sys.argv.index(op) + 1])
+    while True:
+        text = input_line()
+        if text == "/exit":
+            break
+        if text != "history-test":
+            reply("received-" + text)
+            continue
+        reply("<em>tmux-early-output</em>")
+        reply("  > Group A > 0")
+        reply("  > report.md")
+        reply("review (notes.md#L3)")
+        reply("\033[1;4;31mstyled-text\033[0m")
+        reply("## Markdown heading")
+        reply("**Strong** and `inline` [Review](notes.md#L3)")
+        for i in range(180):
+            reply("tmux-line-%03d" % i)
+        reply("tmux-tail")
+finally:
+    termios.tcsetattr(0, termios.TCSANOW, saved)
 """)
+        binary.write_text(f'#!/bin/sh\nexec {shlex.quote(str(native))} -I {shlex.quote(str(driver))} "$@"\n')
+        if tmux := shutil.which("tmux"):
+            (home / "tmux").symlink_to(tmux)
         binary.chmod(0o700)
         thread = str(uuid.uuid4())
         with closing(sqlite3.connect(home / "state_5.sqlite")) as db, db:
@@ -72,7 +93,7 @@ done
         wrapper = tmp / "ssh"
         original = wrapper.read_bytes()
         quoted = shlex.quote(directory)
-        prefix = (f"env -u CODEX_SQLITE_HOME SHELL=/bin/sh PATH={quoted}:/usr/bin:/bin "
+        prefix = (f"env -u CODEX_SQLITE_HOME SHELL=/bin/bash PATH={quoted}:/usr/bin:/bin "
                   f"HOME={quoted} CODEX_HOME={quoted} TMUX_TMPDIR={quoted} ")
         with (locks / (thread + ".lock")).open("xb") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -142,7 +163,8 @@ def check_center(page, url, project, tmp):
         expect(page.locator("#pref-general")).to_be_visible()
         page.locator("[data-pref=ssh]").click()
         page.locator("#termRecheckCodex").click()
-        expect(page.locator("#termCodex")).to_be_enabled(timeout=20000)
+        expect(page.locator("#termProbeResult")).to_contain_text("可使用 Codex", timeout=20000)
+        expect(page.locator("#termCodex,#termResume,#termTabCodex")).to_have_count(0)
         page.locator("#closeSettings").click()
         center = page.locator("#codexCenter")
         with page.expect_response(lambda r: r.url.endswith(ENDPOINT) and
@@ -180,12 +202,11 @@ def check_center(page, url, project, tmp):
         expect(center).to_be_hidden()
         check_managed_center(page, center)
         print("PASS SSH session diagnostics, scoped history, writer lock and release")
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
-        check_parallel(page, center, row, thread)
+        check_parallel(page, center, row, thread, lock)
         page.context.clear_permissions()
         check_tmux_scrollback(page, base, headers, body, home)
-    print("PASS independent Codex PTYs, locked thread fork, rename, focus, Shell and close")
+    print("PASS scoped resume, locked thread fork, rename, focus, new Shell and close")
 
 
 def check_managed_center(page, center):
@@ -248,7 +269,8 @@ def check_managed_center(page, center):
     }""")
     try:
         page.locator("#termCenterStart").click()
-        expect(center.locator("#centerManaged")).to_be_enabled(timeout=20000)
+        expect(center.locator("#centerManaged")).to_have_count(0)
+        expect(center.locator("#centerNew")).to_contain_text("Shell")
         primary = center.locator("#centerLive [data-lane='0']")
         other = center.locator("#centerLive [data-lane='1']")
         expect(center.locator("#centerLive article").first).to_have_attribute("data-lane", "1")
@@ -344,7 +366,7 @@ def check_excerpt(page, selection, source):
     page.locator("#terminalTab").click()
 
 
-def check_parallel(page, center, row, thread):
+def check_parallel(page, center, row, thread, lock):
     visible = page.locator("#termScreen .term-surface:not([hidden])")
     rows = visible.locator(".xterm-rows")
     field = visible.locator("textarea")
@@ -378,32 +400,28 @@ def check_parallel(page, center, row, thread):
         page.keyboard.press("Control+Alt+w")
         expect(screens).to_have_count(remaining)
 
-    for count, name in enumerate(("alpha", "beta"), 1):
-        if count == 1:
-            page.keyboard.press("Control+Alt+m")
-        else:
-            page.locator("#termCenter").click()
+    # Only explicit selected history may start a Codex process. Pass the
+    # selected UUID as an argument, never as keystrokes to another shell.
+    for count, (action, name) in enumerate((("resume", "alpha"), ("fork", "beta")), 1):
+        if count == 2:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        page.keyboard.press("Control+Alt+m")
         expect(center).to_be_visible()
-        page.locator("#centerNew").click(timeout=20000)
+        expect(row).to_have_attribute("data-locked", str(count == 2).lower(), timeout=20000)
+        expect(row.locator("[data-action=resume]")).to_be_enabled(enabled=count == 1)
+        row.locator(f"[data-action={action}]").click()
         expect(center).to_be_hidden()
         expect(screens).to_have_count(count)
         expect(rows).to_contain_text(f"center-ready-{count - 1}", timeout=25000)
+        expect(rows).to_contain_text(action + "-" + thread)
         enter(name)
         expect(rows).to_contain_text("received-" + name)
     expect(rows).not_to_contain_text("received-alpha")
     drag_output("received-beta")
 
-    # The mock receives a real CLI subcommand, never keystrokes in a running pane.
-    page.keyboard.press("Control+Alt+m")
-    expect(row).to_have_attribute("data-locked", "true", timeout=20000)
-    row.locator("[data-action=fork]").click()
+    page.locator("#termCenter").click()
+    page.locator("#centerNew").click()
     expect(center).to_be_hidden()
-    expect(screens).to_have_count(3)
-    expect(rows).to_contain_text("center-ready-2", timeout=25000)
-    expect(rows).to_contain_text("forked-" + thread)
-    close(2)
-
-    page.keyboard.press("Control+Alt+t")
     expect(screens).to_have_count(3)
     expect(page.locator("#termState")).to_have_text("已连接", timeout=25000)
     enter("marker=gamma; echo shell-$marker")
@@ -421,7 +439,7 @@ def check_parallel(page, center, row, thread):
     secondary.locator("[data-action=focus]").click()
     expect(center).to_be_hidden()
     expect(rows).to_contain_text("received-beta")
-    page.keyboard.press("Control+Alt+0")
+    page.locator('#termTabs [data-kind=codex][data-lane="0"]').click()
     expect(rows).to_contain_text("received-alpha")
     expect(rows).not_to_contain_text("received-beta")
     page.keyboard.press("Control+Alt+k")
@@ -438,76 +456,11 @@ def check_parallel(page, center, row, thread):
     expect(page.locator("#termStart")).to_be_visible()
 
 
-def check_history_copy(page, history, base):
-    page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
-    mode = page.locator("#termHistoryMode")
-    expect(history).to_have_attribute("data-mode", "reading")
-    expect(history.locator(".history-heading")).to_have_text("Markdown heading")
-    expect(history.locator("strong")).to_have_text("Strong")
-    expect(history.locator("code")).to_have_text("inline")
-    expect(history.locator(".history-code")).to_have_text("echo **literal**")
-    expect(history.get_by_role("link", name="Review", exact=True)).to_be_attached()
-    styled = history.locator("span").filter(has_text="styled-text").last
-    expect(styled).to_have_css("font-weight", "700")
-    expect(styled).to_have_css("text-decoration-line", "underline")
-    expect(history.locator(".history-quote").first).to_have_text("Group A > 0")
-    # Finish on a linked filename without opening it. Copy the preceding
-    # quote as well, stripping both marks and keeping the inline comparison.
-    height = history.evaluate("el=>{el.scrollTop=0; return parseFloat(getComputedStyle(el).lineHeight)}")
-    link = history.get_by_role("link", name="report.md", exact=True)
-    box = link.bounding_box()
-    y = box["y"] + box["height"]/2
-    page.mouse.move(history.bounding_box()["x"] + 1, y - height)
-    page.mouse.down()
-    page.mouse.move(box["x"] + box["width"] - 1, y, steps=8)
-    page.mouse.up()
-    expect(page.locator("#termCopyStatus")).to_be_visible()
-    expect(page.locator("#termCopyStatus")).to_have_text("已复制")
-    assert page.evaluate("navigator.clipboard.readText()") == "Group A > 0\nreport.md"
-    check_excerpt(page, "Group A > 0\nreport.md", "Codex · tmux 历史")
-    expect(history).to_be_visible()
-    before = history.evaluate("el=>el.scrollTop")
-    mode.click()
-    expect(history).to_have_attribute("data-mode", "source")
-    expect(history).to_have_js_property("scrollTop", before)
-    original = history.text_content()
-    assert "**Strong** and `inline` [Review](notes.md#L3)" in original
-    assert "\x1b" not in original
-    for chord, start, stop, expected in [
-        ("Control+c", "  > Group A", "Group B", "Group A > 0\nreport.md\n\nGroup B"),
-        ("Control+Shift+c", "> 0", "Group B", "> 0\nreport.md\n\nGroup B"),
-        ("Control+c", "  > report", "report", "report"),
-        ("Control+c", "n >=", "log.txt", "n >= 1\n  > out.txt\n  >> log.txt"),
-    ]:
-        history.evaluate("""(view,[start,stop])=>{
-            view.focus({preventScroll:true});
-            const walker=document.createTreeWalker(view,NodeFilter.SHOW_TEXT);
-            const range=document.createRange();
-            const left=view.textContent.indexOf(start), right=view.textContent.indexOf(stop,left)+stop.length;
-            if (left<0 || right<=left) throw Error('missing copy fixture');
-            let offset=0, node;
-            while ((node=walker.nextNode())) {
-                const end=offset+node.length;
-                if (offset<=left && left<end) range.setStart(node,left-offset);
-                if (right<=end) { range.setEnd(node,right-offset); break; }
-                offset=end;
-            }
-            window.getSelection().removeAllRanges();
-            window.getSelection().addRange(range);
-        }""", [start, stop])
-        page.keyboard.press(chord)
-        page.wait_for_function("async expected=>await navigator.clipboard.readText()===expected", arg=expected)
-    assert history.text_content() == original
-    mode.click()
-    expect(history).to_have_attribute("data-mode", "reading")
-    expect(history).to_be_focused()
-
-
 def check_tmux_scrollback(page, base, headers, body, home):
-    """Exercise the real tmux alternate screen over the fixture's loopback SSH."""
-    tmux = shutil.which("tmux", path="/usr/bin:/bin")
+    """Run a CLI in a new persistent Shell and verify the native xterm buffer."""
+    tmux = shutil.which("tmux")
     if not tmux:
-        print("SKIP persistent Codex scrollback (tmux not installed)")
+        print("SKIP persistent Shell scrollback (tmux not installed)")
         return
 
     def mobile(action, **options):
@@ -518,7 +471,7 @@ def check_tmux_scrollback(page, base, headers, body, home):
 
     surface = page.locator("#termScreen .term-surface:not([hidden])")
     rows = surface.locator(".xterm-rows")
-    history = surface.locator(".term-history")
+    tab = page.locator("#termTabShell")
     latest = page.locator("#termLatest")
 
     def enter(text):
@@ -528,54 +481,76 @@ def check_tmux_scrollback(page, base, headers, body, home):
 
     def scroll_up():
         surface.locator(".xterm-screen").hover()
-        page.mouse.wheel(0, -1500)
-        expect(history).to_be_visible(timeout=15000)
-        expect(history).to_contain_text("<em>tmux-early-output</em>", timeout=15000)
-        expect(history.locator("em")).to_have_count(0)
+        page.mouse.wheel(0, -100_000)
+        expect(rows).to_contain_text("<em>tmux-early-output</em>", timeout=15000)
+        expect(rows.locator("em")).to_have_count(0)
+        expect(rows).to_contain_text("## Markdown heading")
+        expect(rows).to_contain_text("**Strong**")
+        expect(page.locator(".term-history, #termHistoryMode")).to_have_count(0)
         expect(latest).to_be_visible()
-        assert history.evaluate("el => el.scrollHeight > el.clientHeight")
 
     original = mobile("prefs")
     assert not original["wechat"]
     try:
         mobile("save", persistent=True, wechat=False)
-        page.locator("#termCodex").click()
+        page.locator("#termShell").click()
         expect(page.locator("#termState")).to_have_text("已连接 · tmux", timeout=25000)
+        expect(page.locator("#termPasteImage")).to_have_js_property("hidden", True)
+        enter("codex")
         expect(rows).to_contain_text("center-ready-0", timeout=25000)
+        expect(tab).to_have_attribute("data-cli", "codex")
         enter("history-test")
         expect(rows).to_contain_text("tmux-tail")
         expect(rows).not_to_contain_text("tmux-early-output")
         scroll_up()
-        check_history_copy(page, history, base)
-        history.evaluate("el=>window.getSelection().removeAllRanges()")
-        source = history.get_by_role("link", name="notes.md#L3", exact=True)
-        source.scroll_into_view_if_needed()
-        before = history.evaluate("el=>el.scrollTop")
-        source.click()
-        expect(page.locator("#fileQuickPreview")).to_be_hidden()
+        # A normal click must neither navigate nor replace the scrollback.
+        line = rows.locator(":scope > div").filter(has_text="review (notes.md#L3)")
+        box = line.bounding_box()
+        x, y = box["x"] + 112, box["y"] + box["height"]/2
+        page.mouse.click(x, y)
+        expect(page.locator("#reviewDocument")).to_be_hidden()
+        page.keyboard.down("Control")
+        try:
+            page.mouse.click(x, y)
+        finally:
+            page.keyboard.up("Control")
         expect(page.locator("#reviewDocument pre mark")).to_have_text("**预览**", timeout=15000)
         page.keyboard.press("Escape")
-        expect(history).to_be_focused()
-        expect(history).to_have_js_property("scrollTop", before)
-        page.context.clear_permissions()
+        expect(surface.locator("textarea")).to_be_focused()
+        expect(rows).to_contain_text("tmux-early-output")
         latest.click()
-        expect(history).to_be_hidden()
         expect(latest).to_be_hidden()
         enter("after-click")
         expect(rows).to_contain_text("received-after-click")
-        # A second gesture can arrive within the relay rate limit.
         scroll_up()
-        history.hover()
         page.mouse.wheel(0, 100_000)
-        expect(history).to_be_hidden()
         expect(latest).to_be_hidden()
         enter("after-wheel")
         expect(rows).to_contain_text("received-after-wheel")
+
+        # Closing a persistent tab detaches. Reattach the exact running pane
+        # through the center and prove the foreground process is still there.
+        page.once("dialog", lambda d: d.accept())
+        page.locator(".shell-close").click()
+        expect(surface).to_have_count(0)
+        page.locator("#termCenterStart").click()
+        pane = page.locator('#centerLive [data-lane="0"]')
+        expect(pane).to_contain_text("主会话", timeout=15000)
+        pane.locator("[data-action=attach]").click()
+        expect(page.locator("#termState")).to_have_text("已连接 · tmux", timeout=25000)
+        expect(tab).to_have_attribute("data-cli", "codex")
+        expect(rows).to_contain_text("received-after-wheel")
+        enter("after-reconnect")
+        expect(rows).to_contain_text("received-after-reconnect")
         enter("/exit")
+        expect(page.locator("#termPasteImage")).to_have_js_property("hidden", True)
+        enter("echo intact-$((4+5))")
+        expect(rows).to_contain_text("intact-9")
+        enter("exit")
         expect(page.locator("#termState")).to_have_attribute("data-state", "closed", timeout=15000)
         if page.locator("#termRestore").is_visible():
             page.locator("#termRestore").click()
-        page.locator("#termCloseCodex").click()
+        page.locator(".shell-close").click()
         expect(page.locator("#termScreen .xterm")).to_have_count(0)
     finally:
         try:
@@ -586,4 +561,4 @@ def check_tmux_scrollback(page, base, headers, body, home):
         finally:
             restored = mobile("save", **original)
             assert restored == original
-    print("PASS real tmux styles, Markdown, source toggle, selection, latest button, wheel return and live input")
+    print("PASS real tmux native scrollback, Ctrl-click, latest, reconnect and live Shell after CLI exit")

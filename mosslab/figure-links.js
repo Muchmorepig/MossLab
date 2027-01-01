@@ -317,19 +317,73 @@ window.figureLinks = (() => {
     }
     return null;
   }
-  function register(term, root, onOpen, singleClick=false) {
-    return term.registerLinkProvider({
+  // The sole activation path for text, Codex fallback panels and OSC 8.
+  // A mouse-tracking TUI must see ordinary mouse input unmodified. Consume
+  // the complete press/release pair only on a verified Ctrl + primary click.
+  function register(term, root, {surface,visit,osc,open}) {
+    let press=null;
+    function target(e) {
+      if (e.button!==0 || !e.ctrlKey || e.metaKey || e.shiftKey || e.altKey ||
+          e.detail>1 || term.hasSelection()) return null;
+      const session=visit();
+      if (session==null) return null;
+      const box=e.target.closest('.xterm-screen')?.getBoundingClientRect();
+      if (!box?.width || !box.height) return null;
+      const x=1+Math.floor((e.clientX-box.left)*term.cols/box.width);
+      const row=1+Math.floor((e.clientY-box.top)*term.rows/box.height);
+      if (x<1 || x>term.cols || row<1 || row>term.rows) return null;
+      const buffer=term.buffer.active, top=buffer.viewportY, y=top+row;
+      // A terminal hyperlink may use any label. Never substitute the label
+      // of an unsupported, external or out-of-root OSC 8 destination.
+      const link=osc();
+      const explicit=link && link.range.start.y===y && link.range.end.y===y &&
+        x>=link.range.start.x && x<=link.range.end.x;
+      const hit=explicit ? fromFileUri(link.uri,root) : atCell(term,root,x,y);
+      return hit && {hit,session,buffer,top,uri:explicit ? link.uri : null};
+    }
+    function consume(e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    function down(e) {
+      const start=target(e);
+      press=start && {...start,x:e.clientX,y:e.clientY};
+      if (press) consume(e);
+    }
+    function move(e) {
+      if (press && (!e.ctrlKey || Math.hypot(e.clientX-press.x,e.clientY-press.y)>4))
+        press.cancelled=true;
+    }
+    function up(e) {
+      const start=press;
+      press=null;
+      if (!start || e.button!==0) return;
+      consume(e);
+      if (start.cancelled || Math.hypot(e.clientX-start.x,e.clientY-start.y)>4) return;
+      const end=target(e);
+      if (!end || start.session!==end.session || start.buffer!==end.buffer ||
+          start.top!==end.top || start.uri!==end.uri) return;
+      const {path,line,endLine}=start.hit;
+      if (path===end.hit.path && line===end.hit.line && endLine===end.hit.endLine)
+        open(path,line,endLine);
+    }
+    function cancel() { press=null; }
+    const handlers={mousedown:down, mousemove:move, mouseup:up, mouseleave:cancel, pointercancel:cancel};
+    for (const [type,handler] of Object.entries(handlers)) surface.addEventListener(type,handler,true);
+    // xterm still draws hover decorations. Re-running its activate callback
+    // after capture must never open another preview or bypass the gesture.
+    const provider=term.registerLinkProvider({
       provideLinks(y, callback) {
-        const links = [];
-        for (const {text,start,end,path,line:row,endLine,preview} of rowLinks(term,root,y)) {
-          links.push({text, range:{start,end}, activate(event) {
-            if (preview && placeholderAtCell(term,root,start.x,y)?.path!==path) return;
-            if (singleClick || event.ctrlKey || event.metaKey) onOpen(path,row,endLine);
-          }});
-        }
-        callback(links);
+        callback(Array.from(rowLinks(term,root,y),({text,start,end})=>({
+          text,range:{start,end},activate(){}
+        })));
       }
     });
+    return {dispose() {
+      cancel();
+      for (const [type,handler] of Object.entries(handlers)) surface.removeEventListener(type,handler,true);
+      provider.dispose();
+    }};
   }
   // An OSC 8 file link can shadow the plain text link provider. Only use
   // its absolute path on the current SSH project. Never launch a URL.

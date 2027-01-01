@@ -52,7 +52,7 @@ def _tmux_snapshot(rows, col, row):
 
 def _tmux_hello(line, name, expected):
     import re
-    session, pane, tty, pid, created, lane, shell, wechat, col, row, flags, private = (
+    session, pane, tty, pid, created, lane, shell, wechat, col, row, flags, private, saved = (
         line.decode('ascii').split('|'))
     lane = lane or '0'
     if (session != name or not re.fullmatch(r'%[0-9]+', pane) or
@@ -65,17 +65,23 @@ def _tmux_hello(line, name, expected):
         raise ValueError
     info = dict(pane=pane, pid=int(pid), tty=tty, instance=instance, lane=int(lane),
                 shell=shell == '1', wechat=wechat == '1')
-    # Old servers do not expose pane_private_modes. Restore bracketed paste
-    # for an active full-screen TUI, but never infer it from captured text.
-    paste = '2004' in re.findall(r'\d+', private) if private else flags[0] == '1'
+    # On older tmux, remember only the two missing mode bits on the
+    # private server. Never infer modes from the untrusted captured text.
+    active = set(re.findall(r'\d+', private))
+    if not private:
+        if saved in ('p', 'pf') or (not saved and flags[0] == '1'):
+            active.add('2004')
+        if saved in ('f', 'pf'):
+            active.add('1004')
     modes = bytearray()
     for mode, enabled in zip((1, 66, 1000, 1002, 1003, 1006), flags[2:]):
         if enabled == '1':
             modes += b'\x1b[?%dh' % mode
     if flags[1] == '0':
         modes += b'\x1b[?25l'
-    if paste:
-        modes += b'\x1b[?2004h'
+    for code in ('1004', '2004'):
+        if code in active:
+            modes += b'\x1b[?%sh' % code.encode()
     return info, int(col), int(row), flags[0] == '1', modes
 
 
@@ -125,7 +131,7 @@ def run_tmux_control(tmux, name, argv=None, ready_fd=None, expected_instance=Non
              '#{MOSSLAB_LANE}|#{MOSSLAB_SHELL}|#{MOSSLAB_WECHAT}|#{cursor_x}|#{cursor_y}|'
              '#{alternate_on}#{cursor_flag}#{keypad_cursor_flag}#{keypad_flag}'
              '#{mouse_standard_flag}#{mouse_button_flag}#{mouse_all_flag}#{mouse_sgr_flag}|'
-             '#{pane_private_modes}']
+             '#{pane_private_modes}|#{@mossterm-input}']
     marker = tag.encode()
     hexkeys = tuple(b'%02x' % i for i in range(256))
     escapes = re.compile(rb'\\([0-3][0-7][0-7])')
@@ -138,6 +144,9 @@ def run_tmux_control(tmux, name, argv=None, ready_fd=None, expected_instance=Non
     queries = re.compile(rb'\x1b\[(?:>?0?c|[56]n|1[45689]t|>0?q)')
     partial = re.compile(rb'\x1b(?:\[[>0-9]{0,3})?\Z')
     pending = b''
+    input_modes = re.compile(rb'\x1b\[\?(2004|1004)([hl])')
+    mode_tail = b''
+    paste = focus = False
     history = collections.deque()
     total = 0
     capture = False
@@ -186,6 +195,12 @@ def run_tmux_control(tmux, name, argv=None, ready_fd=None, expected_instance=Non
                             info, col, row, alt, modes = _tmux_hello(
                                 line[len(marker) + 1:], name, expected_instance)
                             pane = info['pane'].encode()
+                            # Notify the parent before writing the snapshot. A large
+                            # restore can fill this PTY while it waits for metadata.
+                            if ready_fd is not None:
+                                os.write(ready_fd, json.dumps(info).encode() + b'\n')
+                                os.close(ready_fd)
+                                ready_fd = None
                             if capture:
                                 # The capture end and following metadata begin.
                                 history.pop()
@@ -194,11 +209,9 @@ def run_tmux_control(tmux, name, argv=None, ready_fd=None, expected_instance=Non
                                     write(b'\x1b[?1049h')
                                 write(_tmux_snapshot(history, col, row))
                                 write(modes)
+                                paste = b'\x1b[?2004h' in modes
+                                focus = b'\x1b[?1004h' in modes
                                 history.clear()
-                            if ready_fd is not None:
-                                os.write(ready_fd, json.dumps(info).encode() + b'\n')
-                                os.close(ready_fd)
-                                ready_fd = None
                         elif line == marker + b'-snapshot':
                             capture = True
                         elif capture:
@@ -216,7 +229,18 @@ def run_tmux_control(tmux, name, argv=None, ready_fd=None, expected_instance=Non
                         chunk = pending + escapes.sub(unescape, line[len(prefix):])
                         tail = partial.search(chunk, max(0, len(chunk) - 5))
                         pending = tail[0] if tail else b''
-                        write(queries.sub(b'', chunk[:tail.start()] if tail else chunk))
+                        live = queries.sub(b'', chunk[:tail.start()] if tail else chunk)
+                        before = paste, focus
+                        for code, state in input_modes.findall(mode_tail + live):
+                            if code == b'2004':
+                                paste = state == b'h'
+                            else:
+                                focus = state == b'h'
+                        mode_tail = (mode_tail + live)[-7:]
+                        if (paste, focus) != before:
+                            bits = (b'p' if paste else b'') + (b'f' if focus else b'')
+                            commands += b'set-option -gq @mossterm-input ' + (bits or b'none') + b'\n'
+                        write(live)
                     elif line.startswith(b'%error '):
                         raise ValueError
             if 0 in readable:

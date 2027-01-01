@@ -108,7 +108,7 @@ def check_file_shortcut(page, header, field):
     expect(page.locator("#termSearch,#termFind")).to_have_count(0)
     edit.click()
     page.keyboard.press("Control+Alt+m")
-    expect(page.locator("#shortcutError")).to_contain_text("Codex 会话中心")
+    expect(page.locator("#shortcutError")).to_contain_text("会话中心")
     expect(save).to_be_disabled()
     page.keyboard.press("Control+v")
     expect(save).to_be_disabled()

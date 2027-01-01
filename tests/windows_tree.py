@@ -26,7 +26,7 @@ from native_smoke import PNG
 from research_browser import check_project_overview, tiny_pdf
 from figure_browser import two_pages
 from tree_browser import ROOT, available_port, check_browser
-from terminal_browser import WINDOWS_PASTE_PNG, check_windows_terminal
+from terminal_browser import WINDOWS_PASTE_PNG, check_windows_terminal, paste_windows_fixture
 from nas_browser import check_nas
 
 EXE = ROOT / "target/release/mosslab.exe"
@@ -101,10 +101,12 @@ async def serve(tmp):
             process.exit(0)
             return
         if process.command and process.command.startswith("python3 -I -u -c "):
-            source = (ROOT / "mosslab/remote_pty.py").read_bytes()
+            source = b"\n".join((ROOT / "mosslab" / name).read_bytes() for name in (
+                "tmux_control.py", "shell_hooks.py", "cli_foreground.py", "remote_pty.py"))
             assert await process.stdin.readexactly(len(source)) == source
             config = json.loads(await process.stdin.readline())
-            assert config["root"] == REMOTE_ROOT and config["mode"] in ("codex", "shell")
+            assert config["root"] == REMOTE_ROOT and config["mode"] == "shell"
+            assert config["shellFirst"] and config["trackCli"] and not config["persistent"]
             def output(data):
                 process.stdout.write(len(data).to_bytes(4, "big") + data)
 
@@ -117,24 +119,18 @@ async def serve(tmp):
                     assert bool(header & 0x80000000) == control
                     return await process.stdin.readexactly(header & 0x7fffffff)
 
-            def image_reply(**image):
-                reply = json.dumps({"image": image}).encode()
+            def control(**message):
+                reply = json.dumps(message).encode()
                 process.stdout.write((0x80000000 | len(reply)).to_bytes(4, "big") + reply)
 
             process.stdout.write(b"MLPTY2\n")
-            if config["mode"] == "shell":
-                output(b"shell-ready\r\n")
-                probe = json.loads(await read_input(control=True))["image"]
-                number = probe["id"]
-                assert probe == {"id": number, "probe": True}
-                image_reply(id=number, ready=True)
-                part = json.loads(await read_input(control=True))["image"]
-                assert part == dict(id=number, offset=0, data=WINDOWS_PASTE_PNG,
-                                    format="png", size=len(base64.b64decode(WINDOWS_PASTE_PNG)))
-                image_reply(id=number, path=".mosslab/images/20261225-120000-0123456789abcdef.png")
-                insert = json.loads(await read_input(control=True))["image"]
-                assert insert == {"id": number, "insert": True, "context": ""}
-                image_reply(id=number, inserted=True)
+            output(b"shell-ready\r\n")
+            # Both entry points use the same Shell PTY. Before any detected
+            # CLI, a mixed clipboard must send text only, no image control.
+            command = bytearray()
+            while not command.endswith(b"\r") and len(command) < len(b"SHELL_PASTE"):
+                command.extend(await read_input())
+            if command == b"SHELL_PASTE":
                 output(b"shell-paste-ok\r\n")
                 while not (tmp / "finish-shells").exists():
                     await asyncio.sleep(0.05)
@@ -142,18 +138,20 @@ async def serve(tmp):
                 await asyncio.wait_for(process.stdin.read(), timeout=10)
                 process.exit(0)
                 return
+            assert command == b"codex\r"
+            control(foreground=dict(cli="codex", hooked=False))
             output(b"\x1b[?2004hcodex-ready\r\n")
+            probe = json.loads(await read_input(control=True))["image"]
+            number = probe["id"]
+            assert type(number) is int and number > 0 and probe == {"id": number, "probe": True}
+            control(image=dict(id=number, ready=True))
             image = json.loads(await read_input(control=True))["image"]
-            assert type(image["id"]) is int and image["id"] > 0
-            assert image["format"] == "png" and image["offset"] == 0
-            assert image["data"] == WINDOWS_PASTE_PNG and image["size"] == len(base64.b64decode(WINDOWS_PASTE_PNG))
-            path = ".mosslab/images/20261223-120000-0123456789abcdef.png"
-            image_reply(id=image["id"], path=path)
-            paste = b"\x1b[200~" + path.encode() + b"\x1b[201~"
-            received = bytearray()
-            while len(received) < len(paste):
-                received.extend(await read_input())
-            assert received == paste
+            assert image == dict(id=number, offset=0, data=WINDOWS_PASTE_PNG,
+                                 format="png", size=len(base64.b64decode(WINDOWS_PASTE_PNG)))
+            control(image=dict(id=number, path=".mosslab/images/20261223-120000-0123456789abcdef.png"))
+            insert = json.loads(await read_input(control=True))["image"]
+            assert insert == {"id": number, "insert": True, "context": ""}
+            control(image=dict(id=number, inserted=True))
             output(b"\x1b[?2004limage-pasted\r\n")
             # Synchronize with the actual file preview, with no timing assumptions.
             while not (tmp / "prompt-ready").exists():

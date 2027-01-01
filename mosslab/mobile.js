@@ -55,8 +55,8 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
         : prefs.wechat && !wechat.checked ? '保存后将撤销本课题的微信待审批请求。'
         : !persistent.checked ? '已有 tmux 会话会继续运行，需手动退出。'
         : wechat.checked && needsUpdate() ? '保存时会自动更新微信服务，保留已有绑定。'
-        : tasks.checked && !savedTasks ? '保存后请在安全时机退出 Codex，再从「继续会话」选回原会话。'
-        : '保存后对新启动的 Codex 生效。';
+        : tasks.checked && !savedTasks ? '保存后请等当前工作结束退出 Codex，再输入 codex resume 继续对话。'
+        : '保存后对新建的 Shell 生效。';
     }
   }
 
@@ -146,7 +146,7 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
         '连续审批服务需更新。处理完待办后点「修复微信连接」，保留绑定和课题设置。'
       : '';
     const sessionHint = server.enabled
-      ? '重开窗口不会加载新钩子。需要更新时，等工作结束后输入 /exit，选择「继续会话」并用 /hooks 核对。'
+      ? '接回旧会话不会加载新钩子。等工作结束后输入 /exit，在新的持久 Shell 中执行 codex resume 并用 /hooks 核对。'
       : '';
     $('mobileDiagnosticsHint').textContent = upgrade + sessionHint + hint;
   }
@@ -303,9 +303,9 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     if (requested !== savedNative) throw Error('服务器未确认转发范围，请刷新状态或修复微信连接。');
     if (receiveTasks !== savedTasks) throw Error('服务器未确认微信任务设置，请刷新状态或修复微信连接。');
     if (notify !== savedReceipts) throw Error('服务器未确认任务通知设置，请刷新或修复微信连接。');
-    if (enablingTasks) return '已保存。请等当前工作结束后输入 /exit，从「继续会话」选回原会话，用 /hooks 核对钩子。';
-    if (prefs.wechat) return '已保存。已有会话请先 /exit，重新启动 Codex 并用 /hooks 核对和信任钩子。';
-    return prefs.persistent ? '已保存。下次启动 Codex 将使用 tmux。' : '已保存。已有 tmux 会话需手动退出。';
+    if (enablingTasks) return '已保存。等工作结束再退出旧主会话。在新的主会话中执行 codex resume 继续对话，用 /hooks 核对钩子。';
+    if (prefs.wechat) return '已保存。在新建的持久 Shell 中启动 Codex，用 /hooks 核对并信任钩子。';
+    return prefs.persistent ? '已保存。新建的 Shell 将使用 tmux。' : '已保存。已有 tmux 会话需手动退出。';
   });
   persistent.onchange = () => {
     if (!persistent.checked) wechat.checked = native.checked = tasks.checked = receipts.checked = false;

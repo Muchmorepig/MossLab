@@ -3,7 +3,7 @@
 // A layout contains references to existing tabs only. No cloning xterm, moving
 // its DOM, or reconnecting a PTY when two panes trade places.
 window.createTerminalPanes = function({screen, sessions, active, activate, launch, capacity, dock=()=>null, dockId,
-                                      redraw, focus, status, title, canLaunchCodex}) {
+                                      redraw, focus, status, title}) {
   const trigger=$('termSplit'), menu=$('paneMenu');
   const gap=10, header=30, minWidth=245, minHeight=119;
   let root=null, zoom=false, compact=false, dragging=null, direction='x';
@@ -187,7 +187,7 @@ window.createTerminalPanes = function({screen, sessions, active, activate, launc
   }
   function unbindTab(s){
     if(dragging?.s===s)clearDrag();
-    // The primary Codex button doubles as the launcher when its tab closes.
+    // Release handlers from a legacy session tab before reusing it.
     s.button.draggable=false;
     s.button.onkeydown=s.button.ondragstart=s.button.ondragend=null;
     s.tab.ondragover=s.tab.ondrop=s.tab.ondragleave=null;
@@ -392,7 +392,6 @@ window.createTerminalPanes = function({screen, sessions, active, activate, launc
         for(const t of hidden)action('显示 '+title(t),()=>activate(t,true,where()),'show');
         if(!full){
           action('＋ 新建 Shell',()=>launch('shell',where()),'shell');
-          action('＋ 打开 Codex',()=>launch('codex',where()),'codex',canLaunchCodex()?'':'请先在终端设置中检测 Codex');
         }else line('已达会话上限，可选择上面的已有标签。');
       }
     }

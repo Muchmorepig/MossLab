@@ -25,18 +25,25 @@ window.projectTerminal = (() => {
   const present = s => sessions.includes(s);
   // The primary and the four extra Codex lanes stay independent of
   // shell shortcut digits. Closing or sorting tabs must never change a lane.
-  const codex = (lane=0) => sessions.find(s => s.lane===lane);
+  const codex = (lane=0) => sessions.find(s => s.lane===lane && !s.ended) ||
+    sessions.find(s => s.lane===lane && s.ended);
+  function focusCli(){
+    const active=sessions.filter(s=>s.ready && (s.cli==='codex'||s.mode!=='shell')).sort((a,b)=>b.visited-a.visited);
+    if(active.length)activate(active[0]);
+    else if(snapshot().bound)$('termCenter').click();
+    else if(session)focusTerminal();
+  }
   const codices = () => sessions.filter(s => s.mode!=='shell').sort((a,b)=>a.lane-b.lane);
   const shells = () => sessions.filter(s => s.mode === 'shell').sort((a,b) => a.slot-b.slot);
   const orderedTabs = () => sessions.slice();
-  const scrollTabs = () => orderedTabs().filter(s=>s.lane!==0);
+  const scrollTabs = () => orderedTabs().filter(s=>s.mode==='shell'||s.lane!==0);
   const laneName = lane => lane===0 ? 'Codex' : 'Codex '+(lane+1);
   const defaultName = s => s.mode==='shell' ? 'Shell '+s.slot : laneName(s.lane);
   const tabName = s => s.name===defaultName(s) ? s.name : defaultName(s)+' · '+s.name;
   const keys = window.mossKeys;
   const hotkey = s => s.mode==='shell' ? 'Ctrl+Alt+'+s.slot : s.lane===0 ? 'Ctrl+Alt+0' : keys.label('terminalCycle');
-  const launchHint = blocked => keys.label('terminalShell')+' 新建 Shell'+(blocked ? '' : ' · '+keys.label('terminalCodex')+' 启动 Codex');
-  const shellTabs = $('termShellTabs'), codexTab = $('termTabCodex');
+  const launchHint = () => keys.label('terminalShell')+' 新建 Shell · Ctrl + 单击路径预览文件';
+  const shellTabs = $('termShellTabs');
   // The mixed workspace controls geometry only. Keep transport, launch
   // options and xterm buffers private to the original session controller.
   const dockHost = () => window.mtDock?.enabled ? window.mtDock : null;
@@ -51,7 +58,7 @@ window.projectTerminal = (() => {
   let assets, linkAssets, review, reviewAssets, mobileAssets, previewRequest=0;
   const encoder = new TextEncoder();
   const screen = $('termScreen');
-  const latest = $('termLatest'), historyMode=$('termHistoryMode');
+  const latest = $('termLatest');
   const autoCollapse = $('termAutoCollapse');
   const pasteImage = $('termPasteImage'), imageStatus = $('termImageStatus');
 
@@ -78,9 +85,7 @@ window.projectTerminal = (() => {
   // A deliberate close keeps only the launch choice in this project. Never
   // keep a WebSocket, terminal buffer or queued input for the next connection.
   let closedMode = null, closedPersistent = false, closedRequest = null;
-  const launchButtons = {shell:$('termShell'), codex:$('termCodex'), resume:$('termResume')};
-  const launchLabels = {shell:'打开 Shell',codex:'启动 Codex',resume:'继续会话'};
-  const reconnectLabels = {shell:'重新连接 Shell', codex:'重新连接 Codex', resume:'重新选择会话'};
+  const shellButton=$('termShell');
   let probe=null;
   const sameTarget=(q,p=currentProject())=>!!q && !!p && q.id===p.id && q.host===p.host && q.root===p.root;
   const codexBlocked=()=>sameTarget(probe) && probe.state!=='ready';
@@ -94,13 +99,9 @@ window.projectTerminal = (() => {
     screen, sessions, active:()=>session, activate, capacity:maxSessions, focus:focusTerminal,
     dock:dockHost, dockId,
     title:tabName, status:s=>program(s)?.label || (s.attention?'待查看':s.message),
-    redraw:layout, canLaunchCodex:()=>!codexBlocked(),
+    redraw:layout,
     launch(mode,placement) {
       if(mode==='shell')return start(mode,null,{placement});
-      // Never attach an arbitrary secondary tmux session. A lane which is
-      // occupied on the server can be explicitly attached in the center.
-      const lane=Array.from({length:maxSessions},(_,i)=>i).find(i=>!codex(i));
-      if(lane!=null)start(mode,null,{placement,lane,intent:lane?'new':'auto'});
     }
   });
   function notifyProject() {
@@ -149,7 +150,8 @@ window.projectTerminal = (() => {
     const bound=!!(key && sameTarget(binding) && !$('desk').hidden);
     return {bound, blocked:!bound || !sameTarget(probe) || probe.state!=='ready',
       full:sessions.length>=maxSessions,max:maxSessions,total:sessions.length,
-      items:codices().map(s=>({
+      items:sessions.filter(s=>validLane(s.lane) && codex(s.lane)===s).map(s=>({
+        shell:s.mode==='shell',cli:s.cli,instance:s.instance,
         lane:s.lane,name:s.name,ready:s.ready,persistent:!!s.persistent,ended:s.ended,
         wechat:!!s.wechat, managed:!!s.managed,
         active:s===session,attention:!!needsAttention(s),thread:s.thread,
@@ -205,22 +207,8 @@ window.projectTerminal = (() => {
     $('termProbeSettings').hidden=!enabled;
     $('termProbeStatus').textContent=$('termProbeResult').textContent=note;
     $('termProbeRetry').disabled=$('termRecheckCodex').disabled=state==='checking';
-    const source=p?.local_shell?'本机':'远端';
-    for (const mode of ['codex','resume']) {
-      launchButtons[mode].disabled=blocked;
-      launchButtons[mode].title=blocked?note:mode==='resume'?'从'+source+' Codex 的会话列表中选择':'启动 Codex ('+keys.label('terminalCodex')+')';
-    }
-    if (enabled && !session?.collapsed) $('termTip').textContent=launchHint(blocked);
-    const cli=codex(), full=sessions.length>=maxSessions;
-    for (const s of codices()) s.retry.disabled=blocked;
-    if (!cli) {
-      codexTab.disabled=$('termTabResume').disabled=full || blocked;
-      const reason=full?limitMessage:blocked?note+' 可在终端设置重新检测。':'';
-      codexTab.title=reason || '启动 Codex ('+keys.label('terminalCodex')+')，保留已打开的 Shell';
-      const resumeLabel='继续'+source+' Codex 会话';
-      $('termTabResume').title=reason || resumeLabel;
-      $('termTabResume').setAttribute('aria-label',resumeLabel);
-    }
+    if (enabled && !session?.collapsed) $('termTip').textContent=launchHint();
+    for(const s of codices())s.retry.disabled=blocked&&!s.persistent&&!s.dormant;
     notifyTabs();
   }
 
@@ -296,12 +284,10 @@ window.projectTerminal = (() => {
     }
   }, {root:shellTabs, threshold:0.95});
   function makeTab(s) {
-    const shell = s.mode==='shell', primary = s.lane===0;
-    const tab = s.tab = primary ? $('termCodexGroup') : document.createElement('div');
-    const button = s.button = primary ? codexTab : btn('', () => selectTab(s));
-    if (!primary) {
-      tab.className = 'session-tab '+(shell ? 'shell-tab' : 'codex-tab');
-    }
+    const shell = s.mode==='shell';
+    const tab=s.tab=document.createElement('div');
+    const button=s.button=btn('',()=>selectTab(s));
+    tab.className='session-tab '+(shell?'shell-tab':'codex-tab');
     labelVisibility.observe(button);
     button.dataset.kind = shell ? 'shell' : 'codex';
     if (!shell) button.dataset.lane=s.lane;
@@ -311,7 +297,6 @@ window.projectTerminal = (() => {
     s.retry = tab.querySelector('.tab-retry');
     s.close = tab.querySelector('.tab-close');
     if (shell) s.close.classList.add('shell-close');
-    else if (primary) s.close.id = 'termCloseCodex';
     s.close.onclick = () => closeSession(s);
     s.retry.onclick = () => retrySlot(s);
     panes.bindTab(s);
@@ -334,44 +319,22 @@ window.projectTerminal = (() => {
     s.retry.title = '重新连接 '+label+'，清空上次输出';
     s.close.setAttribute('aria-label','关闭 '+label);
     s.close.title = '关闭 '+label;
-    if(s.reopen)s.reopen.textContent=(s.mode==='shell'?'连接 ':'启动 ')+s.name;
+    if(s.reopen)s.reopen.textContent=s.mode==='shell'?'连接 '+s.name:'在会话中心核对';
   }
   function rebuildTabs() {
-    const list = orderedTabs(), cli = codex(), firstShell=shells()[0];
+    const list = orderedTabs(), firstShell=shells()[0];
     const full = sessions.length>=maxSessions;
     if (!full) $('termLimitNotice').hidden = true;
     $('termCapacity').textContent = sessions.length+'/'+maxSessions;
     $('termSessions').title = '全部会话与重命名 · 最多 '+maxSessions+' 个标签，含 Codex';
-    codexTab.disabled = false;
-    if (!cli) {
-      const group=$('termCodexGroup');
-      group.replaceChildren(codexTab);
-      group.classList.remove('clipped');
-      $('termTabResume').before(group);
-      codexTab.textContent = '＋ Codex';
-      delete codexTab.dataset.lane;
-      delete codexTab.dataset.kind;
-      codexTab.ondblclick = null;
-      codexTab.removeAttribute('aria-label');
-    }
-    codexTab.setAttribute('aria-keyshortcuts',(cli ? 'Control+Alt+0 '+panes.orderKeys+' ' : '')+keys.aria('terminalCodex'));
-    $('termTabResume').hidden = !!cli;
     reflectProbe();
-    const onlyPrimary = !!cli && list.length===1;
-    $('termSessions').hidden = $('termNewShell').hidden = onlyPrimary;
+    $('termSessions').hidden=$('termNewShell').hidden=false;
     $('termNewShell').disabled = full;
     $('termNewShell').title = full ? limitMessage : '新建 Shell ('+keys.label('terminalShell')+')';
     const buttons = list.map(s => {
       if (s.mode==='shell') s.button.id = s===firstShell ? 'termTabShell' : '';
       return s.tab;
     });
-    if (onlyPrimary) {
-      const add = btn('＋ Shell', () => start('shell'));
-      add.id = 'termTabShell';
-      add.title = '新建 Shell，保持 Codex 运行 ('+keys.label('terminalShell')+')';
-      add.setAttribute('aria-keyshortcuts',keys.aria('terminalShell'));
-      buttons.push(add);
-    }
     shellTabs.replaceChildren(...buttons);
   }
   function revealTab() {
@@ -385,8 +348,6 @@ window.projectTerminal = (() => {
     e.preventDefault();
     shellTabs.scrollLeft += e.deltaY;
   };
-  codexTab.onclick = () => codex() ? activate(codex()) : start('codex');
-  $('termTabResume').onclick = () => start('resume');
   $('termNewShell').onclick = () => start('shell');
 
   const renameDialog = $('termRenameDialog'), renameInput = $('termRenameInput');
@@ -457,11 +418,12 @@ window.projectTerminal = (() => {
   function updateStatus() {
     const pending = pendingSession(), target = pending || session;
     const report = program(target), activeReport = program();
-    pasteImage.hidden = !session?.ready;
+    pasteImage.hidden = !session?.ready || !session.cli || !!activeReport?.blocked;
     if (!pasteImage.hidden) {
       const dest=session.host==='@local'?'本机':session.host;
-      pasteImage.setAttribute('aria-label','粘贴图片到'+(session.host==='@local'?'本机':'远端')+' Codex');
-      pasteImage.title='粘贴图片到 Codex，并保存在 '+dest+' 的工作目录 .mosslab/images/ (Ctrl+V)';
+      const cli={codex:'Codex',claude:'Claude Code',gemini:'Gemini CLI'}[session.cli];
+      pasteImage.setAttribute('aria-label','粘贴图片到'+(session.host==='@local'?'本机':'远端')+' '+cli);
+      pasteImage.title='粘贴图片到 '+cli+'，并保存在 '+dest+' 的工作目录 .mosslab/images/ (Ctrl+V)';
     }
     review?.sync(!live.hidden,!!session && canAttach(session),displayed!==session);
     $('terminalTab').classList.toggle('live', connected());
@@ -472,7 +434,10 @@ window.projectTerminal = (() => {
     $('terminalTab').title = '终端 · Alt+7'+(pending ? ' · '+attentionText+' ('+keys.label('terminalJump')+')' : connected() ? ' · 已连接' : '');
     alert.textContent = (pending && pending!==session ? defaultName(pending)+' · ' : '') + attentionText;
     if (pending) alert.title = tabName(pending)+' · '+attentionText+' ('+keys.label('terminalJump')+')';
-    $('termProgram').textContent = activeReport && !activeReport.blocked ? 'Codex · ' + activeReport.label : '';
+    const cliLabel={codex:'Codex',claude:'Claude Code',gemini:'Gemini CLI'}[session?.cli];
+    $('termProgram').textContent = activeReport && !activeReport.blocked ? 'Codex · ' + activeReport.label :
+      session?.ready && cliLabel ? cliLabel + (session.cli==='codex' && session.wechatConfigured ?
+        (session.wechat?' · 微信审批已接入':' · 微信审批未确认'):'') : '';
     const p = currentProject();
     const label = $('termPeekLabel'), indicator = $('termPeekState');
     const action = $('termAction'), hint = $('termPeekKey');
@@ -496,12 +461,10 @@ window.projectTerminal = (() => {
     hint.textContent = keys.label(pending ? 'terminalJump' : 'terminalToggle');
     peek.title = peek.disabled ? '请在上方选择连接方式' :
       action.textContent + (hint.hidden ? '' : ' (' + hint.textContent + ')');
-    if (!codex()) {
-      codexTab.setAttribute('aria-pressed','false');
-      codexTab.dataset.state = '';
-    }
     for (const s of sessions) {
       const b = s.button;
+      if(s.ready && s.cli)b.dataset.cli=s.cli;
+      else delete b.dataset.cli;
       s.retry.hidden = !s.ended;
       s.close.title = '关闭 '+tabName(s)+(s.persistent && s.ready ? '，保留 tmux 会话' : '')+(s===session ? ' ('+keys.label('terminalClose')+')' : '');
       b.setAttribute('aria-pressed',String(s===session));
@@ -565,17 +528,14 @@ window.projectTerminal = (() => {
     updateStatus();
     const next = live.hidden ? null : session;
     excerpt.hidden=!next || next.id<=0 || !!window.mossTerm?.target;
-    updateHistoryMode(next?.historyView);
     if (displayed && next!==displayed) {
       resetCopy();
-      if(!shown(displayed))cancelHistory(displayed);
       cancelImage(displayed);
       imageStatus.hidden = true;
     }
     // Don't show dimensions from the previous view during the first paint.
     if (next !== displayed) $('termSize').textContent = '';
     const now=new Set(sessions.filter(shown));
-    for(const s of painted)if(!now.has(s))cancelHistory(s);
     for(const s of now){
       if(painted.has(s) || !s.term || s.beforeFit)continue;
       // xterm suspends hidden surfaces. Fit each newly exposed PTY after paint.
@@ -588,9 +548,9 @@ window.projectTerminal = (() => {
     }
     painted=now;
     if(next && latest.parentElement!==next.surface)
-      next.surface.append(imageStatus,copyStatus,historyMode,latest);
+      next.surface.append(imageStatus,copyStatus,latest);
     if(!next && latest.parentElement!==screen.parentElement)
-      screen.parentElement.append(imageStatus,copyStatus,historyMode,latest);
+      screen.parentElement.append(imageStatus,copyStatus,latest);
     displayed = next;
     if (next) { fitScreen(); revealTab(); }
   }
@@ -686,12 +646,10 @@ window.projectTerminal = (() => {
     const term = session?.term;
     if (reveal && (session?.attention || program()?.blocked)) {
       // Only explicit navigation to a notification can jump past scrollback.
-      leaveHistory(session);
       term?.scrollToBottom();
       acknowledge();
     }
-    if (session?.historyView) session.historyView.focus({preventScroll:true});
-    else term?.focus();
+    term?.focus();
   }
 
   function openSplit() {
@@ -787,15 +745,11 @@ window.projectTerminal = (() => {
     let action;
     if ((id==='terminalShell' || id==='terminalCodex') && key && currentProject()?.root) {
       action = () => {
-        const cli = codex();
-        if (id==='terminalShell') start('shell');
-        else if (cli && !cli.ended) activate(cli);
-        else if (codexBlocked() && sessions.length<maxSessions) {
-          if (live.hidden) choosePanel('terminal');
-          else imageNotice($('termProbeStatus').textContent,true);
-        }
-        else if (!cli || confirm('重新启动 Codex 将清空该标签的旧输出。继续？')) start('codex');
+        if(id==='terminalShell')start('shell');
+        else focusCli();
       };
+    } else if(fixed && /^(Digit|Numpad)0$/.test(e.code)) {
+      action=focusCli;
     } else if (id==='terminalToggle') {
       action = () => {
         if (dockHost())dockHost().toggleTerminal();
@@ -812,7 +766,7 @@ window.projectTerminal = (() => {
         action = () => selectTab(tabs[(tabs.indexOf(session)+1)%tabs.length]);
       } else if (fixed && /^(Digit|Numpad)[0-5]$/.test(e.code)) {
         const digit = Number(e.code.slice(-1));
-        const target = digit===0 ? codex() : shells().find(s => s.slot===digit);
+        const target = shells().find(s => s.slot===digit);
         if (target) action = () => selectTab(target);
       } else if (fixed && ['ArrowLeft','ArrowRight'].includes(e.code)) {
         const list = scrollTabs(), index = list.indexOf(session);
@@ -860,17 +814,13 @@ window.projectTerminal = (() => {
     $('termLast').hidden = !session?.collapsed;
     $('termPreference').hidden = !bound || !key;
     autoCollapse.checked = !!p?.terminal_auto_collapse;
-    for (const [mode,button] of Object.entries(launchButtons)) {
-      button.hidden = !bound || !key;
-      button.textContent = mode === closedMode ? reconnectLabel() : launchLabels[mode];
-    }
+    shellButton.hidden=!bound||!key;
+    shellButton.textContent=closedMode ? reconnectLabel() : '打开 Shell';
     $('termIntro').textContent = !bound
       ? '关联服务器上的课题目录，即可打开 Shell。'
-      : p.local_shell ? 'Shell 和 Codex 在这台电脑上运行。要粘贴截图，请使用「启动 Codex」。'
-      : closedMode && closedPersistent ? '已断开终端。重新连接 Codex 可接回仍在运行的 tmux 会话。'
-      : closedMode ? '会话已关闭。重新连接将在当前课题目录中开启新会话。'
+      : closedPersistent ? '已断开持久终端。请从会话中心接回。'
       : session?.collapsed ? '可回看上次输出，或在当前课题目录中开启新会话。'
-      : '在 Shell 中输入 codex 即可粘贴截图、预览文件。需要持久会话或微信审批时，请用「启动 Codex」。';
+      : '在 Shell 中运行交互式 CLI。按 Ctrl 单击输出中的文件路径即可预览。';
     $('termTip').textContent = !bound
       ? '沿用本机 OpenSSH 的主机别名、密钥或 agent。'
       : !key ? '请使用 MossLab 启动时打印的 SSH 专用地址打开终端。'
@@ -902,9 +852,9 @@ window.projectTerminal = (() => {
   function connected() { return sessions.some(s => !s.ended); }
   function disconnectNotice() {
     if(currentProject()?.local_shell)return '本机终端会关闭，正在运行的程序可能停止。';
-    const kept=codices().filter(s=>s.persistent && s.ready).length;
+    const kept=sessions.filter(s=>s.persistent && s.ready).length;
     if (!kept) return '所有 SSH 会话都会断开，远端程序可能停止。';
-    return 'SSH 连接将断开，'+kept+' 个 Codex 会话将保留在服务器的 tmux 中。' +
+    return 'SSH 连接将断开，'+kept+' 个持久会话将保留在服务器的 tmux 中。' +
       (sessions.some(s=>!s.ended && !(s.persistent && s.ready)) ? '其他终端中的程序可能停止。' : '');
   }
 
@@ -1019,7 +969,6 @@ window.projectTerminal = (() => {
   // Remove the tab before closing its transport. Late onclose, parser and
   // clipboard callbacks cannot write to a replacement shell with the same name.
   function dispose(s) {
-    cancelHistory(s);
     cancelImage(s);
     sessions.splice(sessions.indexOf(s),1);
     if (session===s) session = null;
@@ -1073,27 +1022,22 @@ window.projectTerminal = (() => {
     return [...sessions].sort((a,b) => Number(a.ended)-Number(b.ended) || b.visited-a.visited)[0];
   }
   function reconnect(s) {
-    if (s.mode==='shell') return {mode:'shell'};
-    const lane=s.lane;
-    // Never replay a fork. After a dropped persistent connection or explicit
-    // detach, only attach to that lane. Do not silently create a replacement.
-    if (s.intent==='attach' || (s.persistent && (s.ready || s.disconnected)))
-      return {lane,mode:'codex',intent:'attach'};
-    if (s.mode==='fork') return {lane,mode:'resume',intent:'new'};
-    return {lane,mode:s.mode,thread:s.thread,intent:s.intent};
+    if (s.persistent && s.instance && (s.ready || s.disconnected || s.intent==='attach'))
+      return {lane:s.lane,mode:s.mode==='shell'?'shell':'codex',intent:'attach',instance:s.instance};
+    return {mode:'shell'};
   }
   function retrySlot(s) {
     if(!present(s) || !s.ended)return false;
+    if(s.dormant && s.mode!=='shell')return focusCli();
     const req=reconnect(s);
+    if(s.mode!=='shell' && req.mode==='shell')return focusCli();
     return start(req.mode,s,req);
   }
-  function reconnectLabel() {
-    return closedRequest?.lane>0 ? '重新连接 '+displayName(closedRequest.lane) : reconnectLabels[closedMode];
-  }
+  function reconnectLabel() {return '重新连接 Shell';}
   function closeSession(s,confirmed=false) {
     if (!present(s)) return false;
     const prompt = s.persistent
-      ? '断开 '+tabName(s)+' 会清空本地输出，此会话将保留在服务器的 tmux 中。要结束会话，请返回 Codex 输入 /exit。确定断开？'
+      ? '断开此持久终端？服务器上的会话将继续运行，可从会话中心接回。'
       : '关闭 '+tabName(s)+' 将清空本次输出，前台程序可能停止。确定关闭？';
     if (s.ready && !confirmed && !panel.ownerDocument.defaultView.confirm(window.mossLocale?.t(prompt)??prompt)) {
       focusTerminal();
@@ -1116,15 +1060,16 @@ window.projectTerminal = (() => {
       }
       return true;
     }
-    closedRequest = reconnect(s);
-    closedMode = closedRequest.mode;
-    closedPersistent = closedRequest.intent==='attach';
+    // Closing a tab never arms the next Shell command to start or rejoin a task.
+    closedPersistent = !!(s.persistent && (s.ready||s.disconnected));
+    closedRequest = {mode:'shell'};
+    closedMode = 'shell';
     resetDock();
     show();
     if (host) {
       if(!host.hasFiles())$('mtSessions').focus({preventScroll:true});
     }
-    else if (onPage()) launchButtons[closedMode].focus({preventScroll:true});
+    else if (onPage()) shellButton.focus({preventScroll:true});
     else restoreWorkFocus();
     return true;
   }
@@ -1164,14 +1109,15 @@ window.projectTerminal = (() => {
     if (!present(s) || s.ended) return;
     cancelImage(s);
     const buffer = s.term?.buffer.active;
-    cancelHistory(s);
-    const reading = s.historyView || s.term?.hasSelection() ||
+    const reading = s.term?.hasSelection() ||
       (buffer && buffer.viewportY < buffer.baseY);
     // A failed tmux new-session can also exit nonzero. Retrying that
     // failure must never attach to the unrelated process that won the race.
     const wasReady=s.ready;
     s.disconnected = disconnected && s.ready;
     s.ready = false;
+    s.cli='';
+    s.wechat=false;
     s.ended = true;
     s.attention = false;
     s.program = s.dialog = s.agent = null;
@@ -1216,12 +1162,12 @@ window.projectTerminal = (() => {
   }
 
   function canAttach(s) {
-    return visible(s) && s.ready && sameTarget(s) && !program(s)?.blocked &&
+    return !!s?.cli && visible(s) && s.ready && sameTarget(s) && !program(s)?.blocked &&
       s.socket.readyState===WebSocket.OPEN && !panel.ownerDocument.querySelector('dialog:modal');
   }
 
   function uploadImage(s,file,context='') {
-    if (!canAttach(s)) return imageNotice('请在 Codex 对话输入框中粘贴图片。',true);
+    if (!canAttach(s)) return imageNotice('请在支持图片的 CLI 输入框中粘贴图片。',true);
     if (s.imageJob) return imageNotice('上一张图片仍在上传，按 Esc 可取消。',false,true);
     const format = imageFormats.get(file.type), size = file.size;
     if (!format || !size) return imageNotice('请粘贴 PNG、JPEG 或 WebP 图片。',true);
@@ -1235,8 +1181,8 @@ window.projectTerminal = (() => {
     },90000);
     // Never infer the program from typed commands, the title or terminal output.
     // The PTY checks the foreground instance before we read or send any bytes.
-    if (s.mode==='shell') {
-      imageNotice('正在确认前台 Codex · Esc 取消',false,true);
+    if (s.trackCli) {
+      imageNotice('正在确认前台程序 · Esc 取消',false,true);
       send(s,JSON.stringify({image:{id,probe:true}}));
     } else sendImage(s,job);
   }
@@ -1298,7 +1244,7 @@ window.projectTerminal = (() => {
         cancelImage(s);
         return imageNotice('图片已保存到 '+path+'。焦点已离开 Codex，未插入附件。',true);
       }
-      if (s.mode==='shell') {
+      if (s.trackCli) {
         // The remote PTY rechecks the same process and inserts its own path
         // in a single bracketed paste. No shell command or Enter is sent.
         job.phase='insert';
@@ -1327,6 +1273,7 @@ window.projectTerminal = (() => {
           const value = await (await text.getType('text/plain')).text();
           if (value) { if (active()) s.term.paste(value); return; }
         }
+        if(!s.cli)return;
         for (const item of items) {
           const type = item.types.find(t=>imageFormats.has(t));
           if (!type) continue;
@@ -1346,14 +1293,12 @@ window.projectTerminal = (() => {
   }
 
   pasteImage.onclick = () => {
-    if (!session?.ready) return;
-    leaveHistory(session);
+    if (!session?.cli || !session.ready) return;
     session.term.focus();
     readClipboard(session,true);
   };
 
-  // Copy only a deliberate selection on the current surface. xterm maintains
-  // its own selection; tmux history uses the browser's text selection.
+  // Only copy an explicit selection from this terminal.
   const copyStatus=document.createElement('div');
   copyStatus.id='termCopyStatus';
   copyStatus.setAttribute('role','status');
@@ -1367,7 +1312,7 @@ window.projectTerminal = (() => {
     copyStatus.hidden=true;
   }
   function selectionText(s) {
-    return s.historyView ? historySelection(s.historyView) : s.term.getSelection();
+    return s.term.getSelection();
   }
   function copyNotice(text,failed) {
     copyStatus.textContent=text;
@@ -1384,7 +1329,7 @@ window.projectTerminal = (() => {
        panel.ownerDocument.querySelector('dialog:modal'))return;
     resetCopy();
     // Use the live selection, never the clipboard or another pane's buffer.
-    const label=defaultName(s)+(s.historyView?' · tmux 历史':'');
+    const label=defaultName(s);
     const error=projectChat.appendExcerpt(s.id,label,selectionText(s));
     if(error)copyNotice(error,true);
     else if(window.mossTerm?.floating)window.focus();
@@ -1395,11 +1340,10 @@ window.projectTerminal = (() => {
   excerpt.setAttribute('aria-label','摘录到对话草稿');
   excerpt.setAttribute('aria-controls','chatInput');
   excerpt.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-6 3v-3a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2Z"/><path d="M10 8q-2 1-2 4h2v-1H8m8-3q-2 1-2 4h2v-1h-2"/></svg>';
-  // Focusing the toolbar on mouse down would clear the browser's tmux range.
+  // Retain the xterm selection while focusing the toolbar.
   excerpt.onmousedown=e=>e.preventDefault();
   $('termFigure').before(excerpt);
   async function copySelection(s,automatic=false) {
-    const view=s.historyView;
     const text=selectionText(s);
     if (!text || (automatic && !text.trim())) return;
     resetCopy();
@@ -1407,28 +1351,24 @@ window.projectTerminal = (() => {
     let failed=false;
     try { await s.surface.ownerDocument.defaultView.navigator.clipboard.writeText(text); }
     catch { failed=true; }
-    if (request!==copyRequest || !visible(s) || s.historyView!==view) return;
+    if (request!==copyRequest || !visible(s)) return;
     copyNotice(!failed ? '已复制' : automatic
-      ? '自动复制失败，请按 '+(view ? 'Ctrl+C' : 'Ctrl+Shift+C')+' 手动复制。'
+      ? '自动复制失败，请按 '+'Ctrl+Shift+C'+' 手动复制。'
       : '复制失败，请检查剪贴板权限。',failed);
   }
   screen.addEventListener('mousedown',e=>{
     gesture=null;
     const s=session;
     if (e.button!==0 || !e.isTrusted || !s?.term || !visible(s) || !s.surface.contains(e.target)) return;
-    const view=s.historyView;
-    if (view) {
-      const box=view.getBoundingClientRect();
-      if (!view.contains(e.target) || e.clientX>=box.left+view.clientWidth || e.clientY>=box.top+view.clientHeight) return;
-    } else if (!e.target.closest('.xterm-screen') ||
+    if (!e.target.closest('.xterm-screen') ||
                (s.term.modes.mouseTrackingMode!=='none' && !e.shiftKey)) return;
-    gesture={s,view,x:e.clientX,y:e.clientY,word:e.detail>1};
+    gesture={s,x:e.clientX,y:e.clientY,word:e.detail>1};
   },true);
   function finishCopy(e) {
     if (!gesture || e.button!==0 || !e.isTrusted || e.currentTarget!==screen.ownerDocument.defaultView) return;
-    const {s,view,x,y,word}=gesture;
+    const {s,x,y,word}=gesture;
     gesture=null;
-    if (!visible(s) || s.historyView!==view || panel.ownerDocument.querySelector('dialog:modal') ||
+    if (!visible(s) || panel.ownerDocument.querySelector('dialog:modal') ||
         (!word && Math.hypot(e.clientX-x,e.clientY-y)<3)) return;
     copySelection(s,true);
   }
@@ -1463,77 +1403,6 @@ window.projectTerminal = (() => {
     return false;
   }
 
-  // tmux paints its own screen. Read a bounded snapshot over the existing
-  // control channel, never send wheel escape sequences to the Codex prompt.
-  let historyId=0;
-  function cancelHistory(s) {
-    clearTimeout(s.historyRequest?.timer);
-    s.historyRequest=null;
-  }
-  function leaveHistory(s,focus=false) {
-    cancelHistory(s);
-    if (s.historyView) {
-      s.historyView.remove();
-      s.historyView=null;
-      s.term.element.inert=false;
-      markPosition(s);
-    }
-    if (focus && visible(s)) focusTerminal();
-  }
-  function requestHistory(s,distance) {
-    if (s.historyRequest) {
-      const job=s.historyRequest;
-      job.distance+=distance;
-      if (job.distance<=0) cancelHistory(s);
-      return;
-    }
-    if (distance<=0 || s.imageJob || !s.ready || !shown(s)) return;
-    const id=++historyId;
-    const job=s.historyRequest={id,distance};
-    function fetchHistory() {
-      if (!s.ready || !shown(s)) return cancelHistory(s);
-      s.lastCapture=performance.now();
-      job.timer=setTimeout(()=>{
-        if (s.historyRequest!==job) return;
-        cancelHistory(s);
-        if (visible(s)) imageNotice('读取 tmux 历史超时，请重新上滚。',true);
-      },8000);
-      send(s,JSON.stringify({scrollback:{id}}));
-    }
-    // A quick return followed by another wheel gesture should not hit the
-    // relay's rate limit. Continue accumulating wheel distance while waiting.
-    const delay=(s.lastCapture??-500)+500-performance.now();
-    if (delay>0) job.timer=setTimeout(fetchHistory,delay);
-    else fetchHistory();
-  }
-  function historySelection(view) {
-    const selection=view.ownerDocument.getSelection();
-    if (!selection?.rangeCount || selection.isCollapsed ||
-        !view.contains(selection.anchorNode) || !view.contains(selection.focusNode)) return '';
-    // Check full lines, not just the selected substring: a selection may start
-    // at an inline ">" or mid-quote, and may span multiple file links.
-    const range=selection.getRangeAt(0);
-    const selected=range.toString();
-    if (view.dataset?.mode==='reading' || !selected.includes('>')) return selected;
-    const before=range.cloneRange();
-    before.selectNodeContents(view);
-    before.setEnd(range.startContainer,range.startOffset);
-    const start=before.toString().length;
-    const end=start+selected.length;
-    const lines=view.textContent.split('\n');
-    const marks=lines.map(line=>/^([ \t]*)>(?:[ \t]|$)/.exec(line));
-    let result='', pos=0;
-    for (let i=0; pos<end && i<lines.length; i++) {
-      const line=lines[i]+'\n', mark=marks[i];
-      // Require a neighbouring quote at the same indent. Leave isolated
-      // redirects, >>, >= and literal greater-than signs in the prose alone.
-      const quoted=mark && (marks[i-1]?.[1]===mark[1] || marks[i+1]?.[1]===mark[1]);
-      if (pos+line.length>start)
-        result+=line.slice(Math.max(start-pos,quoted ? mark[0].length : 0),end-pos);
-      pos+=line.length;
-    }
-    return result || selected;
-  }
   function openOutputFile(s,path,line,endLine) {
     if (!visible(s) || !sameTarget(s) || panel.ownerDocument.querySelector('dialog:modal')) return;
     const visit=s.visited, request=++previewRequest;
@@ -1553,7 +1422,7 @@ window.projectTerminal = (() => {
     // Resolve the current screen only on demand. A split filename and
     // directory in Codex's fallback panel take precedence over a bare name.
     let hit;
-    if (s.term && !s.historyView && window.figureLinks) {
+    if (s.term && window.figureLinks) {
       hit=window.figureLinks.placeholder(s.term,s.root);
       if (!hit && s.term.hasSelection()) hit=window.figureLinks.parse(s.term.getSelection(),s.root);
     }
@@ -1564,136 +1433,14 @@ window.projectTerminal = (() => {
   // Native TUIs can own the mouse. Intercept only a precise preview gesture
   // before xterm forwards it. Leave text links, drags and other clicks alone.
   function previewGestures(s) {
-    const term=s.term, surface=s.surface;
-    let press=null;
-    function target(e) {
-      if (!visible(s) || s.historyView || e.button!==0 || e.shiftKey || e.altKey ||
-          term.hasSelection() || !window.figureLinks) return null;
-      const box=e.target.closest('.xterm-screen')?.getBoundingClientRect();
-      if (!box?.width || !box.height) return null;
-      const x=1+Math.floor((e.clientX-box.left)*term.cols/box.width);
-      const row=1+Math.floor((e.clientY-box.top)*term.rows/box.height);
-      if (x<1 || x>term.cols || row<1 || row>term.rows) return null;
-      const y=term.buffer.active.viewportY+row;
-      const find=(e.ctrlKey || e.metaKey) && term.modes.mouseTrackingMode!=='none'
-        ? window.figureLinks.atCell : window.figureLinks.placeholderAtCell;
-      return find(term,s.root,x,y);
-    }
-    function consume(e) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-    surface.addEventListener('mousedown',e=>{
-      press=null;
-      const hit=target(e);
-      if (!hit) return;
-      press={hit,x:e.clientX,y:e.clientY,visit:s.visited};
-      consume(e);
-    },true);
-    surface.addEventListener('mouseup',e=>{
-      if (!press || e.button!==0) return;
-      consume(e);
-      const {hit,x,y,visit}=press;
-      press=null;
-      if (visit!==s.visited || Math.hypot(e.clientX-x,e.clientY-y)>4) return;
-      const end=target(e);
-      if (hit.path===end?.path && hit.line===end.line && hit.endLine===end.endLine)
-        openOutputFile(s,hit.path,hit.line,hit.endLine);
-    },true);
-  }
-  function historyContent(s,view,text,styles) {
-    const open=hit=>openOutputFile(s,hit.path,hit.line,hit.endLine);
-    view.paint=raw=>{
-      const top=view.scrollTop;
-      if (window.mossHistory) window.mossHistory.render(view,text,styles,s.root,open,raw);
-      else view.textContent=text;
-      view.scrollTop=top;
+    const term=s.term;
+    return {
+      surface:s.surface,
+      visit:()=>term===s.term && visible(s) && sameTarget(s) ? s.visited : null,
+      osc:()=>s.previewUri,
+      open:(path,line,endLine)=>openOutputFile(s,path,line,endLine)
     };
-    view.paint(false);
   }
-  function updateHistoryMode(view) {
-    historyMode.hidden=!view || !window.mossHistory;
-    historyMode.textContent=view?.dataset.mode==='source'?'恢复排版':'查看原文';
-  }
-  historyMode.onclick=()=>{
-    const view=session?.historyView;
-    if (!view) return;
-    resetCopy();
-    view.paint(view.dataset.mode!=='source');
-    updateHistoryMode(view);
-    view.focus({preventScroll:true});
-  };
-  function historyReply(s,reply) {
-    const job=s.historyRequest;
-    if (!job || job.id!==reply.id) return;
-    cancelHistory(s);
-    if (!shown(s) || !s.ready || panel.ownerDocument.querySelector('dialog:modal')) return;
-    if (reply.error || typeof reply.text!=='string') {
-      if(visible(s))imageNotice('无法读取当前 tmux 会话的历史，请稍后重试。',true);
-      return;
-    }
-    const view=document.createElement('div');
-    view.className='term-history';
-    view.tabIndex=0;
-    view.setAttribute('role','region');
-    view.setAttribute('aria-label','tmux 历史输出，只读。按 Esc 回到最新。');
-    historyContent(s,view,reply.text.replace(/\n$/,''),reply.styles);
-    s.surface.append(view);
-    const bottom=view.scrollHeight-view.clientHeight;
-    if (bottom<=1) {
-      view.remove();
-      if(visible(s))imageNotice('当前会话还没有更早的终端输出。');
-      return;
-    }
-    const focused=s.surface.contains(panel.ownerDocument.activeElement);
-    s.historyView=view;
-    s.term.element.inert=true;
-    view.scrollTop=Math.max(0,bottom-Math.max(20,job.distance));
-    view.onscroll=()=>{
-      if (s.historyView===view && view.clientHeight && view.scrollTop+view.clientHeight>=view.scrollHeight-1)
-        leaveHistory(s,view.contains(panel.ownerDocument.activeElement));
-    };
-    view.oncopy=e=>{
-      const text=historySelection(view);
-      if (!text || !e.clipboardData) return;
-      e.clipboardData.setData('text/plain',text);
-      e.preventDefault();
-    };
-    view.onkeydown=e=>{
-      if (e.key==='Escape'||e.key==='End') {
-        e.preventDefault();
-        leaveHistory(s,true);
-      } else if (e.ctrlKey && e.shiftKey && e.code==='KeyC') {
-        e.preventDefault();
-        copySelection(s);
-      }
-    };
-    if (focused) view.focus({preventScroll:true});
-    markPosition(s);
-  }
-  function enableHistory(s) {
-    s.surface.addEventListener('wheel',e=>{
-      if (!s.persistent || !shown(s) || !s.ready || s.historyView ||
-          !e.deltaY || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.defaultPrevented) return;
-      // Coalesce a touchpad gesture while the first snapshot is in flight.
-      e.preventDefault();
-      e.stopPropagation();
-      const scale=e.deltaMode===1?19:e.deltaMode===2?s.surface.clientHeight:1;
-      requestHistory(s,-e.deltaY*scale);
-    },{capture:true,passive:false});
-    s.surface.addEventListener('keydown',e=>{
-      if (!s.persistent || s.historyView || !s.ready || e.isComposing) return;
-      if (e.shiftKey && e.key==='PageUp' && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        e.preventDefault();
-        e.stopPropagation();
-        requestHistory(s,s.surface.clientHeight*.9);
-      } else if (s.historyRequest) {
-        // A late response must never obscure a new keystroke or paste.
-        cancelHistory(s);
-      }
-    },true);
-  }
-
   function markPosition(s, output = false) {
     if (!present(s)) return;
     if (output && !s.ended && !shown(s) && !s.backgroundOutput) {
@@ -1701,7 +1448,7 @@ window.projectTerminal = (() => {
       updateStatus();
     }
     if (s!==session) {
-      if (output && (s.historyView || s.term.buffer.active.viewportY<s.term.buffer.active.baseY)) s.unread = true;
+      if (output && s.term.buffer.active.viewportY<s.term.buffer.active.baseY) s.unread = true;
       return;
     }
     if (output && !latest.hidden) s.unread = true;
@@ -1710,12 +1457,11 @@ window.projectTerminal = (() => {
       s.scrollFrame = 0;
       if (s !== session) return;
       const buffer = s.term.buffer.active;
-      const following = !s.historyView && buffer.viewportY >= buffer.baseY;
+      const following = buffer.viewportY >= buffer.baseY;
       if (following) s.unread = false;
       if (latest.hidden !== following) latest.hidden = following;
-      updateHistoryMode(s.historyView);
       const label = s.unread ? '↓ 有新输出，回到最新' :
-        s.historyView ? '只读回看 · ↓ 回到最新' : '↓ 回到最新';
+        '↓ 回到最新';
       if (latest.textContent !== label) latest.textContent = label;
     });
   }
@@ -1744,7 +1490,6 @@ window.projectTerminal = (() => {
         attach(blob,context) {
           const s=session;
           if (!s || !canAttach(s) || s.imageJob || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(context)) return false;
-          leaveHistory(s);
           s.term.focus();
           uploadImage(s,blob,context);
           return true;
@@ -1780,7 +1525,6 @@ window.projectTerminal = (() => {
     appliedPalette=signature;
     for (const s of sessions) {
       if (s.term) s.term.options=appearance;
-      if (s.historyView) window.mossHistory?.palette(s.historyView);
     }
     // A new glyph size changes cell counts even in a stationary window.
     fitScreen();
@@ -1793,30 +1537,28 @@ window.projectTerminal = (() => {
       scrollback: 50000, smoothScrollDuration: 0, scrollOnUserInput: false,
       cursorBlink: true, cursorStyle: 'bar', lineHeight: 1.24,
       fontFamily: '"Cascadia Mono", Consolas, "DejaVu Sans Mono", "Microsoft YaHei", monospace',
-      disableStdin: true, linkHandler: {allowNonHttpProtocols:true, activate(event,uri) {
-        if (s.mode==='shell' && !(event.ctrlKey || event.metaKey)) return;
-        const hit=window.figureLinks?.fromFileUri(uri,s.root);
-        if (hit && !term.hasSelection()) openOutputFile(s,hit.path,hit.line,hit.endLine);
-      }},
+      disableStdin: true, linkHandler: {
+        allowNonHttpProtocols:true,
+        hover(event,uri,range) { s.previewUri={uri,range}; },
+        leave() { s.previewUri=null; },
+        activate() {} // Handled once by the shared Ctrl + primary gesture.
+      },
       ...terminalAppearance()
     });
     s.fit = new FitAddon.FitAddon();
     term.loadAddon(s.fit);
     term.open(s.surface);
     paneSize.observe(s.surface);
-    if (s.mode!=='shell') enableHistory(s);
-    previewGestures(s);
+    s.previewUri=null;
     loadLinks().then(()=>{
       if (!present(s)) return;
-      s.links=window.figureLinks.register(term,s.root,(path,line,endLine)=>{
-        if (!term.hasSelection()) openOutputFile(s,path,line,endLine);
-      },s.mode!=='shell');
+      s.links=window.figureLinks.register(term,s.root,previewGestures(s));
     }).catch(()=>{
       if (visible(s)) imageNotice('无法识别终端链接，请用文件预览按钮打开。',true);
     });
     s.surface.addEventListener('paste', e=>{
       const clip = e.clipboardData;
-      if (!visible(s) || !clip || clip.getData('text/plain')) return;
+      if (!visible(s) || !s.cli || !clip || clip.getData('text/plain')) return;
       const file = Array.from(clip.files).find(f=>f.type.startsWith('image/'));
       if (!file) return;
       e.preventDefault();
@@ -1894,17 +1636,16 @@ window.projectTerminal = (() => {
     if (!key || !project?.root || (retry && !present(retry))) return false;
     const {id, host, root} = project;
     const shell = mode==='shell';
-    const lane = shell ? null : request.lane ?? 0;
+    const lane = shell ? request.lane ?? null : request.lane ?? 0;
     const thread=request.thread ?? null, intent=request.intent ?? 'auto';
-    const old = retry || (!shell ? codex(lane) : !request.script && session?.collapsed && session.mode==='shell' ? session : null);
+    const old = retry || (lane!==null ? codex(lane) : !request.script && intent==='auto' && session?.collapsed && session.mode==='shell' ? session : null);
     if (old && !old.ended) {
       if (intent!=='auto' || thread) return false;
       activate(old);
       return true;
     }
     if (!old && sessions.length>=maxSessions) { showLimit(); return false; }
-    if (shell) checkCodex();
-    else {
+    if (!shell && intent!=='attach') {
       const pending=checkCodex(), target=probe;
       if (target?.state==='checking') await pending;
       if (target!==probe || !sameTarget(target) || (codex(lane) || null)!==(old || null)) return false;
@@ -1923,10 +1664,11 @@ window.projectTerminal = (() => {
     // without renumbering any still-open shell or its remote process.
     let slot = shell ? old?.slot ?? 1 : null;
     if (shell) while (sessions.some(t => t.slot===slot)) slot++;
-    const name = shell ? old?.name || 'Shell '+slot : displayName(lane);
+    const name = shell ? (old?.mode==='shell' && old.name) || 'Shell '+slot : displayName(lane);
     autoCollapse.checked = !!currentProject().terminal_auto_collapse;
     const s = addSlot(project,{mode,name,slot,lane,intent,thread:mode==='resume'?thread:null,
-      script:!!request.script},index);
+      script:!!request.script,trackCli:!request.script,instance:request.instance||null,
+      persistent:intent==='attach',cli:'',wechat:false},index);
     if(slotToRestore)slotToRestore.item=s;
     $('termError').textContent = '';
     rebuildTabs();
@@ -1945,7 +1687,12 @@ window.projectTerminal = (() => {
         if (!present(s) || s.ended || !sameTarget(s)) { ws.close(); return; }
         const hello={project:id, host, root, mode, cols:s.term.cols, rows:s.term.rows};
         if(request.script)hello.script=request.script;
-        if (!shell) Object.assign(hello,{lane,thread,intent});
+        else {
+          hello.shellFirst=true;
+          if(shell)Object.assign(hello,{lane:lane??slot-1,intent:intent==='attach'?'attach':'new'});
+          else Object.assign(hello,{lane,thread,intent});
+          if(request.instance)hello.instance=request.instance;
+        }
         if(request.managed===true)hello.managed=true;
         send(s, JSON.stringify(hello));
       };
@@ -1959,19 +1706,34 @@ window.projectTerminal = (() => {
           return;
         }
         const result = JSON.parse(event.data);
-        if (result.scrollback) historyReply(s,result.scrollback);
-        else if (result.image) imageReply(s,result.image);
-        else if (result.ready) {
+        if (result.image) imageReply(s,result.image);
+        else if (result.foreground) {
+          cancelImage(s);
+          s.cli=result.foreground.cli;
+          s.wechat=!!(s.wechatConfigured && s.cli==='codex' && result.foreground.hooked);
+          if(s.cli!=='codex')s.program=s.dialog=null;
+          updateStatus();
+          notifyTabs();
+        } else if (result.ready || result.channel) {
+          // A transport connection alone doesn't prove a pane exists.
+          if(result.pending) {
+            state(s,'connecting','正在核对 tmux 会话…');
+            return;
+          }
           s.ready = true;
-          s.persistent = !shell && result.persistent === true;
-          s.wechat = s.persistent && result.wechat === true;
-          if(!shell && result.managed===true)watch(lane);
-          // tmux new-session -A can also reconnect to a managed thread.
-          else if(s.persistent && intent!=='new' && !watches.has(lane))watch(lane,intent==='auto');
-          else if(s.persistent && intent==='new')unwatch(lane);
+          if(result.channel){
+            s.persistent=true;
+            s.lane=result.channel.lane;
+            s.instance=result.channel.instance;
+            s.wechatConfigured=result.channel.wechat;
+            if(request.managed)watch(s.lane);
+            else if(!shell && intent==='attach')watch(s.lane,true);
+            else unwatch(s.lane);
+          }
           s.term.options.disableStdin = false;
           send(s, JSON.stringify({cols:s.term.cols, rows:s.term.rows}));
           state(s,'ready', s.persistent ? '已连接 · tmux' : '已连接');
+          notifyTabs();
           const focused=panel.ownerDocument.activeElement;
           if (visible(s) && (focused===s.button || panel.contains(focused) ||
               focused===panel.ownerDocument.body)) focusTerminal();
@@ -1990,8 +1752,7 @@ window.projectTerminal = (() => {
   }
 
   $('termBind').onclick = () => $('linkDirectory').click();
-  for (const [mode,button] of Object.entries(launchButtons)) button.onclick = () =>
-    start(mode,null,mode===closedMode ? closedRequest : {});
+  shellButton.onclick=()=>start('shell');
   window.addEventListener('mosskeyschange', () => {
     $('termFocus').title = $('termFocus').getAttribute('aria-label')+' ('+keys.label('terminalFocus')+')';
     rebuildTabs();
@@ -1999,7 +1760,6 @@ window.projectTerminal = (() => {
   });
   $('termFocus').onclick = toggleFocus;
   latest.onclick = () => {
-    if (session) leaveHistory(session);
     session?.term?.scrollToBottom();
     session?.term?.focus();
   };
@@ -2025,7 +1785,7 @@ window.projectTerminal = (() => {
   }
   function insertTreePath(path){
     const s=session;
-    if(!s || s.mode==='shell' || !canAttach(s) || s.historyView || s.imageJob ||
+    if(!s || !canAttach(s) || s.imageJob ||
        s.attention || typeof path!=='string' || /[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(path) ||
        !path.startsWith(s.root.replace(/\/+$/,'')+'/') || path.split('/').some(t=>t==='..'||t==='.') ||
        path.length>8192 || s.socket.bufferedAmount>512*1024) return false;
@@ -2059,7 +1819,7 @@ window.projectTerminal = (() => {
   // detach-client -a or touch any other terminal, even on an ambiguous result.
   async function handoff(lane,instance){
     const target=binding, s=codex(lane);
-    const ready=()=>s && codex(lane)===s && s.ready && s.persistent && s.wechat &&
+    const ready=()=>s && codex(lane)===s && s.ready && s.persistent && s.instance===instance && s.wechat &&
       !s.imageJob && !program(s)?.blocked && !s.attention && binding===target && snapshot().bound;
     if(!validLane(lane)|| !instance || !ready())throw Error('请先核对当前提示或审批，确认此标签已启用微信和 tmux。');
     const check=async()=>{
@@ -2158,14 +1918,15 @@ window.projectTerminal = (() => {
     snapshot, setNames, rename:renameLane,
     name:lane=>validLane(lane) ? displayName(lane) : '',
     check:()=>snapshot().bound ? checkCodex() : undefined,
-    async launch(lane,mode='codex',thread=null,intent='auto',managed=false) {
-      if (!validLane(lane) || !snapshot().bound || !['codex','resume','fork'].includes(mode) ||
+    newShell:()=>snapshot().bound && start('shell',null,{intent:'new'}),
+    async launch(lane,mode,thread=null,intent='new',managed=false,instance=null) {
+      if (!validLane(lane) || !snapshot().bound || !['shell','codex','resume','fork'].includes(mode) ||
           !['auto','new','attach'].includes(intent) ||
           (thread!==null && (typeof thread!=='string' ||
             !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(thread))) ||
-          (mode==='codex' && thread) || (mode==='fork' && !thread) ||
-          (intent==='attach' && mode!=='codex')) return false;
-      return start(mode,null,{lane,thread,managed,intent:thread ? 'new' : intent});
+          (intent==='attach' ? (!['shell','codex'].includes(mode) || thread || !instance || managed)
+            : (!['resume','fork'].includes(mode) || !thread))) return false;
+      return start(mode,null,{lane,thread,managed,instance,intent:thread ? 'new' : intent});
     },
     activate(lane) {
       const s=validLane(lane) && codex(lane);
@@ -2248,11 +2009,7 @@ window.projectTerminal = (() => {
     fit:fitScreen,
     launch(mode){
       if(!dockHost() || !foreground())return false;
-      if(mode==='shell')return start(mode);
-      if(mode!=='codex')return false;
-      const lane=Array.from({length:maxSessions},(_,i)=>i).find(i=>!codex(i));
-      if(lane==null){showLimit();return false}
-      return start(mode,null,{lane,intent:lane?'new':'auto'});
+      return mode==='shell' && start(mode);
     }
   };
   return {show, leave, connected, layout, terminalShortcut, focusTerminal, attachCopyListeners, dock,

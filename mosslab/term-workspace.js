@@ -373,7 +373,6 @@ function createTermWorkspace({frame, command, display, child, key}) {
     options.close();win(visible()).mossTerm.toggleZen();
   };
   $('mtStyle').onclick=()=>window.mossTermAppearance.open(frame.ownerDocument);
-  $('mtCodex').onclick=()=>window.mtDock?.codexMenu();
   $('mtSessions').onclick=()=>window.mtDock?.openShell();
   function refreshAppearance(source) {
     if(child){child.appearance();return}

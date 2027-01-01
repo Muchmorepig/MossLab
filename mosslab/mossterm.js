@@ -46,7 +46,7 @@ window.mossTerm=(()=>{
     root.placeholder=on?'/Users/…':'/data/projects';
     $('mtStartTitle').textContent=on?'本机工作空间':'连接服务器';
     $('mtRootLabel').textContent=on?'本机工作目录':'服务器工作目录';
-    $('mtHelp').textContent=on?'在此电脑上使用 Shell 和已安装的 Codex。需要 Python 3，无需 SSH。':
+    $('mtHelp').textContent=on?'在本机 Shell 中运行已安装的命令行工具。需要 Python 3，无需 SSH。':
       '使用本机 OpenSSH 配置。'+(canSetUpSsh?'首次连接可用密码配置免密登录。':'请先配置免密登录。');
   }
   function showForm(visible){
@@ -516,7 +516,7 @@ window.mossTerm=(()=>{
   addButton('mtDetachLive','termFocus');
 
   // Keep the embedded drawer narrow enough to share the file page. Resolve
-  // permissions and availability at open time, including Codex-only actions.
+  // permissions and availability at open time, including CLI-only actions.
   const extra=textNode('button','···'), menuTools=document.createElement('div');
   extra.id='termDrawerMore';extra.type='button';extra.title='更多终端操作';
   extra.setAttribute('aria-label',extra.title);extra.setAttribute('aria-haspopup','true');
@@ -524,7 +524,7 @@ window.mossTerm=(()=>{
   $('termFocus').before(extra,menuTools);
   extra.onclick=()=>{
     menuTools.replaceChildren();
-    for(const [id,label] of [['termTabResume','继续 Codex 会话'],['termCenter','Codex 会话中心'],
+    for(const [id,label] of [['termCenter','会话中心'],
       ['termFigure','按路径查看文件'],['termExcerpt','摘录终端内容'],['termPasteImage','粘贴图片']]){
       const source=$(id);
       if(!source||source.hidden)continue;

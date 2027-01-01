@@ -49,7 +49,7 @@ def tmux_sessions(root, slot, only=None, detail=False):
             # Never probe a default tmux server or create a directory/socket.
             meta = owned(sock, stat.S_ISSOCK)
             args = [tmux, "-S", str(sock), "display-message", "-p", "-t", "=" + name + ":",
-                    "#{session_name} #{session_attached} #{pane_pid} #{session_created} #{MOSSLAB_WECHAT}"]
+                    "#{session_name} #{session_attached} #{pane_pid} #{session_created} #{MOSSLAB_WECHAT} #{MOSSLAB_SHELL}"]
             reply = subprocess.run(args, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                    stderr=subprocess.DEVNULL, timeout=0.65, check=True)
             label, attached, pid, created, *flag = reply.stdout.decode("ascii").split()
@@ -58,7 +58,7 @@ def tmux_sessions(root, slot, only=None, detail=False):
             pane = dict(lane=lane, attached=bool(int(attached)), pid=int(pid), created=int(created))
             if detail:
                 pane.update(instance=f"{meta.st_dev}-{meta.st_ino}-{pid}-{created}",
-                            clients=int(attached), wechat=flag == ["1"], managed=False)
+                            clients=int(attached), wechat=flag[:1] == ["1"], shell=flag[1:] == ["1"], managed=False)
                 if "agent" in globals():
                     info = agent["managed_lane"](root, slot, lane)
                     if info:

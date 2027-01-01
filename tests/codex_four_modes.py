@@ -7,7 +7,6 @@ from pathlib import Path
 import re
 import select
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
@@ -15,7 +14,7 @@ import threading
 import time
 
 from playwright.sync_api import sync_playwright
-from compare_shell import ROOT, fixture, prototype
+from compare_shell import ROOT, TrackingTerminal, fixture, production_pty
 
 
 class Mock(http.server.BaseHTTPRequestHandler):
@@ -90,17 +89,18 @@ trust_level="trusted"
     }""")
     manual = n in [1, 4]
     cfg = dict(root=str(work), slot=fixture.SLOT, mode='shell' if manual else 'codex',
-               rows=24, cols=100, persistent=n in [3, 4], controlProbe=n == 4)
+               rows=24, cols=100, persistent=n in [3, 4])
+    if n == 4:
+        cfg.update(shellFirst=True, trackCli=True, intent='new', lane=0)
     script = h / 'relay.py'
-    script.write_bytes(prototype() if n == 4 else fixture.PTY)
+    script.write_bytes(production_pty())
     p = subprocess.Popen([sys.executable, '-I', str(script)], env=env, cwd=work, bufsize=0,
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-    t = fixture.Terminal(p)
+    t = TrackingTerminal(p)
     p.stdin.write(json.dumps(cfg).encode() + b'\n')
     assert t.read(7) == b'MLPTY2\n'
     done = False
     raw = bytearray()
-    events = []
 
     def pump(period):
         nonlocal done
@@ -108,13 +108,11 @@ trust_level="trusted"
         while not done and time.monotonic() < end:
             if not select.select([p.stdout], [], [], max(0, end-time.monotonic()))[0]:
                 break
-            size, = struct.unpack('>I', t.read(4))
-            if not size:
+            data = t.read_frame()
+            if data is None:
                 done = True
                 break
-            data = t.read(size & 0x7fffffff)
-            if size >> 31:
-                events.append(json.loads(data))
+            if not data:
                 continue
             raw.extend(data)
             resp = page.evaluate("""enc=>new Promise(resolve=>
@@ -163,11 +161,17 @@ trust_level="trusted"
         markers = lambda data: len(re.findall(r'ATAC-[0-9]{3}', data))
         metrics = dict(mode=n, buffer=screen['type'], base=screen['baseY'],
                        markers=markers(screen['text']), mouse=b'\x1b[?1006h' in raw)
+        if n == 4:
+            channel, = [event['channel'] for event in t.events if 'channel' in event]
+            assert channel['shell'] and channel['instance'] and channel['lane'] == 0, channel
+            foreground = [event['foreground']['cli'] for event in t.events if 'foreground' in event]
+            assert foreground and foreground[-1] == 'codex', foreground
+            metrics['foreground'] = foreground[-1]
         if n == 3:
             t.request_history(1)
             pump(1.)
             metrics['separate_snapshot'] = max(
-                [markers(e.get('scrollback', {}).get('text', '')) for e in events] + [0])
+                [markers(e.get('scrollback', {}).get('text', '')) for e in t.events] + [0])
             assert metrics['separate_snapshot'] >= 60, metrics
         else:
             page.mouse.move(140, 120)
@@ -187,6 +191,16 @@ trust_level="trusted"
         t.send(b'\r')
         if manual:
             wait_for('MOSS-ready>', 6)
+            if n == 4:
+                # Wait for the next foreground poll before closing the shell.
+                deadline = time.monotonic() + 3
+                while not done and time.monotonic() < deadline:
+                    foreground = [e['foreground'] for e in t.events if 'foreground' in e]
+                    if not foreground[-1]['cli']:
+                        break
+                    pump(.12)
+                assert not foreground[-1]['cli'] and not foreground[-1]['hooked'], foreground
+                metrics['foreground_cleared'] = True
             assert 'codex resume' in state()['text'] or 'codex resume' in raw.decode(errors='ignore')
             t.send(b'exit\r')
         pump(2.)

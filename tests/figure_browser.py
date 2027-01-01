@@ -1,5 +1,7 @@
 """A real xterm, PDF.js, SSH file watcher, and actual PTY (mock CLI only)."""
 import re
+import shlex
+from pathlib import Path
 import struct
 from urllib.parse import urlsplit
 
@@ -59,6 +61,8 @@ def check_figure(page, visible, project):
     box = target.bounding_box()
     page.mouse.move(box["x"] + 20, box["y"] + box["height"]/2)
     page.wait_for_function("""() => document.querySelector('.term-surface:not([hidden]) .xterm-cursor-pointer')""", timeout=6000)
+    page.mouse.click(box["x"] + 20, box["y"] + box["height"]/2)
+    expect(panel).to_be_hidden()
     page.keyboard.down("Control")
     page.mouse.click(box["x"] + 20, box["y"] + box["height"]/2)
     page.keyboard.up("Control")
@@ -241,8 +245,12 @@ def check_figure(page, visible, project):
     page.keyboard.press("Enter")
     expect(visible.locator(".xterm-rows")).to_contain_text("region-received")
     pasted = output.read_text()
-    match = re.search(r"\x1b\[200~(\.mosslab/images/[0-9a-f-]+\.png)\x1b\[201~", pasted)
-    assert match and (project / match[1]).read_bytes().startswith(b"\x89PNG")
+    match = re.search(r"\x1b\[200~([^\x1b\r\n]+)\x1b\[201~", pasted)
+    assert match, pasted
+    name, = shlex.split(match[1])
+    attachment = Path(name)
+    assert attachment.parent == project / ".mosslab/images"
+    assert attachment.read_bytes().startswith(b"\x89PNG")
     assert 'review.pdf' in pasted and "第 2 页" in pasted and "距左" in pasted, repr(pasted)
     popup.close()
     expect(page.locator("#termFigure")).to_have_attribute("aria-expanded", "false")

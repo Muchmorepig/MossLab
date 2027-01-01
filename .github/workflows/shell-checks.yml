@@ -12,13 +12,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: Prepare terminal fixtures
         run: |
-          command -v tmux || (sudo apt-get update && sudo apt-get install -y tmux)
+          (command -v tmux && command -v zsh) || (sudo apt-get update && sudo apt-get install -y tmux zsh)
           tmux -V
           python3 -c 'import tools.prepare_web as w; w.PACKAGES={k:v for k,v in w.PACKAGES.items() if k[0]=="@xterm/xterm"}; w.prepare()'
       - name: Compare four PTY paths with xterm
         run: |
           python3 tests/compare_shell.py
           python3 tests/test_tmux_control.py -v
+          python3 tests/test_shell_hooks.py -v
+          python3 tests/test_shell_integration.py -v
       - name: Exercise real CLI against offline responses
         run: |
           python3 -m venv "$RUNNER_TEMP/terminal"
@@ -26,4 +28,5 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/cli" @openai/codex@0.172.0-alpha.2
           export PATH="$RUNNER_TEMP/cli/node_modules/.bin:$PATH"
           codex --version
+          python3 tests/test_cli_foreground.py -v
           "$RUNNER_TEMP/terminal/bin/python" tests/codex_four_modes.py

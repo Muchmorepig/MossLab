@@ -211,7 +211,7 @@ body:has(#termLive.expanded) { overflow:hidden; }
 #termCopyStatus { user-select:none; }
 #termImageStatus:not([hidden]) + #termCopyStatus { top:auto; bottom:12px; }
 #termLive #termLatest {
-  position:absolute; bottom:12px; left:50%; transform:translateX(-50%); border-radius:22px;
+  position:absolute; bottom:12px; left:50%; transform:translateX(-50%); border-radius:22px; z-index:3;
   background:var(--term-action,#dcf3d0); color:var(--term-on-action,#183728); padding:7px 16px; box-shadow:0 2px 12px #07130f66;
 }
 #termLive #termLatest:hover { background:var(--term-action-hover,#efffe7); }
@@ -288,7 +288,6 @@ body:has(#termLive.expanded) { overflow:hidden; }
 .session-tab { display:flex; align-items:center; flex:none; border-radius:6px; }
 #termShellTabs .session-tab { max-width:100%; }
 #termLive #termTabs .session-tab [data-kind] { min-width:0; flex-shrink:1; }
-#termCodexGroup { max-width:clamp(116px,21vw,220px); }
 /* Never show an isolated close button beside the neighbouring tab. */
 #termShellTabs .session-tab.clipped :is(.tab-retry,.tab-close) { visibility:hidden; }
 .session-tab:hover { background:var(--term-hover,#304a42); }
@@ -314,12 +313,16 @@ body:has(#termLive.expanded) { overflow:hidden; }
 #termTabs button:where([data-state]:not([data-state=""]))::before {
   content:""; flex:none; width:6px; height:6px; background:var(--term-ready,#92cda4); border-radius:50%;
 }
+/* The CLI marker follows the existing PTY, keeping the alert colour. */
+#termTabs button:where([data-cli]:not([data-cli=""]))::before {
+  content:""; flex:none; width:12px; height:12px; border-radius:0; background:var(--term-ready,#92cda4);
+  clip-path:polygon(50% 0,63% 36%,100% 50%,63% 64%,50% 100%,37% 64%,0 50%,37% 36%);
+}
 #termTabs button[data-state=closed]::before { background:var(--term-subtle,#879994); }
 #termTabs button[data-state=pending]::before,#termTabs button[data-state=attention]::before { background:var(--term-pending,#ffbf56); }
 #termTabs button[data-state=unread]::before { background:var(--term-info,#84cfff); }
 #termTabs button[data-state=error]::before { background:var(--term-error,#ff9d8a); }
-#termLive #termTabs :is(#termNewShell,#termTabResume,#termSessions) { padding:6px; }
-#termTabResume { margin-left:-3px; }
+#termLive #termTabs :is(#termNewShell,#termSessions) { padding:6px; }
 #termLive #termTabs button:disabled { cursor:not-allowed; opacity:.48; background:none; }
 #termLive #termTabs #termSessions { gap:4px; }
 #termCapacity { font:12px Consolas,monospace; color:var(--term-text,#c7dfd3); }
@@ -368,7 +371,6 @@ body:has(#termLive.expanded) { overflow:hidden; }
   #terminal[data-mode=split] { height:clamp(215px,var(--split-size,35dvh),65dvh); }
 }
 @media(max-width:420px) {
-  #termLive #termTabs > #termCodexGroup { max-width:36%; }
   #termLive #termTabs .session-tab small { display:none; }
   #termLive #termTabs .session-tab :is(.tab-close,.tab-retry) { margin-right:0; width:21px; }
   #termLive #termTabs .session-tab button[aria-pressed] { padding-inline:4px; }
@@ -392,39 +394,6 @@ body:has(#termLive.expanded) { overflow:hidden; }
 #termSessionList span { overflow-wrap:anywhere; }
 #termSessionList kbd { font:12px Consolas,monospace; color:var(--ml-muted); }
 #termSessionList svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.6; }
-
-/* The PTY continues to render under a read-only tmux history snapshot. */
-#termScreen .term-history {
-  position:absolute; inset:0; z-index:2; margin:0; overflow:auto; overscroll-behavior:contain;
-  outline:none; background:var(--term-bg,#111e1c); color:var(--term-fg,#e0eae4); white-space:pre;
-  font:15px/19px "Cascadia Mono",Consolas,"DejaVu Sans Mono","Microsoft YaHei",monospace;
-  user-select:text; cursor:text; scrollbar-color:var(--term-scroll,#52695f) var(--term-bg,#111e1c);
-}
-#termScreen .term-path {
-  color:var(--term-info,#93c9ea); text-decoration:underline; text-underline-offset:2px; cursor:pointer;
-}
-#termScreen .term-path:is(:hover,:focus-visible) { text-decoration-thickness:2px; }
-#termScreen .term-history::selection,#termScreen .term-path::selection { background:var(--term-selection,#527663); }
-#termLive #termLatest { z-index:3; }
-
-#termLive #termHistoryMode {
-  position:absolute; right:18px; bottom:12px; z-index:3; border-radius:18px;
-  padding:6px 12px; background:var(--term-bar,#20322e); color:var(--term-text,#dce9e1);
-  border:1px solid var(--term-border,#4d665c); box-shadow:0 2px 8px #07130f35;
-}
-#termLive #termHistoryMode:hover { background:var(--term-hover,#436458); }
-@media (max-width:480px) { #termLive #termHistoryMode { top:8px; bottom:auto; } }
-#termScreen .term-history * { font-family:inherit; font-size:inherit; line-height:inherit; }
-#termScreen .term-history *::selection { background:var(--term-selection,#527663); }
-#termScreen .history-heading { font-weight:700; color:var(--term-accent,#bce5bd); }
-#termScreen .history-quote {
-  margin-left:1ch; padding-left:1ch; border-left:3px solid var(--term-accent,#99c99d);
-  color:var(--term-fg,#e0eae4);
-}
-#termScreen .term-history code, #termScreen .history-code {
-  color:var(--term-info,#a1d5ee); background:var(--term-surface,#273d36);
-}
-#termScreen .history-fence { font-size:12px; color:var(--term-subtle,#b8cec3); }
 
 /* The terminal canvas stays separate from the file review split. */
 #termLive #termSplit { display:inline-flex; gap:5px; align-items:center; padding-inline:7px; white-space:nowrap; }
@@ -474,7 +443,6 @@ body:has(#termLive.expanded) { overflow:hidden; }
 .pane-divider:is(:hover,:focus-visible)::after { background:var(--term-accent,#b5edd4); }
 #termScreen .term-surface { overflow:hidden; container-type:inline-size; }
 @container(max-width:440px) {
-  #termLive #termHistoryMode { top:8px; bottom:auto; }
   #termLive #termLatest { max-width:95%; white-space:nowrap; padding-inline:10px; }
 }
 @media(max-width:970px) {
@@ -512,7 +480,7 @@ body:has(#termLive.expanded) { overflow:hidden; }
   & .term-bar > button, & #termTabs button {min-height:27px;padding:4px 7px;font-size:12.5px}
   & #termTabs {gap:2px}
   & #termDrawerMore {display:inline-flex;letter-spacing:1px}
-  & :is(#termTabResume,#termCenter,#termPasteImage,#termFigure,#termExcerpt),
+  & :is(#termCenter,#termPasteImage,#termFigure,#termExcerpt),
   & :is(#termSplit,#termPin) span {display:none}
   & .term-bar > button svg {width:15px;height:15px}
 }
@@ -562,4 +530,3 @@ html[data-moss-terminal-tone=light] #termLive { color-scheme:light }
 html[data-moss-terminal-tone=pine] #termLive { color-scheme:dark }
 :root[data-moss-terminal-size=small] { --term-font-size:13 }
 :root[data-moss-terminal-size=large] { --term-font-size:17 }
-#termScreen .term-history { font-size:calc(var(--term-font-size,15)*1px); line-height:1.27 }

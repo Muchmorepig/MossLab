@@ -149,6 +149,10 @@ def check_mobile(page):
         expect(native).not_to_be_checked()
         expect(tasks).to_be_visible()
         expect(tasks).not_to_be_checked()
+        expect(loc("[for=mobilePersistent]")).to_contain_text("Shell")
+        expect(loc("[for=mobileWechat]")).to_contain_text("Bash 或 Zsh")
+        expect(loc("#mobileTasksRow")).to_contain_text("会话中心标注的「主会话」")
+        expect(loc("#mobileSetup")).to_contain_text("绑定根目录")
         expect(loc("#mobileSetup")).to_contain_text("Ask for approval")
         expect(loc("#mobileSetup ol")).to_be_visible()
         save.click()
@@ -209,7 +213,7 @@ def check_mobile(page):
         expect(save).to_be_enabled()
         expect(native).to_be_checked()
         save.click()
-        expect(loc("#mobileNote")).to_contain_text("/exit")
+        expect(loc("#mobileNote")).to_contain_text("新建的持久 Shell")
         assert calls[-2]["native"] and calls[-1]["action"] == "status"
         expect(diagnostics).not_to_contain_text("旧版")
         expect(save).to_be_disabled()
@@ -237,7 +241,8 @@ def check_mobile(page):
         host["diagnostics"]["tasks"] = "<b>排队中</b>"
         host["pending"][0]["code"] = "0394"
         save.click()
-        expect(loc("#mobileNote")).to_contain_text("继续会话")
+        expect(loc("#mobileNote")).to_contain_text("新的主会话")
+        expect(loc("#mobileNote")).to_contain_text("codex resume")
         assert calls[-2]["notifications"] and calls[-2]["tasks"] and calls[-2]["native"] and calls[-1]["action"] == "status"
         expect(quick).to_be_visible()
         expect(loc("#mobilePending")).to_contain_text("0394")

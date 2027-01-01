@@ -34,7 +34,7 @@ block(1)
 if 'attach-session' in sys.argv:
     block(2, tag + b'-snapshot\n')
     block(3, b'header\n%output %0 fake\\007\n\033[31mred\033[m\033]52;c;X\007\n')
-block(4, tag + b' mosslab-probe|%0|/dev/pts/1|101|2000|2|1|1|6|5|10100101|2004\n')
+block(4, tag + b' mosslab-probe|%0|/dev/pts/1|101|2000|2|1|1|6|5|10100101||pf\n')
 os.write(1, b'%output %0 \\033[\\060\n%output %0 c\\033[6n\\033[>c\n')
 os.write(1, b'%output %11 hidden\n%output %0 live\\0')
 os.write(1, b'15\\012\\134123\n')
@@ -145,12 +145,48 @@ class Control(unittest.TestCase):
     def test_attach_replays_text_not_instructions(self):
         with self.connect(attach=True) as fd:
             self.wait_for(fd, b'live\r\n')
-            for flag in [1049, 1, 1002, 1006, 2004]:
+            for flag in [1049, 1, 1002, 1004, 1006, 2004]:
                 self.assertIn(b'\x1b[?%dh' % flag, self.data)
             self.assertIn(b'header\r\n%output %0 fake\\007\r\n\x1b[31mred', self.data)
             self.assertIn(b'\x1b[6;7H', self.data)
             for forbidden in (b'\x1b]', b'\x07', b'%begin ', b'%end ', b'hidden'):
                 self.assertNotIn(forbidden, self.data)
+
+    def test_socket_path_rejects_links_and_regular_files(self):
+        from unittest.mock import patch
+        check = self.launch.__globals__['_tmux_socket']
+        folder = self.root / ('tmux-%d' % os.getuid())
+        with patch.dict(os.environ, self.env):
+            folder.symlink_to(self.root)
+            with self.assertRaises(PermissionError):
+                check(self.name, creating=True)
+            folder.unlink()
+            folder.mkdir(mode=0o700)
+            (folder / self.name).touch()
+            with self.assertRaises(PermissionError):
+                check(self.name)
+
+    @unittest.skipUnless(REAL, 'tmux not installed')
+    def test_real_tmux_reattach_alternate_screen_and_mouse(self):
+        self.addCleanup(subprocess.run, [REAL, '-L', self.name, 'kill-server'],
+                        env=self.env, capture_output=True, timeout=3)
+        (self.root / 'tui.py').write_text(
+            "import os,tty\ntty.setraw(0)\n"
+            "os.write(1,b'\\033[?1049h\\033[?1002h\\033[?1006h\\033[?2004hrestored-ui')\n"
+            "data=os.read(0,1)\nos.write(1,b'continued-'+data)\nos.read(0,1)\n")
+        with self.connect(real=True) as fd:
+            info = self.info()
+            self.wait_for(fd, b'$ ' if os.getuid() else b'# ')
+            os.write(fd, b'python3 tui.py\r')
+            self.wait_for(fd, b'restored-ui')
+        with self.connect(attach=True, real=True, expect=info['instance']) as fd:
+            self.assertEqual(self.info(), info)
+            self.wait_for(fd, b'\x1b[?2004h')
+            self.assertIn(b'restored-ui', self.data)
+            for mode in (1049, 1002, 1006):
+                self.assertIn(b'\x1b[?%dh' % mode, self.data)
+            os.write(fd, b'x')
+            self.wait_for(fd, b'continued-x')
 
     @unittest.skipUnless(REAL, 'tmux not installed')
     def test_real_tmux_preserves_shell_cwd_env_and_history(self):

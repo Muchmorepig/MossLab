@@ -1,8 +1,7 @@
 """Four-way PTY comparison with a fixed offline workload and the real xterm parser."""
 from pathlib import Path
 import json
-import os
-import shutil
+import struct
 import subprocess
 import time
 import unittest
@@ -10,7 +9,6 @@ from unittest.mock import patch
 import test_persistent_pty as fixture
 
 ROOT = Path(__file__).resolve().parents[1]
-PROBE = ROOT / "mosslab/tmux_control.py"
 XTERM = r"""
 const {Terminal}=require(process.argv[1]);
 const terminal=new Terminal({scrollback:50000,cols:120,rows:32});
@@ -21,20 +19,41 @@ terminal.write(require('fs').readFileSync(0),()=>{
     first:rows.some(s=>s.includes("history-0000-")),last:rows.some(s=>s.includes("history-9999-"))}));
 });
 """
-def prototype():
-    marker = b'        if config["mode"] == "shell":'
-    assert fixture.PTY.count(marker)==1
-    return PROBE.read_bytes()+b'\n'+fixture.PTY.replace(marker, b"""
-        if config.get("controlProbe"):
-            slot = config["slot"]
-            name = tmux_name(slot, 0)
-            os.environ.update(MOSSLAB_PROJECT_ROOT=os.getcwd(), MOSSLAB_SLOT=slot,
-                              MOSSLAB_LANE="0", MOSSLAB_SHELL="1", MOSSLAB_WECHAT="0")
-            tmux = os.path.abspath(shutil.which("tmux"))
-            mask = prepare_tmux()
-            command = ["/bin/sh", "-c", 'umask "$1"; shift; exec "$@"', "sh", f"{mask:04o}", shell, "-i"]
-            sys.exit(run_tmux_control(tmux,name,None if config.get("intent")=="attach" else command))
-""" + marker)
+
+
+def production_pty():
+    """Bundle the same standalone payload the desktop sends over SSH."""
+    return b"\n".join((ROOT / "mosslab" / name).read_bytes() for name in (
+        "tmux_control.py", "shell_hooks.py", "cli_foreground.py", "remote_pty.py",
+    ))
+
+
+class TrackingTerminal(fixture.Terminal):
+    """Keep MLPTY2 metadata separate from the stream sent to xterm."""
+    def __init__(self, process):
+        super().__init__(process)
+        self.events = []
+
+    def read_frame(self):
+        header, = struct.unpack(">I", self.read(4))
+        if not header:
+            return None
+        payload = self.read(header & ~fixture.CONTROL)
+        if header & fixture.CONTROL:
+            self.events.append(json.loads(payload))
+            return b""
+        return payload
+
+    def until(self, marker=None):
+        deadline = time.monotonic() + 10
+        while marker is None or marker not in self.output:
+            assert time.monotonic() < deadline, self.output[-1000:]
+            data = self.read_frame()
+            if data is None:
+                assert marker is None, self.output[-1000:]
+                self.process.stdin.close()
+                return self.process.wait(timeout=5)
+            self.output += data
 
 
 class Compare(unittest.TestCase):
@@ -53,9 +72,10 @@ class Compare(unittest.TestCase):
                 (test.home/'codex').write_text(fixture.CODEX.replace('range(600)','range(10000)')
                     .replace('os.environ["MOSSLAB_PROJECT_ROOT"]','os.getcwd()').replace('os.environ["MOSSLAB_LANE"]','os.environ.get("MOSSLAB_LANE","0")'))
                 control=title=='control'
-                source=prototype() if control else fixture.PTY
-                options=dict(mode=mode,persistent=keep,controlProbe=control)
-                with patch.object(fixture, 'PTY',source):
+                options = dict(mode=mode, persistent=keep)
+                if control:
+                    options.update(shellFirst=True, trackCli=True, intent='new', lane=0)
+                with patch.object(fixture, 'PTY', production_pty()), patch.object(fixture, 'Terminal', TrackingTerminal):
                     with test.launch(**options) as t:
                         if mode=='shell':
                             t.until(b'shell-ready>')
@@ -67,6 +87,11 @@ class Compare(unittest.TestCase):
                         metrics=json.loads(subprocess.check_output(['node','-e',XTERM,str(ROOT/'target/mosslab-web/xterm.js')],input=raw))
                         t.send(b'after-scroll\r')
                         t.until(b'reply-after-scroll')
+                        if control:
+                            channel, = [event['channel'] for event in t.events if 'channel' in event]
+                            self.assertTrue(channel['shell'] and channel['instance'], channel)
+                            self.assertEqual(channel['lane'], 0)
+                            options.update(instance=channel['instance'])
                         if title=='classic':
                             t.request_history(1)
                             snapshot=t.read_history(1)
@@ -83,10 +108,14 @@ class Compare(unittest.TestCase):
                             if mode=='shell': t.send(b'exit\r')
                             self.assertEqual(t.until(),0)
                     if keep:
-                        with test.launch(**options,intent='attach') as t:
+                        options.update(intent='attach')
+                        with test.launch(**options) as t:
                             t.until(b'reply-after-scroll')
                             t.send(b'reconnected\r')
                             t.until(b'reply-reconnected')
+                            if control:
+                                restored, = [event['channel'] for event in t.events if 'channel' in event]
+                                self.assertEqual(restored['instance'], options['instance'])
                             t.send(b'quit\r')
                             if mode=='shell': t.send(b'exit\r')
                             self.assertEqual(t.until(),0)
