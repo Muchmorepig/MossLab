@@ -30,3 +30,4 @@ jobs:
           codex --version
           python3 tests/test_cli_foreground.py -v
           "$RUNNER_TEMP/terminal/bin/python" tests/codex_four_modes.py
+          "$RUNNER_TEMP/terminal/bin/python" tests/shell_perf.py

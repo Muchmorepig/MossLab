@@ -417,7 +417,8 @@ fn control_reply(bytes: &[u8], waiting: &mut Option<u64>) -> Result<Option<Messa
         if let Some(fg) = v.get("foreground") {
             let cli = fg["cli"].as_str()
                 .filter(|kind| matches!(*kind, "" | "codex" | "claude" | "gemini")).ok_or(LOST)?;
-            json!({"foreground":{"cli":cli,"hooked":cli == "codex" && fg["hooked"] == true}})
+            let generation = fg["generation"].as_u64().filter(|n| (1..(1u64 << 53)).contains(n)).ok_or(LOST)?;
+            json!({"foreground":{"cli":cli,"generation":generation,"hooked":cli == "codex" && fg["hooked"] == true}})
         } else if let Some(channel) = v.get("channel") {
             let lane = channel["lane"].as_u64().filter(|n| *n < super::TERMINAL_LIMIT as u64).ok_or(LOST)?;
             let id = channel["instance"].as_str().filter(|s| valid_instance(s)).ok_or(LOST)?;
@@ -566,6 +567,18 @@ async fn pump(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn foreground_requires_a_safe_generation_number() {
+        for generation in [json!(false), json!(null), json!(-1), json!(0), json!(1u64 << 53), json!("1")] {
+            let frame = json!({"foreground":{"cli":"codex","generation":generation}});
+            assert!(control_reply(frame.to_string().as_bytes(), &mut None).is_err());
+        }
+        let frame = json!({"foreground":{"cli":"codex","generation":7,"hooked":true}});
+        let Some(Message::Text(reply)) = control_reply(frame.to_string().as_bytes(), &mut None).unwrap()
+            else { panic!("expected foreground event") };
+        assert_eq!(serde_json::from_str::<Value>(&reply).unwrap(), frame);
+    }
+
     #[test]
     fn history_reply_is_bounded_and_cannot_impersonate_other_messages() {
         let mut waiting = Some(19);

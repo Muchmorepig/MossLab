@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 from playwright.sync_api import expect, sync_playwright
+from dual_terminal import install_manual_codex
 from local_terminal import EXE, fixture
 from research_browser import tiny_pdf
 from term_home_browser import check_home, check_workspace_background, check_theme_center
@@ -224,10 +225,32 @@ def check(page, link, folder):
     get("#mtSessions").click()
     expect(get("#termState")).to_have_text("已连接", timeout=15000)
     expect(get("#termScreen .xterm textarea")).to_be_focused()
-    page.keyboard.type('MOSSLAB_PROJECT_ROOT="$PWD" codex && echo shell-$((3+4))')
+    # The mixed document/terminal strip borrows the same Shell button. Its
+    # foreground marker and overflow menu must change without replacing the PTY.
+    install_manual_codex(folder)
+    tab = get("#mtWorkspace #termTabs #termTabShell")
+    expect(tab).to_have_attribute("data-kind", "shell")
+    shell = tab.element_handle()
+    page.keyboard.type('./.manual-cli/codex && echo shell-$((3+4))')
+    page.keyboard.press("Enter")
+    expect(get("#termScreen .xterm-rows")).to_contain_text("manual-ready", timeout=15000)
+    expect(tab).to_have_attribute("data-cli", "codex")
+    assert shell.evaluate("el=>el.isConnected && getComputedStyle(el,'::before').clipPath.startsWith('polygon')")
+    get("#mtMore").click()
+    expect(get(".mt-dock-menu [data-action=termPasteImage]")).to_be_visible()
+    page.keyboard.press("Escape")
+    get("#termScreen textarea").focus()
+    page.keyboard.press("Enter")
+    expect(get("#termScreen .xterm-rows")).to_contain_text("shell-7")
+    expect(get("#termPasteImage")).to_have_js_property("hidden", True)
+    assert shell.evaluate("el=>el.isConnected && !el.hasAttribute('data-cli')")
+    get("#mtMore").click()
+    expect(get(".mt-dock-menu [data-action=termPasteImage]")).to_have_count(0)
+    page.keyboard.press("Escape")
+    get("#termScreen textarea").focus()
+    page.keyboard.type('MOSSLAB_PROJECT_ROOT="$PWD" codex')
     page.keyboard.press("Enter")
     expect(get("#termScreen .xterm-rows")).to_contain_text("MOCK_CODEX", timeout=15000)
-    expect(get("#termScreen .xterm-rows")).to_contain_text("shell-7")
     expect(get("#termState")).to_have_text("已连接")
     expect(get("#termScreen .xterm")).to_have_count(1)
     # A second view keeps its own PTY, tree and draft. Layout changes are shared.

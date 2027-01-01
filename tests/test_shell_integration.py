@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import json
 import os
 import runpy
+import shlex
 import shutil
 import struct
 import sys
@@ -36,6 +37,16 @@ try:
     os.write(1, b'fixture-cli-ready\r\n')
     while True:
         key = os.read(0, 1)
+        if key == b'\x1b':
+            paste = bytearray(key)
+            while not paste.endswith(b'\x1b[201~') and len(paste) < 4096:
+                part = os.read(0, 1)
+                if not part:
+                    break
+                paste.extend(part)
+            with open('paste', 'wb') as log:
+                log.write(paste)
+            os.write(1, b'fixture-paste-ready\r\n')
         if key == b'r':
             os.write(1, ('reconnected-pid-%d\r\n' % os.getpid()).encode())
         if not key or key == b'q':
@@ -56,19 +67,28 @@ class ShellTerminal(TrackingTerminal):
             assert frame is not None and time.monotonic() < deadline, (self.events, self.output[-600:])
             self.output += frame
 
-    def image_probe(self, number):
-        data = json.dumps({"image": {"id": number, "probe": True}}).encode()
+    def image(self, number, **fields):
+        data = json.dumps({"image": {"id": number, **fields}}).encode()
         self.process.stdin.write(struct.pack(">I", fixture.CONTROL | len(data)) + data)
-        return self.event('image', lambda value: value['id'] == number)
+        reply = self.event('image', lambda value: value['id'] == number)
+        self.events.remove({'image': reply})
+        return reply
+
+    def image_probe(self, number, generation=None):
+        if generation is None:
+            generation = next((e['foreground']['generation'] for e in reversed(self.events)
+                               if 'foreground' in e), 0)
+        return self.image(number, probe=True, generation=generation)
 
 
-@unittest.skipUnless(sys.platform.startswith('linux') and fixture.TMUX, 'Linux with tmux')
+@unittest.skipUnless(sys.platform.startswith('linux'), 'Linux PTY')
 class ShellIntegration(unittest.TestCase):
     def setUp(self):
         self.host = fixture.PersistentPTY()
         self.host.setUp()
         self.addCleanup(self.host.doCleanups)
-        self.host.real_tmux()
+        if fixture.TMUX:
+            self.host.real_tmux()
         (self.host.home / '.bashrc').write_text(
             'export PATH="$HOME:/usr/bin:/bin"\nPS1="MS-shell> "\n')
         (self.host.home / 'codex').write_text(LAUNCH)
@@ -79,9 +99,9 @@ class ShellIntegration(unittest.TestCase):
             self.route = runpy.run_path(str(ROOT / 'mosslab/approval.py'))['session_route']
 
     @contextmanager
-    def connect(self, instance=None):
-        opts = dict(mode='shell', lane=0, shellFirst=True, trackCli=True, persistent=True,
-                    intent='new' if instance is None else 'attach', wechat=True)
+    def connect(self, instance=None, persistent=True):
+        opts = dict(mode='shell', lane=0, shellFirst=True, trackCli=True, persistent=persistent,
+                    intent='new' if instance is None else 'attach', wechat=persistent)
         if instance is not None:
             opts['instance'] = instance
         with patch.object(fixture, 'PTY', production_pty()), patch.object(fixture, 'Terminal', ShellTerminal):
@@ -98,6 +118,50 @@ class ShellIntegration(unittest.TestCase):
                 time.sleep(.04)
             self.assertEqual(value, expected)
 
+    def test_attachment_targets_are_bound_to_the_foreground_job(self):
+        path = self.host.project / "图 file.txt"
+        path.touch()
+        (self.host.project / "link").symlink_to(self.host.home / "codex")
+        shutil.copy('/usr/bin/python3', self.host.home / 'native/claude')
+        with self.connect(persistent=False) as t:
+            t.until(b'MS-shell>')
+            t.send(b'export SAMPLE=present; codex; codex; "$HOME/native/claude" "$HOME/tui.py"\r')
+            t.until(b'fixture-cli-ready')
+            first = t.event('foreground', lambda e: e['cli'] == 'codex')['generation']
+            self.assertTrue(t.image_probe(10)['ready'])
+
+            # Replace the CLI with a new instance of the same program, on
+            # the same tab/tty, before completing a pending insertion.
+            t.output = b''
+            t.send(b'q')
+            t.until(b'fixture-cli-ready')
+            self.assertTrue(t.image(10, insert=True, tree=path.name)['error'])
+            second = t.event('foreground', lambda e: e['cli'] == 'codex' and e['generation'] > first)
+            self.assertFalse(second['hooked'])
+            self.assertTrue(t.image_probe(11, first)['error'])
+            self.assertTrue(t.image(12, probe=True)['error'])
+            for i, bad in enumerate(('link', '../codex', str(path), '.hidden', 'a\nb'), start=13):
+                self.assertTrue(t.image_probe(i)['ready'])
+                self.assertTrue(t.image(i, insert=True, tree=bad)['error'])
+            self.assertFalse((self.host.project / 'paste').exists())
+            self.assertTrue(t.image_probe(20)['ready'])
+            self.assertTrue(t.image(20, insert=True, tree=path.name)['inserted'])
+            t.until(b'fixture-paste-ready')
+            self.assertEqual((self.host.project / 'paste').read_bytes(),
+                             b'\x1b[200~' + shlex.quote(str(path)).encode() + b'\x1b[201~')
+            self.assertTrue(t.image(20, insert=True, tree=path.name)['error'])
+            t.send(b'q')
+            t.event('foreground', lambda e: e['cli'] == 'claude')
+            self.assertTrue(t.image_probe(21)['ready'])
+            self.assertTrue(t.image(21, insert=True, tree=path.name)['error'])
+            t.send(b'q')
+            t.output = b''
+            t.until(b'MS-shell>')
+            self.assertTrue(t.image_probe(22)['error'])
+            t.send(b'exit 0\r')
+            self.assertEqual(t.until(), 0)
+
+    @unittest.skipUnless(fixture.TMUX, 'tmux required')
     def test_shell_codex_detach_and_resume(self):
         with self.connect() as first:
             channel = first.event('channel')

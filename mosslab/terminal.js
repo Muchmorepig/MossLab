@@ -425,7 +425,7 @@ window.projectTerminal = (() => {
       pasteImage.setAttribute('aria-label','粘贴图片到'+(session.host==='@local'?'本机':'远端')+' '+cli);
       pasteImage.title='粘贴图片到 '+cli+'，并保存在 '+dest+' 的工作目录 .mosslab/images/ (Ctrl+V)';
     }
-    review?.sync(!live.hidden,!!session && canAttach(session),displayed!==session);
+    review?.sync(!live.hidden,canAttachCodex(session),displayed!==session);
     $('terminalTab').classList.toggle('live', connected());
     $('terminalTab').classList.toggle('attention', !!pending);
     peek.classList.toggle('attention', !!pending);
@@ -637,7 +637,7 @@ window.projectTerminal = (() => {
   document.addEventListener('close',e=>{
     if (e.target.id==='codexCenter' && !e.target.open && !live.hidden &&
         session && displayed===session && !panel.ownerDocument.querySelector('dialog:modal'))
-      review?.sync(true,canAttach(session),false);
+      review?.sync(true,canAttachCodex(session),false);
   },true);
 
   function focusTerminal(reveal = false) {
@@ -1162,8 +1162,13 @@ window.projectTerminal = (() => {
   }
 
   function canAttach(s) {
-    return !!s?.cli && visible(s) && s.ready && sameTarget(s) && !program(s)?.blocked &&
+    return !!s?.cli && s.trackCli && Number.isSafeInteger(s.cliGeneration) && visible(s) &&
+      s.ready && sameTarget(s) && !program(s)?.blocked &&
       s.socket.readyState===WebSocket.OPEN && !panel.ownerDocument.querySelector('dialog:modal');
+  }
+
+  function canAttachCodex(s) {
+    return s?.cli==='codex' && canAttach(s);
   }
 
   function uploadImage(s,file,context='') {
@@ -1172,23 +1177,25 @@ window.projectTerminal = (() => {
     const format = imageFormats.get(file.type), size = file.size;
     if (!format || !size) return imageNotice('请粘贴 PNG、JPEG 或 WebP 图片。',true);
     if (size > 10*1024*1024) return imageNotice('图片超过 10 MiB，请缩小后再粘贴。',true);
-    const id = ++nextImage;
-    const job = s.imageJob = {id,format,context,file,visit:s.visited,phase:'probe'};
+    probeAttachment(s,{format,context,file});
+  }
+
+  function probeAttachment(s,fields) {
+    const id=++nextImage, generation=s.cliGeneration;
+    const job=s.imageJob={id,generation,...fields,visit:s.visited,phase:'probe'};
     job.timer = setTimeout(()=>{
       if (s.imageJob!==job) return;
       cancelImage(s);
-      imageNotice('图片上传超时，请重新粘贴。',true);
+      imageNotice(job.tree ? '无法插入路径，请检查文件和当前 Codex 会话。' : '图片上传超时，请重新粘贴。',true);
     },90000);
-    // Never infer the program from typed commands, the title or terminal output.
-    // The PTY checks the foreground instance before we read or send any bytes.
-    if (s.trackCli) {
-      imageNotice('正在确认前台程序 · Esc 取消',false,true);
-      send(s,JSON.stringify({image:{id,probe:true}}));
-    } else sendImage(s,job);
+    // Bind the request to the exact foreground event visible on user action.
+    imageNotice('正在确认前台程序 · Esc 取消',false,true);
+    send(s,JSON.stringify({image:{id,probe:true,generation}}));
   }
 
   function stillTarget(s,job) {
-    return canAttach(s) && job.visit===s.visited && s.surface.contains(panel.ownerDocument.activeElement);
+    return canAttach(s) && job.visit===s.visited && job.generation===s.cliGeneration &&
+      (!job.tree || (s.cli==='codex' && !s.attention)) && s.surface.contains(panel.ownerDocument.activeElement);
   }
   async function sendImage(s,job) {
     job.phase='upload';
@@ -1223,12 +1230,17 @@ window.projectTerminal = (() => {
       const saved=job.path ? '图片已保存到 '+job.path+'，未插入。' : '';
       clearTimeout(job.timer);
       s.imageJob=null;
+      if (job.tree) return imageNotice('无法插入路径，请检查文件和当前 Codex 会话。',true);
       return imageNotice(saved+(reply.reason==='notCodex'
-        ? '请在当前 Shell 里启动 Codex，回到对话输入框后再粘贴。'
+        ? '请在支持图片的 CLI 输入框中粘贴图片。'
         : '无法粘贴图片，请检查图片格式、会话限额和课题目录写入权限。'),true);
     }
     if (job.phase==='probe' && reply.ready===true) {
       if (!stillTarget(s,job)) return cancelImage(s);
+      if (job.tree) {
+        job.phase='insert';
+        return send(s,JSON.stringify({image:{id:job.id,insert:true,tree:job.tree}}));
+      }
       return sendImage(s,job);
     }
     if (job.phase==='upload') {
@@ -1242,19 +1254,16 @@ window.projectTerminal = (() => {
       job.path=path;
       if (!stillTarget(s,job)) {
         cancelImage(s);
-        return imageNotice('图片已保存到 '+path+'。焦点已离开 Codex，未插入附件。',true);
+        return imageNotice('图片已保存到 '+path+'。焦点已离开原输入框，未插入附件。',true);
       }
-      if (s.trackCli) {
-        // The remote PTY rechecks the same process and inserts its own path
-        // in a single bracketed paste. No shell command or Enter is sent.
-        job.phase='insert';
-        return send(s,JSON.stringify({image:{id:job.id,insert:true,context:job.context}}));
-      }
-      s.term.paste(path);
-      if (job.context) s.term.paste(job.context);
+      // The PTY rechecks the same process and inserts its own path
+      // in a single bracketed paste. No shell command or Enter is sent.
+      job.phase='insert';
+      return send(s,JSON.stringify({image:{id:job.id,insert:true,context:job.context}}));
     } else if (job.phase!=='insert' || reply.inserted!==true) return;
     clearTimeout(job.timer);
     s.imageJob=null;
+    if (job.tree) return imageStatus.hidden=true;
     imageNotice('已保存到 '+job.path+'，请确认附件后再发送。');
   }
 
@@ -1262,8 +1271,10 @@ window.projectTerminal = (() => {
   // For mixed spreadsheet content, the normal shortcuts prefer plain text.
   async function readClipboard(s,imageOnly=false) {
     const visit = s.visited, doc = s.surface.ownerDocument;
+    const generation=canAttach(s) ? s.cliGeneration : null;
     const active = () => visible(s) && s.ready && s.visited===visit &&
       s.surface.ownerDocument===doc && s.surface.contains(doc.activeElement);
+    const sameCli = () => generation!==null && generation===s.cliGeneration && active() && canAttach(s);
     try {
       const clipboard = doc.defaultView.navigator.clipboard;
       if (clipboard.read) {
@@ -1273,18 +1284,18 @@ window.projectTerminal = (() => {
           const value = await (await text.getType('text/plain')).text();
           if (value) { if (active()) s.term.paste(value); return; }
         }
-        if(!s.cli)return;
+        if (!sameCli()) return;
         for (const item of items) {
           const type = item.types.find(t=>imageFormats.has(t));
           if (!type) continue;
           const file = await item.getType(type);
-          if (active()) uploadImage(s,file);
+          if (sameCli()) uploadImage(s,file);
           return;
         }
         if (active()) imageNotice('剪贴板里没有支持的图片。可先用 Win+Shift+S 截图。',true);
         return;
       }
-      if (imageOnly) return imageNotice('请在 Codex 输入框中按 Ctrl+V 粘贴截图。',true);
+      if (imageOnly) return imageNotice('请在支持图片的 CLI 输入框中按 Ctrl+V 粘贴截图。',true);
       const text = await clipboard.readText();
       if (active()) s.term.paste(text);
     } catch {
@@ -1489,7 +1500,7 @@ window.projectTerminal = (() => {
         focus:focusTerminal,
         attach(blob,context) {
           const s=session;
-          if (!s || !canAttach(s) || s.imageJob || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(context)) return false;
+          if (!canAttachCodex(s) || s.imageJob || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(context)) return false;
           s.term.focus();
           uploadImage(s,blob,context);
           return true;
@@ -1710,8 +1721,10 @@ window.projectTerminal = (() => {
         else if (result.foreground) {
           cancelImage(s);
           s.cli=result.foreground.cli;
+          s.cliGeneration=result.foreground.generation;
           s.wechat=!!(s.wechatConfigured && s.cli==='codex' && result.foreground.hooked);
           if(s.cli!=='codex')s.program=s.dialog=null;
+          if (s===session) review?.sync(!live.hidden,canAttachCodex(s),true);
           updateStatus();
           notifyTabs();
         } else if (result.ready || result.channel) {
@@ -1785,12 +1798,14 @@ window.projectTerminal = (() => {
   }
   function insertTreePath(path){
     const s=session;
-    if(!s || !canAttach(s) || s.imageJob ||
+    if(!canAttachCodex(s) || s.imageJob ||
        s.attention || typeof path!=='string' || /[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(path) ||
        !path.startsWith(s.root.replace(/\/+$/,'')+'/') || path.split('/').some(t=>t==='..'||t==='.') ||
        path.length>8192 || s.socket.bufferedAmount>512*1024) return false;
+    const tree=path.slice(s.root.replace(/\/+$/,'').length+1);
+    if(tree.split('/').some(part=>!part || part.startsWith('.')))return false;
     s.term.focus();
-    s.term.paste(path);
+    probeAttachment(s,{tree});
     return true;
   }
   function preview(path){

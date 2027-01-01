@@ -123,7 +123,7 @@ def check_image_paste(page, visible, project):
     return path, pasted
 
 
-def check_manual_codex(page, visible, project, socket, enter):
+def install_manual_codex(project):
     # This fixture must be an actual foreground executable, not a shell script
     # named codex (which would run as /bin/sh). It is local to this test project.
     tools = project / ".manual-cli"
@@ -161,6 +161,11 @@ int main(void) {
     return !out || fwrite(draft, 1, n, out) != n || fclose(out);
 }
 """)
+    return tools
+
+
+def check_manual_codex(page, visible, project, socket, enter):
+    tools = install_manual_codex(project)
     rows = visible.locator(".xterm-rows")
     output = tools / "input"
     images = project / ".mosslab" / "images"

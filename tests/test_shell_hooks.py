@@ -37,6 +37,9 @@ class ShellHooks(unittest.TestCase):
                 root = Path(directory)
                 home = root / "home's @HOOK@ $(touch UNSAFE)"
                 home.mkdir()
+                # Isolate Zsh from the runner image’s machine-wide completion prompt.
+                if name == "zsh":
+                    (home / ".zshenv").write_text("unsetopt GLOBAL_RCS\n")
                 (root / "sub").mkdir()
                 cli = home / "codex"
                 cli.write_text(STUB)

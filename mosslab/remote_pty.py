@@ -168,6 +168,8 @@ class Images:
     """One bounded upload at a time. A shell needs a fresh foreground probe."""
     def __init__(self, mode, master, tracking=False, pane=None, disabled=False):
         self.tracking = tracking
+        self.reported = None
+        self.generation = 0
         self.pane = pane
         self.disabled = disabled
         self.shell = mode not in ("codex", "resume", "fork")
@@ -207,6 +209,22 @@ class Images:
         if (not isinstance(context, str) or (context and not context.isprintable())
                 or not path.isprintable() or saved_identity(path) != identity):
             raise NotCodex
+        self.paste(path, context)
+
+    def insert_tree(self, relative):
+        # The file tree can supply only a literal project-relative name.
+        # Resolve it on this PTY's host, independently of the CLI's cwd.
+        if (not self.tracking or self.target[0] != "codex" or self.saved or self.pending
+                or not isinstance(relative, str) or len(relative) > 4096
+                or any(not part or part.startswith(".") for part in relative.split("/"))):
+            raise NotCodex
+        path = os.path.abspath(relative)
+        if (not path.isprintable() or os.path.realpath(path) != path
+                or not (os.path.isfile(path) or os.path.isdir(path))):
+            raise NotCodex
+        self.paste(path)
+
+    def paste(self, path, context=""):
         # Codex parses a pasted path as one shell word: a literal space
         # otherwise turns the entire path into draft text, not an attachment.
         payload = b"".join(b"\x1b[200~" + text.encode() + b"\x1b[201~"
@@ -234,18 +252,30 @@ class Images:
         try:
             if self.shell:
                 if image.get("probe") is True:
-                    if self.number or keys or set(image) != {"id", "probe"}:
+                    fields = {"id", "probe", "generation"} if self.tracking else {"id", "probe"}
+                    if self.number or keys or set(image) != fields:
                         raise NotCodex
-                    self.target = self.foreground()
+                    target = self.foreground()
+                    # Compare both the client's last observation and the live
+                    # PTY. A replacement job can start between two polls.
+                    if self.tracking and (type(image["generation"]) is not int
+                                          or image["generation"] != self.generation
+                                          or target != self.reported):
+                        raise NotCodex
+                    self.target = target
                     self.number = number
                     self.expires = time.monotonic() + 90
                     control(output, {"image": {"id": number, "ready": True}})
                     return
                 if image.get("insert") is True:
-                    if (number != self.number or not self.saved or keys
-                            or image.keys() - {"id", "insert", "context"}):
+                    if number != self.number or keys:
                         raise NotCodex
-                    self.insert(image)
+                    if set(image) == {"id", "insert", "tree"}:
+                        self.insert_tree(image["tree"])
+                    elif self.saved and not image.keys() - {"id", "insert", "context"}:
+                        self.insert(image)
+                    else:
+                        raise NotCodex
                     self.cancel(number)
                     control(output, {"image": {"id": number, "inserted": True}})
                     return
@@ -474,7 +504,7 @@ def relay(master, images, history):
     # client to close stdin after the last bytes, before the SSH channel exits.
     # In both directions a set high bit marks a separate JSON control frame.
     inbound, keys, output = bytearray(), bytearray(), bytearray()
-    previous, probe_at = None, 0
+    probe_at = 0
     if images.pane and images.tracking:
         control(output, {"channel": {k: images.pane[k] for k in
                                      ("instance", "lane", "shell", "wechat")}})
@@ -487,12 +517,14 @@ def relay(master, images, history):
             now = time.monotonic()
             if now >= probe_at:
                 current = foreground_cli(master, images.pane)
-                if current != previous:
+                if current != images.reported:
                     if images.number:
                         images.cancel(images.number)
+                    images.reported = current
+                    images.generation += 1
                     control(output, {"foreground": {"cli": current[0] if current else "",
-                                                    "hooked": bool(current and current[2])}})
-                    previous = current
+                                                    "hooked": bool(current and current[2]),
+                                                    "generation": images.generation}})
                 probe_at = now + 0.35
             timeout = max(0, probe_at - now)
         # Keep accepting keystrokes under PTY backpressure. Only control
