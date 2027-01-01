@@ -211,6 +211,35 @@ def check_theme_center(page, link):
     apply(get("#mtConfirmDeleteTheme"), "theme-delete")
     expect(center).to_have_attribute("data-scene", "forest")
     assert all(item["id"] != custom for item in page.evaluate("window.mossTerm.command('themes')")["saved"])
+    # A palette-only theme must work with an explicit brightness, even
+    # when a new page opens the other entry point with no in-memory state.
+    get("#mtCreateTheme").click()
+    studio.locator("#mtStudioDemo").click()
+    expect(studio.locator("#mtStudioPalette span")).to_have_count(5, timeout=15000)
+    studio.locator("[data-mode='colors']").click()
+    studio.locator("[data-choice='light']").click()
+    studio.locator("[data-scene='sea']").click()
+    studio.locator("#mtStudioName").fill("Ocean palette")
+    palette_id = apply(studio.locator("#mtStudioSave"))["scene"]
+    expect(studio).to_be_hidden()
+    palette = page.evaluate("""async id => {
+        const {saved} = await window.mossTerm.command('themes');
+        const {image} = await window.mossTerm.command('theme-image', null, {id});
+        return {item: saved.find(x => x.id === id), image};
+    }""", palette_id)
+    assert palette["image"] == "" and palette["item"]["scene"] == "sea"
+    tone = " ".join(palette["item"]["palette"])
+    expect(page.locator("html")).to_have_attribute("data-moss-tone", tone)
+    page.goto("about:blank")
+    page.goto(link.split("&mode=", 1)[0])
+    expect(page.locator("html")).to_have_attribute("data-moss-tone", tone)
+    expect(page.locator("html")).to_have_attribute("data-theme", "light")
+    page.locator("#landingSettings").click()
+    page.locator("#labThemes").click()
+    expect(center).to_have_attribute("data-scene", palette_id)
+    get("#mtDeleteTheme").click()
+    apply(get("#mtConfirmDeleteTheme"), "theme-delete")
+    expect(page.locator("html")).to_have_attribute("data-moss-tone", "")
     layout = apply(get("#mtThemeReset"))
     assert layout["scene"] == "forest" and layout["art"] == "ink"
     assert layout["forestMode"] == "theme" and layout["followScene"] is False

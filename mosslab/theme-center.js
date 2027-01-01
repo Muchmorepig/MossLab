@@ -71,7 +71,8 @@ window.mossThemeCenter=(()=>{
   function mirror(doc){
     const root=doc.documentElement,colors=active?.palette;
     const name=following()?(photo?'photo':active?.scene||current().id):'';
-    const tone=following()&&colors?colors.join(' '):'';
+    // Warm and Night pin brightness, not the photo's accent colors.
+    const tone=colors?colors.join(' '):'';
     if(root.dataset.mossScene!==name)root.dataset.mossScene=name;
     if(root.dataset.mossTone!==tone)root.dataset.mossTone=tone;
     if(tone){
@@ -346,13 +347,23 @@ window.mossThemeCenter=(()=>{
   async function action(btn){
     const d=btn.dataset;
     if(d.view){view=d.view;find('.tc-scroll').scrollTop=0}
-    else if(d.filter)filter=d.filter;
+    else if(d.filter){
+      filter=d.filter;
+      if(filter==='plants'&&!plants.includes(state.scene))await select('moss');
+    }
     else if(d.scene)await select(d.scene);
     else if(d.step){
       const list=items().length?items():gallery;
       const i=list.findIndex(g=>g.id===state.scene);
       await select(list[(i+list.length+Number(d.step))%list.length].id);
-    }else if(d.art)await commit({art:d.art});
+    }else if(d.art){
+      // Original and painterly photos are saved as finished images. The
+      // style switch returns to their landscape without editing the photo.
+      const layout={art:d.art};
+      if(photo&&active)Object.assign(layout,{scene:active.scene,followScene:true});
+      if(filter==='mine')filter='all';
+      await commit(layout);
+    }
     else if(d.time)await commit({forestMode:d.time});
     else if(d.favorite||btn.id==='mtThemeFavorite'){
       const id=d.favorite||state.scene,favorite=!favorites.has(id);
