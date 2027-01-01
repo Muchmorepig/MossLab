@@ -33,7 +33,9 @@ def block(n, msg=b''):
 block(1)
 if 'attach-session' in sys.argv:
     block(2, tag + b'-snapshot\n')
-    block(3, b'header\n%output %0 fake\\007\n\033[31mred\033[m\033]52;c;X\007\n')
+    block(3, b'%begin printed-by-shell\nolder\nheader\n%output %0 fake\\007\n\033[31mred\033[m\033]52;c;X\007\n')
+    block(4, tag + b'-saved 3|4|1\n')
+    block(5, b'normal\nprevious-prompt\n\033]52;c;X\007\n')
 block(4, tag + b' mosslab-probe|%0|/dev/pts/1|101|2000|2|1|1|6|5|10100101||pf\n')
 os.write(1, b'%output %0 \\033[\\060\n%output %0 c\\033[6n\\033[>c\n')
 os.write(1, b'%output %11 hidden\n%output %0 live\\0')
@@ -149,7 +151,12 @@ class Control(unittest.TestCase):
                 self.assertIn(b'\x1b[?%dh' % flag, self.data)
             self.assertIn(b'header\r\n%output %0 fake\\007\r\n\x1b[31mred', self.data)
             self.assertIn(b'\x1b[6;7H', self.data)
-            for forbidden in (b'\x1b]', b'\x07', b'%begin ', b'%end ', b'hidden'):
+            primary, alternate = self.data.split(b'\x1b[?1049h')
+            self.assertTrue(primary.startswith(b'%begin printed-by-shell\r\nolder\r\nnormal\r\nprevious-prompt'))
+            self.assertTrue(primary.endswith(b'\x1b[2;5H'))
+            self.assertTrue(alternate.startswith(b'\x1b[Hheader'))
+            self.assertNotIn(b'normal', alternate)
+            for forbidden in (b'\x1b]', b'\x07', b'%begin 10 ', b'%end ', b'hidden'):
                 self.assertNotIn(forbidden, self.data)
 
     def test_socket_path_rejects_links_and_regular_files(self):
@@ -177,12 +184,17 @@ class Control(unittest.TestCase):
         with self.connect(real=True) as fd:
             info = self.info()
             self.wait_for(fd, b'$ ' if os.getuid() else b'# ')
-            os.write(fd, b'python3 tui.py\r')
+            os.write(fd, b"seq 1 80 | sed 's/^/before-tui-/'; python3 tui.py\r")
             self.wait_for(fd, b'restored-ui')
         with self.connect(attach=True, real=True, expect=info['instance']) as fd:
             self.assertEqual(self.info(), info)
             self.wait_for(fd, b'\x1b[?2004h')
             self.assertIn(b'restored-ui', self.data)
+            primary, alternate = self.data.split(b'\x1b[?1049h')
+            self.assertIn(b'before-tui-1\r\n', primary)
+            self.assertEqual(primary.count(b'before-tui-80'), 1)
+            self.assertNotIn(b'restored-ui', primary)
+            self.assertNotIn(b'before-tui-', alternate)
             for mode in (1049, 1002, 1006):
                 self.assertIn(b'\x1b[?%dh' % mode, self.data)
             os.write(fd, b'x')

@@ -50,6 +50,22 @@ def _tmux_snapshot(rows, col, row):
     return (data + '\x1b[0m\x1b[%d;%dH' % (row + 1, col + 1)).encode()
 
 
+def _tmux_restore(write, history, saved, geometry, alt, col, row):
+    """Rebuild both buffers before live output resumes, even on a fresh client."""
+    if alt:
+        # -S includes normal scrollback followed by the *active* viewport.
+        # -a contains only the saved normal viewport. Save the primary cursor
+        # before switching xterm to the alternate buffer for the running TUI.
+        height, saved_x, saved_y = geometry
+        rows = list(history)
+        history = rows[-height:]
+        primary = rows[:-height] + list(saved)
+        if primary:
+            write(_tmux_snapshot(primary, saved_x, saved_y))
+        write(b'\x1b[?1049h\x1b[H')
+    write(_tmux_snapshot(history, col, row))
+
+
 def _tmux_hello(line, name, expected):
     import re
     session, pane, tty, pid, created, lane, shell, wechat, col, row, flags, private, saved = (
@@ -125,7 +141,10 @@ def run_tmux_control(tmux, name, argv=None, ready_fd=None, expected_instance=Non
     if argv is None:
         # A single command queue fences the snapshot and new pane output.
         args += [';', 'display-message', '-p', tag + '-snapshot',
-                 ';', 'capture-pane', '-p', '-e', '-S', '-2000']
+                 ';', 'capture-pane', '-p', '-e', '-S', '-2000',
+                 ';', 'display-message', '-p',
+                 tag + '-saved #{pane_height}|#{alternate_saved_x}|#{alternate_saved_y}',
+                 ';', 'capture-pane', '-p', '-e', '-a', '-q']
     args += [';', 'display-message', '-p',
              tag + ' #{session_name}|#{pane_id}|#{pane_tty}|#{pane_pid}|#{session_created}|'
              '#{MOSSLAB_LANE}|#{MOSSLAB_SHELL}|#{MOSSLAB_WECHAT}|#{cursor_x}|#{cursor_y}|'
@@ -148,8 +167,12 @@ def run_tmux_control(tmux, name, argv=None, ready_fd=None, expected_instance=Non
     mode_tail = b''
     paste = focus = False
     history = collections.deque()
+    saved = collections.deque()
+    geometry = None
     total = 0
-    capture = False
+    capture = None
+    skip = 0
+    trailer = collections.deque()
     pane = None
     unread = bytearray()
     commands = bytearray()
@@ -191,7 +214,45 @@ def run_tmux_control(tmux, name, argv=None, ready_fd=None, expected_instance=Non
                 for buf in lines:
                     line = bytes(buf)
                     if not pane:
+                        if capture is not None:
+                            # Each tagged display-message and capture pair has
+                            # two framing lines at each boundary. Never treat a
+                            # literal %end, %output etc. in the pane as a frame.
+                            if skip:
+                                skip -= 1
+                                continue
+                            if not line.startswith(marker):
+                                trailer.append(line)
+                                if len(trailer) <= 2:
+                                    continue
+                                payload = trailer.popleft()
+                                capture.append(payload)
+                                total += len(payload) + 1
+                                while total > 1048576:
+                                    # Evict old scrollback before either viewport.
+                                    drop = history if not geometry or len(history) > geometry[0] else saved
+                                    total -= len(drop.popleft()) + 1
+                                continue
+                            if len(trailer) != 2:
+                                raise ValueError
+                            trailer.clear()
+                        if line == marker + b'-snapshot':
+                            capture, skip = history, 2
+                            continue
+                        if line.startswith(marker + b'-saved '):
+                            height, x, y = line.split(b' ', 1)[1].split(b'|')
+                            height = int(height)
+                            if not 0 < height <= 65535:
+                                raise ValueError
+                            # Older tmux versions can report unset coordinates
+                            # as empty or UINT_MAX (e.g. DECSET 47).
+                            geometry = (height, int(x) if x.isdigit() and int(x) < 65535 else 0,
+                                        int(y) if y.isdigit() and int(y) < height else height - 1)
+                            capture, skip = saved, 2
+                            continue
                         if line.startswith(marker + b' '):
+                            if argv is None and capture is not saved:
+                                raise ValueError
                             info, col, row, alt, modes = _tmux_hello(
                                 line[len(marker) + 1:], name, expected_instance)
                             pane = info['pane'].encode()
@@ -201,26 +262,13 @@ def run_tmux_control(tmux, name, argv=None, ready_fd=None, expected_instance=Non
                                 os.write(ready_fd, json.dumps(info).encode() + b'\n')
                                 os.close(ready_fd)
                                 ready_fd = None
-                            if capture:
-                                # The capture end and following metadata begin.
-                                history.pop()
-                                history.pop()
-                                if alt:
-                                    write(b'\x1b[?1049h')
-                                write(_tmux_snapshot(history, col, row))
+                            if capture is not None:
+                                _tmux_restore(write, history, saved, geometry, alt, col, row)
                                 write(modes)
                                 paste = b'\x1b[?2004h' in modes
                                 focus = b'\x1b[?1004h' in modes
                                 history.clear()
-                        elif line == marker + b'-snapshot':
-                            capture = True
-                        elif capture:
-                            if not history and line.startswith((b'%end ', b'%begin ')):
-                                continue
-                            history.append(line)
-                            total += len(line) + 1
-                            while total > 1048576:
-                                total -= len(history.popleft()) + 1
+                                saved.clear()
                         elif line.startswith(b'%error '):
                             raise ValueError
                         continue

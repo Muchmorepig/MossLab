@@ -80,13 +80,19 @@ trust_level="trusted"
     assets = ROOT / 'target/mosslab-web'
     page.add_script_tag(path=str(assets / 'xterm.js'))
     page.add_style_tag(path=str(assets / 'xterm.css'))
-    page.evaluate("""() => {
-      window.t=new Terminal({cols:100,rows:24,scrollback:50000,scrollOnUserInput:false});
-      t.open(document.querySelector('#t')); t.focus();
-      window.responses='';
-      t.onData(d=>window.responses+=d);
-      window.flush=()=>{const v=window.responses; window.responses=''; return v};
-    }""")
+
+    def fresh_terminal():
+        page.evaluate("""() => {
+          window.t?.dispose?.();
+          document.querySelector('#t').replaceChildren();
+          window.t=new Terminal({cols:100,rows:24,scrollback:50000,scrollOnUserInput:false});
+          t.open(document.querySelector('#t')); t.focus();
+          window.responses='';
+          t.onData(d=>window.responses+=d);
+          window.flush=()=>{const v=window.responses; window.responses=''; return v};
+        }""")
+
+    fresh_terminal()
     manual = n in [1, 4]
     cfg = dict(root=str(work), slot=fixture.SLOT, mode='shell' if manual else 'codex',
                rows=24, cols=100, persistent=n in [3, 4])
@@ -94,13 +100,27 @@ trust_level="trusted"
         cfg.update(shellFirst=True, trackCli=True, intent='new', lane=0)
     script = h / 'relay.py'
     script.write_bytes(production_pty())
-    p = subprocess.Popen([sys.executable, '-I', str(script)], env=env, cwd=work, bufsize=0,
-                         stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-    t = TrackingTerminal(p)
-    p.stdin.write(json.dumps(cfg).encode() + b'\n')
-    assert t.read(7) == b'MLPTY2\n'
+    p = t = None
     done = False
     raw = bytearray()
+
+    def connect():
+        nonlocal p, t, done
+        done = False
+        raw.clear()
+        p = subprocess.Popen([sys.executable, '-I', str(script)], env=env, cwd=work, bufsize=0,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        t = TrackingTerminal(p)
+        p.stdin.write(json.dumps(cfg).encode() + b'\n')
+        assert t.read(7) == b'MLPTY2\n'
+
+    def foreground_job(instance):
+        # Check the live job, not just the tmux session (which also owns Bash).
+        shell = int(instance.split('-')[2])
+        group = int(Path(f'/proc/{shell}/stat').read_bytes().rsplit(b') ', 1)[1].split()[5])
+        assert group > 0 and group != shell
+        started = Path(f'/proc/{group}/stat').read_bytes().rsplit(b') ', 1)[1].split()[19]
+        return group, started
 
     def pump(period):
         nonlocal done
@@ -147,8 +167,12 @@ trust_level="trusted"
         return reply
 
     try:
+        connect()
         if manual:
             wait_for('MOSS-ready>')
+            if n == 4:
+                t.send(b"printf 'before-codex-%02d\\n' {1..48}\r")
+                wait_for('before-codex-48')
             t.send(b'codex --no-daemon\r')
         wait_for('gpt-5.4')
         pump(.4)
@@ -186,19 +210,39 @@ trust_level="trusted"
                 assert metrics['local_rows'] > 0 and metrics['markers'] == 80, metrics
             wheel(1000)
             page.evaluate('()=>t.scrollToBottom()')
+        if n == 4:
+            instance = channel['instance']
+            job = foreground_job(instance)
+            p.stdin.close()
+            assert p.wait(timeout=5) == 0
+            p.stdout.close()
+            fresh_terminal()
+            cfg.update(intent='attach', instance=instance)
+            connect()
+            wait_for('ATAC-')
+            assert state()['type'] == 'alternate'
+            assert [e['channel'] for e in t.events if 'channel' in e] == [channel]
+            assert foreground_job(instance) == job
+            metrics['reattached'] = True
         t.send(b'/exit')
         pump(.3)
         t.send(b'\r')
         if manual:
             wait_for('MOSS-ready>', 6)
             if n == 4:
+                restored = state()
+                assert restored['type'] == 'normal'
+                lines = re.findall(r'(?m)^before-codex-(\d\d)$', restored['text'])
+                assert lines == [f'{i:02d}' for i in range(1, 49)], lines
+                metrics['restored_shell_rows'] = len(lines)
                 # Wait for the next foreground poll before closing the shell.
                 deadline = time.monotonic() + 3
                 while not done and time.monotonic() < deadline:
                     foreground = [e['foreground'] for e in t.events if 'foreground' in e]
-                    if not foreground[-1]['cli']:
+                    if foreground and not foreground[-1]['cli']:
                         break
                     pump(.12)
+                assert foreground and foreground[0]['cli'] == 'codex', foreground
                 assert not foreground[-1]['cli'] and not foreground[-1]['hooked'], foreground
                 metrics['foreground_cleared'] = True
             assert 'codex resume' in state()['text'] or 'codex resume' in raw.decode(errors='ignore')
@@ -211,12 +255,14 @@ trust_level="trusted"
         return metrics
     finally:
         page.close()
-        p.stdin.close()
-        try:
-            p.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            p.wait()
+        if p is not None:
+            p.stdin.close()
+            try:
+                p.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+            p.stdout.close()
         for s in (h / ('tmux-%d' % os.getuid())).glob('mosslab-*'):
             subprocess.run(['tmux', '-S', str(s), 'kill-server'], env=env, capture_output=True)
 
