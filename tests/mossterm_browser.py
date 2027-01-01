@@ -13,7 +13,7 @@ import asyncssh
 from playwright.sync_api import expect, sync_playwright
 import windows_tree as fixture
 from preview_window_browser import check_home_preview, check_ssh_preview, check_native_preview
-from term_home_browser import check_forest
+from term_home_browser import check_forest, check_theme_center
 
 
 @contextmanager
@@ -471,6 +471,7 @@ if __name__ == "__main__":
                 browser = pw.chromium.launch(channel="chrome", args=["--no-sandbox"])
                 try:
                     check_browser(browser.new_page(viewport={"width": 1440, "height": 900}), link, base, tmp)
+                    check_theme_center(browser.new_page(), link)
                 finally:
                     browser.close()
             check_native(pw, env, tmp)

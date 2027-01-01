@@ -30,17 +30,32 @@ window.mossForest=(()=>{
     [960,'day'],[1050,'dusk'],[1125,'dusk'],[1215,'night'],[1440,'night']
   ];
   function mode(value) {
-    return ['theme','natural','dawn','day','dusk','night'].includes(value)?value:'theme';
+    return ['theme','base','natural','dawn','day','dusk','night'].includes(value)?value:'theme';
   }
-  function colors(value,dark,now=new Date(),reduce=false){
+  function lighting(value,dark,now,reduce){
     const choice=mode(value);
-    if(choice!=='natural')return phases[choice==='theme'?(dark?'night':'dawn'):choice];
+    if(choice!=='natural'){
+      const phase=choice==='theme'?(dark?'night':'base'):choice;
+      return [phase,phase,0];
+    }
     const minute=now.getHours()*60+now.getMinutes();
     const index=anchors.findIndex(([m])=>m>minute);
     const [lo,a]=anchors[index-1],[hi,b]=anchors[index];
-    if(a===b||minute===lo)return phases[a];
+    if(a===b||minute===lo)return [a,a,0];
     const f=(minute-lo)/(hi-lo), t=f*f*(3-2*f);
-    if(reduce)return phases[t<.5?a:b];
+    if(!reduce)return [a,b,t];
+    const phase=t<.5?a:b;
+    return [phase,phase,0];
+  }
+  function isNight(appearance,value,dark,now=new Date()){
+    const [a,b,t]=lighting(value,dark,now);
+    const phase=t<.5?a:b;
+    return phase==='night'||(!appearance?.image&&(appearance?.scene==='aurora'||
+      (appearance?.scene==='stars'&&phase!=='day'&&phase!=='dawn')));
+  }
+  function colors(value,dark,now=new Date(),reduce=false){
+    const [a,b,t]=lighting(value,dark,now,reduce);
+    if(!t)return phases[a]||phases.dawn;
     const mix=(x,y)=>x+(y-x)*t;
     const blend=(x,y)=>{
       if(Array.isArray(x))return x.map((v,i)=>blend(v,y[i]));
@@ -55,11 +70,11 @@ window.mossForest=(()=>{
     return Object.fromEntries(Object.keys(phases[a]).map(k=>[k,blend(phases[a][k],phases[b][k])]));
   }
 
-  function draw(canvas,scene,dark){
+  function draw(canvas,scene,dark,unmasked=false){
     const box=canvas.getBoundingClientRect(),w=box.width||canvas.parentElement.clientWidth,h=box.height||canvas.parentElement.clientHeight;
     if(!w||!h)return;
     const d=Math.min(2,canvas.ownerDocument.defaultView?.devicePixelRatio||1,3000/w,2000/h), W=1024,H=592;
-    const wide=canvas.id==='mtWorkspaceForest'||canvas.id==='mlDeskForest'||canvas.id==='mlHomeForest';
+    const wide=unmasked||canvas.id==='mtWorkspaceForest'||canvas.id==='mlDeskForest'||canvas.id==='mlHomeForest';
     canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);
     const c=canvas.getContext('2d'),ratio=w/h*H/W;
     if(!c)return;
@@ -170,6 +185,7 @@ window.mossForest=(()=>{
       const n=rnd()>.5?255:0;pixels.data[i]=pixels.data[i+1]=pixels.data[i+2]=n;pixels.data[i+3]=rnd()*(dark?6:9);
     }
     p.putImageData(pixels,0,0);fill(c.createPattern(paper,'repeat'));
+    if(unmasked)return;
     if(wide){
       // Let the mountain silhouettes show near the bottom. Fine print and
       // toolbar labels in the sky region stay on the theme's paper colour.
@@ -177,6 +193,141 @@ window.mossForest=(()=>{
     }else{
       fill(grad(c.createLinearGradient(415,0,795,0),base,base+'ed',base+'a5',base+'39',base+'00'));
     }
+  }
+
+  const scenes=new Set(['forest','sea','stars','aurora','dune','snow','moss','fern','ginkgo','bamboo']);
+  const jpeg='data:image/jpeg;base64,';
+  function artwork(appearance){
+    const image=appearance?.image;
+    if(typeof image==='string'&&image.startsWith(jpeg))return {source:image};
+    const scene=scenes.has(appearance?.scene)?appearance.scene:'forest';
+    const art=appearance?.art==='print'?'print':'ink';
+    return {scene,art,source:'/scenes/'+scene+'-'+art+'.webp'};
+  }
+
+  // All visible surfaces share decoded images. A temporary blob URL keeps
+  // personal photos local without broadening the application's image CSP.
+  const images=new Map(),pending=new WeakMap();
+  function load(source){
+    if(images.has(source)){
+      const cached=images.get(source);
+      images.delete(source);
+      images.set(source,cached);
+      return cached;
+    }
+    const task=new Promise((resolve,reject)=>{
+      const img=new Image();
+      let url;
+      if(source.startsWith(jpeg)){
+        const data=atob(source.slice(jpeg.length));
+        const bytes=new Uint8Array(data.length);
+        for(let i=0;i<data.length;i++)bytes[i]=data.charCodeAt(i);
+        url=URL.createObjectURL(new Blob([bytes],{type:'image/jpeg'}));
+      }
+      img.onload=img.onerror=()=>{
+        if(url)URL.revokeObjectURL(url);
+        if(img.naturalWidth)resolve(img);
+        else reject(new Error('Scene unavailable'));
+      };
+      img.src=url||source;
+    });
+    task.catch(()=>{if(images.get(source)===task)images.delete(source)});
+    if(images.size>=12)images.delete(images.keys().next().value);
+    images.set(source,task);
+    return task;
+  }
+
+  // Saturation, brightness, sepia, hue rotation, and the Milky Way's
+  // strength above the daytime sky. Use the forest's smooth local clock.
+  const filters={base:[1,1,0,0,1],dawn:[.72,1.05,0,0,.27],day:[.91,1.13,0,0,0],
+    dusk:[1,1,.22,-14,.77],night:[.4,.61,0,0,1]};
+  const washes={
+    dawn:[[0,'#f1cfe83b'],[.66,'#ffedc643'],[1,'#57839014']],
+    day:[[0,'#bde4ed4d'],[1,'#fffbdc23']],
+    dusk:[[0,'#88516f55'],[.55,'#f9a16366'],[1,'#65344469']],
+    night:[[0,'#08192e99'],[.57,'#15355d89'],[1,'#06133197']]
+  };
+  const skyWashes={
+    dawn:[[.03,'#435d876e'],[.6,'#fff9f309'],[.75,'#ffdbbe56'],[.9,'#ffdbbe00']],
+    dusk:[[0,'#3c416059'],[.47,'#d8829642'],[.76,'#ffa4728c'],[.95,'#ffa47200']],
+    night:[[0,'#0216343d'],[.59,'#02163400']]
+  };
+  function illustration(canvas,art,light,dark,picture,daylight,fit){
+    const w=canvas.clientWidth||canvas.width,h=canvas.clientHeight||canvas.height;
+    if(!w||!h)return;
+    const d=Math.min(2,canvas.clientWidth?canvas.ownerDocument.defaultView?.devicePixelRatio||1:1,3000/w,2000/h);
+    canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);
+    const c=canvas.getContext('2d');
+    if(!c)return;
+    c.scale(canvas.width/w,canvas.height/h);
+    const [a,b,t]=light,stars=art.scene==='stars',print=art.art==='print';
+    const [sat,brightness,sepia,hue,opacity]=filters[a].map((v,i)=>v+(filters[b][i]-v)*t);
+    const night=(a==='night'?1-t:0)+(b==='night'?t:0);
+    const panorama=w/h>2.25,contain=fit==='contain';
+    const anchorX=stars ? .64 : art.scene==='bamboo' ? .76 : .62;
+    const anchorY=stars ? (print ? .85 : .79) : art.scene==='moss' ? (print ? 0 : .44) : .5;
+    function layer(img,alpha,filter){
+      const iw=img.naturalWidth,ih=img.naturalHeight;
+      const scale=contain?Math.min(w/iw,h/ih):Math.max(w/iw,h/ih);
+      const x=(w-iw*scale)*(contain ? .5 : anchorX),y=(h-ih*scale)*(panorama&&!contain?anchorY:.5);
+      c.globalAlpha=alpha;c.filter=filter;
+      c.drawImage(img,x,y,iw*scale,ih*scale);
+    }
+    if(daylight)layer(daylight,1,'none');
+    if(picture){
+      const filter=stars?'saturate('+(1+.04*night)+') brightness('+(1-.12*night)+')':
+        'saturate('+sat+') brightness('+brightness+') sepia('+sepia+') hue-rotate('+hue+'deg)';
+      layer(picture,stars?opacity:1,a==='base'||(stars&&!night)?'none':filter);
+    }
+    c.filter='none';
+    if(contain&&picture&&!stars){
+      const scale=Math.min(w/picture.naturalWidth,h/picture.naturalHeight);
+      const width=picture.naturalWidth*scale,height=picture.naturalHeight*scale;
+      c.beginPath();c.rect((w-width)/2,(h-height)/2,width,height);c.clip();
+    }
+    for(const [phase,alpha] of [[a,1-t],[b,t]]){
+      const stops=(stars?skyWashes:washes)[phase];
+      if(!alpha||!stops)continue;
+      const wash=c.createLinearGradient(0,0,0,h);
+      for(const [at,color] of stops)wash.addColorStop(at,color);
+      c.globalAlpha=alpha;
+      c.globalCompositeOperation=phase==='night'&&!stars?'multiply':'source-atop';
+      c.fillStyle=wash;c.fillRect(0,0,w,h);
+    }
+    c.globalAlpha=1;c.globalCompositeOperation='source-over';
+    if(fit)return;
+    // The launcher is full strength, while the workspace and MossLab
+    // surfaces already use contrast masks and the shared opacity slider.
+    const base=dark?(stars?'#101d32':'#121a1b'):'#f6f8f5';
+    const left=['mtForest','mtStartForest','mtLiveForest'].includes(canvas.id);
+    const mist=left?c.createLinearGradient(w*.35,0,w*.78,0):c.createLinearGradient(0,0,0,h);
+    const stops=left?['ff','ed','a5','39','00']:['85','52','17','00'];
+    stops.forEach((alpha,i)=>mist.addColorStop(i/(stops.length-1),base+alpha));
+    c.fillStyle=mist;c.fillRect(0,0,w,h);
+  }
+
+  async function render(canvas,art,light,dark,forest,fit){
+    pending.delete(canvas);
+    if(art.scene==='forest'&&art.art==='ink'){
+      draw(canvas,forest,dark,!!fit);
+      return;
+    }
+    const token={};
+    pending.set(canvas,token);
+    const [a,b]=light,stars=art.scene==='stars';
+    const day=stars&&(filters[a][4]<1||filters[b][4]<1);
+    const sky=!stars||a!=='day'||b!=='day';
+    try{
+      const [picture,daylight]=await Promise.all([sky?load(art.source):null,day?load('/scenes/stars-day.webp'):null]);
+      if(pending.get(canvas)!==token||canvas.isConnected===false)return;
+      illustration(canvas,art,light,dark,picture,daylight,fit);
+    }catch{
+      if(pending.get(canvas)===token&&canvas.isConnected!==false)draw(canvas,forest,dark);
+    }
+  }
+  function preview(canvas,appearance,value,dark,fit='cover'){
+    const now=new Date(),reduce=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    return render(canvas,artwork(appearance),lighting(value,dark,now,reduce),dark,colors(value,dark,now,reduce),fit);
   }
 
   function mount(){
@@ -188,7 +339,7 @@ window.mossForest=(()=>{
     wide.id='mtWorkspaceForest';
     $('mtStage').append(wide);
     const motion=window.matchMedia('(prefers-reduced-motion: reduce)');
-    let choice='theme',timer,frame,host=window;
+    let choice='theme',timer,frame,host=window,art=artwork(),lastNight,followScene=false;
     const canvases=new Set([landscape,start,live,wide]);
     // Only one MossLab surface is visible. Reuse this clock and release the
     // backing store of hidden surfaces through the same resize observer.
@@ -203,29 +354,33 @@ window.mossForest=(()=>{
       clearTimeout(timer);
       const dark=['dark','night-flat','one-dark-pro'].includes(document.documentElement.dataset.theme);
       const now=new Date(),scene=colors(choice,dark,now,motion.matches);
-      // Keep the launcher text on a solid, contrasting base throughout a
-      // transition. Never recolour the user's editor, terminal or MossLab.
-      const dim=choice==='theme'?dark:scene.stars>=.5;
+      const light=lighting(choice,dark,now,motion.matches);
+      const dim=isNight(art,choice,dark,now);
+      const changed=choice==='natural'&&lastNight!==undefined&&lastNight!==dim;
+      lastNight=dim;
       home.classList.toggle('mt-dim',dim);
       let visible=false;
       for(const canvas of canvases){
         if(!canvas.clientWidth||!canvas.clientHeight){
           // A 4K launcher should not keep its backing store during a long
           // terminal session. A resize notification repaints it on return.
-          if(previous.delete(canvas))canvas.width=canvas.height=1;
+          pending.delete(canvas);
+          previous.delete(canvas);
+          if(canvas.width>1||canvas.height>1)canvas.width=canvas.height=1;
           continue;
         }
         if(canvas.ownerDocument.hidden)continue;
         visible=true;
         const base=canvas===landscape?dim:dark;
-        const key=[canvas.clientWidth,canvas.clientHeight,canvas.ownerDocument.defaultView?.devicePixelRatio,base,...scene.sky,scene.height].join('/');
+        const key=[canvas.clientWidth,canvas.clientHeight,canvas.ownerDocument.defaultView?.devicePixelRatio,base,...light].join('/');
         if(previous.get(canvas)===key)continue;
-        draw(canvas,scene,base);
+        render(canvas,art,light,base,scene);
         previous.set(canvas,key);
       }
-      if(choice==='natural'&&visible){
+      if(choice==='natural'&&(visible||(followScene&&!document.hidden))){
         timer=setTimeout(paint,60000-now.getSeconds()*1000-now.getMilliseconds()+20);
       }
+      if(changed)window.dispatchEvent(new Event('mossscenetime'));
     }
     function schedule(){
       // A detached WebView can remain visible after MossLab is minimized.
@@ -240,8 +395,18 @@ window.mossForest=(()=>{
     motion.addEventListener('change',schedule);
     document.addEventListener('visibilitychange',schedule);
     window.addEventListener('focus',schedule);
-    function update(time,strength){
+    function update(time,strength,appearance){
+      const next=artwork(appearance);
+      if(next.source!==art.source||choice!==mode(time)){
+        lastNight=undefined;
+        for(const canvas of canvases){
+          previous.delete(canvas);
+          pending.delete(canvas);
+        }
+      }
+      art=next;
       choice=mode(time);
+      followScene=!!appearance?.followScene;
       panel.style.setProperty('--mt-forest-opacity',String(strength*.0013));
       schedule();
     }
@@ -255,6 +420,7 @@ window.mossForest=(()=>{
       return ()=>{
         doc.removeEventListener('visibilitychange',schedule);
         observer.disconnect();
+        pending.delete(canvas);
         canvases.delete(canvas);
         canvas.remove();
         schedule();
@@ -262,5 +428,5 @@ window.mossForest=(()=>{
     };
     return update;
   }
-  return {mount,mode,colors};
+  return {mount,mode,colors,preview,isNight};
 })();

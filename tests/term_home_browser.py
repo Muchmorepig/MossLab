@@ -150,3 +150,70 @@ def check_workspace_background(page):
     get("#mtAppearanceClose").click()
     expect(get("#fileView")).to_contain_text("RESULT_VIEW")
     print("PASS one workspace landscape, translucent Markdown/editor and persistent terminal-only switch")
+
+
+def check_theme_center(page, link):
+    """Run last, in a fresh launcher, against the fixture's local SQLite database."""
+    page.goto(link)
+    page.locator("#mtThemes").click()
+    center = page.locator("#mtThemeCenter")
+    get = center.locator
+
+    def apply(button, action="display"):
+        def matches(response):
+            if not response.url.endswith("/api/mossterm"):
+                return False
+            data = response.request.post_data_json
+            return data.get("action") == action and (action != "display" or "layout" in data)
+
+        with page.expect_response(matches) as saved:
+            button.click()
+        assert saved.value.ok, saved.value.text()
+        return saved.value.json()
+
+    stars = get("button[data-scene='stars']")
+    layout = apply(stars)
+    assert layout["scene"] == "stars" and layout["art"] == "ink" and layout["followScene"] is True
+    expect(center).to_have_attribute("data-scene", "stars")
+    assert apply(get("button[data-art='print']"))["art"] == "print"
+    expect(center).to_have_attribute("data-art", "print")
+    apply(get("#mtThemeFavorite"), "theme-favorite")
+    get("[data-filter='favorites']").click()
+    expect(stars).to_be_visible()
+    expect(get("button[data-scene='forest']")).to_be_hidden()
+    get("[data-filter='all']").click()
+    apply(get("#mtThemeFavorite"), "theme-favorite")
+
+    get("#mtCreateTheme").click()
+    studio = page.locator("#mtThemeStudio")
+    studio.locator("#mtStudioDemo").click()
+    expect(studio.locator("#mtStudioPalette span")).to_have_count(5, timeout=15000)
+    studio.locator("[data-mode='colors']").click()
+    expect(studio.locator("#mtStudioScenes")).to_be_visible()
+    studio.locator("[data-mode='original']").click()
+    studio.locator("#mtStudioName").fill("Local coast")
+    layout = apply(studio.locator("#mtStudioSave"))
+    expect(studio).to_be_hidden()
+    custom = layout["scene"]
+    assert custom.startswith("custom:")
+    expect(center).to_have_attribute("data-scene", custom)
+    catalog = page.evaluate("window.mossTerm.command('themes')")
+    entry = next(item for item in catalog["saved"] if item["id"] == custom)
+    assert entry["name"] == "Local coast" and entry["mode"] == "original"
+    assert len(entry["palette"]) == 5 and "image" not in entry
+    assert "stars" not in catalog["favorites"]
+    assert page.evaluate("""async id => {
+        const {image} = await window.mossTerm.command('theme-image', null, {id});
+        return image.startsWith('data:image/jpeg;base64,/9j/');
+    }""", custom)
+
+    get("#mtDeleteTheme").click()
+    apply(get("#mtConfirmDeleteTheme"), "theme-delete")
+    expect(center).to_have_attribute("data-scene", "forest")
+    assert all(item["id"] != custom for item in page.evaluate("window.mossTerm.command('themes')")["saved"])
+    layout = apply(get("#mtThemeReset"))
+    assert layout["scene"] == "forest" and layout["art"] == "ink"
+    assert layout["forestMode"] == "theme" and layout["followScene"] is False
+    get("#mtThemeDone").click()
+    expect(center).to_be_hidden()
+    print("PASS theme gallery, favorites, local photo, metadata-only catalog, delete and reset")

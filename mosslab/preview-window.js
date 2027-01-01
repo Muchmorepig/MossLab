@@ -21,7 +21,10 @@ window.mtPreviewWindow = (() => {
   }
   function syncStyle(s, doc) {
     const {source} = s;
-    const theme = () => doc.documentElement.dataset.theme = source.documentElement.dataset.theme || 'light';
+    const theme=()=>{
+      doc.documentElement.dataset.theme=source.documentElement.dataset.theme||'light';
+      window.mossThemeCenter?.mirror(doc);
+    };
     theme();
     s.pendingStyles = 0;
     // Only copy application styles, never scripts, settings or URL fragments.
@@ -35,7 +38,7 @@ window.mtPreviewWindow = (() => {
       doc.head.append(copy);
     }
     const observer = new MutationObserver(theme);
-    observer.observe(source.documentElement, {attributes:true, attributeFilter:['data-theme']});
+    observer.observe(source.documentElement, {attributes:true, attributeFilter:['data-theme','data-moss-scene','data-moss-tone']});
     const detach=window.mossLocale?.attach(doc);
     return {disconnect(){observer.disconnect();detach?.()}};
   }

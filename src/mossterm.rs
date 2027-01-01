@@ -6,6 +6,8 @@ use super::{bad, connection, directory, internal, json_response, preferences, te
 use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::{json, Value};
 
+mod themes;
+
 // This reserved marker can never be an OpenSSH hostname. The WebView cannot
 // opt an arbitrary SSH binding into a local process by changing its payload.
 const LOCAL: &str = "@local";
@@ -17,6 +19,12 @@ pub(super) fn is_local(host: &str) -> bool {
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS mossterm_display(
  id INTEGER PRIMARY KEY CHECK(id=1), layout TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mossterm_theme(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, metadata TEXT NOT NULL, photo BLOB
+);
+CREATE TABLE IF NOT EXISTS mossterm_theme_favorite(
+ scene TEXT PRIMARY KEY NOT NULL
 );
 CREATE TABLE IF NOT EXISTS mossterm_target(
  id INTEGER PRIMARY KEY AUTOINCREMENT, host TEXT NOT NULL, root TEXT NOT NULL,
@@ -177,21 +185,28 @@ fn tree_layout(db: &Connection, obj: &Value) -> Result<Value> {
     Ok(layout)
 }
 
+fn read_display(db: &Connection) -> Result<Value> {
+    let raw: Option<String> = db.query_row(
+        "SELECT layout FROM mossterm_display WHERE id=1", [], |row| row.get(0),
+    ).optional()?;
+    Ok(raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .filter(Value::is_object).unwrap_or_else(|| json!({})))
+}
+
 // Device-wide presentation settings. Only allow known controls and opaque
 // connection IDs. Never persist a PTY handle, command, credential or file body.
 fn display(db: &Connection, obj: &Value) -> Result<Value> {
     let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
-    let raw: Option<String> = tx.query_row(
-        "SELECT layout FROM mossterm_display WHERE id=1", [], |row| row.get(0),
-    ).optional()?;
-    let mut layout = raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .filter(Value::is_object).unwrap_or_else(|| json!({}));
+    let mut layout = read_display(&tx)?;
     if let Some(patch) = obj.get("layout") {
         let entries = patch.as_object().ok_or_else(|| bad("布局设置无效"))?;
         for (name, value) in entries {
             let valid = match name.as_str() {
-                "top" | "rail" | "restoreLayout" | "workspaceForest" | "backgroundGlobal" => value.is_boolean(),
-                "forestMode" => matches!(value.as_str(), Some("theme" | "natural" | "dawn" | "day" | "dusk" | "night")),
+                "top" | "rail" | "restoreLayout" | "workspaceForest" | "backgroundGlobal"
+                    | "followScene" => value.is_boolean(),
+                "scene" => themes::exists(&tx, value)?,
+                "art" => themes::valid_art(value),
+                "forestMode" => themes::valid_light(value),
                 "strength" => value.as_u64().is_some_and(|n| n <= 100),
                 "background" => matches!(value.as_str(), Some("off" | "ridge" | "wave")),
                 "tools" | "hiddenTools" => value.as_array().is_some_and(|v| v.len() <= 8 &&
@@ -215,6 +230,11 @@ fn run(db: &Connection, obj: &Value) -> Result<Value> {
     let action = obj["action"].as_str().ok_or_else(|| bad("缺少连接操作"))?;
     match action {
         "display" => return display(db, obj),
+        "themes" => return themes::list(db),
+        "theme-image" => return themes::image(db, obj),
+        "theme-save" => return themes::save(db, obj),
+        "theme-favorite" => return themes::favorite(db, obj),
+        "theme-delete" => return themes::delete(db, obj),
         "tree-layout" => return tree_layout(db, obj),
         "list" => {
             let home = if cfg!(unix) { std::env::var("HOME").unwrap_or_default() } else { String::new() };
@@ -271,6 +291,10 @@ fn run(db: &Connection, obj: &Value) -> Result<Value> {
 
 pub(super) async fn handle(app: App, body: &[u8]) -> Result<Response> {
     let obj: Value = serde_json::from_slice(body).map_err(|_| bad("连接请求无效"))?;
+    // Only a user-saved wallpaper can contain an encoded photo.
+    if body.len() > 128 * 1024 && obj["action"] != "theme-save" {
+        return Err(bad("文件请求过大"));
+    }
     let _permit = app.slots.clone().try_acquire_owned().map_err(|_| bad("请稍后重试"))?;
     let _serial = if obj["action"] == "forget" {
         Some(super::mobile::SAVE.lock().await)
@@ -347,6 +371,86 @@ mod tests {
         assert_eq!(prefs["rail"], false);
         assert_eq!(prefs["strength"], 42);
         assert_eq!(prefs["order"], json!([-3,-1]));
+    }
+
+    fn theme_request() -> Value {
+        json!({"action":"theme-save","name":"海风","scene":"sea","mode":"colors","art":"ink",
+               "theme":"scene","strength":48,"forestMode":"natural","image":"",
+               "palette":["#aabbcc","#ddeeff","#123456","#6789AB","#FFFFFF"]})
+    }
+
+    #[test]
+    fn themes_keep_photos_out_of_list_and_forget_deleted_ids() {
+        let db = database();
+        let mut request = theme_request();
+        request["mode"] = json!("art");
+        request["image"] = json!("data:image/jpeg;base64,/9j/4AAC/9k=");
+        request["command"] = json!("unrelated");
+        let id = run(&db, &request).ok().unwrap()["id"].clone();
+        let photo = json!({"action":"theme-image","id":id});
+        assert_eq!(run(&db, &photo).ok().unwrap()["image"], request["image"]);
+        for scene in [json!("stars"), id.clone(), id.clone()] {
+            assert!(run(&db, &json!({"action":"theme-favorite","id":scene,"favorite":true})).is_ok());
+        }
+        let list = || run(&db, &json!({"action":"themes"})).ok().unwrap();
+        let catalog = list();
+        assert_eq!(catalog["saved"][0]["id"], id);
+        assert_eq!(catalog["saved"][0]["palette"], request["palette"]);
+        assert!(catalog["saved"][0].get("image").is_none());
+        assert!(catalog["saved"][0].get("command").is_none());
+        assert_eq!(catalog["favorites"], json!([id,"stars"]));
+
+        let select = json!({"action":"display","layout":{"scene":id,"art":"print","followScene":true,
+                                                        "forestMode":"base","rail":false}});
+        assert!(run(&db, &select).is_ok());
+        let delete = json!({"action":"theme-delete","id":id});
+        db.execute_batch("CREATE TRIGGER refuse BEFORE UPDATE ON mossterm_display
+                          BEGIN SELECT RAISE(ABORT,'unavailable'); END;").unwrap();
+        assert!(run(&db, &delete).is_err());
+        assert_eq!(list(), catalog);
+        db.execute_batch("DROP TRIGGER refuse").unwrap();
+        assert!(run(&db, &delete).is_ok());
+        assert_eq!(list(), json!({"saved":[],"favorites":["stars"]}));
+        assert_eq!(read_display(&db).ok().unwrap(),
+                   json!({"scene":"forest","art":"print","followScene":true,"forestMode":"base","rail":false}));
+        let next = run(&db, &theme_request()).ok().unwrap()["id"].clone();
+        assert_ne!(next, id);
+        assert_eq!(run(&db, &json!({"action":"theme-image","id":next})).ok().unwrap()["image"], "");
+        assert!(run(&db, &photo).is_err());
+        assert!(run(&db, &select).is_err());
+        assert!(run(&db, &json!({"action":"theme-favorite","id":id,"favorite":true})).is_err());
+    }
+
+    #[test]
+    fn themes_reject_invalid_palettes_photos_and_display_values() {
+        let db = database();
+        for (key, value) in [
+            ("palette", json!(["#123456"])), ("palette", json!(["#000000","#aaaaaa","#555555","#abcdef","red"])),
+            ("scene", json!("custom:1")), ("art", json!("url(photo)")), ("theme", json!("unknown")),
+            ("strength", json!(101)), ("name", json!("  ")), ("mode", json!("original")),
+            ("image", json!("data:image/jpeg;base64,/9j/4AAC/9k=")),
+        ] {
+            let mut request = theme_request();
+            request[key] = value;
+            assert!(run(&db, &request).is_err());
+        }
+        let mut request = theme_request();
+        request["mode"] = json!("original");
+        for photo in ["https://example.com/photo.jpg", "data:image/png;base64,iVBORw0KGgo=",
+                      "data:image/jpeg;base64,/9j/", "data:image/jpeg;base64,invalid"] {
+            request["image"] = json!(photo);
+            assert!(run(&db, &request).is_err());
+        }
+        let padding = "A".repeat(crate::IMAGE_LIMIT * 4 / 3);
+        request["image"] = json!(format!("data:image/jpeg;base64,/9j/{padding}/9k="));
+        assert!(run(&db, &request).is_err());
+        assert_eq!(run(&db, &json!({"action":"themes"})).ok().unwrap()["saved"], json!([]));
+        for layout in [json!({"scene":"custom:0"}), json!({"scene":"custom:01"}), json!({"scene":"url(x)"}),
+                       json!({"art":"invalid"}), json!({"followScene":"yes"})] {
+            assert!(run(&db, &json!({"action":"display","layout":layout})).is_err());
+        }
+        assert!(run(&db, &json!({"action":"theme-delete","id":"forest"})).is_err());
+        assert!(run(&db, &json!({"action":"theme-favorite","id":"forest","favorite":1})).is_err());
     }
 
     #[test]

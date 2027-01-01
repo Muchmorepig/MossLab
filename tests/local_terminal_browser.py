@@ -6,7 +6,7 @@ import tempfile
 from playwright.sync_api import expect, sync_playwright
 from local_terminal import EXE, fixture
 from research_browser import tiny_pdf
-from term_home_browser import check_home, check_workspace_background
+from term_home_browser import check_home, check_workspace_background, check_theme_center
 from script_editor_browser import check as check_editor
 
 
@@ -556,6 +556,7 @@ if __name__ == "__main__":
                     with browser.new_context() as context:
                         check_layout(context.new_page(), url, folder)
                     check_editor(browser.new_page(), url, folder)
+                    check_theme_center(browser.new_page(), url)
                 finally:
                     browser.close()
                 assert not (Path(tmp) / "unexpected-ssh").exists()

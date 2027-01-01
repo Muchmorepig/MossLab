@@ -229,7 +229,10 @@ window.mossTerm=(()=>{
     const copy=node=>{
       if(node.matches?.('style,link[rel=stylesheet]'))doc.head.append(node.cloneNode(true));
     };
-    const theme=()=>doc.documentElement.dataset.theme=document.documentElement.dataset.theme||'light';
+    const theme=()=>{
+      doc.documentElement.dataset.theme=document.documentElement.dataset.theme||'light';
+      window.mossThemeCenter?.mirror(doc);
+    };
     theme();
     document.querySelectorAll('style,link[rel=stylesheet]').forEach(copy);
     syncStyle=new MutationObserver(records=>{
@@ -237,7 +240,7 @@ window.mossTerm=(()=>{
       theme();
     });
     syncStyle.observe(document.head,{childList:true});
-    syncStyle.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+    syncStyle.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','data-moss-scene','data-moss-tone']});
     for(const id of ['termSessionsDialog','termRenameDialog','mobileDialog','codexCenter','termLimitNotice',
         'fileTransfer']){
       move($(id),doc.body);

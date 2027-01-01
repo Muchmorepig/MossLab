@@ -4,6 +4,12 @@
 window.mossTermEnglish = {
 
   // mossterm.html
+  "主题中心": "Theme center",
+  "原色": "Original",
+  "场景光色": "Scene lighting",
+  "跟随场景": "Follow scene",
+  "场景 · 与首页同步": "Scene · match the launcher",
+  "按本机时间自动切换场景光色": "Adjust scene lighting to local time",
   "连接服务器": "Connect to server",
   "本机终端": "Local terminal",
   "在本机只读预览文件": "Preview a local file in read-only mode",
