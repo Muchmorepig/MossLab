@@ -1,0 +1,221 @@
+"""Linux PTY acceptance test. Real Codex TUI, loopback-only Responses fixture."""
+import base64
+import http.server
+import json
+import os
+from pathlib import Path
+import re
+import select
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+from playwright.sync_api import sync_playwright
+from compare_shell import ROOT, fixture, prototype
+
+
+class Mock(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get('Content-Length', '0')))
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/event-stream')
+        self.send_header('Connection', 'close')
+        self.end_headers()
+
+        def event(t, **extra):
+            frame = json.dumps({'type': t, **extra})
+            self.wfile.write(f'event: {t}\ndata: {frame}\n\n'.encode())
+            self.wfile.flush()
+
+        event('response.created', response={'id': 'r_123', 'status': 'in_progress'})
+        text = '\n\n'.join(f'ATAC-{i:03d} 分析图谱 plots/heatmap-{i:03d}.pdf 记录' for i in range(1, 81))
+        item = dict(type='message', role='assistant', id='msg_1', status='in_progress', content=[])
+        event('response.output_item.added', output_index=0, item=item)
+        part = dict(type='output_text', text='', annotations=[])
+        loc = dict(item_id='msg_1', output_index=0, content_index=0)
+        event('response.content_part.added', part=part, **loc)
+        event('response.output_text.delta', delta=text, **loc)
+        event('response.output_text.done', text=text, **loc)
+        item.update(status='completed', content=[dict(part, text=text)])
+        event('response.output_item.done', output_index=0, item=item)
+        event('response.completed', response=dict(id='r_123', status='completed', output=[item]))
+
+
+def run(n, browser, h, port):
+    work = h / 'Work'
+    work.mkdir()
+    (h / '.codex').mkdir()
+    (h / '.bashrc').write_text("PS1='MOSS-ready> '\n")
+    env = dict(PATH=os.environ['PATH'], HOME=str(h), CODEX_HOME=str(h/'.codex'),
+               SHELL='/bin/bash', LANG='C.UTF-8', LC_ALL='C.UTF-8', TERM='xterm-256color',
+               TMUX_TMPDIR=str(h), XDG_RUNTIME_DIR=str(h),
+               HTTPS_PROXY='http://127.0.0.1:1', HTTP_PROXY='http://127.0.0.1:1',
+               NO_PROXY='localhost,127.0.0.1', RUST_LOG='error')
+    (h / '.codex/config.toml').write_text(f'''model="gpt-5.4"
+model_provider="offline"
+check_for_update_on_startup=false
+sandbox_mode="read-only"
+project_doc_max_bytes=0
+[analytics]
+enabled=false
+[feedback]
+enabled=false
+[model_providers.offline]
+name="Loopback simulator"
+base_url="http://127.0.0.1:{port}/v1"
+wire_api="responses"
+requires_openai_auth=false
+supports_websockets=false
+[projects."{work}"]
+trust_level="trusted"
+''')
+    page = browser.new_page()
+    page.set_content('<body><div id="t"></div></body>')
+    assets = ROOT / 'target/mosslab-web'
+    page.add_script_tag(path=str(assets / 'xterm.js'))
+    page.add_style_tag(path=str(assets / 'xterm.css'))
+    page.evaluate("""() => {
+      window.t=new Terminal({cols:100,rows:24,scrollback:50000,scrollOnUserInput:false});
+      t.open(document.querySelector('#t')); t.focus();
+      window.responses='';
+      t.onData(d=>window.responses+=d);
+      window.flush=()=>{const v=window.responses; window.responses=''; return v};
+    }""")
+    manual = n in [1, 4]
+    cfg = dict(root=str(work), slot=fixture.SLOT, mode='shell' if manual else 'codex',
+               rows=24, cols=100, persistent=n in [3, 4], controlProbe=n == 4)
+    script = h / 'relay.py'
+    script.write_bytes(prototype() if n == 4 else fixture.PTY)
+    p = subprocess.Popen([sys.executable, '-I', str(script)], env=env, cwd=work, bufsize=0,
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    t = fixture.Terminal(p)
+    p.stdin.write(json.dumps(cfg).encode() + b'\n')
+    assert t.read(7) == b'MLPTY2\n'
+    done = False
+    raw = bytearray()
+    events = []
+
+    def pump(period):
+        nonlocal done
+        end = time.monotonic() + period
+        while not done and time.monotonic() < end:
+            if not select.select([p.stdout], [], [], max(0, end-time.monotonic()))[0]:
+                break
+            size, = struct.unpack('>I', t.read(4))
+            if not size:
+                done = True
+                break
+            data = t.read(size & 0x7fffffff)
+            if size >> 31:
+                events.append(json.loads(data))
+                continue
+            raw.extend(data)
+            resp = page.evaluate("""enc=>new Promise(resolve=>
+                t.write(Uint8Array.from(atob(enc),c=>c.charCodeAt(0)),()=>resolve(window.flush())))""",
+                                 base64.b64encode(data).decode())
+            if resp:
+                t.send(resp.encode())
+
+    def state():
+        return page.evaluate("""() => {
+          let b=t.buffer.active;
+          let text=Array.from({length:b.length},(_,i)=>b.getLine(i).translateToString(true)).join('\\n');
+          return {type:b.type,baseY:b.baseY,viewportY:b.viewportY,text};
+        }""")
+
+    def wait_for(token, limit=15):
+        end = time.monotonic() + limit
+        while not done and time.monotonic() < end:
+            pump(.12)
+            screen = state()['text']
+            if token in screen:
+                return
+        raise AssertionError((n, token, state()['text'][-650:]))
+
+    def wheel(dy):
+        page.mouse.wheel(0, dy)
+        page.wait_for_timeout(100)
+        reply = page.evaluate('()=>window.flush()')
+        if reply:
+            t.send(reply.encode())
+        pump(.35)
+        return reply
+
+    try:
+        if manual:
+            wait_for('MOSS-ready>')
+            t.send(b'codex --no-daemon\r')
+        wait_for('gpt-5.4')
+        pump(.4)
+        t.send(b'test-output')
+        pump(.3)
+        t.send(b'\r')
+        wait_for('ATAC-080')
+        pump(.8)
+        screen = state()
+        markers = lambda data: len(re.findall(r'ATAC-[0-9]{3}', data))
+        metrics = dict(mode=n, buffer=screen['type'], base=screen['baseY'],
+                       markers=markers(screen['text']), mouse=b'\x1b[?1006h' in raw)
+        if n == 3:
+            t.request_history(1)
+            pump(1.)
+            metrics['separate_snapshot'] = max(
+                [markers(e.get('scrollback', {}).get('text', '')) for e in events] + [0])
+            assert metrics['separate_snapshot'] >= 60, metrics
+        else:
+            page.mouse.move(140, 120)
+            reply = wheel(-1000)
+            rolled = state()
+            metrics.update(wheel_event='<64;' in reply,
+                           local_rows=screen['viewportY'] - rolled['viewportY'],
+                           cli_scrolled='Back to bottom' in rolled['text'])
+            if screen['type'] == 'alternate':
+                assert metrics['wheel_event'] and metrics['cli_scrolled'], metrics
+            else:
+                assert metrics['local_rows'] > 0 and metrics['markers'] == 80, metrics
+            wheel(1000)
+            page.evaluate('()=>t.scrollToBottom()')
+        t.send(b'/exit')
+        pump(.3)
+        t.send(b'\r')
+        if manual:
+            wait_for('MOSS-ready>', 6)
+            assert 'codex resume' in state()['text'] or 'codex resume' in raw.decode(errors='ignore')
+            t.send(b'exit\r')
+        pump(2.)
+        assert done, (metrics, state()['text'][-500:])
+        p.stdin.close()
+        assert p.wait(timeout=5) == 0
+        print('Real CLI', json.dumps(dict(metrics, exit_ok=True)), flush=True)
+        return metrics
+    finally:
+        page.close()
+        p.stdin.close()
+        try:
+            p.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+        for s in (h / ('tmux-%d' % os.getuid())).glob('mosslab-*'):
+            subprocess.run(['tmux', '-S', str(s), 'kill-server'], env=env, capture_output=True)
+
+
+if __name__ == '__main__':
+    with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Mock) as srv, sync_playwright() as pw:
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        browser = pw.chromium.launch(executable_path=shutil.which('google-chrome') or shutil.which('chromium'),
+                                     headless=True)
+        try:
+            for n in list(map(int, sys.argv[1:])) or range(1, 5):
+                with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+                    run(n, browser, Path(tmp), srv.server_port)
+        finally:
+            srv.shutdown()
+            browser.close()

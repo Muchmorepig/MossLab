@@ -17,3 +17,11 @@ jobs:
           python3 -c 'import tools.prepare_web as w; w.PACKAGES={k:v for k,v in w.PACKAGES.items() if k[0]=="@xterm/xterm"}; w.prepare()'
       - name: Compare four PTY paths with xterm
         run: python3 tests/compare_shell.py
+      - name: Exercise real CLI against offline responses
+        run: |
+          python3 -m venv "$RUNNER_TEMP/terminal"
+          "$RUNNER_TEMP/terminal/bin/pip" install playwright==1.58.0
+          npm install --prefix "$RUNNER_TEMP/cli" @openai/codex@0.172.0-alpha.2
+          export PATH="$RUNNER_TEMP/cli/node_modules/.bin:$PATH"
+          codex --version
+          "$RUNNER_TEMP/terminal/bin/python" tests/codex_four_modes.py
