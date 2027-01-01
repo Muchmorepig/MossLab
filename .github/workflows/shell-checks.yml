@@ -16,7 +16,9 @@ jobs:
           tmux -V
           python3 -c 'import tools.prepare_web as w; w.PACKAGES={k:v for k,v in w.PACKAGES.items() if k[0]=="@xterm/xterm"}; w.prepare()'
       - name: Compare four PTY paths with xterm
-        run: python3 tests/compare_shell.py
+        run: |
+          python3 tests/compare_shell.py
+          python3 tests/test_tmux_control.py -v
       - name: Exercise real CLI against offline responses
         run: |
           python3 -m venv "$RUNNER_TEMP/terminal"

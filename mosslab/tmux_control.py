@@ -1,8 +1,48 @@
-"""Bridge an isolated, single-pane tmux server to the existing SSH PTY."""
+"""Bridge a private, single-pane tmux server to MossTerm's existing SSH PTY."""
+
+
+def _tmux_socket(name, creating=False):
+    """Return the instance prefix shared with codex_sessions.py."""
+    import os
+    import re
+    import stat
+    if not re.fullmatch(r'mosslab-[a-zA-Z0-9-]{1,64}', name):
+        raise ValueError
+    uid = os.getuid()
+    folder = os.path.join(os.environ.get('TMUX_TMPDIR') or '/tmp', 'tmux-%d' % uid)
+    if not os.path.isabs(folder):
+        raise ValueError
+    try:
+        parent = os.lstat(folder)
+        if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != uid or parent.st_mode & 0o007:
+            raise PermissionError
+        meta = os.lstat(os.path.join(folder, name))
+    except FileNotFoundError:
+        if creating:
+            return None
+        raise
+    if not stat.S_ISSOCK(meta.st_mode) or meta.st_uid != uid:
+        raise PermissionError
+    return '%d-%d' % (meta.st_dev, meta.st_ino)
+
+
+def _tmux_check_attach(tmux, name, expected):
+    import subprocess
+    prefix = _tmux_socket(name)
+    info = subprocess.run(
+        [tmux, '-L', name, '-f', '/dev/null', 'display-message', '-p', '-t', '=' + name + ':',
+         '#{session_name} #{pane_pid} #{session_created}'], stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2, check=True)
+    label, pid, created = info.stdout.decode('ascii').split()
+    instance = '%s-%s-%s' % (prefix, pid, created)
+    if (label != name or not pid.isdigit() or not created.isdigit()
+            or (expected is not None and instance != expected)):
+        raise ValueError
+    return instance
 
 
 def _tmux_snapshot(rows, col, row):
-    """Replay only captured text and SGR, never OSC, DCS or control replies."""
+    """Replay captured text and SGR only. Never replay OSC, DCS or terminal queries."""
     import re
     allowed = re.compile(r'\x1b\[[0-9;:]{0,96}m|[^\x00-\x1f\x7f-\x9f]+')
     data = '\r\n'.join(''.join(allowed.findall(line.decode('utf-8', 'replace')))
@@ -10,9 +50,39 @@ def _tmux_snapshot(rows, col, row):
     return (data + '\x1b[0m\x1b[%d;%dH' % (row + 1, col + 1)).encode()
 
 
-def run_tmux_control(tmux, name, argv=None):
+def _tmux_hello(line, name, expected):
+    import re
+    session, pane, tty, pid, created, lane, shell, wechat, col, row, flags, private = (
+        line.decode('ascii').split('|'))
+    lane = lane or '0'
+    if (session != name or not re.fullmatch(r'%[0-9]+', pane) or
+            not re.fullmatch(r'/dev/pts/[0-9]+', tty) or not re.fullmatch('[0-4]', lane) or
+            not all(v.isdigit() for v in (pid, created, col, row)) or
+            not re.fullmatch('[01]{8}', flags)):
+        raise ValueError
+    instance = '%s-%s-%s' % (_tmux_socket(name), pid, created)
+    if expected is not None and instance != expected:
+        raise ValueError
+    info = dict(pane=pane, pid=int(pid), tty=tty, instance=instance, lane=int(lane),
+                shell=shell == '1', wechat=wechat == '1')
+    # Old servers do not expose pane_private_modes. Restore bracketed paste
+    # for an active full-screen TUI, but never infer it from captured text.
+    paste = '2004' in re.findall(r'\d+', private) if private else flags[0] == '1'
+    modes = bytearray()
+    for mode, enabled in zip((1, 66, 1000, 1002, 1003, 1006), flags[2:]):
+        if enabled == '1':
+            modes += b'\x1b[?%dh' % mode
+    if flags[1] == '0':
+        modes += b'\x1b[?25l'
+    if paste:
+        modes += b'\x1b[?2004h'
+    return info, int(col), int(row), flags[0] == '1', modes
+
+
+def run_tmux_control(tmux, name, argv=None, ready_fd=None, expected_instance=None):
     """Called inside forkpty. None means attach-only, an argv means create-only."""
     import collections
+    import json
     import os
     import re
     import secrets
@@ -35,13 +105,15 @@ def run_tmux_control(tmux, name, argv=None):
     tag = 'ML-' + secrets.token_hex(16)
     args = [tmux, '-C', '-L', name, '-f', '/dev/null']
     if argv is None:
-        args += ['attach-session', '-t', '=' + name]
+        args += ['attach-session', '-E', '-t', '=' + name]
     else:
         cols, rows = dims.split(',')
         args += ['new-session', '-s', name, '-x', cols, '-y', rows,
                  '-c', '#{MOSSLAB_PROJECT_ROOT}',
                  '--', *argv, ';', 'set-option', '-g', 'status', 'off',
                  ';', 'set-option', '-g', 'prefix', 'None',
+                 # Codex queries this flag to decide whether to accept mouse events.
+                 ';', 'set-option', '-g', 'mouse', 'on',
                  ';', 'set-option', '-s', 'escape-time', '30']
     args += [';', 'refresh-client', '-C', dims]
     if argv is None:
@@ -49,7 +121,11 @@ def run_tmux_control(tmux, name, argv=None):
         args += [';', 'display-message', '-p', tag + '-snapshot',
                  ';', 'capture-pane', '-p', '-e', '-S', '-2000']
     args += [';', 'display-message', '-p',
-             tag + ' #{pane_id} #{cursor_x} #{cursor_y} #{alternate_on}']
+             tag + ' #{session_name}|#{pane_id}|#{pane_tty}|#{pane_pid}|#{session_created}|'
+             '#{MOSSLAB_LANE}|#{MOSSLAB_SHELL}|#{MOSSLAB_WECHAT}|#{cursor_x}|#{cursor_y}|'
+             '#{alternate_on}#{cursor_flag}#{keypad_cursor_flag}#{keypad_flag}'
+             '#{mouse_standard_flag}#{mouse_button_flag}#{mouse_all_flag}#{mouse_sgr_flag}|'
+             '#{pane_private_modes}']
     marker = tag.encode()
     hexkeys = tuple(b'%02x' % i for i in range(256))
     escapes = re.compile(rb'\\([0-3][0-7][0-7])')
@@ -57,7 +133,6 @@ def run_tmux_control(tmux, name, argv=None):
     def unescape(match):
         return bytes([int(match[1], 8)])
 
-    # Bound memory even if the pane or a reconnect snapshot is very large.
     # tmux has already answered DA and position requests. Feeding them to
     # xterm as well would send a second response to the next prompt.
     queries = re.compile(rb'\x1b\[(?:>?0?c|[56]n|1[45689]t|>0?q)')
@@ -74,6 +149,10 @@ def run_tmux_control(tmux, name, argv=None):
     tty.setraw(0, termios.TCSANOW)
     client = None
     try:
+        if argv is None:
+            expected_instance = _tmux_check_attach(tmux, name, expected_instance)
+        else:
+            _tmux_socket(name, creating=True)
         client = subprocess.Popen(args, bufsize=0, stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         rx, tx = client.stdout.fileno(), client.stdin.fileno()
@@ -88,7 +167,7 @@ def run_tmux_control(tmux, name, argv=None):
             reads = [rx]
             if pane and len(commands) < 65536:
                 reads.append(0)
-            readable, writable, _ = select.select(reads, [tx] if commands else [], [], .15)
+            readable, writable, _ = select.select(reads, [tx] if commands else [], [], .1)
             if rx in readable:
                 data = os.read(rx, 65536)
                 if not data:
@@ -104,17 +183,22 @@ def run_tmux_control(tmux, name, argv=None):
                     line = bytes(buf)
                     if not pane:
                         if line.startswith(marker + b' '):
-                            _, pane, col, row, alternate = line.split()
-                            if not re.fullmatch(rb'%[0-9]+', pane):
-                                raise ValueError
+                            info, col, row, alt, modes = _tmux_hello(
+                                line[len(marker) + 1:], name, expected_instance)
+                            pane = info['pane'].encode()
                             if capture:
-                                # Skip metadata and the capture command's guards.
+                                # The capture end and following metadata begin.
                                 history.pop()
                                 history.pop()
-                                if alternate == b'1':
+                                if alt:
                                     write(b'\x1b[?1049h')
-                                write(_tmux_snapshot(history, int(col), int(row)))
+                                write(_tmux_snapshot(history, col, row))
+                                write(modes)
                                 history.clear()
+                            if ready_fd is not None:
+                                os.write(ready_fd, json.dumps(info).encode() + b'\n')
+                                os.close(ready_fd)
+                                ready_fd = None
                         elif line == marker + b'-snapshot':
                             capture = True
                         elif capture:
@@ -143,10 +227,12 @@ def run_tmux_control(tmux, name, argv=None):
                 commands += b'send-keys -H -t ' + pane + b' ' + b' '.join(hexkeys[n] for n in keys) + b'\n'
             if tx in writable:
                 del commands[:os.write(tx, commands)]
-    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         write('\r\nMossTerm: 无法新建或接回持久终端，请在会话中心核对状态。\r\n'.encode())
         return 1
     finally:
+        if ready_fd is not None:
+            os.close(ready_fd)
         if client is not None:
             client.stdin.close()
             client.stdout.close()

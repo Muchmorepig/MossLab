@@ -10,7 +10,7 @@ from unittest.mock import patch
 import test_persistent_pty as fixture
 
 ROOT = Path(__file__).resolve().parents[1]
-PROBE = Path(__file__).with_name("control_prototype.py")
+PROBE = ROOT / "mosslab/tmux_control.py"
 XTERM = r"""
 const {Terminal}=require(process.argv[1]);
 const terminal=new Terminal({scrollback:50000,cols:120,rows:32});
@@ -29,7 +29,7 @@ def prototype():
             slot = config["slot"]
             name = tmux_name(slot, 0)
             os.environ.update(MOSSLAB_PROJECT_ROOT=os.getcwd(), MOSSLAB_SLOT=slot,
-                              MOSSLAB_LANE="0", MOSSLAB_SHELL="1")
+                              MOSSLAB_LANE="0", MOSSLAB_SHELL="1", MOSSLAB_WECHAT="0")
             tmux = os.path.abspath(shutil.which("tmux"))
             mask = prepare_tmux()
             command = ["/bin/sh", "-c", 'umask "$1"; shift; exec "$@"', "sh", f"{mask:04o}", shell, "-i"]
