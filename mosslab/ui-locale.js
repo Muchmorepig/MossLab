@@ -71,6 +71,7 @@ window.mossLocale = (() => {
     '拖动调整目录，双击复位':'Drag to resize the outline, double-click to reset',
     '跟随主题':'Use theme',
     '下载原文件':'Download original',
+    '展开或收起根目录':'Toggle root folder',
     '界面语言 / Language':'Interface language',
     '放弃以下脚本中未保存的改动？':'Discard unsaved changes to these scripts?',
     '设置已保存。':'Settings saved.',

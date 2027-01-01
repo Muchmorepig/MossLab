@@ -203,6 +203,7 @@ window.MossWorkbench=(()=>{
       const label=window.mtDock?.maximized?'终端全屏':modes.get(ratio)||ratio+' ∶ '+(100-ratio);
       caption.textContent=name(label);
       for(const b of menu.querySelectorAll('[data-ratio]'))b.setAttribute('aria-pressed',String(+b.dataset.ratio===ratio));
+      max.hidden=!window.mtDock?.hasFiles()||!frame.querySelector('.term-surface .xterm');
       max.textContent=name(window.mtDock?.maximized?'恢复文稿':'最大化终端');
       max.setAttribute('aria-label',max.title=max.textContent);
       size.textContent=device.readerSize+' px';dec.disabled=device.readerSize<=13;inc.disabled=device.readerSize>=24;
@@ -241,8 +242,9 @@ window.MossWorkbench=(()=>{
   }
   function resetWidths(){
     if(!binding)return;
-    window.mossTerm.resetTreeWidth();
-    return geometry({outlineWidth:null});
+    // A linked project can open this setting before mounting its file tree.
+    const mounted=window.mossTerm.resetTreeWidth();
+    return geometry(mounted?{outlineWidth:null}:{width:null,outlineWidth:null});
   }
   return {get,update,bind,unbind,controls,mirror,filename,outlineGrip,resetWidths,refresh:()=>syncControls()};
 })();

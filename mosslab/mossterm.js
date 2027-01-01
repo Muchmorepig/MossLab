@@ -576,6 +576,18 @@ function mosstermSidebar(frame,command){
   const files=$('projectFiles'), list=$('tree'), menu=$('mtFileMenu'), button=$('mtTree');
   list.before($('mtFileTools').content);
   const close=$('mtTreeDone');
+  // The location is also the root label until a subdirectory is selected.
+  // Preserve the real details element, its lazy loader and the path dialog.
+  const rootToggle=document.createElement('button');
+  rootToggle.id='mtRootToggle';rootToggle.type='button';
+  rootToggle.setAttribute('aria-controls','tree');
+  rootToggle.setAttribute('aria-label',rootToggle.title='展开或收起根目录');
+  const rootFolder=()=>list.querySelector(':scope > details');
+  function syncRoot(){
+    rootToggle.setAttribute('aria-expanded',String(!!rootFolder()?.open));
+  }
+  rootToggle.onclick=()=>rootFolder()?.querySelector('summary')?.click();
+  list.addEventListener('toggle',e=>{if(e.target.parentNode===list)syncRoot()},true);
   const grip=$('mtGrip'), shade=$('mtShade'), follow=$('mtFollow'), note=$('mtTreeNote');
   let ctx, writes=Promise.resolve(), locating=0, hideTimer, followTimer;
   function message(text=''){
@@ -851,6 +863,7 @@ function mosstermSidebar(frame,command){
     const {id,host,root}=project;
     const state=ctx={doc,win,compact:win.matchMedia('(max-width:760px)'),target:{id,host,root,local_shell:project.local_shell},
       layout:{visible:true,width:null,follow:false,favorites:[]},dirty:{}};
+    $('treeLocation').before(rootToggle);syncRoot();
     message();resize();updateFollow();
     state.compact.addEventListener('change',resize);
     doc.addEventListener('keydown',shortcut,true);
@@ -867,11 +880,12 @@ function mosstermSidebar(frame,command){
     });
   }
   function unmount(){
+    rootToggle.remove();
     ++locating;clearTimeout(followTimer);
     if(menu.open)menu.close();
     ctx.compact.removeEventListener('change',resize);
     ctx.doc.removeEventListener('keydown',shortcut,true);
     ctx=null;
   }
-  return {toggle,show,previewPath,mount,unmount,resetWidth(){if(ctx)setWidth(null,true)}};
+  return {toggle,show,previewPath,mount,unmount,resetWidth(){if(!ctx)return false;setWidth(null,true);return true}};
 }

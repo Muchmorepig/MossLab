@@ -352,6 +352,10 @@ window.mtDock=(()=>{
       }
       restoring=true;
       model=createMossLayout(deck,ratio);
+      // An explicit setting can be changed from MossLab while the dock is
+      // closed. Reapply only to the document/terminal row, never a free split.
+      const row=model.rowSplit();
+      if(row&&Number.isFinite(saved.workRatio))row.ratio=ratio;
       if(prior){
         const live=sessions().map(s=>s.id);
         // Keep saved document groups. A PTY closed in MossLab stays closed;

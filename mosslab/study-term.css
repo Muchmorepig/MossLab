@@ -76,6 +76,20 @@
   color:var(--study-accent);background:var(--mt-study-tint)
 }
 #mtWorkspace.mt-unified #server .files-head {min-height:41px;padding-inline:4px}
+#mtWorkspace.mt-unified #server #mtRootToggle {
+  display:none;flex:none;width:22px;height:28px;align-items:center;justify-content:center;
+  padding:0;color:var(--study-muted);border:0;border-radius:5px;background:transparent
+}
+#mtWorkspace.mt-unified #projectFiles:has(#treeLocation[data-tree-root]:not([hidden])) {
+  & #mtRootToggle {display:flex}
+  & #mtRootToggle:hover {background:var(--mt-study-tint);color:var(--study-accent)}
+  & #mtRootToggle::before {
+    content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)
+  }
+  & #mtRootToggle[aria-expanded=true]::before {transform:translateY(-2px) rotate(45deg)}
+  & #treeLocation {padding-inline-start:0}
+  & #tree > details > summary {display:none}
+}
 #mtWorkspace.mt-unified #server #treeFolder {font:600 14px/1.4 var(--study-sans)}
 #mtWorkspace.mt-unified #server #tree {padding-block:8px}
 #mtWorkspace.mt-unified #server :is(.remote-open,summary,.leaf) {

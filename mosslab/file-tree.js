@@ -38,6 +38,7 @@ function locationText(project, names, parts=[]){
   $('treeParent').firstElementChild.textContent=path.slice(0,split);
   $('treeFolder').textContent=path.slice(split);
   button.hidden=false;
+  button.toggleAttribute('data-tree-root',!names.length&&!project.nas);
   button.disabled=!window.remoteFiles;
   button.title=$('treeHost').textContent+' · '+path+(button.disabled?'':'\n查看并复制路径');
   button.setAttribute('aria-label',(button.disabled?'当前目录 ':'查看当前目录路径 ')+path);
