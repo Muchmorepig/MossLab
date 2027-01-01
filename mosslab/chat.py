@@ -62,7 +62,12 @@ def payload(obj, field, stream=False):
         if total > 120000:
             raise ValueError("对话内容超过 12 万字符，请减少附带的资料")
         messages.append({"role": item["role"], "content": item["content"]})
-    return json.dumps({"model": model, "messages": messages, "stream": stream}).encode()
+    body = {"model": model, "messages": messages, "stream": stream}
+    # Only the fixed, local agenda endpoint opts into Ollama JSON mode.
+    if (not stream and obj.get("agenda_json") is True and obj.get("provider") == "ollama"
+            and obj.get("base_url") == "http://127.0.0.1:11434"):
+        body["format"] = "json"
+    return json.dumps(body).encode()
 
 
 def check_status(status):
@@ -97,7 +102,7 @@ def extract(data, ollama, listing):
                 name = item.get("name" if ollama else "id")
                 if not isinstance(name, str) or not name.strip() or not name.isprintable() or len(name) > 256:
                     continue
-                if ollama and (item.get("remote_host") or name.endswith(":cloud")):
+                if ollama and (item.get("remote_host") or item.get("remote_model") or name.endswith(":cloud")):
                     continue
                 models.append(name)
             return {"models": models}

@@ -761,5 +761,18 @@ const projectChat = (() => {
     historyLimit=limit;
     if(session)update(session);
   }
-  return {open,leave,sourceSaved,appendExcerpt,restore:replies.resize,setModel,setHistory,checkBase};
+  // Keep credentials inside the selected connection. A one-off agenda request
+  // has no access to chat history, personal context or the conversation store.
+  function agendaModel(project){
+    if(!session || session.project!==project || session.loading || !session.config)return null;
+    const {provider,base_url,model,service_id,label}=session.config;
+    return Object.freeze({provider,base_url,model,service_id,label:label||model});
+  }
+  function agendaComplete(project,approved,messages,signal){
+    const c=agendaModel(project);
+    if(!c || channel(c)!==channel(approved))throw Error('课题或模型已切换，请重新确认发送范围。');
+    return window.mossSettings?window.mossSettings.complete(c,messages,signal):
+      relay('complete',{...c,messages,api_key:keys.get(credential(project,c))||'',stream:false},signal);
+  }
+  return {open,leave,sourceSaved,appendExcerpt,restore:replies.resize,setModel,setHistory,checkBase,agendaModel,agendaComplete};
 })();

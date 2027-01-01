@@ -43,6 +43,11 @@ jobs:
           python tests/experience_smoke.py
           python tests/experience_smoke.py --python
           node --test tests/experience-core.test.js tests/experience-chat.test.js
+      - name: Check research agenda, source boundaries and model consent
+        run: |
+          python tests/agenda_smoke.py
+          python tests/agenda_smoke.py --python
+          node --test tests/agenda-core.test.js tests/agenda-model.test.js tests/agenda-state.test.js
       - name: Check local project folders, memory and recovery
         run: python tests/storage_smoke.py
       - name: Check Python compatibility for project archives
@@ -68,6 +73,10 @@ jobs:
           "$RUNNER_TEMP/tree-browser/bin/python" tests/evidence_reviews_browser.py --python
           "$RUNNER_TEMP/tree-browser/bin/python" tests/experience_browser.py
           "$RUNNER_TEMP/tree-browser/bin/python" tests/experience_browser.py --python
+          "$RUNNER_TEMP/tree-browser/bin/python" tests/agenda_browser.py
+          "$RUNNER_TEMP/tree-browser/bin/python" tests/agenda_browser.py --python
+          "$RUNNER_TEMP/tree-browser/bin/python" tests/agenda_schedule.py
+          "$RUNNER_TEMP/tree-browser/bin/python" tests/agenda_schedule.py --python
           "$RUNNER_TEMP/tree-browser/bin/python" tests/tree_browser.py
       - name: Keep the project overview fixture for visual review
         if: runner.os == 'Linux' && always() && github.event_name == 'pull_request'
@@ -104,6 +113,8 @@ jobs:
           & $python tests/evidence_reviews_browser.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $python tests/experience_browser.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $python tests/agenda_browser.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $python tests/windows_tree.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

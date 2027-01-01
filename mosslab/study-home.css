@@ -42,7 +42,7 @@
       position:relative;justify-content:center;gap:0;min-height:40px;font-size:0;padding-inline:0;
     }
     & #projectSidebar button svg {width:18px;height:18px}
-    & #projectSidebar :is(#pendingCount,#lessonCount) {
+    & #projectSidebar :is(#pendingCount,#lessonCount,#agendaCount) {
       position:absolute;right:1px;top:1px;font-size:10px;line-height:14px;padding-inline:3px;
       color:var(--paper);background:var(--accent);border-radius:7px;
     }
