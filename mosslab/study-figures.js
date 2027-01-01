@@ -202,6 +202,11 @@ window.studyFigures=(()=>{
       return values.filter(v=>typeof v.key==='string' && typeof v.src==='string' && v.src.length<=240000 && /^data:image\/jpeg;base64,[\w+/=]+$/.test(v.src)).slice(0,8);
     }catch{return []}
   }
+  function thumbURL(pin){
+    // The native CSP allows revocable blob URLs rather than data: images.
+    const pixels=Uint8Array.from(atob(pin.src.split(',')[1]),c=>c.charCodeAt(0));
+    return URL.createObjectURL(new Blob([pixels],{type:'image/jpeg'}));
+  }
   function remember(r,pixels){
     const values=saved().filter(v=>v.key!==key(r));
     if(pixels){
@@ -224,7 +229,7 @@ window.studyFigures=(()=>{
     session=null;
     s.close?.();s.primary?.dispose();s.root.replaceChildren();
   }
-  function mount(root,record){
+  function mount(root,record,comparisonDone){
     if(session?.root===root && session.record===record && root.firstChild)return;
     dispose();
     root.replaceChildren();
@@ -258,7 +263,10 @@ window.studyFigures=(()=>{
       const close=()=>{
         if(s.close!==close)return;
         s.close=null;secondary?.dispose();dialog.remove();
-        if(current())root.append(s.primary.card);
+        if(current()){
+          if(comparisonDone){dispose();comparisonDone()}
+          else root.append(s.primary.card);
+        }
       };
       dialog.onclose=close;s.close=close;dialog.showModal();
     }
@@ -313,9 +321,7 @@ window.studyFigures=(()=>{
           !supports(r)?tr('该格式可在来源记录中查看。','Open the source record for this format.'):
           tr('按需读取原文件，打开课题时不会自动访问目录。','The source file is read only when you request it.');
         if(pinned){
-          // The native CSP permits blob images but never data: sources.
-          const pixels=Uint8Array.from(atob(pinned.src.split(',')[1]),c=>c.charCodeAt(0));
-          const url=URL.createObjectURL(new Blob([pixels],{type:'image/jpeg'}));
+          const url=thumbURL(pinned);
           release=()=>URL.revokeObjectURL(url);
           const thumb=node('img');thumb.alt=title(r);thumb.src=url;stage.append(thumb);
           status.textContent=tr('本机缩略图 · 未核对当前文件','Local thumbnail · current file not checked')+(readable?'':' · '+reason);
@@ -418,6 +424,93 @@ window.studyFigures=(()=>{
       return {card,dispose(){stop();card.remove()}};
     }
     s.primary=panel(record);root.append(s.primary.card);
+    if(comparisonDone)show(true);
   }
-  return {mount,dispose,supports};
+
+  // Keep the album metadata-only until the user chooses a file. Thumbnail
+  // URLs and any comparison session belong to this one album view.
+  function gallery(host,{openDesk}){
+    const project=active, gen=epoch, staging=node('div'), urls=[];
+    const album=node('div','','sf-album'), bar=node('div','','sf-bar');
+    const grid=node('div','','sf-album-grid'), filter=node('input'), hint=node('div','','sf-note');
+    let closed=false;
+    const live=()=>!closed && project===active && gen===epoch;
+    const results=()=>window.resultBook.latest().filter(r=>r.project===project);
+    const clear=()=>{for(const url of urls.splice(0))URL.revokeObjectURL(url)};
+    const release=()=>{
+      closed=true;clear();
+      if(session?.root===staging)dispose();
+      album.remove();
+    };
+    const refresh=button(tr('刷新','Refresh'),async()=>{
+      if(!live())return;
+      refresh.disabled=true;
+      try{await window.resultBook.refresh()}
+      finally{if(live()){refresh.disabled=false;render()}}
+    },'sf-refresh');
+    bar.append(node('h2',tr('成果图册','Figure gallery')),refresh,
+      button(tr('全部记录','All records'),()=>{if(live())$('allResults').click()},'sf-records'),
+      button(tr('登记结果','Register result'),()=>{if(live())$('newResult').click()},'sf-register'));
+    filter.type='search';filter.placeholder=tr('搜索文件或研究问题','Search files or research questions');
+    filter.setAttribute('aria-label',filter.placeholder);filter.oninput=render;
+    hint.setAttribute('role','status');
+    const tools=node('div','','sf-bar');tools.append(hint,filter);
+    album.append(bar,tools,grid);host.replaceChildren(album);
+    function render(){
+      if(!live())return;
+      clear();grid.replaceChildren();
+      const records=results(), needle=(filter.value||'').trim().toLowerCase();
+      const items=records.filter(r=>[r.path,r.question].some(v=>v?.toLowerCase().includes(needle)));
+      const available=records.filter(r=>r.bound && supports(r)).length;
+      const pins=window.remoteFiles?.authorized?saved():[];
+      hint.textContent=tr('每个文件仅展示最新记录。缩略图来自本机，未核对当前文件。','Latest records only. Saved thumbnails have not been rechecked against current files.');
+      filter.hidden=!records.length;
+      if(!items.length){
+        grid.append(node('p',!records.length?
+          tr('登记一张图或一份数据表，即可在这里回看。','Register a figure or data table to see it here.'):
+          tr('没有符合条件的结果。','No matching results.'),'sf-placeholder'));
+      }
+      for(const r of items){
+        const entry=node('article','','sf-entry');
+        const tile=button('',()=>{if(live())openDesk(r)},'sf-tile');
+        const frame=node('span','','sf-frame');
+        const thumbnail=pins.find(p=>p.key===key(r));
+        if(thumbnail){
+          const url=thumbURL(thumbnail);
+          const img=node('img');img.src=url;img.alt=tr('本机缩略图','Saved thumbnail');
+          urls.push(url);frame.append(img);
+        }else{
+          const format=filename(r).includes('.')?ext(r):'';
+          frame.append(node('span',/^[a-z0-9]{1,8}$/.test(format)?format.toUpperCase():'FILE','sf-format'));
+        }
+        const name=node('strong',filename(r),'sf-album-name'), desc=node('span',r.question||tr('待归类','Unassigned'),'sf-question');
+        name.translate=false;desc.translate=false;
+        const info=node('span','','sf-bar');info.append(name,node('span','v'+r.version,'sf-note'));
+        tile.title=r.path;
+        tile.setAttribute('aria-label',tr('在研究桌面打开 ','Open in research desk ')+title(r));
+        tile.append(frame,info,desc);
+        const actions=node('div','','sf-bar');
+        const status=!r.bound?tr('目录已变更','Unlinked'):r.location.local?tr('本机','Local'):r.location.nas?'NAS':'SSH';
+        actions.append(node('span',status,'sf-note'));
+        if(available>1 && supports(r) && r.bound){
+          const compare=button(tr('并排对照','Compare'),()=>{
+            if(!live())return;
+            mount(staging,r,()=>{
+              if(!live())return;
+              render();
+              grid.querySelectorAll('.sf-tile')[items.indexOf(r)]?.focus({preventScroll:true});
+            });
+          },'sf-compare');
+          actions.append(compare);
+        }
+        const source=button(tr('查看来源','Source'),()=>{
+          if(live())window.resultBook.showRecord(r,source);
+        },'sf-source');
+        actions.append(source);entry.append(tile,actions);grid.append(entry);
+      }
+    }
+    render();
+    return release;
+  }
+  return {mount,dispose,supports,gallery};
 })();

@@ -94,7 +94,13 @@ def check_results(page, project):
 
         home.click()
         expect(get("#recentResults")).to_contain_text(question)
+        expect(get("#focusTitle")).to_have_text(question)
         check_figure(page)
+        get("#studyGallery").click()
+        tile = get("#projectGallery .sf-tile").filter(has_text=csv.name)
+        tile.click()
+        expect(get("#studyDesk .sf-name")).to_contain_text(csv.name)
+        get("#studyDesk .sd-back").click()
         expect(get("#agendaList")).to_contain_text(question)
         get("#agendaList .agenda-row").filter(has_text=question).click()
         expect(get("#resultDetail")).to_contain_text(csv.name)

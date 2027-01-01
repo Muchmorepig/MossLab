@@ -2,7 +2,7 @@
 
 const projectHome=(()=>{
   const {kinds,eligible,extract,grounded,key,compose}=ProjectSuggestions;
-  const views={summary:'projectSummary',memory:'memory',review:'projectReview',lessons:'projectLessons',history:'projectHistory',edit:'briefForm'};
+  const views={summary:'projectSummary',gallery:'projectGallery',memory:'memory',review:'projectReview',lessons:'projectLessons',history:'projectHistory',edit:'briefForm'};
   const tabs=[...$('projectTabs').querySelectorAll('[role=tab]')];
   const initials=()=>({schema:1,enabled:true,suggestions:[],notes:[],handled:[]});
   const formatDate=new Intl.DateTimeFormat('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',year:'numeric'});
@@ -51,6 +51,8 @@ const projectHome=(()=>{
     }
     toggleMenu(false,narrow.matches&&sidebar.contains(document.activeElement));
     if(next==='summary')summary();
+    if(next==='gallery')gallery();
+    if(next==='history')judgments();
     if(requested==='lessons')window.experience.show();
     if(requested==='review')window.evidenceReviews?.section(section,data.suggestions.length);
   }
@@ -123,7 +125,27 @@ const projectHome=(()=>{
     const heading=[...$('savedIdeas').querySelectorAll('h3')].find(h=>h.textContent===question);
     if(heading){heading.tabIndex=-1;heading.focus();heading.scrollIntoView({block:'center'})}
   }
-  let primaryResult=null,figureKey='',inDesk=false,homeScroll=0;
+  let primaryResult=null,figureKey='',inDesk=false,homeScroll=0,clearGallery;
+  function gallery(){
+    clearGallery?.();
+    clearGallery=window.studyFigures.gallery($('projectGallery'),{
+      openDesk:result=>enterDesk('notes',{result})
+    });
+  }
+  function judgments(){
+    const list=$('studyJudgments');
+    list.replaceChildren();
+    for(const review of (window.evidenceReviews?.records()||[]).slice(0,4)){
+      const b=btn('',()=>window.evidenceReviews.revisit(review));
+      b.translate=false;
+      b.append(textNode('small',date(review.created)),textNode('strong',review.title),
+        textNode('span',review.opinion||review.reason));
+      list.append(b);
+    }
+    if(!list.childElementCount)stat('studyJudgments','保存复评后，在这里回看判断与依据。');
+  }
+  $('studyReview').onclick=()=>show('review','reviews');
+  $('studyReviewFigures').onclick=()=>show('gallery');
   function clearFigure(){
     if(!figureKey)return;
     window.studyFigures.dispose();
@@ -131,6 +153,7 @@ const projectHome=(()=>{
     figureKey='';
   }
   function closeDesk(){
+    clearGallery?.();clearGallery=null;
     clearFigure();
     if(!inDesk)return;
     window.studyDesk.hide();
@@ -144,7 +167,7 @@ const projectHome=(()=>{
   function openTerm(){
     if(!window.mossTerm?.openProjectWorkspace?.())choosePanel('terminal');
   }
-  function enterDesk(tab='notes'){
+  function enterDesk(tab='notes',{result,docId,noteId}={}){
     if(!active)return;
     if(view!=='summary')show('summary');
     if(!inDesk)homeScroll=$('projectSummary').scrollTop;
@@ -155,7 +178,8 @@ const projectHome=(()=>{
     $('studyDesk').hidden=false;
     $('studyGo').setAttribute('aria-current','page');
     $('projectSummary').scrollTop=0;
-    window.studyDesk.show({host:$('studyDesk'),project:active,result:primaryResult,tab,
+    window.studyDesk.show({host:$('studyDesk'),project:active,result:result||primaryResult,tab,docId,noteId,
+      selectResult:!!result,question:focusQuestion,
       openTerm:$('terminalTab').hidden?null:openTerm,
       onBack:()=>{show('summary');$('studyContinue').focus({preventScroll:true})}});
   }
@@ -164,7 +188,6 @@ const projectHome=(()=>{
   $('studyNotes').onclick=()=>enterDesk('notes');
   $('studyPapers').onclick=()=>enterDesk('papers');
   $('studyHistory').onclick=()=>show('history');
-  $('studyGallery').onclick=()=>{toggleMenu(false);$('allResults').click()};
   $('studyRegister').onclick=()=>$('newResult').click();
   $('studyTheme').hidden=!window.mossThemeCenter;
   $('studyTheme').onclick=()=>window.mossThemeCenter?.open(document);
@@ -181,9 +204,36 @@ const projectHome=(()=>{
   }
   $('studyFocus').onclick=()=>setFocus(!$('desk').classList.contains('study-focus'));
   document.addEventListener('keydown',e=>{
-    if(e.key==='Escape'&&!e.defaultPrevented&&!document.querySelector('dialog[open]')&&
-        !$('overview').hidden && $('desk').classList.contains('study-focus'))setFocus(false);
+    if($('desk').hidden||$('overview').hidden||e.defaultPrevented||e.isComposing||
+       (window.mossTerm?.mounted&&!window.mossTerm.floating)||document.querySelector('dialog[open]'))return;
+    if(e.key==='Escape'&&$('desk').classList.contains('study-focus'))setFocus(false);
+    if(e.target.closest('textarea,input,select,[contenteditable],.xterm')||e.repeat)return;
+    const key=window.mossKeys?.action(e);
+    const control=key==='terminalTreeQuick'?$('studyRail'):key==='terminalFocus'?$('studyFocus'):null;
+    if(control?.offsetWidth){e.preventDefault();control.click()}
   });
+  const spec=$('studySpec');
+  $('studyLanguage').onclick=()=>{
+    toggleMenu(false,narrow.matches);
+    stat('studyTypeTitle',currentProject().name);
+    $('studyAppearance').hidden=$('studyTheme').hidden;
+    spec.classList.toggle('with-scene',$('desk').classList.contains('mt-with-forest')&&$('desk').classList.contains('mt-shared-bg'));
+    spec.style.setProperty('--mt-wall-strength',$('desk').style.getPropertyValue('--mt-wall-strength'));
+    spec.showModal();
+    for(const sample of spec.querySelectorAll('[data-swatch]')){
+      const ink=sample.querySelector('i')||document.createElement('i');
+      const hex=sample.querySelector('small')||document.createElement('small');
+      ink.style.background='var(--study-'+sample.dataset.swatch+')';
+      sample.prepend(ink);sample.append(hex);
+      const ctx=document.createElement('canvas').getContext('2d');
+      ctx.fillStyle=getComputedStyle(ink).backgroundColor;
+      ctx.fillRect(0,0,1,1);
+      hex.textContent='#'+[...ctx.getImageData(0,0,1,1).data.slice(0,3)].map(n=>n.toString(16).padStart(2,'0')).join('');
+    }
+  };
+  $('studyAppearance').onclick=()=>{spec.close();$('studyTheme').click()};
+  $('studyKeys').onclick=()=>{spec.close();$('deskShortcuts').click()};
+  let focusQuestion='';
   function focusCard(label,version,title,text,action,open){
     stat('focusLabel',label);stat('focusVersion',version);
     stat('focusTitle',title);$('focusTitle').title=title;
@@ -221,10 +271,10 @@ const projectHome=(()=>{
     }
     if(!events.length)list.append(btn('记录研究方向与计划',()=>$('editProjectBrief').click()));
   }
-  function preview(results){
+  function previewFigure(results){
     primaryResult=results.find(r=>window.studyFigures?.supports(r))||results[0]||null;
     if(inDesk||view!=='summary')return;
-    const host=$('studyFigure'),supported=window.studyFigures?.supports(primaryResult);
+    const host=$('studyFigure'),supported=!!primaryResult;
     const next=supported?JSON.stringify([primaryResult.project,primaryResult.id,primaryResult.version,
       primaryResult.path,primaryResult.bound,primaryResult.fingerprint]):'';
     host.hidden=!next;$('studyEmpty').hidden=!!next;
@@ -270,7 +320,12 @@ const projectHome=(()=>{
     const recent=questions.values().next().value;
     observation(pending);
     progress(results);
-    preview(results);
+    focusQuestion=recent?.title||plans[0]?.title||brief.direction||'';
+    // A result with no question must never silently replace evidence for a
+    // named question just because it happened to be registered later.
+    const linked=recent && results.some(r=>r.question===recent.title);
+    previewFigure(linked?results.filter(r=>r.question===recent.title):results);
+    if(view==='gallery'&&clearGallery)gallery();
     if(recent){
       focusCard('当前问题',recent.version,recent.title,recent.text,recent.action,recent.open);
     }else if(plans.length){
@@ -424,7 +479,8 @@ const projectHome=(()=>{
     closeDesk();setFocus(false);
     $('studyEvents').replaceChildren();
     $('studySource').onclick=null;
-    primaryResult=null;
+    primaryResult=null;focusQuestion='';
+    $('studyJudgments').replaceChildren();$('studyTypeTitle').textContent='';
     window.evidenceReviews?.leave();
     window.experience.leave();
     window.resultBook.leave();
@@ -739,6 +795,6 @@ const projectHome=(()=>{
     }catch(e){if(task===digest)stat('digestStatus','整理失败。'+e.message)}
     finally{if(task===digest)$('digestChoices').inert=$('digestModel').disabled=$('digestConnect').disabled=$('runDigest').disabled=false}
   };
-  return {open,leave,refresh,show,closeDesk,currentView:()=>view,saved,propose,learn,updateAgenda,editing:()=>$('reviewDialog').open||window.experience.editing(),
+  return {open,leave,refresh,show,closeDesk,enterDesk,judgments,currentView:()=>view,saved,propose,learn,updateAgenda,editing:()=>$('reviewDialog').open||window.experience.editing(),
     notes:()=>data?.notes||[],saveNotes:notes=>write(d=>({...d,notes}))};
 })();

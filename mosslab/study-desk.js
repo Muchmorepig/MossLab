@@ -199,13 +199,14 @@ window.studyDesk=(()=>{
     select.onchange();
   }
 
+  const currentQuestion=s=>s.result?.question||(!s.result&&s.question)||brief.direction||'';
   function discussion(s,pane){
     const tools=node('div','sd-row'), hint=node('small','sd-muted');
     hint.setAttribute('role','status');
     const clearHint=()=>{hint.textContent=''};
     for(const type of ['input','submit'])$('chatForm').addEventListener(type,clearHint,{signal:s.events.signal});
     const insert=action('add',t('插入研究问题','Insert question'),()=>{
-      const input=$('chatInput'),text=s.result?.question||brief.direction;
+      const input=$('chatInput'),text=currentQuestion(s);
       if(!text||!live(s))return;
       if(input.readOnly){hint.textContent=t('对话尚未就绪。','Chat is not ready.');return}
       const addition=(input.value?'\n\n':'')+text;
@@ -223,8 +224,8 @@ window.studyDesk=(()=>{
     const restore=borrow(pane,chat);
     s.release.push(()=>{window.mossSettings?.closeMenu();chat.hidden=true;restore()});
     s.updateQuestion=()=>{
-      insert.hidden=!(s.result?.question||brief.direction);
-      insert.title=s.result?.question||brief.direction||'';
+      insert.hidden=!(currentQuestion(s));
+      insert.title=currentQuestion(s)||'';
     };
     s.updateQuestion();
   }
@@ -253,7 +254,7 @@ window.studyDesk=(()=>{
       figures.replaceChildren();
       const result=s.result;
       s.updateQuestion?.();
-      question.textContent=result?.question||brief.direction||'';
+      question.textContent=currentQuestion(s);
       question.hidden=!question.textContent;
       note.textContent=result?.note||'';
       note.hidden=!note.textContent;
@@ -292,17 +293,17 @@ window.studyDesk=(()=>{
     refresh();
   }
 
-  function show({host,project,result,tab='notes',onBack,openTerm,docId,noteId}){
+  function show({host,project,result,tab='notes',onBack,openTerm,docId,noteId,selectResult,question}){
     const projectId=project?.id??(typeof project==='number'?project:active);
     if(!active||active!==projectId||!host)return;
     // Sidebar jumps are tab changes within the same desk. Keep the current
     // result, plot mode, text selection and reading position intact.
-    if(current&&live(current)&&current.host===host&&current.navigate&&docId==null&&noteId==null){
+    if(current&&live(current)&&current.host===host&&current.navigate&&!selectResult&&docId==null&&noteId==null){
       current.navigate(tab);
       return;
     }
     hide();
-    const s=current={host,project:active,epoch,events:new AbortController(),release:[],result,docId,noteId};
+    const s=current={host,project:active,epoch,events:new AbortController(),release:[],result,docId,noteId,question};
     const banner=node('div','sd-banner'), scene=node('div','study-scene');
     scene.setAttribute('aria-hidden','true');scene.append(node('canvas'));
     const caption=node('div','sd-caption');

@@ -218,6 +218,7 @@ function rememberReply(reply){
 }
 $('memoryText').oninput=editMemory;
 document.addEventListener('keydown',e=>{
+  if(window.mossTerm?.mounted&&!window.mossTerm.floating)return;
   if(e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey ||
      !(e.ctrlKey || e.metaKey) || e.key.toLowerCase()!=='s' ||
      tab!=='overview' || $('memory').hidden || $('desk').hidden || $('terminal').contains(e.target) ||
@@ -359,6 +360,7 @@ async function readDoc(id, phrase=''){
   if(match)match.scrollIntoView({block:'center'});
 }
 document.addEventListener('keydown',e=>{
+  if(window.mossTerm?.mounted&&!window.mossTerm.floating)return;
   const reader=$('reader');
   if(e.key==='Escape' && !e.defaultPrevented && !e.isComposing && reader.open &&
       !reader.hidden && !document.querySelector('dialog:modal') &&
@@ -517,6 +519,7 @@ for(const button of briefToggles){
   };
 }
 document.addEventListener('keydown',e=>{
+  if(window.mossTerm?.mounted&&!window.mossTerm.floating)return;
   if(tab!=='overview'||$('briefForm').hidden||$('desk').hidden||e.defaultPrevented||e.isComposing||
      $('terminal').contains(e.target)||document.querySelector('dialog:modal'))return;
   if(e.key==='Escape'&&$('briefForm').classList.contains('focused')){

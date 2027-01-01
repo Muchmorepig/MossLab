@@ -40,7 +40,7 @@ function harness(){
   const context={window,document:{body,documentElement:{lang:'en'},createElement:t=>new Element(t)},
     localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
     Option:class{},TextDecoder,AbortController,Blob,URL,atob,active:1,epoch:3};
-  runInNewContext(source.replace('return {mount,dispose,supports};','return {mount,dispose,supports,matrix};'),context);
+  runInNewContext(source.replace('return {mount,dispose,supports,gallery};','return {mount,dispose,supports,gallery,matrix};'),context);
   return {root,window,body,api:window.studyFigures,reads,shown,storage,context};
 }
 
@@ -137,4 +137,40 @@ test('thumbnails require an explicit opt-in and exact project and result version
   root.find('sf-thumb').onclick();
   assert.equal(storage.size,0);
   assert.ok(root.find('sf-placeholder'));
+});
+
+test('the gallery uses only latest project records, opens the selected source or desk, and never loads files implicitly',async()=>{
+  const {api,root,body,reads,shown,window}=harness(),opened=[];
+  const records=window.resultBook.latest();
+  records.push({...rec,project:7,path:'another-project.png'});
+  const gallery=api.gallery(root,{openDesk:r=>opened.push(r)});
+  const grid=root.find('sf-album-grid');
+  assert.equal(grid.children.length,2);
+  grid.children[1].find('sf-tile').onclick();
+  grid.children[1].find('sf-source').onclick();
+  assert.equal(shown[0],records[1]);assert.equal(opened[0],records[1]);
+  grid.children[1].find('sf-compare').onclick();
+  assert.equal(body.find('sf-dialog').open,true);
+  assert.equal(reads.length,0);
+  gallery();
+  assert.equal(body.children.length,0);
+  assert.equal(root.children.length,0);
+});
+
+test('gallery restores only the matching pinned thumbnail and refreshes from local records',async()=>{
+  const {api,root,window,reads}=harness();
+  api.mount(root,rec);
+  await root.find('sf-load').onclick();
+  root.find('sf-thumb').onclick();
+  api.dispose();
+  const release=api.gallery(root,{openDesk(){}});
+  const grid=root.find('sf-album-grid');
+  assert.equal(grid.children[0].find('sf-frame').firstChild.tag,'img');
+  assert.ok(grid.children[1].find('sf-format'));
+  window.resultBook.refresh=async()=>{window.resultBook.latest().shift()};
+  await root.find('sf-refresh').onclick();
+  assert.equal(grid.children.length,1);
+  assert.ok(grid.children[0].find('sf-format'));
+  assert.equal(reads.length,1);
+  release();
 });

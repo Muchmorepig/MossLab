@@ -161,6 +161,8 @@ class Handler(BaseHTTPRequestHandler):
                         "/study-term.css",
                         "/study-figures.js",
                         "/study-desk.js",
+                        "/study-search.css",
+                        "/study-search.js",
                         "/workbench.css", "/chat.js", "/chat.css", "/chat-view.js",
                         "/chat-markdown.js", "/keybindings.js", "/shortcuts.js", "/shortcuts.css",
                         "/personal-core.js", "/personal-space.js", "/personal-chat.js", "/personal.css"}

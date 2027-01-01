@@ -69,3 +69,42 @@
 @media (forced-colors:none) and (not (prefers-reduced-transparency:reduce)) {
   #desk.mt-shared-bg.mt-with-forest .study-scene {display:block}
 }
+
+/* The command palette is separate from the existing file search: its data is
+   already present on the project page and does not require server access. */
+#desk .desk-header #studyFind {display:none}
+@media(min-width:960px) {
+  #desk .desk-header #studyFind {display:inline-flex;gap:6px;height:34px;padding-inline:7px}
+  #studyFind kbd {font:12px var(--study-mono);padding:2px 4px;border:1px solid var(--study-line);border-radius:4px}
+}
+@media(max-width:1300px) {#desk #studyFind kbd {display:none}}
+@media(max-width:1200px) {#desk #studyFind span {display:none}}
+#studySpec {
+  width:min(640px,94vw);padding:clamp(18px,3vw,30px);background:var(--study-paper);
+  font:400 14px/1.6 var(--study-sans);color:var(--study-ink);border:1px solid var(--study-line);
+  border-radius:16px;
+}
+#studySpec::backdrop {background:#10231d56;backdrop-filter:blur(4px)}
+#studySpec :is(.spec-heading,.spec-type,.spec-actions) {display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+#studySpec h2 {font:600 22px/1.4 var(--study-serif);margin:0}
+#studySpec h3 {font:600 15px/1.5 var(--study-sans);margin:22px 0 12px}
+#studySpec .spec-heading button {border:0;background:transparent;font-size:21px;padding:2px 8px;color:inherit}
+#studySpec .spec-scene {
+  display:flex;flex-direction:column;align-items:start;isolation:isolate;overflow:hidden;
+  border-radius:11px;margin-top:12px;background:var(--study-rail);position:relative;padding:20px;
+}
+#studySpec .spec-scene strong {font:600 32px/1.4 var(--study-serif);letter-spacing:-.045em}
+#studySpec .spec-scene span {font:500 13px/1.6 var(--study-sans)}
+@media (forced-colors:none) and (not (prefers-reduced-transparency:reduce)) {
+  #studySpec.with-scene .study-scene {display:block;z-index:-1}
+}
+.spec-swatches {display:grid;grid-template-columns:repeat(auto-fit,minmax(76px,1fr));gap:10px}
+.spec-swatches span {display:grid;gap:2px;font-size:13px}
+.spec-swatches i {display:block;height:44px;border:1px solid var(--study-line);border-radius:8px;margin-bottom:4px}
+#studySpec small {font:400 12px/1.6 var(--study-sans);color:var(--study-muted)}
+#studySpec .spec-swatches small,#studySpec code {font-family:var(--study-mono)}
+#studySpec .spec-type {padding-block:9px;border-bottom:1px solid var(--study-line)}
+#studyTypeTitle {font:600 19px/1.5 var(--study-serif);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+#studySpec .spec-actions {margin-top:22px;justify-content:flex-start}
+#studySpec .spec-actions button {padding:7px 14px;border-radius:8px;border:1px solid var(--study-line);background:transparent;color:var(--study-accent)}
+#studySpec .spec-actions .primary {background:var(--study-accent);color:var(--study-paper)}

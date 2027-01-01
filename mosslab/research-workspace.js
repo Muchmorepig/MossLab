@@ -167,6 +167,7 @@ window.researchWorkspace=(()=>{
     persist([note,...rest],'笔记已保存',true);
   };
   document.addEventListener('keydown',e=>{
+    if(window.mossTerm?.mounted&&!window.mossTerm.floating)return;
     if(e.defaultPrevented||e.isComposing||e.shiftKey||e.altKey||!(e.ctrlKey||e.metaKey)||
        e.key.toLowerCase()!=='s'||tab!=='research'||$('desk').hidden||form.hidden||
        $('exploreSaved').hidden||$('reader').open||document.querySelector('dialog:modal'))return;

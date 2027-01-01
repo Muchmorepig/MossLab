@@ -348,6 +348,8 @@ async fn handle(app: App, request: Request) -> Result<Response> {
             "/study-term.css" => Some(("text/css",include_bytes!("../mosslab/study-term.css"))),
             "/study-figures.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/study-figures.js"))),
             "/study-desk.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/study-desk.js"))),
+            "/study-search.css" => Some(("text/css",include_bytes!("../mosslab/study-search.css"))),
+            "/study-search.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/study-search.js"))),
             "/workbench.css" => Some(("text/css",include_bytes!("../mosslab/workbench.css"))),
             "/context-share.js" => Some(("application/javascript; charset=utf-8",include_bytes!("../mosslab/context-share.js"))),
             "/context-share.css" => Some(("text/css",include_bytes!("../mosslab/context-share.css"))),

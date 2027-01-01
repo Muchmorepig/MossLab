@@ -66,7 +66,7 @@ window.evidenceReviews=(()=>{
     try{
       const data=await requestReview({action:'list'});
       if(gen!==epoch||job!==serial)return false;
-      rows=data.reviews;ready=true;
+      rows=data.reviews;ready=true;projectHome.judgments();
       message();hypothesesChanged();related();
       return true;
     }catch(e){
@@ -544,5 +544,8 @@ window.evidenceReviews=(()=>{
       if(visibleState(s))$('erCancelMemory').disabled=s.busy=false;
     }
   };
-  return {open,leave,section,hypothesesChanged,editing,attachResult,fromHypothesis,records:()=>rows};
+  function revisit(review){
+    if(rows.includes(review))enter(reviewKey(review),review);
+  }
+  return {open,leave,section,hypothesesChanged,editing,attachResult,fromHypothesis,revisit,records:()=>rows};
 })();
