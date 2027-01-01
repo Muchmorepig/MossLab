@@ -259,7 +259,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
             PAGE.replacen("<title>", r#"<script src="/term-child.js"></script><title>"#, 1)
         } else { PAGE.to_owned() };
         let mut page = response(StatusCode::OK, "text/html; charset=utf-8", markup.replace("<!--native-settings-->", include_str!("../mosslab/settings.html")).replace(
-            "<!--native-terminal-->", &format!(r#"{}<link rel="stylesheet" href="/remote-files.css"><link rel="stylesheet" href="/settings.css"><link rel="stylesheet" href="/theme.css"><script src="/ui-en.js"></script><script src="/ui-lab-en.js"></script><script src="/ui-locale.js"></script><script src="/settings.js"></script><script src="/markdown-links.js"></script><script src="/file-content.js"></script><link rel="stylesheet" href="/script-editor.css"><script src="/script-editor.js"></script><link rel="stylesheet" href="/preview-window.css"><script src="/preview-window.js"></script><script src="/remote-files.js"></script><link rel="stylesheet" href="/file-search.css"><script src="/file-search.js"></script><script src="/nas.js"></script><link rel="stylesheet" href="/codex-center.css"><script src="/codex-center.js"></script><script src="/history-render.js"></script><script src="/terminal-panes.js"></script><link rel="stylesheet" href="/mossterm.css"><link rel="stylesheet" href="/term-home.css"><script src="/term-landscape.js"></script><script src="/term-home.js"></script><link rel="stylesheet" href="/term-workspace.css"><script src="/term-workspace.js"></script><link rel="stylesheet" href="/term-dock.css"><script src="/term-layout.js"></script><script src="/term-dock.js"></script><script src="/mossterm.js"></script><script src="/terminal.js" data-terminal-limit="{TERMINAL_LIMIT}"></script>"#, include_str!("../mosslab/mossterm.html"))));
+            "<!--native-terminal-->", &format!(r#"{}<link rel="stylesheet" href="/remote-files.css"><link rel="stylesheet" href="/settings.css"><link rel="stylesheet" href="/theme.css"><script src="/ui-en.js"></script><script src="/ui-lab-en.js"></script><script src="/ui-locale.js"></script><script src="/settings.js"></script><script src="/markdown-links.js"></script><script src="/file-content.js"></script><link rel="stylesheet" href="/script-editor.css"><script src="/script-editor.js"></script><link rel="stylesheet" href="/preview-window.css"><script src="/preview-window.js"></script><script src="/remote-files.js"></script><link rel="stylesheet" href="/file-search.css"><script src="/file-search.js"></script><script src="/nas.js"></script><link rel="stylesheet" href="/codex-center.css"><script src="/codex-center.js"></script><script src="/history-render.js"></script><script src="/terminal-panes.js"></script><link rel="stylesheet" href="/mossterm.css"><link rel="stylesheet" href="/term-home.css"><script src="/term-landscape.js"></script><link rel="stylesheet" href="/theme-center.css"><link rel="stylesheet" href="/theme-studio.css"><script src="/theme-studio.js"></script><script src="/theme-center.js"></script><script src="/term-home.js"></script><link rel="stylesheet" href="/term-workspace.css"><script src="/term-workspace.js"></script><link rel="stylesheet" href="/term-dock.css"><script src="/term-layout.js"></script><script src="/term-dock.js"></script><script src="/mossterm.js"></script><script src="/terminal.js" data-terminal-limit="{TERMINAL_LIMIT}"></script>"#, include_str!("../mosslab/mossterm.html"))));
         let csp = page.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap()
             .replace("connect-src 'self'", &format!("connect-src 'self' ws://127.0.0.1:{0} ws://localhost:{0}", app.port));
         // Only the extra, same-origin terminal view can be embedded. The main
@@ -282,6 +282,31 @@ async fn handle(app: App, request: Request) -> Result<Response> {
         let asset: Option<(&str, &'static [u8])> = match path.as_str() {
             "/file-tree.js" => Some(("text/javascript", include_bytes!("../mosslab/file-tree.js"))),
             "/term-child.js" => Some(("text/javascript", include_bytes!("../mosslab/term-child.js"))),
+            "/theme-center.js" => Some(("text/javascript", include_bytes!("../mosslab/theme-center.js"))),
+            "/theme-center.css" => Some(("text/css", include_bytes!("../mosslab/theme-center.css"))),
+            "/theme-studio.js" => Some(("text/javascript", include_bytes!("../mosslab/theme-studio.js"))),
+            "/theme-studio.css" => Some(("text/css", include_bytes!("../mosslab/theme-studio.css"))),
+            "/scenes/aurora-ink.webp" => Some(("image/webp", include_bytes!("../mosslab/scenes/aurora-ink.webp"))),
+            "/scenes/aurora-print.webp" => Some(("image/webp", include_bytes!("../mosslab/scenes/aurora-print.webp"))),
+            "/scenes/bamboo-ink.webp" => Some(("image/webp", include_bytes!("../mosslab/scenes/bamboo-ink.webp"))),
+            "/scenes/bamboo-print.webp" => Some(("image/webp", include_bytes!("../mosslab/scenes/bamboo-print.webp"))),
+            "/scenes/dune-ink.webp" => Some(("image/webp", include_bytes!("../mosslab/scenes/dune-ink.webp"))),
+            "/scenes/dune-print.webp" => Some(("image/webp", include_bytes!("../mosslab/scenes/dune-print.webp"))),
+            "/scenes/fern-ink.webp" => Some(("image/webp", include_bytes!("../mosslab/scenes/fern-ink.webp"))),
+            "/scenes/fern-print.webp" => Some(("image/webp", include_bytes!("../mosslab/scenes/fern-print.webp"))),
+            "/scenes/forest-ink.webp" => Some(("image/webp", include_bytes!("../mosslab/scenes/forest-ink.webp"))),
+            "/scenes/forest-print.webp" => Some(("image/webp", include_bytes!("../mosslab/scenes/forest-print.webp"))),
+            "/scenes/ginkgo-ink.webp" => Some(("image/webp", include_bytes!("../mosslab/scenes/ginkgo-ink.webp"))),
+            "/scenes/ginkgo-print.webp" => Some(("image/webp", include_bytes!("../mosslab/scenes/ginkgo-print.webp"))),
+            "/scenes/moss-ink.webp" => Some(("image/webp", include_bytes!("../mosslab/scenes/moss-ink.webp"))),
+            "/scenes/moss-print.webp" => Some(("image/webp", include_bytes!("../mosslab/scenes/moss-print.webp"))),
+            "/scenes/sea-ink.webp" => Some(("image/webp", include_bytes!("../mosslab/scenes/sea-ink.webp"))),
+            "/scenes/sea-print.webp" => Some(("image/webp", include_bytes!("../mosslab/scenes/sea-print.webp"))),
+            "/scenes/snow-ink.webp" => Some(("image/webp", include_bytes!("../mosslab/scenes/snow-ink.webp"))),
+            "/scenes/snow-print.webp" => Some(("image/webp", include_bytes!("../mosslab/scenes/snow-print.webp"))),
+            "/scenes/stars-day.webp" => Some(("image/webp", include_bytes!("../mosslab/scenes/stars-day.webp"))),
+            "/scenes/stars-ink.webp" => Some(("image/webp", include_bytes!("../mosslab/scenes/stars-ink.webp"))),
+            "/scenes/stars-print.webp" => Some(("image/webp", include_bytes!("../mosslab/scenes/stars-print.webp"))),
             "/term-home.js" => Some(("text/javascript", include_bytes!("../mosslab/term-home.js"))),
             "/term-home.css" => Some(("text/css", include_bytes!("../mosslab/term-home.css"))),
             "/term-workspace.js" => Some(("text/javascript", include_bytes!("../mosslab/term-workspace.js"))),
@@ -355,6 +380,8 @@ async fn handle(app: App, request: Request) -> Result<Response> {
         }
         // A reviewed 64 KiB snapshot may expand when escaped in the local JSON request.
         let limit = match path.as_str() {
+            // Only theme-save can exceed the standard 128 KiB MossTerm limit.
+            "/api/mossterm" => 5 * 1024,
             "/api/remote/save-script" => 2048,
             "/api/remote/context" => 256,
             _ => 128,

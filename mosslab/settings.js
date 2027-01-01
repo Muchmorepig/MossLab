@@ -334,7 +334,9 @@ window.mossSettings = (() => {
 
   const media=matchMedia('(prefers-color-scheme: dark)');
   function applyTheme(){
-    const theme=prefs.theme==='auto'?(media.matches?'dark':'light'):prefs.theme;
+    if(!prefs)return;
+    const scene=window.mossThemeCenter?.resolvedTheme();
+    const theme=scene||(prefs.theme==='auto'?(media.matches?'dark':'light'):prefs.theme);
     if(document.documentElement.dataset.theme===theme)return;
     document.documentElement.dataset.theme=theme;
     window.dispatchEvent(new Event('mossthemechange'));
@@ -353,7 +355,7 @@ window.mossSettings = (() => {
     window.mossKeys.apply(data.shortcuts);
     applyTheme();
     projectChat.setHistory(prefs.history);
-    $('appTheme').value=prefs.theme;
+    $('appTheme').value=window.mossThemeCenter?.following()?'scene':prefs.theme;
     $('navIconsOnly').checked=!!prefs.nav_icons_only;
     document.documentElement.dataset.navIcons=String(!!prefs.nav_icons_only);
     $('chatHistoryLimit').value=prefs.history;
@@ -391,7 +393,14 @@ window.mossSettings = (() => {
     }finally{control.disabled=false}
   }
   $('navIconsOnly').onchange=e=>savePrefs({nav_icons_only:e.target.checked},e.target);
-  $('appTheme').onchange=e=>savePrefs({theme:e.target.value},e.target);
+  $('appTheme').onchange=async e=>{
+    const select=e.target;
+    if(select.value!=='scene'&&!window.mossThemeCenter?.following())return savePrefs({theme:select.value},select);
+    select.disabled=true;
+    try{await window.mossThemeCenter.setTheme(select.value)}
+    catch(err){notice(err.message,true)}
+    finally{select.disabled=false}
+  };
   $('appLanguage').onchange=e=>savePrefs({language:e.target.value},e.target);
   $('chatHistoryLimit').onchange=e=>savePrefs({history:Number(e.target.value)},e.target);
   $('settingsBar').onchange=e=>savePrefs({status_bar:e.target.checked},e.target);
@@ -490,11 +499,11 @@ window.mossSettings = (() => {
     if(!prefs)preferences(data);
     else {
       prefs.theme=data.theme;
-      $('appTheme').value=data.theme;
+      $('appTheme').value=window.mossThemeCenter?.following()?'scene':data.theme;
       applyTheme();
       applyLanguage(data.language);
     }
     return data.theme;
   }
-  return {load,complete,closeMenu,label,syncFigureLayout,saveShortcuts,syncTheme,syncLanguage,openSettings};
+  return {load,complete,closeMenu,label,syncFigureLayout,saveShortcuts,syncTheme,syncLanguage,openSettings,refreshTheme:applyTheme,get preferredTheme(){return prefs?.theme}};
 })();

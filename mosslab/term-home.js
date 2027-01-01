@@ -64,7 +64,8 @@ window.mossTermAppearance = (() => {
       surface.classList.toggle('mt-with-forest',forest && strength.valueAsNumber>0);
       surface.style.setProperty('--mt-wall-strength',String(strength.valueAsNumber/100));
     }
-    landscape?.(mode.value,strength.valueAsNumber);
+    const scene=window.mossThemeCenter?.appearance(mode.value);
+    landscape?.(mode.value,strength.valueAsNumber,scene);
     $('mtNatural').setAttribute('aria-pressed',String(mode.value==='natural'));
     strength.disabled=scope.disabled=pattern.value==='off';
     $('mtScopeHint').hidden=scope.disabled||scope.value==='terminal';
@@ -94,6 +95,7 @@ window.mossTermAppearance = (() => {
     };
   }
   function apply(value) {
+    if(value!==saved)window.mossThemeCenter?.receive(value,draw);
     saved=mtBackdrop(value);
     requestedForest=saved.workspaceForest;
     pattern.value=requestedForest?'forest':saved.background;
@@ -112,7 +114,7 @@ window.mossTermAppearance = (() => {
     ]);
     if (seq!==revision) return;
     if (display.status==='fulfilled') apply(display.value);
-    if (current.status==='fulfilled') theme.value=current.value;
+    if (current.status==='fulfilled') theme.value=window.mossThemeCenter?.following()?'scene':current.value;
   }
   document.addEventListener('DOMContentLoaded',async()=>{
     if (!window.mossTerm) return;
@@ -124,8 +126,12 @@ window.mossTermAppearance = (() => {
     theme.disabled=true;
     notice.textContent='';
     try {
-      await window.mossSettings.syncTheme(theme.value);
-      changed();
+      if(theme.value==='scene'||window.mossThemeCenter?.following()){
+        await window.mossThemeCenter.setTheme(theme.value);
+      }else{
+        await window.mossSettings.syncTheme(theme.value);
+        changed();
+      }
     } catch(error) {
       theme.value=$('appTheme').value;
       notice.textContent=error.message;
@@ -147,6 +153,20 @@ window.mossTermAppearance = (() => {
         }
       }
     });
+  }
+  // Share the serial queue with the older quick controls. No scene change
+  // can overwrite a concurrent workspace layout or launch a connection.
+  function commit(layout) {
+    const seq=++revision;
+    const result=writes.then(async()=>{
+      const data=await window.mossTerm.command('display',null,{layout});
+      if(seq===revision){
+        apply(data);
+        changed();
+      }
+    });
+    writes=result.catch(()=>{});
+    return result;
   }
   strength.oninput=draw;
   scope.onchange=()=>save({backgroundGlobal:scope.value==='workspace'});
@@ -173,7 +193,7 @@ window.mossTermAppearance = (() => {
   $('mtAppearanceClose').onclick=()=>dialog.close();
   $('mtAppearanceButton').onclick=()=>open();
   apply(saved);
-  return {open,reload,attachPreview,get restoreLayout(){return restore.checked}};
+  return {open,reload,attachPreview,commit,get restoreLayout(){return restore.checked}};
 })();
 
 // A browser file selection grants access to one file, never its directory.

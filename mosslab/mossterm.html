@@ -3,7 +3,10 @@
   <div class="mt-launcher">
     <div class="mt-welcome">
       <svg id="mtHills" aria-hidden="true" viewBox="0 0 680 210" preserveAspectRatio="none"></svg>
-      <h1 id="mtBrand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 6 6-6 6M12 18h8"/></svg>MossTerm</h1>
+      <h1 id="mtBrand"><svg class="moss-mark" viewBox="0 0 32 32" aria-hidden="true">
+      <path d="M4 28c3-4 2-6 0-9-2-3-1-7 2-7 1-3 6-2 6 2l-.4 4c3-3 2-5 .5-8-2.3-4 .6-8 4-6 4.3-3.6 8 1.6 4.7 7C25 5 31 7 29 11.1c1.5 3.5-2.8 5.3-6.8 5.1-6.4-.1-8.4 9-15.8 12.6Z"/>
+      <path d="M9 28c5.5-2.5 9-11 15.3-9.3 3.2.8 4.7 3.6 4.7 5.7-5.7 5.6-12.4 1.5-20 3.6Z"/>
+    </svg>MossTerm</h1>
       <div class="mt-actions">
         <div role="group" aria-label="连接方式">
           <button type="button" id="mtSsh" aria-pressed="true" aria-controls="mtForm">
@@ -57,10 +60,11 @@
       <p id="mtError" role="alert"></p>
     </div>
     <div class="mt-foot">
+      <button type="button" id="mtThemes" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3ZM3 17l6-7 6 7 3-3 3 3M17 8a1.4 1.4 0 1 0 0 .1"/></svg>主题中心</button>
       <button type="button" id="mtAppearanceButton" aria-haspopup="dialog">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h1c2 0 3-2 2-3.5S15 14 17 14h1c5 0 4-11-6-11Z"/><path d="M7.2 11h.2m2.9-3.5h.2m4.4.1h.2"/></svg>外观
       </button>
-      <button id="mtNatural" type="button" aria-pressed="false" title="按本机时间自动切换山林光色">
+      <button id="mtNatural" type="button" aria-pressed="false" title="按本机时间自动切换场景光色">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 17h20M6 21h12M6 17a6 6 0 0 1 12 0M12 2v5M3 7l3 3m12 0 3-3"/></svg>自然昼夜
       </button>
       <button id="mtLab" type="button">返回 MossLab</button>
@@ -69,6 +73,7 @@
   <dialog id="mtAppearance" aria-labelledby="mtAppearanceTitle">
     <div class="mt-dialog-heading">
       <h2 id="mtAppearanceTitle">外观</h2>
+      <button id="mtThemeCenterOpen" type="button" aria-haspopup="dialog">主题中心</button>
       <button id="mtAppearanceClose" type="button" aria-label="关闭外观设置">×</button>
     </div>
     <label for="mtLanguage">界面语言 / Language</label>
@@ -79,9 +84,10 @@
     <label for="mtTheme">本机主题</label>
     <select id="mtTheme"></select>
     <small>与 MossLab 共用主题。</small>
-    <label for="mtForestMode">山林光色</label>
+    <label for="mtForestMode">场景光色</label>
     <select id="mtForestMode" aria-describedby="mtForestNote">
       <option value="theme">跟随主题</option>
+      <option value="base">原色</option>
       <option value="natural">自然昼夜</option>
       <option value="dawn">晨雾</option>
       <option value="day">晴昼</option>
@@ -92,7 +98,7 @@
     <label for="mtPattern">工作空间背景</label>
     <select id="mtPattern">
       <option value="off">无</option>
-      <option value="forest">山林 · 与首页同步</option>
+      <option value="forest">场景 · 与首页同步</option>
       <option value="ridge">山脊</option>
       <option value="wave">潮汐</option>
     </select>

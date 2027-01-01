@@ -1,0 +1,116 @@
+/* Scoped to the native dialog, including when rendered in the MossTerm window. */
+#mtThemeStudio {
+  --mts-bg: var(--ml-paper, #fffefa);
+  --mts-tint: var(--ml-soft, #e7efe6);
+  --mts-line: var(--ml-line, #dce4db);
+  --mts-text: var(--ml-ink, #20372f);
+  --mts-muted: var(--ml-muted, #61756c);
+  --mts-accent: var(--ml-accent, #256249);
+  --mts-gap: clamp(14px, 2.4vw, 24px);
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(890px, 96vw);
+  max-width: none;
+  height: fit-content;
+  max-height: 94vh;
+  padding: 0;
+  border: 1px solid var(--mts-line);
+  border-radius: 16px;
+  color: var(--mts-text);
+  background: var(--mts-bg);
+  box-shadow: 0 20px 80px #11241d33;
+  font: 13px/1.5 system-ui, "Microsoft YaHei", sans-serif;
+  overflow: hidden;
+  text-align: start;
+}
+#mtThemeStudio[open] { display: flex; flex-direction: column; }
+#mtThemeStudio::backdrop { background: var(--ml-backdrop, #14262063); }
+#mtThemeStudio, #mtThemeStudio * { box-sizing: border-box; min-width: 0; }
+#mtThemeStudio [hidden] { display: none !important; }
+#mtThemeStudio h2 { margin: 0; color: inherit; font-size: 17px; font-weight: 650; }
+#mtThemeStudio small, #mtThemeStudio p {
+  margin: 0; color: var(--mts-muted); font-size: 12px; line-height: 1.65;
+}
+#mtThemeStudio button, #mtThemeStudio input {
+  margin: 0; color: inherit; font: inherit; box-shadow: none;
+}
+#mtThemeStudio button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 6px 13px; height: auto; min-height: 32px;
+  border-radius: 8px; border: 1px solid var(--mts-line);
+  background: transparent; cursor: pointer; white-space: nowrap;
+}
+#mtThemeStudio :is(button, input):focus-visible { outline: 2px solid var(--mts-accent); outline-offset: 1px; }
+#mtThemeStudio button:disabled { cursor: wait; opacity: .62; }
+#mtThemeStudio button:not(:disabled):hover { background: var(--mts-tint); color: var(--mts-accent); }
+#mtThemeStudio button.mts-icon { border-color: transparent; font-size: 20px; line-height: 1; padding: 0; width: 32px; flex-shrink: 0; }
+#mtThemeStudio .mts-head, #mtThemeStudio .mts-row, #mtThemeStudio .mts-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+#mtThemeStudio .mts-head, #mtThemeStudio .mts-foot { flex: none; padding: 14px var(--mts-gap); }
+#mtThemeStudio .mts-foot { border-top: 1px solid var(--mts-line); }
+#mtThemeStudio .mts-foot small { margin-right: auto; }
+#mtThemeStudio #mtStudioSave {
+  background: var(--ml-primary, #256249); border-color: transparent; color: var(--ml-on-primary, white);
+}
+#mtThemeStudio #mtStudioSave:not(:disabled):hover { background: var(--ml-primary-hover, #184831); }
+#mtThemeStudio .mts-body {
+  display: grid; grid-template-columns: minmax(0, 1.52fr) minmax(295px, 1fr);
+  align-items: start; gap: var(--mts-gap); min-height: 0;
+  padding: 3px var(--mts-gap) var(--mts-gap); overflow: auto; overscroll-behavior: contain;
+}
+#mtThemeStudio .mts-view, #mtThemeStudio .mts-tools { display: grid; gap: 14px; }
+#mtThemeStudio .mts-visual {
+  position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1.58; min-height: 168px;
+  border-radius: 11px; overflow: hidden; background: var(--mts-tint);
+}
+#mtThemeStudio .mts-visual canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+#mtThemeStudio #mtStudioDemo {
+  position: relative; padding: 8px 16px; border-color: #ffffff8c; box-shadow: 0 2px 14px #1730221f;
+  background: #fffffff0; color: #1d3c30; backdrop-filter: blur(12px);
+}
+#mtThemeStudio #mtStudioDemo:hover { background: white; }
+#mtThemeStudio #mtStudioPalette { display: flex; gap: 5px; }
+#mtThemeStudio #mtStudioPalette span {
+  width: 18px; height: 18px; border: 1px solid #7180783b; border-radius: 50%;
+}
+#mtThemeStudio #mtStudioScenes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
+#mtThemeStudio #mtStudioScenes button {
+  width: 100%; display: flex; flex-direction: column; gap: 3px; padding: 3px;
+  font-size: 11px; border-color: transparent; white-space: normal; overflow-wrap: anywhere;
+}
+#mtThemeStudio #mtStudioScenes img { width: 100%; aspect-ratio: 1.85; object-fit: cover; border-radius: 5px; }
+#mtThemeStudio #mtStudioScenes [aria-pressed=true] { border-color: var(--mts-accent); color: var(--mts-accent); }
+#mtThemeStudio .mts-segment {
+  display: flex; gap: 2px; padding: 3px; background: var(--mts-tint); border-radius: 9px;
+}
+#mtThemeStudio .mts-segment button {
+  flex: 1 0 auto; padding: 4px 10px; min-height: 28px; border: 0; color: var(--mts-muted); border-radius: 6px;
+}
+#mtThemeStudio .mts-segment button[aria-pressed=true] {
+  color: var(--mts-accent); background: var(--mts-bg); box-shadow: 0 1px 4px #142f2020; font-weight: 600;
+}
+#mtThemeStudio #mtStudioPick { flex: 1; height: 68px; border: 1px dashed var(--mts-line); color: var(--mts-accent); }
+#mtThemeStudio #mtStudioPick:is(:hover, .mts-over) { border-color: var(--mts-accent); background: var(--mts-tint); }
+#mtThemeStudio #mtStudioPick canvas { width: 48px; height: 32px; border-radius: 5px; }
+#mtThemeStudio label { margin: 0; color: inherit; font: inherit; }
+#mtThemeStudio #mtStudioStrength { flex: 1; width: 80px; padding: 0; accent-color: var(--mts-accent); cursor: pointer; }
+#mtThemeStudio output { width: 4ch; text-align: right; color: var(--mts-muted); font-variant-numeric: tabular-nums; }
+#mtThemeStudio #mtStudioName {
+  margin-top: -7px; width: 100%; height: 36px; padding: 6px 10px;
+  border-radius: 7px; border: 1px solid var(--mts-line); background: var(--mts-bg);
+}
+#mtThemeStudio #mtStudioError { color: var(--ml-error, #a83132); overflow-wrap: anywhere; }
+#mtThemeStudio #mtStudioError:empty { display: none; }
+@media (max-width: 700px) {
+  #mtThemeStudio { width: min(96vw, 465px); }
+  #mtThemeStudio .mts-body { grid-template-columns: 1fr; }
+  #mtThemeStudio .mts-visual { aspect-ratio: 2; }
+  #mtThemeStudio .mts-foot { flex-wrap: wrap; justify-content: end; gap: 6px; padding-block: 10px; }
+  #mtThemeStudio .mts-segment button { padding-inline: 7px; }
+}
+@media (max-width: 420px) {
+  #mtThemeStudio .mts-foot small { flex-basis: 100%; }
+  #mtThemeStudio #mtStudioScenes { grid-template-columns: repeat(3, 1fr); }
+}
