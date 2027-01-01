@@ -70,7 +70,14 @@ def check_browser(url, project_path, tmp):
         for width, height in [(1280, 800), (375, 667), (320, 568)]:
             page.set_viewport_size({"width": width, "height": height})
             group = page.locator(".start").bounding_box()
-            assert abs(group["x"] + group["width"]/2 - width/2) <= 1
+            if "#terminal=" in url and width >= 880:
+                # Desktop launch actions sit on the clear left side of the
+                # illustration. Narrow and compatibility windows stay centred.
+                assert abs(group["x"] - width * .09) <= 1, group
+                assert group["x"] + group["width"] < width * .55, group
+                expect(page.locator("#mtLaunch")).to_be_visible()
+            else:
+                assert abs(group["x"] + group["width"]/2 - width/2) <= 1
             assert abs(group["y"] + group["height"]/2 - height/2) <= 1
             logo = page.locator(".start img").bounding_box()
             actions = page.locator("#createStart").bounding_box()

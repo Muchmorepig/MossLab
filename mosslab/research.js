@@ -3,7 +3,7 @@ const projectStartPanel = document.querySelector('#tabs [aria-current="page"]').
 let active = 0, epoch = 0, tab = projectStartPanel, brief = {}, documents = [], hypotheses = [];
 let projectFolder='', projectMemory='', memoryRevision=0, memoryDirty=false;
 let picked = new Set(), dirty = false, querySerial = 0;
-const panels = [...document.querySelectorAll('#tabs button')];
+const panels = [...document.querySelectorAll('#tabs button[data-panel]')];
 const blankBrief = {direction:'', plan:'', datasets:'', revision:0};
 async function api(action, fields={}, project=active){
   const gen=epoch, data=await request('/api/research/'+action,{...fields,project});
@@ -29,6 +29,7 @@ function submit(form, status, task){
 function choosePanel(section,view){
   if(window.mossTerm?.route(section))return;
   if(section==='overview')projectHome.show(view);
+  else projectHome.closeDesk();
 
   tab=section;
   if ($('reader').open) $('reader').hidden=$('reader').dataset.owner!==section;
@@ -217,6 +218,7 @@ function rememberReply(reply){
 }
 $('memoryText').oninput=editMemory;
 document.addEventListener('keydown',e=>{
+  if(window.mossTerm?.mounted&&!window.mossTerm.floating)return;
   if(e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey ||
      !(e.ctrlKey || e.metaKey) || e.key.toLowerCase()!=='s' ||
      tab!=='overview' || $('memory').hidden || $('desk').hidden || $('terminal').contains(e.target) ||
@@ -358,6 +360,7 @@ async function readDoc(id, phrase=''){
   if(match)match.scrollIntoView({block:'center'});
 }
 document.addEventListener('keydown',e=>{
+  if(window.mossTerm?.mounted&&!window.mossTerm.floating)return;
   const reader=$('reader');
   if(e.key==='Escape' && !e.defaultPrevented && !e.isComposing && reader.open &&
       !reader.hidden && !document.querySelector('dialog:modal') &&
@@ -516,6 +519,7 @@ for(const button of briefToggles){
   };
 }
 document.addEventListener('keydown',e=>{
+  if(window.mossTerm?.mounted&&!window.mossTerm.floating)return;
   if(tab!=='overview'||$('briefForm').hidden||$('desk').hidden||e.defaultPrevented||e.isComposing||
      $('terminal').contains(e.target)||document.querySelector('dialog:modal'))return;
   if(e.key==='Escape'&&$('briefForm').classList.contains('focused')){

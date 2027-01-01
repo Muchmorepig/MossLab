@@ -34,7 +34,7 @@ window.researchWorkspace=(()=>{
     }
     updateState();
   }
-  function edit(note=null,open=true){
+  function edit(note=null,open=true,focus=true){
     editing=note;
     title.value=note?.title||'';
     body.value=note?.body||'';
@@ -44,7 +44,21 @@ window.researchWorkspace=(()=>{
     stat('newNote',open?'返回编辑':'新建笔记');
     stat('noteStatus');
     renderRefs();
-    if(open)title.focus();
+    if(open&&focus)title.focus();
+  }
+  // The desk and the notebook share a single editor and draft. Never open a
+  // stale copy of a saved note or replace an in-progress draft on navigation.
+  function openNote(id=null,focus=true){
+    if(saving)return false;
+    const next=id===null?null:projectHome.notes().find(note=>note.id===id);
+    if(id!==null&&!next)return false;
+    if(!form.hidden&&editing?.id===next?.id){
+      if(focus)body.focus();
+      return true;
+    }
+    if(dirty()&&!confirm('放弃当前草稿并编辑另一份笔记？'))return false;
+    edit(next,true,focus);
+    return true;
   }
   $('newNote').onclick=()=>form.hidden?edit():body.focus();
   $('cancelResearchNote').onclick=()=>{
@@ -72,22 +86,24 @@ window.researchWorkspace=(()=>{
     openResearchTab('exploreSavedTab');
     try{append([...picked])}catch(err){stat('noteStatus',err.message)}
   };
+  function appendSelection(doc,article){
+    const selection=window.getSelection();
+    if(!selection?.toString().trim()||!article.contains(selection.anchorNode)||!article.contains(selection.focusNode)){
+      throw Error('请先在正文中选中一段文字。');
+    }
+    const range=selection.getRangeAt(0),prefix=document.createRange();
+    prefix.setStart(article,0);
+    prefix.setEnd(range.startContainer,range.startOffset);
+    const page=(prefix.toString().match(/^〔第 \d+ 页〕$/gm)||[]).at(-1)||'';
+    const quote=selection.toString().trim().split('\n').map(line=>'> '+line).join('\n');
+    append([doc.id],quote+'\n——《'+doc.title+'》'+page);
+  }
   function offerExcerpt(doc){
     const hint=textNode('span','');
     hint.setAttribute('role','status');
     const button=btn('摘录到笔记',()=>{
-      const selection=window.getSelection(),article=$('readBody');
-      if(!selection?.toString().trim()||!article.contains(selection.anchorNode)||!article.contains(selection.focusNode)){
-        hint.textContent='请先在正文中选中一段文字。';
-        return;
-      }
-      const range=selection.getRangeAt(0),prefix=document.createRange();
-      prefix.setStart(article,0);
-      prefix.setEnd(range.startContainer,range.startOffset);
-      const page=(prefix.toString().match(/^〔第 \d+ 页〕$/gm)||[]).at(-1)||'';
-      const quote=selection.toString().trim().split('\n').map(line=>'> '+line).join('\n');
       try{
-        append([doc.id],quote+'\n——《'+doc.title+'》'+page);
+        appendSelection(doc,$('readBody'));
         $('reader').close();
         if(tab!=='research')choosePanel('research');
         openResearchTab('exploreSavedTab');
@@ -151,6 +167,7 @@ window.researchWorkspace=(()=>{
     persist([note,...rest],'笔记已保存',true);
   };
   document.addEventListener('keydown',e=>{
+    if(window.mossTerm?.mounted&&!window.mossTerm.floating)return;
     if(e.defaultPrevented||e.isComposing||e.shiftKey||e.altKey||!(e.ctrlKey||e.metaKey)||
        e.key.toLowerCase()!=='s'||tab!=='research'||$('desk').hidden||form.hidden||
        $('exploreSaved').hidden||$('reader').open||document.querySelector('dialog:modal'))return;
@@ -177,11 +194,7 @@ window.researchWorkspace=(()=>{
         item.append(link);
       }
       const actions=textNode('div','');
-      actions.append(btn('编辑',()=>{
-        if(editing?.id===note.id){body.focus();return}
-        if(dirty()&&!confirm('放弃当前草稿并编辑这份笔记？'))return;
-        edit(note);
-      }),btn('删除',()=>{
+      actions.append(btn('编辑',()=>openNote(note.id)),btn('删除',()=>{
         const current=editing?.id===note.id;
         const warning=current&&dirty()?'尚未保存的修改也会丢失。':'';
         if(!confirm('删除笔记《'+note.title+'》？'+warning+'原文献和已提交的建议将保留。'))return;
@@ -198,5 +211,5 @@ window.researchWorkspace=(()=>{
     edit(null,false);
     renderNotes();
   }
-  return {reset,dirty,offerExcerpt,addProposal};
+  return {reset,dirty,offerExcerpt,addProposal,appendSelection,openNote,currentNoteId:()=>editing?.id};
 })();

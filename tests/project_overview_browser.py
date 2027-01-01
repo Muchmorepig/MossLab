@@ -9,6 +9,7 @@ import tempfile
 from playwright.sync_api import expect, sync_playwright
 
 from storage_smoke import request, serve
+from study_desk_browser import check_study_desk
 
 
 def check_width(page):
@@ -162,6 +163,26 @@ def run(folder, python):
             check_width(page)
             page.screenshot(path=Path(output) / "compact.png", animations="disabled")
             page.set_viewport_size({"width": 1280, "height": 800})
+        expect(get("#focusTitle")).to_have_text(plan.splitlines()[0])
+        expect(get("#studyClue")).to_have_text(text)
+        get("#studyRail").click()
+        expect(get("#projectSidebar")).to_be_hidden()
+        get("#studyRail").click()
+        expect(get("#projectSidebar")).to_be_visible()
+        get("#studyFocus").click()
+        expect(get("#studyFocus")).to_have_attribute("aria-pressed", "true")
+        page.keyboard.press("Escape")
+        expect(get("#projectSidebar")).to_be_visible()
+        get("#studyLanguage").click()
+        expect(get("#studySpec")).to_be_visible()
+        expect(get(".spec-swatches i")).to_have_count(6)
+        page.keyboard.press("Escape")
+        get("#studyFind").click()
+        get("#studySearchInput").fill("成果图册")
+        get("#studySearchInput").press("Enter")
+        expect(get("#projectGallery .sf-album")).to_be_visible()
+        get("#projectSummaryTab").click()
+        check_study_desk(page)
         get("#projectExperience").click()
         expect(get("#projectLessons")).to_be_visible()
         get('#projectLessons [data-go="legacy"]').click()

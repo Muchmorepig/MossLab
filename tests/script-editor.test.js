@@ -68,6 +68,39 @@ function fixture() {
   return {window,target,api,open,type,file,runs,prompts,saves,view,tools,field,pane};
 }
 
+test('indentation edits the draft, supports multiline outdent and leaves IME and Esc + Tab alone',async()=>{
+  const {view,open,type,api,saves,runs}=fixture();
+  await open();
+  const area=view.lastChild;
+  area.setSelectionRange=(a,b)=>{area.selectionStart=a;area.selectionEnd=b};
+  area.setRangeText=(t,a,b)=>{
+    area.value=area.value.slice(0,a)+t+area.value.slice(b);
+    area.setSelectionRange(a+t.length,a+t.length);
+  };
+  function key(key,extra={}){
+    let blocked=false;
+    area.onkeydown({key,preventDefault(){blocked=true},stopPropagation(){},...extra});
+    return blocked;
+  }
+  area.setSelectionRange(0,0);
+  assert.ok(!key('Tab',{isComposing:true}));
+  key('Escape');
+  assert.ok(!key('Tab'));
+  assert.ok(!api.hasDraft());
+  assert.ok(key('Tab'));
+  assert.equal(area.value,'    print(1)\n');
+  assert.ok(api.hasDraft());
+  assert.ok(key('Tab',{shiftKey:true}));
+  assert.ok(!api.hasDraft());
+  type('a\nb\nc');
+  area.setSelectionRange(0,4);
+  assert.ok(key('Tab'));
+  assert.equal(area.value,'    a\n    b\nc');
+  assert.ok(key('Tab',{shiftKey:true}));
+  assert.equal(area.value,'a\nb\nc');
+  assert.equal(saves.length+runs.length,0);
+});
+
 test('save and run confirms the exact target, preserves BOM/CRLF and passes only the saved version',async()=>{
   const {window,api,open,type,runs,prompts,saves,view,tools,field}=fixture();
   await open();

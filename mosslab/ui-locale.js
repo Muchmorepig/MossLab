@@ -12,7 +12,25 @@ window.mossLocale = (() => {
     '本机终端':'Local terminal',
     '打开 Shell':'Open Shell',
     '恢复终端':'Show terminal',
-    '文稿目录':'Outline'
+    '文稿目录':'Outline',
+    '设计语言':'Design language','课题资料':'Project materials','搜索课题与操作':'Find records and actions',
+    '当前配色':'Current palette','纸面':'Paper','侧栏':'Sidebar','选中':'Selection','强调':'Accent','正文':'Text',
+    '辅助文字':'Secondary text','阅读与操作':'Reading and controls','衬线体 · 课题与问题':'Serif · Titles',
+    '无衬线体 · 正文与操作':'Sans serif · Reading and controls','等宽体 · 路径与代码':'Monospace · Paths and code',
+    '近期判断':'Recent decisions','复评证据':'Review evidence','对照成果':'Compare results',
+    '保存复评后，在这里回看判断与依据。':'Your saved reviews and reasons will appear here.',
+    '切换侧栏':'Toggle sidebar','专注模式':'Focus mode','研究桌面':'Research desk',
+    '成果图册':'Results gallery','当前问题':'Current question','继续研究':'Continue research',
+    '讨论问题':'Discuss','关键图表':'Key figure','研究进展':'Progress','全部历程':'All history',
+    'Moss 的观察':'Moss observations','登记研究结果':'Register result',
+    '把第一份结果放到桌面上':'Add your first result',
+    '登记已有的图表或数据表，随时回看它对应的问题和版本。':'Register a figure or table to track its research question and versions.',
+    '记录研究方向与计划':'Record a direction and plan','查看判断变化':'Review changes',
+    '本次已暂缓提醒，仍可查看待确认的记录。':'Snoozed for this visit. The review queue is still available.',
+    '新对话中明确的计划和决定，会先在这里等你核对。':'Plans and decisions from new discussions appear here for your review.',
+    '当前研究计划':'Current plan','暂缓提醒':'Snooze','查看计划':'View plan','查看问题':'View question',
+    '这项研究想回答什么问题？':'What question does this project address?',
+    '从课题概况开始，记录研究方向、计划和已有数据。':'Record your research direction, plans and existing data in the project brief.'
   });
   const patterns = [
     [/^放弃 (.+) 中未保存的改动？$/, 'Discard unsaved changes to $1?'],
@@ -53,7 +71,7 @@ window.mossLocale = (() => {
     '.mt-reader-body','.mt-outline-list','.md-outline','.mt-script-view',
     '.mt-tab-target','.mt-drag-label','.mt-recent','#mtTabs','#mtPath','#mtSessionName',
     '#tree','#treeLocation','#fileTitle','#filePath','[data-mt-field=fileTitle]','[data-mt-field=filePath]',
-    '#pathAbsolute','#pathRelative','#projectName','#projectList','#projectFocus','#projectAgenda',
+    '#pathAbsolute','#pathRelative','#projectName','#projectList','#focusTitle','#focusText','#focusVersion','#overviewMeta','#projectAgenda',
     '#projectHistory','#projectDetails','#projectResources','#reviewPreview','#previousValue',
     '#chatMessages','#chatThreadList','#chatThreadTitle','#chatModelName','#chatDocList',
     '#sshProjectName','option:not([value])'

@@ -170,17 +170,29 @@ window.remoteFiles = (() => {
     const response=await fetchFile({body:{project,...location,parts,fingerprint:true}},'preview',signal);
     return (await response.json()).fingerprint;
   }
-  async function openResult(project,location,path,focus,expected) {
+  // Both the modal and the research plot use the registered binding. Never
+  // reconstruct NAS request parameters from the displayed host or root.
+  async function resultFile(project,location,path,signal) {
+    if(!key || project!==currentProject()?.id || signal?.aborted)throw Error('请重新打开原课题。');
     let source={project,...location};
     if(location.nas){
-      const {location:mounted}=await nasRequest({project,action:'status'});
+      const {location:mounted}=await nasRequest({project,action:'status'},signal);
       if(!mounted || mounted.binding!==location.nas)throw Error('原 NAS 目录已断开。');
       source={...source,root:mounted.root,host:mounted.host?'NAS · '+mounted.host:'NAS'};
     }
-    if(project!==currentProject()?.id || !focus.isConnected)return;
+    if(project!==currentProject()?.id || signal?.aborted)throw Error('请重新打开原课题。');
     const file=fileAt(source,relativeMatch(path));
     // Only opt into the terminal's extended formats for explicit SSH results.
     if(location.host && /^(svg|tiff?)$/.test(file.ext))file.body.figure=true;
+    return file;
+  }
+  async function readResult(project,location,path,signal) {
+    const file=await resultFile(project,location,path,signal);
+    return fetchFile(file,'preview',signal);
+  }
+  async function openResult(project,location,path,focus,expected) {
+    const file=await resultFile(project,location,path);
+    if(project!==currentProject()?.id || !focus.isConnected)return;
     file.expected=expected;
     return quickPreview.preview(file,focus);
   }
@@ -467,7 +479,9 @@ window.remoteFiles = (() => {
       const box=more.getBoundingClientRect();
       panel.showPopover();
       panel.style.left=Math.max(6,Math.min(box.right-panel.offsetWidth,win.innerWidth-panel.offsetWidth-6))+'px';
-      panel.style.top=Math.max(6,box.top-panel.offsetHeight-7)+'px';
+      const above=box.top-panel.offsetHeight-7;
+      const below=Math.min(box.bottom+7,win.innerHeight-panel.offsetHeight-6);
+      panel.style.top=Math.max(6,above>=6?above:below)+'px';
       if(!event.detail)Array.from(panel.querySelectorAll('button')).find(b=>b.offsetWidth&&!b.disabled)?.focus();
     }
     panel.addEventListener('beforetoggle',e=>more.setAttribute('aria-expanded',String(e.newState==='open')));
@@ -870,8 +884,8 @@ window.remoteFiles = (() => {
     }
     return {preview,close,active:()=>current,captureReading:()=>current?.reader?.capture()};
   }
-  async function nasRequest(body) {
-    return (await fetchFile({body},'nas')).json();
+  async function nasRequest(body,signal) {
+    return (await fetchFile({body},'nas',signal)).json();
   }
   async function search(body,signal){
     return (await fetchFile({body},'search',signal)).json();
@@ -884,5 +898,5 @@ window.remoteFiles = (() => {
   function previewing() {
     return (!!treePreview.active() && !window.mtPreviewWindow?.floating(pane)) || !!window.mtDock?.hasFiles();
   }
-  return {reserveWatch,dockMode,dockFile,dockViewer,row,treeMetadata,cancelTransfer,canLeave,hasDraft,figureFile,openTerminal,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing,busy:()=>!!transferJob,nasRequest,search,openMatch,openResult,checkResult,authorized:!!key};
+  return {reserveWatch,dockMode,dockFile,dockViewer,row,treeMetadata,cancelTransfer,canLeave,hasDraft,figureFile,openTerminal,pathButton,showPaths,transfer,closePreview,renderMarkdown,previewing,busy:()=>!!transferJob,nasRequest,search,openMatch,openResult,readResult,checkResult,authorized:!!key};
 })();

@@ -1,17 +1,26 @@
 /* Keep the native editing surface, color layer and line gutter on one grid. */
 :is(#remotePreview,[data-mt-field="remotePreview"]) :is(#fileView,[data-mt-field="fileView"]).mt-script-view {
   display:grid; grid-template: minmax(0,1fr) / max-content minmax(0,1fr);
+  --mt-line-height:23px;
   overflow:hidden; scrollbar-gutter:auto; background:var(--ml-paper); color:var(--ml-ink);
+  position:relative; isolation:isolate;
 }
 :is(#fileView,[data-mt-field="fileView"]).mt-script-view :is(.mt-script-source,.mt-script-paint,.mt-script-lines) {
   box-sizing:border-box; min-width:0; min-height:0; margin:0; border:0; padding:12px;
-  font:13px/21px "Cascadia Mono","SFMono-Regular",Consolas,"Liberation Mono",monospace;
+  font:14px/var(--mt-line-height) var(--study-mono,"Cascadia Mono","SFMono-Regular",Consolas,"Liberation Mono",monospace);
   font-variant-ligatures:none; font-kerning:none; letter-spacing:0;
-  tab-size:4; white-space:pre; overflow-wrap:normal; word-break:normal;
+  tab-size:4; white-space:pre; overflow-wrap:normal; word-break:normal; padding-bottom:40px;
 }
 :is(#fileView,[data-mt-field="fileView"]).mt-script-view .mt-script-lines {
-  grid-area:1/1; text-align:right; color:var(--ml-muted); user-select:none;
-  overflow:hidden; padding:12px 9px 40px; min-width:37px;
+  grid-area:1/1; text-align:right; color:var(--ml-muted); user-select:none; font-size:12px;
+  overflow:hidden; padding:12px 11px 40px; min-width:45px; border-right:1px solid var(--study-line,var(--ml-line));
+}
+@media(forced-colors:none) {
+  :is(#fileView,[data-mt-field="fileView"]).mt-script-view:focus-within::before {
+    content:""; position:absolute; pointer-events:none; z-index:-1;
+    inset:0 0 auto; height:var(--mt-line-height); background:var(--study-soft,var(--ml-hover)); opacity:.65;
+    transform:translateY(calc(12px + var(--mt-caret-row,0) * var(--mt-line-height) - var(--mt-scroll-offset,0px)));
+  }
 }
 :is(#fileView,[data-mt-field="fileView"]).mt-script-view .mt-script-paint {
   grid-area:1/2; overflow:hidden; pointer-events:none; user-select:none;
@@ -39,12 +48,12 @@
   .mt-script-paint {display:none}
 }
 .mt-script-paint {
-  --mt-script-function:#3266a9; --mt-script-op:#8050ac;
-  --mt-script-number:#a74c2a; --mt-script-string:#895914;
+  --mt-script-function:#245f89; --mt-script-op:#875496;
+  --mt-script-number:#ae5229; --mt-script-string:#23734b;
 }
 :root:is([data-theme=dark],[data-theme=one-dark-pro],[data-theme=night-flat]) .mt-script-paint {
   --mt-script-function:#86b9f4; --mt-script-op:#c49cfb;
-  --mt-script-number:#f6b385; --mt-script-string:#e0bb81;
+  --mt-script-number:#f6b385; --mt-script-string:#9acfa2;
 }
 .mt-script-paint .mt-token-keyword {color:var(--ml-success,var(--ml-accent))}
 .mt-script-paint .mt-token-function {color:var(--mt-script-function)}

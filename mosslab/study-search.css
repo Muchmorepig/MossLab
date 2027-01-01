@@ -1,0 +1,43 @@
+#studySearchDialog {
+  width:min(620px,94vw); max-width:none; max-height:90dvh; margin:auto;
+  padding:clamp(14px,2vw,24px); overflow:auto;
+  border:1px solid var(--study-line); border-radius:16px;
+  color:var(--study-ink); background:var(--study-paper);
+  box-shadow:0 16px 70px #0c221a35; font:400 15px/1.55 var(--study-sans);
+}
+#studySearchDialog::backdrop {background:#10231d52;backdrop-filter:blur(3px)}
+#studySearchDialog .study-search-head {
+  display:flex; gap:12px; align-items:center; justify-content:space-between; margin-bottom:15px;
+}
+#studySearchTitle { margin:0; color:var(--study-ink); font:600 21px/1.4 var(--study-serif); }
+#studySearchDialog #studySearchClose {
+  border:1px solid var(--study-line); border-radius:6px; font:13px var(--study-mono);
+  padding:6px 9px; color:var(--study-muted); background:transparent;
+}
+#studySearchDialog #studySearchClose:hover {color:var(--study-accent);background:var(--study-rail)}
+#studySearchDialog #studySearchInput {
+  display:block; width:100%; font:inherit; color:var(--study-ink);
+  border:1px solid var(--study-line); padding:10px 13px; border-radius:8px; background:var(--study-paper);
+}
+#studySearchDialog #studySearchInput:focus {outline:2px solid var(--study-accent);outline-offset:1px}
+#studySearchList {
+  max-height:min(48dvh,440px); overflow:auto; scrollbar-width:thin;
+  margin:14px 0; overscroll-behavior:contain;
+}
+#studySearchList [role=option] {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:2px 12px;
+  padding:10px 12px; border-radius:8px; cursor:pointer; color:var(--study-ink);
+}
+#studySearchList [role=option][aria-selected=true] {
+  background:var(--study-soft); color:var(--study-accent); box-shadow:inset 3px 0 var(--study-accent);
+}
+#studySearchList span {font-weight:530}
+#studySearchList :is(span,small) {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#studySearchList small:nth-child(3) {grid-column:1/-1}
+#studySearchDialog small {font:400 13px/1.5 var(--study-sans);color:var(--study-muted)}
+#studySearchStatus {display:block;border-top:1px solid var(--study-line);padding-top:10px}
+@media (max-height:460px) {
+  #studySearchDialog {padding-block:12px}
+  #studySearchDialog .study-search-head {margin-bottom:8px}
+  #studySearchList {max-height:max(76px,90dvh - 170px);margin-block:8px}
+}

@@ -1,0 +1,110 @@
+/* The theme centre owns the palette. All work surfaces and detached documents
+   take semantic values from it, including custom palettes and natural night. */
+:root {
+  --study-paper:var(--ml-paper,#fffefa);
+  --study-ink:var(--ml-ink,#1b352e);
+  --study-muted:var(--ml-muted,#536c62);
+  --study-rail:color-mix(in srgb,var(--ml-soft,#f3f6ef) 80%,var(--ml-base,#eef3ea));
+  --study-soft:var(--ml-hover,#e1ebdf);
+  --study-line:color-mix(in srgb,var(--ml-line,#d5dfd1) 78%,var(--study-paper));
+  --study-accent:var(--ml-accent,#245c48);
+  --study-serif:Georgia,"Songti SC","Noto Serif CJK SC","Source Han Serif SC",STSong,SimSun,serif;
+  --study-sans:"Segoe UI","PingFang SC","Microsoft YaHei UI","Noto Sans CJK SC",system-ui,sans-serif;
+  --study-mono:"Cascadia Code","SFMono-Regular",Consolas,"Liberation Mono",monospace;
+  --study-sidebar:clamp(202px,16vw,248px);
+  --study-bar:58px;
+  --study-radius:8px;
+}
+#landing,.desk-top,#overview,#chat,#templates,#research,#appSettings {
+  font-family:var(--study-sans);
+  --lab-rule:var(--study-line);
+  --lab-quiet:var(--study-muted);
+}
+#desk :is(#research,#templates,#projectReview,#projectHistory,#projectLessons,#briefForm,#memory) h1 {
+  font-family:var(--study-serif); letter-spacing:.025em;
+}
+#desk :is(#overview,#research,#chat,#templates) :is(button,a):focus-visible {
+  outline:2px solid var(--study-accent); outline-offset:2px;
+}
+#desk .desk-header :where(.study-word,#studyRail,#studyTerm,#studyTheme,#studyFocus) {display:none}
+@media(min-width:960px) {
+  #desk .desk-top {--row:var(--study-bar);--gutter:17px;--icon-size:17px;--symbol:17px;--action:34px}
+  #desk .desk-header .study-word {
+    display:block; font:600 25px/1 var(--study-serif); letter-spacing:-.045em;
+    color:var(--study-ink);padding-right:12px;
+  }
+  #desk:has(#overview:not([hidden])) .desk-header :is(#studyFocus,#studyRail),
+  #desk .desk-header #studyTheme {display:inline-flex;width:32px;height:32px}
+  #desk .desk-header #studyRail {margin-right:5px}
+  #desk .desk-header #studyFocus[aria-pressed=true] {background:var(--study-soft);color:var(--study-accent)}
+  #deskName {font-weight:500; font-size:13px}
+  #desk .desk-header #tabs button {border-radius:var(--study-radius)}
+  #desk .desk-header #tabs button[aria-current] {
+    background:var(--study-soft);color:var(--study-accent);box-shadow:none;
+  }
+}
+@media(min-width:1110px) {
+  :root:not([data-nav-icons=true]) #desk .desk-header #tabs:has(#terminalTab:not([hidden])) {
+    & #studyTerm {display:inline-flex;font-size:14px;padding-inline:13px;margin-right:8px}
+    & button[data-panel=overview] {padding-inline:13px}
+    & button[data-panel=overview] .nav-label {font-size:0;line-height:0}
+    & button[data-panel=overview] .nav-label::before {content:"MossLab";font:600 14px/20px var(--study-sans)}
+    & button[data-panel=chat] {border-left:1px solid var(--study-line);border-radius:0}
+  }
+}
+@media(min-width:880px) {
+  #landing:has(#mtLaunch:not([hidden])) {justify-items:start;padding-inline:clamp(60px,9vw,176px)}
+  #landing:has(#mtLaunch:not([hidden])) .start {width:min(46vw,510px)}
+  body:not(.mt-only) > #landing.mt-shared-bg > #mlHomeForest {
+    mask-image:linear-gradient(90deg,#0002,#0006 36%,#000 76%);
+    opacity:min(1,calc(2.35 * var(--mt-wall-strength)));
+  }
+}
+.study-scene {
+  display:none;position:absolute;inset:0;overflow:hidden;pointer-events:none;user-select:none;
+  opacity:min(1,calc(2.38 * var(--mt-wall-strength,.42)));
+  mask-image:linear-gradient(90deg,transparent 18%,#0001 37%,#000 78%);
+}
+.study-scene canvas {display:block;width:100%;height:100%}
+@media (forced-colors:none) and (not (prefers-reduced-transparency:reduce)) {
+  #desk.mt-shared-bg.mt-with-forest .study-scene {display:block}
+}
+
+/* The command palette is separate from the existing file search: its data is
+   already present on the project page and does not require server access. */
+#desk .desk-header #studyFind {display:none}
+@media(min-width:960px) {
+  #desk .desk-header #studyFind {display:inline-flex;gap:6px;height:34px;padding-inline:7px}
+  #studyFind kbd {font:12px var(--study-mono);padding:2px 4px;border:1px solid var(--study-line);border-radius:4px}
+}
+@media(max-width:1300px) {#desk #studyFind kbd {display:none}}
+@media(max-width:1200px) {#desk #studyFind span {display:none}}
+#studySpec {
+  width:min(640px,94vw);padding:clamp(18px,3vw,30px);background:var(--study-paper);
+  font:400 14px/1.6 var(--study-sans);color:var(--study-ink);border:1px solid var(--study-line);
+  border-radius:16px;
+}
+#studySpec::backdrop {background:#10231d56;backdrop-filter:blur(4px)}
+#studySpec :is(.spec-heading,.spec-type,.spec-actions) {display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+#studySpec h2 {font:600 22px/1.4 var(--study-serif);margin:0}
+#studySpec h3 {font:600 15px/1.5 var(--study-sans);margin:22px 0 12px}
+#studySpec .spec-heading button {border:0;background:transparent;font-size:21px;padding:2px 8px;color:inherit}
+#studySpec .spec-scene {
+  display:flex;flex-direction:column;align-items:start;isolation:isolate;overflow:hidden;
+  border-radius:11px;margin-top:12px;background:var(--study-rail);position:relative;padding:20px;
+}
+#studySpec .spec-scene strong {font:600 32px/1.4 var(--study-serif);letter-spacing:-.045em}
+#studySpec .spec-scene span {font:500 13px/1.6 var(--study-sans)}
+@media (forced-colors:none) and (not (prefers-reduced-transparency:reduce)) {
+  #studySpec.with-scene .study-scene {display:block;z-index:-1}
+}
+.spec-swatches {display:grid;grid-template-columns:repeat(auto-fit,minmax(76px,1fr));gap:10px}
+.spec-swatches span {display:grid;gap:2px;font-size:13px}
+.spec-swatches i {display:block;height:44px;border:1px solid var(--study-line);border-radius:8px;margin-bottom:4px}
+#studySpec small {font:400 12px/1.6 var(--study-sans);color:var(--study-muted)}
+#studySpec .spec-swatches small,#studySpec code {font-family:var(--study-mono)}
+#studySpec .spec-type {padding-block:9px;border-bottom:1px solid var(--study-line)}
+#studyTypeTitle {font:600 19px/1.5 var(--study-serif);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+#studySpec .spec-actions {margin-top:22px;justify-content:flex-start}
+#studySpec .spec-actions button {padding:7px 14px;border-radius:8px;border:1px solid var(--study-line);background:transparent;color:var(--study-accent)}
+#studySpec .spec-actions .primary {background:var(--study-accent);color:var(--study-paper)}
