@@ -479,9 +479,21 @@ def check_tmux_scrollback(page, base, headers, body, home):
         page.keyboard.type(text)
         page.keyboard.press("Enter")
 
-    def scroll_up():
+    def wheel_until(direction, marker):
+        # xterm normalizes a wheel event to a small number of rows regardless
+        # of its raw pixel magnitude. Exercise real wheel input to the target.
         surface.locator(".xterm-screen").hover()
-        page.mouse.wheel(0, -100_000)
+        for step in range(240):
+            page.mouse.wheel(0, direction * 140)
+            if step % 6 == 5:
+                visible = rows.inner_text().splitlines()
+                if direction < 0 and marker in visible[:8]:
+                    return
+                if direction > 0 and latest.is_hidden() and marker in visible:
+                    return
+
+    def scroll_up():
+        wheel_until(-1, "<em>tmux-early-output</em>")
         expect(rows).to_contain_text("<em>tmux-early-output</em>", timeout=15000)
         expect(rows.locator("em")).to_have_count(0)
         expect(rows).to_contain_text("## Markdown heading")
@@ -535,7 +547,7 @@ def check_tmux_scrollback(page, base, headers, body, home):
         enter("after-click")
         expect(rows).to_contain_text("received-after-click")
         scroll_up()
-        page.mouse.wheel(0, 100_000)
+        wheel_until(1, "received-after-click")
         expect(latest).to_be_hidden()
         enter("after-wheel")
         expect(rows).to_contain_text("received-after-wheel")
