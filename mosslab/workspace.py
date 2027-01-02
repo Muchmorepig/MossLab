@@ -183,8 +183,6 @@ def workspace_release(tmux, root, slot, lane, instance, force):
                 return dict(released=False, reason='changed')
             if not found['attached']:
                 break
-            if force:
-                return dict(released=False, reason='attached')
             time.sleep(.07)
         if found['attached']:
             return dict(released=False, reason='attached')

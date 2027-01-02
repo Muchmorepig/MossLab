@@ -656,7 +656,6 @@ def prepare_tmux():
     return mask
 
 
-
 def workspace_create(tmux, name, argv, lane, shell, wechat, existing, split):
     """Create only a new pane. Never use -k or a tmux default session."""
     cols, rows = os.get_terminal_size(0)
@@ -667,7 +666,9 @@ def workspace_create(tmux, name, argv, lane, shell, wechat, existing, split):
             raise ValueError('split parent changed')
         action = ['split-window', '-h' if split['axis'] == 'x' else '-v', '-d', '-t', parent['pane']]
     elif existing:
-        action = ['new-window', '-d', '-t', '=' + name + ':']
+        indices = _ws_query(tmux, name, 'list-windows', '-t', '=' + name, '-F', '#{window_index}').splitlines()
+        number = next(n for n in range(WORKSPACE_LIMIT) if str(n) not in indices)
+        action = ['new-window', '-d', '-t', name + ':' + str(number)]
     else:
         action = ['new-session', '-d', '-s', name, '-x', cols, '-y', rows]
     # A later window must not inherit the first window's hook flag, lane,
@@ -763,6 +764,12 @@ def persistent_codex(argv, slot, wechat, lane, intent, ready_fd=None, instance=N
         try:
             sys.exit(workspace_launch(tmux, root, slot, lane, intent, instance, argv,
                                       shell, wechat, mask, ready_fd, split))
+        except subprocess.CalledProcessError as problem:
+            step = problem.cmd[5] if len(problem.cmd) > 5 else ''
+            # Only the operation name may leave the relay, never shell arguments.
+            label = step if step in ('new-session', 'new-window', 'split-window', 'list-panes',
+                                     'list-clients', 'list-windows', 'resize-window', 'set-option') else 'tmux'
+            launch_error("无法完成工作空间操作（" + label + "），请检查 tmux 版本和会话状态。")
         except (OSError, ValueError, StopIteration, subprocess.SubprocessError):
             launch_error("无法核对课题工作空间。原有任务已保留，请刷新后重新连接。")
     # Preserve pane identity if a CLI strips the standard TMUX variable
