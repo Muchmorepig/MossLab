@@ -3,6 +3,12 @@
 // Built-in interface copy only. Keep project files and user-authored text unchanged.
 window.mossLabEnglish = {
 
+  "← 返回": "← Back",
+  "返回终端与连接": "Back to Terminal & connections",
+  "微信审批设置尚未保存，要放弃修改吗？": "Discard unsaved WeChat approval settings?",
+  "新工作空间需更新微信审批组件，更新前由电脑终端审批。请在没有待审批项时点击「修复微信连接」，无需重新绑定。": "Update WeChat approvals for the new workspace. Use the desktop terminal until then. Once there are no pending approvals, choose Repair WeChat connection. No need to pair again.",
+  "每个课题独立保留工作空间，断线后可接回。退出 Codex 后输入": "Each project keeps its own reconnectable workspace. After exiting Codex, type",
+
   // Terminal activity and conversation reader
   "返回会话列表": "Back to sessions",
   "历史对话": "Conversation history",
@@ -1485,7 +1491,16 @@ window.mossLabEnglish = {
   "暂时无法启动 Codex，请先检测。": "Cannot start Codex. Check its availability first.",
   "终端标签已满。请先关闭一个不再使用的标签。": "No free terminal tabs. Close an unused tab first.",
   "正在检查服务器上的会话…": "Checking sessions on the server…",
-  "5 个位置均已使用。可接回已有会话，或退出不再需要的 Shell。": "All 5 slots are in use. Reattach to a session or exit an unused Shell.",
+  "工作空间已满，请接回已有窗口或结束不再需要的终端。": "Workspace full. Reattach to an existing window or end an unused terminal.",
+  "结束终端…": "End terminal…",
+  "正在结束终端…": "Ending terminal…",
+  "打开 Shell 时会先查找可接回的工作空间。": "Opening a Shell first checks for a workspace to reconnect to.",
+  "此终端仍有连接。请稍后重试，或在会话中心核对。": "This terminal is still connected. Retry shortly or check the session center.",
+  "请先在设置中修复微信连接，以便按工作空间窗格交接审批。": "Repair the WeChat connection in Settings before handing off workspace pane approvals.",
+  "旧版 tmux": "Legacy tmux",
+  "未结束终端。请核对会话状态或其他设备的连接。": "Terminal kept open. Check the session and connections from other devices.",
+  "未能确认终端是否结束，可在会话中心核对。": "Could not confirm whether the terminal ended. Check the session center.",
+  "无法核对工作空间，请重试或在会话中心查看。": "Could not verify the workspace. Retry or check the session center.",
   "请刷新后再接回": "Refresh before reattaching",
   "请先关闭一个标签": "Close a tab first",
   "接回": "Reattach",

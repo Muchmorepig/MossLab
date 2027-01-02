@@ -260,7 +260,7 @@ class Process:
 
 with patch.object(subprocess, 'run', return_value=SimpleNamespace(stdout=b'  --remote <URL>')), \
      patch.object(subprocess, 'Popen', Process):
-    for lane in (0, 1, 0):
+    for lane in (0, 1, 31, 0):
         os.environ['MOSSLAB_LANE'] = str(lane)
         assert run_managed(['--no-daemon', '-c', hook, '-C', root]) == 0
         assert commands[-2][1:4] == ['app-server', '-c', hook]
@@ -268,7 +268,7 @@ with patch.object(subprocess, 'run', return_value=SimpleNamespace(stdout=b'  --r
         assert a.read(db, tasks.PANE) is None
         assert managed_lane(root, slot, lane) is None
         _record(root, slot, lane).unlink()
-assert len(set(seen)) == 3
+assert len(set(seen)) == 4
 """
         subprocess.run([sys.executable, "-I", "-c", SCRIPT + fixture],
                        cwd=self.root, env=env, check=True, timeout=8)

@@ -53,7 +53,7 @@ def verify_worker(a, db, slot):
 
 
 def session_diagnostic(root, slot):
-    """Inspect only this project's five private tmux servers, never hook trust."""
+    """Read the project workspace and legacy sockets without attaching clients."""
     unknown = "无法确认本课题会话的微信启动参数。"
     absent = "未检测到本课题运行中的持久会话。"
     try:
@@ -80,6 +80,19 @@ def session_diagnostic(root, slot):
 
     enabled, disabled, uncertain, configured, plain = [], [], [], [], []
     deadline = time.monotonic() + 1.2
+    if "workspace_panes" in globals():
+        try:
+            for pane in workspace_panes(tmux, workspace_name(str(canonical), slot)):
+                lane = pane["lane"]
+                if pane["shell"]:
+                    label = "主会话" if lane == 0 else "Shell " + str(lane + 1)
+                    (configured if pane["wechat"] else plain).append(label)
+                else:
+                    label = "主会话" if lane == 0 else "Codex " + str(lane + 1)
+                    (enabled if pane["wechat"] else disabled).append(label)
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            uncertain.append("课题工作空间")
+    # Keep reporting the original five sockets until each old job has exited.
     for lane in range(5):
         label = "Codex " + str(lane + 1) if lane else "主会话"
         suffix = b"\0" + str(lane).encode("ascii") if lane else b""
@@ -159,6 +172,9 @@ def setup(req):
             return verify_worker(a, db, slot) if repaired.get("ok") else repaired
         if action == "status":
             result = a.status(db, slot)
+            # This hook runs in a fresh process for every request. Only an
+            # explicit install/repair should change an existing server's code.
+            result["workspaceRouting"] = result.get("workspaceRouting") is True
             result["queuedDelivery"] = result.get("queuedDelivery") is True and queue_worker(a, db)
             result["fastDelivery"] = result.get("fastDelivery") is True and fast_worker(a, db)
             if result.get("bound") and not result.get("expired") and result.get("enabled"):

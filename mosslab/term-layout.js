@@ -8,7 +8,7 @@ function createMossLayout(initial, preferredRatio=.6) {
   const leaf = id => ({tabs:[id],active:id});
   const branch = (a,b,axis,ratio=.5) => ({a,b,axis,ratio});
   const isFile = id => id.startsWith('f:');
-  const isTerminal = id => /^[sc]\d$/.test(id);
+  const isTerminal = id => /^[sc]\d{1,2}$/.test(id);
   const script = id => isFile(id) && /\.(py|r|sh)$/i.test(id);
   let tree = initial?.tree || leaf('start'), focus = initial?.focus || 'start';
   let solo = initial?.solo || false;
@@ -186,4 +186,39 @@ function createMossLayout(initial, preferredRatio=.6) {
     maximize(id){if(find(id)){solo=!solo||id!==focus;select(id)}},
     unzoom(){solo=false}};
 }
+// Reconstruct only the selected tmux window. Other windows remain tabs.
+// A missing or ambiguous rectangle must never hide or duplicate a session.
+createMossLayout.tmuxTree=function(rows,focus){
+  const parent=rows.find(row=>row.id===focus);
+  if(!parent || !/^@\d+$/.test(parent.window))return null;
+  const same=rows.filter(row=>row.window===parent.window);
+  if(same.length<2 || same.some(p=>![p.left,p.top,p.width,p.height].every(Number.isSafeInteger) ||
+      p.left<0 || p.top<0 || p.width<1 || p.height<1))return null;
+  const others=rows.filter(p=>p.window!==parent.window).map(p=>p.id);
+  function read(group,depth){
+    if(group.length===1){
+      const active=group[0].id;
+      return {tabs:active===focus?[active,...others]:[active],active};
+    }
+    if(depth>=9)return null;
+    // tmux splits leave a full-width or full-height separator. Look for
+    // that gap, preferring a balanced cut for long rows of equal panes.
+    for(const [axis,pos,size] of [['x','left','width'],['y','top','height']]){
+      const sorted=group.slice().sort((a,b)=>a[pos]-b[pos]);
+      const edge=p=>p[pos]+p[size];
+      let end=edge(sorted[0]), cut=0;
+      for(let i=1;i<sorted.length;i++){
+        if(end<sorted[i][pos] && Math.abs(i-group.length/2)<Math.abs(cut-group.length/2))cut=i;
+        end=Math.max(end,edge(sorted[i]));
+      }
+      if(!cut)continue;
+      const a=read(sorted.slice(0,cut),depth+1),b=read(sorted.slice(cut),depth+1);
+      if(!a||!b)return null;
+      const ratio=(sorted[cut][pos]-sorted[0][pos])/(end-sorted[0][pos]);
+      return {a,b,axis,ratio:Math.max(.05,Math.min(.95,ratio))};
+    }
+    return null;
+  }
+  return read(same,0);
+};
 if(typeof module!=='undefined')module.exports=createMossLayout;

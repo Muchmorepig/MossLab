@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS mossterm_target(
 );
 CREATE TABLE IF NOT EXISTS mossterm_terminal_names(
  slot TEXT NOT NULL REFERENCES mossterm_target(slot) ON DELETE CASCADE,
- lane INTEGER NOT NULL CHECK(lane BETWEEN 0 AND 4), name TEXT NOT NULL,
+ lane INTEGER NOT NULL CHECK(lane BETWEEN 0 AND 31), name TEXT NOT NULL,
  PRIMARY KEY(slot,lane)
 );
 CREATE TABLE IF NOT EXISTS mossterm_tree_layout(
@@ -109,7 +109,13 @@ fn valid_deck(value: &Value) -> bool {
                     let Some(id) = raw.as_str() else { return false };
                     let valid = match id.strip_prefix("f:") {
                         Some(path) => valid_file(path),
-                        None => id == "start" || matches!(id.as_bytes(), [b's', b'1'..=b'5'] | [b'c', b'0'..=b'4']),
+                        None => id == "start" || id.get(1..).is_some_and(|v| {
+                            v.parse::<usize>().is_ok_and(|k| k.to_string() == v && match id.as_bytes()[0] {
+                                b's' => (1..=super::TERMINAL_LIMIT).contains(&k),
+                                b'c' => k < super::TERMINAL_LIMIT,
+                                _ => false,
+                            })
+                        }),
                     };
                     valid && ids.insert(id.to_owned())
                 });
@@ -138,7 +144,7 @@ fn valid_deck(value: &Value) -> bool {
     }
     value.as_object().is_some_and(|obj| obj.len() == 5 + usize::from(explicit.is_some())) &&
         value["focus"].as_str().is_some_and(|s| ids.contains(s)) && value["solo"].is_boolean() &&
-        count <= 5 && (count == 0) == ids.contains("start") &&
+        count <= super::TERMINAL_LIMIT && (count == 0) == ids.contains("start") &&
         ids.iter().filter(|s| s.starts_with("f:")).count() <= 16 &&
         order.len() == count && order.iter().all(|v| v.as_str().is_some_and(|s| {
             ids.get(s).is_some_and(session) && order.iter().filter(|x| *x == v).count() == 1

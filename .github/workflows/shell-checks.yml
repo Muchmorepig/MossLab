@@ -21,6 +21,7 @@ jobs:
           python3 tests/test_codex_sessions.py
           python3 tests/compare_shell.py
           python3 tests/test_tmux_control.py -v
+          python3 tests/test_project_workspace.py -v
           python3 tests/test_shell_hooks.py -v
           python3 tests/test_shell_integration.py -v
       - name: Exercise real CLI against offline responses

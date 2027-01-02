@@ -25,7 +25,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
   let generation = 0, busy = false, saves = Promise.resolve(), drag = null;
   const spaces = new Map();
   const owner = () => frame.ownerDocument.defaultView;
-  const layoutOpen = () => options.open && options.ownerDocument===frame.ownerDocument && !$('pref-workspace').hidden;
+  const layoutOpen = () => !options.hidden && options.ownerDocument===frame.ownerDocument && !$('pref-workspace').hidden;
   const name = p => p.id > 0 ? p.name : p.root.split('/').filter(Boolean).at(-1) || '/';
   const address = p => (p.local_shell ? '本机' : p.host) + ' · ' + p.root;
   const contexts = () => [...spaces.values()].filter(s => s.view && s.ready);
@@ -155,7 +155,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
     active=id;
     stage.hidden=!!s.view;
     for(const item of contexts())item.view.hidden=item!==s;
-    if(layoutOpen())options.close();
+    if(!busy && layoutOpen())window.mossSettings.close();
     renderTabs();
     const w=win(s);
     const surface=s.view?w:owner();
@@ -262,6 +262,10 @@ function createTermWorkspace({frame, command, display, child, key}) {
       const result=await command(spec.local_shell?'local':'connect',null,{host:spec.host,root:spec.root});
       if(epoch!==generation)return;
       await addView(result);
+      // The settings tab ignores dismissals while a child is starting.
+      // Only leave after it is ready, preserving the form on failure.
+      setBusy(false);
+      if(layoutOpen())window.mossSettings.close();
       hint.textContent='';
     }catch(e){hint.textContent=e.message}
     finally{setBusy(false)}
@@ -297,7 +301,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
       const caption=textNode('small','终端位置');
       caption.className='mt-preset-title';list.append(caption);
       for(const [mode,title] of [['bottom','底部'],['right','右侧'],['left','左侧'],['top','顶部'],['single','合并标签'],['side','右侧预览'],['duo','并排终端'],['four','四窗格']]){
-        const apply=button(title,()=>{options.close();dock.preset(mode)});
+        const apply=button(title,()=>{window.mossSettings.close();dock.preset(mode)});
         apply.dataset.preset=mode;pick.append(apply);
       }
       list.append(pick);
@@ -309,7 +313,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
       const row=document.createElement('div');row.className='mt-layout-row';
       const entry=button(label,()=>{
         if(s)activate(id);
-        else {options.close();(visible().view?.contentDocument||frame.ownerDocument).getElementById(tools.get(id).id).click()}
+        else {window.mossSettings.close();(visible().view?.contentDocument||frame.ownerDocument).getElementById(tools.get(id).id).click()}
       },s?address(s.target):label);
       if(s){entry.translate=false;entry.append(textNode('small',address(s.target)))}
       if(s&&id===active)entry.setAttribute('aria-current','true');
@@ -334,7 +338,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
     // Child terminals have their own SSH preferences. Only the host owns
     // directory tabs, rail order and the active split preset.
     if(child){
-      if(options.open)options.close();
+      if(!options.hidden)window.mossSettings.close();
       child.options(next);
       return;
     }
@@ -370,7 +374,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
     save({top:true,rail:true,order:[],tools:[],hiddenSpaces:[],hiddenTools:[]});renderOptions();
   };
   $('mtImmersive').onclick=()=>{
-    options.close();win(visible()).mossTerm.toggleZen();
+    window.mossSettings.close();win(visible()).mossTerm.toggleZen();
   };
   $('mtSessions').onclick=()=>window.mtDock?.openShell();
   function refreshAppearance(source) {
@@ -402,7 +406,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
     $('termFocus').setAttribute('aria-label','专注模式');
     $('termFocus').title='专注模式 ('+mossKeys.label('terminalFocus')+')';
     generation++;
-    if(layoutOpen())options.close();
+    if(layoutOpen())window.mossSettings.close();
     frame.ownerDocument.removeEventListener('keydown',shortcut);
     for(const s of spaces.values())if(s.view){
       clearTimeout(s.timer);

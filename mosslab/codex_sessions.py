@@ -14,7 +14,7 @@ import unicodedata
 
 LIMIT = 60
 THREAD = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
-LANES = range(5)
+LANES = range(32)
 
 
 def owned(path, test):
@@ -40,7 +40,19 @@ def tmux_sessions(root, slot, only=None, detail=False):
         return True, [], True
     key = os.fsencode(root) + b"\0" + slot.encode("ascii")
     result, partial = [], False
-    for lane in LANES:
+    if 'workspace_panes' in globals():
+        try:
+            for pane in workspace_panes(tmux, workspace_name(root, slot)):
+                if only is not None and only != pane["lane"]:
+                    continue
+                if detail and "agent" in globals():
+                    info = agent["managed_lane"](root, slot, pane["lane"])
+                    if info:
+                        pane.update(managed=True, generation=info["generation"])
+                result.append(pane)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            partial = True
+    for lane in range(5):
         if only is not None and only != lane:
             continue
         suffix = b"\0" + str(lane).encode("ascii") if lane else b""
@@ -51,14 +63,22 @@ def tmux_sessions(root, slot, only=None, detail=False):
             meta = owned(sock, stat.S_ISSOCK)
             args = [tmux, "-S", str(sock), "display-message", "-p", "-t", "=" + name + ":",
                     "#{session_name} #{session_attached} #{pane_pid} #{session_created} #{MOSSLAB_WECHAT} #{MOSSLAB_SHELL}"]
-            reply = subprocess.run(args, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                   stderr=subprocess.DEVNULL, timeout=0.65, check=True)
+            try:
+                reply = subprocess.run(args, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                       stderr=subprocess.DEVNULL, timeout=0.65, check=True)
+            except subprocess.CalledProcessError:
+                if '_ws_stale' in globals() and _ws_stale(sock):
+                    continue
+                raise
             label, attached, pid, created, *flag = reply.stdout.decode("ascii").split()
             if label != name or not all(s.isdigit() for s in (attached, pid, created)):
                 raise ValueError("Invalid tmux response")
             pane = dict(lane=lane, attached=bool(int(attached)), pid=int(pid), created=int(created))
+            if any(p["lane"] == lane for p in result):
+                partial = True
+                continue
             if detail:
-                pane.update(instance=f"{meta.st_dev}-{meta.st_ino}-{pid}-{created}",
+                pane.update(legacy=True, workspace=False, instance=f"{meta.st_dev}-{meta.st_ino}-{pid}-{created}",
                             clients=int(attached), wechat=flag[:1] == ["1"], shell=flag[1:] == ["1"], managed=False)
                 if "agent" in globals():
                     info = agent["managed_lane"](root, slot, lane)
@@ -69,7 +89,7 @@ def tmux_sessions(root, slot, only=None, detail=False):
             continue
         except (OSError, ValueError, subprocess.SubprocessError):
             partial = True
-    return True, result, partial
+    return True, sorted(result, key=lambda p: p["lane"]), partial
 
 
 def entry(tid, title, updated):
@@ -439,7 +459,7 @@ def process_label(pid, slot):
             env = f.read(131072).split(b"\0")
         if b"MOSSLAB_SLOT=" + slot.encode("ascii") in env:
             value = next((x.split(b"=", 1)[1] for x in env if x.startswith(b"MOSSLAB_LANE=")), b"0")
-            lane = int(value) if re.fullmatch(b"[0-4]", value) else None
+            lane = int(value) if re.fullmatch(b"[0-9]|[12][0-9]|3[01]", value) else None
             return "MossLab", pid, lane
         if (b".cursor-server/" in argv[0] or b"TERM_PROGRAM=cursor" in env or
                 any(x.startswith(b"VSCODE_") and b".cursor-server/" in x for x in env)):
@@ -494,13 +514,16 @@ def peek(root, slot, lane, instance):
         _, lanes, _ = tmux_sessions(root, slot, only=lane, detail=True)
         if not lanes or lanes[0]["instance"] != instance:
             raise ValueError("session changed")
-    check()
+        return lanes[0]
+    target = check()
     suffix = b"\0" + str(lane).encode("ascii") if lane else b""
     name = "mosslab-" + hashlib.sha256(os.fsencode(root) + b"\0" + slot.encode("ascii") + suffix).hexdigest()[:24]
     folder = Path(os.environ.get("TMUX_TMPDIR") or "/tmp") / ("tmux-%d" % os.getuid())
     path = os.pathsep.join(p for p in os.get_exec_path() if os.path.isabs(p))
+    if target.get("workspace"):
+        name = workspace_name(root, slot)
     command = [shutil.which("tmux", path=path), "-S", str(folder / name),
-               "capture-pane", "-p", "-S", "-200", "-t", "=" + name + ":"]
+               "capture-pane", "-p", "-S", "-200", "-t", target.get("pane", "=" + name + ":")]
     result = subprocess.run(command, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, timeout=2, check=True)
     check()
@@ -522,10 +545,20 @@ def inspect_sessions(request):
             return transcript(home, (canonical, root.rstrip("/") or "/"), request)
         except (OSError, ValueError, RuntimeError):
             return {"error": "无法读取这段对话。请刷新会话中心，确认课题目录和历史记录仍然可用。"}
+    if action == "workspace":
+        tmux, lanes, partial = tmux_sessions(canonical, slot, detail=True)
+        return dict(tmux=tmux, lanes=lanes, partial=partial)
     if action != "inspect":
         lane = request.get("lane")
         if type(lane) is not int or lane not in LANES:
             raise ValueError("Invalid lane")
+        if action == "release":
+            path = os.pathsep.join(p for p in os.get_exec_path() if os.path.isabs(p))
+            try:
+                return workspace_release(shutil.which("tmux", path=path), canonical, slot, lane,
+                                         request.get("instance"), request.get("force"))
+            except (ValueError, OSError, subprocess.SubprocessError):
+                return dict(released=False, reason="unknown")
         if action == "peek":
             try:
                 return peek(canonical, slot, lane, request["instance"])

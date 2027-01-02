@@ -9,13 +9,13 @@ const {runInNewContext}=require('node:vm');
 const createMossLayout=require('../mosslab/term-layout.js');
 const asset=name=>readFileSync(join(__dirname,'../mosslab',name+'.js'),'utf8');
 
-function harness(){
+function harness(options={}){
   const elements=new Map(), sockets=[], terms=[], notices=[];
   const project={id:-8,host:'lab',root:'/work',terminal_auto_collapse:true};
   const window={mossTerminalKey:'test',mossTerm:{mounted:true,foreground:true},
     mossKeys:{aria:id=>id,label:id=>id,usable:()=>true,action:e=>e.action},addEventListener(){},
     dispatchEvent(e){if(e.type==='mosslab:terminal-status')notices.push(e.detail)},
-    figureLinks:{register(){}}};
+    confirm:options.confirm||(()=>false),figureLinks:{register(){}}};
   class El {
     dataset={}; style={setProperty(){}}; children=[]; attrs={}; parts={};
     clientWidth=1100; clientHeight=570;
@@ -44,7 +44,7 @@ function harness(){
   const $=id=>{if(!elements.has(id))elements.set(id,new El());return elements.get(id)};
   const document=Object.assign(new El(),{
     createElement:()=>new El(),head:{append(el){el.onload()}},
-    currentScript:{dataset:{terminalLimit:'5'}},defaultView:window,
+    currentScript:{dataset:{terminalLimit:String(options.limit||5)}},defaultView:window,
     querySelector:k=>k==='dialog:modal'?null:$(k)
   });
   $('termTabControls').content={cloneNode:()=>new El()};
@@ -79,9 +79,10 @@ function harness(){
   }
   const ctx={$,document,window,workspace:{},currentProject:()=>project,
     location:{hash:'',host:'localhost'},btn:(text,fn)=>Object.assign(new El(),{onclick:fn}),
-    TextEncoder,AbortController,URL,URLSearchParams,queueMicrotask,clearTimeout,
+    TextEncoder,AbortController,URL,URLSearchParams,queueMicrotask,clearTimeout,createMossLayout,
+    setTimeout:(fn,ms)=>ms<500?setTimeout(fn,0):setTimeout(fn,ms).unref(),
     Event:class {constructor(type,opts){this.type=type;Object.assign(this,opts)}},
-    fetch:async()=>({ok:false}),getComputedStyle:()=>({getPropertyValue:()=>''}),
+    fetch:options.fetch|| (async()=>({ok:false})),getComputedStyle:()=>({getPropertyValue:()=>''}),
     requestAnimationFrame:()=>0,ResizeObserver:Observer,IntersectionObserver:Observer,
     Terminal,WebSocket,FitAddon:{FitAddon:class {proposeDimensions(){return this.dims??null}}}};
   ctx.CustomEvent=ctx.Event;
@@ -192,11 +193,15 @@ test('confirmed script runs in a new PTY; closing or reconnecting cannot replay 
   assert.deepEqual(sockets[3].sent,[]);
 });
 
-function mixedHarness(){
-  const h=harness(), changes=[], activeTabs=[];
+function mixedHarness(options){
+  const h=harness(options), changes=[], activeTabs=[];
   const {dock}=h.api;
   h.window.mtDock={
     enabled:true,
+    hasFiles:()=>false,
+    endSession:()=>true,
+    workspaceTabs(ids,tree,focus){return focus?[focus]:[]},
+    rekey(from,to){changes.push(['rekey',from,to])},
     select(id){changes.push(['select',id,dock.active()]);activeTabs.splice(0,1,id)},
     render(){for(const s of dock.list())s.surface.hidden=activeTabs.length>0&&!activeTabs.includes(s.id)},
     close(id){changes.push(['close',id,dock.list().map(s=>s.id).join()])},
@@ -207,6 +212,183 @@ function mixedHarness(){
   };
   return {...h,dock,changes,activeTabs};
 }
+
+const remotePane=(lane,options={})=>({lane,instance:'2-4-'+(600+lane)+'-1000',
+  workspace:true,shell:true,clients:0,attached:false,legacy:false,wechat:false,...options});
+function persistentHarness(lanes,options={}){
+  const calls=[];
+  const h=(options.embedded?harness:mixedHarness)({limit:32,confirm:options.confirm,
+    async fetch(url,{body}){
+      if(url.endsWith('codex-status'))return {ok:true,json:()=>({available:true})};
+      const req=JSON.parse(body);
+      calls.push(req);
+      const reply=await options.query?.(req)??{persistent:true,lanes,partial:false};
+      return {ok:true,json:()=>reply};
+    }});
+  h.api.show('terminal');
+  return {...h,dock:h.api.dock,calls};
+}
+
+test('restore only verified detached workspace panes, with exact identity and no launch commands',async()=>{
+  const last=remotePane(31);
+  const {dock,calls,sockets}=persistentHarness([remotePane(0,{legacy:true}),remotePane(1,{attached:true}),
+    remotePane(2,{clients:1}),remotePane(3,{instance:null}),remotePane(4,{workspace:false}),last]);
+  assert.deepEqual([...dock.restore(['s1','s32','s33','c32'],'s1')],['s1','s32']);
+  await Promise.all([dock.restoreWorkspace(),dock.openShell(),dock.openShell()]);
+  assert.equal(sockets.length,1);
+  assert.deepEqual(calls.map(c=>c.action),['workspace']);
+  assert.deepEqual([...dock.list()].map(s=>s.id),['s32']);
+  sockets[0].onopen();
+  assert.deepEqual(sockets[0].sent,[{project:-8,host:'lab',root:'/work',mode:'shell',
+    cols:80,rows:24,shellFirst:true,intent:'attach',lane:31,instance:last.instance}]);
+  sockets[0].reply({channel:last});
+  await dock.launch('shell',{id:'s32',axis:'y'});
+  sockets[1].onopen();
+  assert.deepEqual(sockets[1].sent[0].split,{instance:last.instance,axis:'y'});
+  assert.equal(sockets[1].sent[0].intent,'new');
+  await dock.launch('shell');
+  sockets[2].onopen();
+  assert.ok(!('split' in sockets[2].sent[0]));
+});
+
+test('automatic restoration never takes WeChat from a detached primary or from another project',async()=>{
+  const h=persistentHarness([remotePane(0,{wechat:true})]);
+  await h.dock.restoreWorkspace();
+  assert.equal(h.sockets.length,0);
+  assert.ok(h.dock.list()[0].dormant);
+  await h.dock.openShell();
+  assert.equal(h.sockets.length,1);
+  h.sockets[0].onopen();
+  assert.equal(h.sockets[0].sent[0].intent,'attach');
+  const stale=persistentHarness([remotePane(1)]);
+  const opening=stale.dock.openShell();
+  await Promise.resolve();
+  stale.project.root='/unrelated';
+  await opening;
+  assert.equal(stale.sockets.length,0);
+  const hidden=persistentHarness([remotePane(1)]);
+  const scan=hidden.dock.restoreWorkspace();
+  hidden.window.mossTerm.foreground=false;
+  await scan;
+  assert.equal(hidden.sockets.length,0);
+});
+
+test('reopening waits for release after disconnect; keep, force and protected terminals stay distinct',async()=>{
+  const row=remotePane(7);
+  let answer=false,released,closedFirst;
+  const h=persistentHarness([row],{confirm:()=>answer,query:req=>{
+    if(req.action==='release'){
+      closedFirst=h.sockets.at(-1).readyState===3;
+      return new Promise(resolve=>{released=resolve});
+    }
+  }});
+  await h.dock.openShell();
+  function attach(){
+    const ws=h.sockets.at(-1);
+    ws.onopen();
+    assert.equal(ws.sent[0].instance,row.instance);
+    ws.reply({channel:row});
+  }
+  attach();
+  assert.equal(h.dock.close('s8'),true);
+  assert.equal(closedFirst,true);
+  const open=h.dock.openShell();
+  await Promise.resolve();
+  assert.deepEqual(h.calls.map(c=>c.action),['workspace','release']);
+  assert.equal(h.calls.at(-1).force,false);
+  released({released:false,reason:'protected'});
+  await open;
+  attach();
+  assert.equal(h.dock.close('s8','end'),false);
+  assert.equal(h.sockets.at(-1).readyState,1);
+  assert.equal(h.dock.close('s8','keep'),true);
+  assert.equal(h.calls.length,3);
+  await h.dock.openShell();
+  attach();
+  answer=true;
+  assert.equal(h.dock.close('s8','end'),true);
+  assert.deepEqual(h.calls.at(-1),{project:-8,host:'lab',root:'/work',action:'release',
+    lane:7,instance:row.instance,force:true});
+  released({released:true});
+});
+
+test('MossLab restores split geometry from tmux and project leave only detaches',async()=>{
+  const a=remotePane(0,{window:'@1',left:0,top:0,width:48,height:24});
+  const b=remotePane(1,{window:'@1',left:49,top:0,width:31,height:24});
+  const {api,sockets,calls,dock}=persistentHarness([a,b],{embedded:true});
+  await dock.restoreWorkspace();
+  assert.equal(sockets.length,2);
+  for(const ws of sockets){
+    ws.onopen();ws.reply({channel:[a,b][ws.sent[0].lane]});
+  }
+  assert.equal(dock.snapshot().tree.axis,'x');
+  api.leave();
+  assert.ok(sockets.every(ws=>ws.readyState===3));
+  assert.deepEqual(calls.map(c=>c.action),['workspace']);
+});
+
+test('momentary detach overlap and interrupted SSH both retain the exact pane until actual exit',async()=>{
+  const row=remotePane(6);
+  let reads=0;
+  const {dock,sockets}=persistentHarness([row],{query:()=>++reads===2?
+    {persistent:true,lanes:[{...row,clients:1,attached:true}]}:null});
+  async function reconnect(){
+    await dock.openShell();
+    const ws=sockets.at(-1);
+    ws.onopen();
+    assert.equal(ws.sent[0].intent,'attach');
+    assert.equal(ws.sent[0].instance,row.instance);
+    ws.reply({channel:row});
+    return ws;
+  }
+  await reconnect();
+  dock.close('s7','keep');
+  const ws=await reconnect();
+  assert.equal(reads,3);
+  ws.onclose();
+  await dock.openShell();
+  sockets.at(-1).onopen();
+  assert.equal(sockets.at(-1).sent[0].instance,row.instance);
+  sockets.at(-1).reply({error:'SSH lost during attach'});
+  const recovered=await reconnect();
+  assert.equal(reads,3);
+  recovered.reply({exit:0});
+  await dock.openShell();
+  sockets.at(-1).onopen();
+  assert.equal(sockets.at(-1).sent[0].intent,'new');
+  assert.ok(!('instance' in sockets.at(-1).sent[0]));
+});
+
+test('a partial inventory, open settings or active file cannot trigger a background launch',async()=>{
+  const partial=persistentHarness([remotePane(0)],{query:()=>({persistent:true,partial:true,lanes:[remotePane(1)]})});
+  await partial.dock.restoreWorkspace();
+  assert.equal(partial.sockets.length,0);
+  const hidden=persistentHarness([remotePane(0)]);
+  const opening=hidden.dock.restoreWorkspace();
+  hidden.window.mossSettings={visible:true};
+  await opening;
+  assert.equal(hidden.sockets.length,0);
+  hidden.window.mossSettings.visible=false;
+  hidden.window.mtDock.workspaceTabs=()=>[];
+  await hidden.dock.restoreWorkspace();
+  assert.ok(hidden.dock.list()[0].dormant);
+  assert.equal(hidden.sockets.length,0);
+});
+
+test('a mismatched ready channel cannot take input, redirect retry or trigger pane release',async()=>{
+  const row=remotePane(3);
+  const {dock,calls,sockets}=persistentHarness([row]);
+  await dock.openShell();
+  sockets[0].onopen();
+  sockets[0].reply({channel:remotePane(3,{instance:'7-8-9-10'})});
+  assert.equal(sockets[0].readyState,3);
+  assert.ok(dock.list()[0].ended && !dock.list()[0].ready);
+  await dock.retry('s4');
+  sockets[1].onopen();
+  assert.equal(sockets[1].sent[0].instance,row.instance);
+  dock.close('s4');
+  assert.deepEqual(calls.map(req=>req.action),['workspace']);
+});
 
 test('direct Shell reuses pending and live slots and never resumes Codex or replays input',async()=>{
   const {dock,window,sockets}=mixedHarness();

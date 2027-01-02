@@ -31,7 +31,7 @@ window.mtDock=(()=>{
   empty.append(welcome,idleTools);
   layer.append(empty);
   const isFile=id=>id?.startsWith('f:');
-  const isTerm=id=>/^[sc]\d$/.test(id);
+  const isTerm=id=>/^[sc]\d{1,2}$/.test(id);
   const sessions=()=>terminals().list();
   const current=id=>sessions().find(s=>s.id===id);
   const label=id=>isFile(id)?id.split('/').pop().slice(id.includes('/')?0:2):id==='start'?'终端':current(id)?.name||id;
@@ -181,6 +181,36 @@ window.mtDock=(()=>{
     if(!target)return;
     if(!$('mtShade').hidden)$('mtShade').click();
     return terminals().openShell();
+  }
+  // Resolve the remote windows into the cached split tree. Only the live
+  // inventory can add a connection; saved tab IDs are geometry, not commands.
+  function workspaceTabs(ids,remote,focus){
+    if(remote && model.find('start') && !files.size && !model.ids().some(isTerm))
+      model=createMossLayout({tree:remote,focus},preferredRatio());
+    const previous=model.focus;
+    for(const id of model.ids().filter(isTerm)){
+      if(ids.includes(id))continue;
+      ended.delete(id);
+      if(!ids.length && model.ids().filter(isTerm).length===1)model.substitute(id,'start');
+      else model.remove(id);
+    }
+    const active=model.leaves().map(n=>n.active);
+    for(const id of ids)if(!model.find(id))model.add(id);
+    for(const id of active)if(model.find(id))model.select(id);
+    if(model.find(previous))model.select(previous);
+    else if(ids.length)model.select(ids[0]);
+    for(const id of ids)ended.add(id);
+    render();
+    // An editor, a hidden terminal or a minimized workspace keeps focus.
+    if(folded||isFile(model.focus)||reader||compact&&isFile(previous))return [];
+    const visible=model.leaves().map(n=>n.active).filter(isTerm);
+    return compact||model.solo?[model.focus]:[model.focus,...visible.filter(id=>id!==model.focus)];
+  }
+  function rekey(oldId,id){
+    if(!target||model.find(id)||!model.find(oldId))return;
+    model.substitute(oldId,id);
+    if(ended.delete(oldId))ended.add(id);
+    rerender();
   }
   // Keep the ended tab and output available. Explicitly selecting it
   // restores its pane; no new SSH connection is made.
@@ -388,6 +418,9 @@ window.mtDock=(()=>{
       await Promise.all([read(),read()]);
     }catch(error){
       if(version===epoch){restoring=false;notify('上次布局读取不完整，可以手动打开文件。')}
+    }finally{
+      if(version===epoch && !prior && !project.local_shell && restore && !touched)
+        terminals().restoreWorkspace();
     }
   }
   function unmount(){
@@ -903,10 +936,14 @@ window.mtDock=(()=>{
     if(isTerm(id)){
       if(current(id)?.ended)add('重新连接',()=>terminals().retry(id));
       add('重命名',()=>terminals().rename(id));
+      if(current(id)?.persistent && current(id).ready){
+        add('后台保留',()=>terminals().close(id,'keep'));
+        if(current(id).workspace)add('结束终端…',()=>terminals().close(id,'end'));
+      }
     }
     for(const edge of ['right','bottom'])add(edge==='right'?'右侧新建 Shell':'下方新建 Shell',async()=>{
       const plan=pending={anchor:id,edge};
-      try{await terminals().launch('shell')}finally{if(plan===pending)pending=null}
+      try{await terminals().launch('shell',{id,axis:edge==='right'?'x':'y'})}finally{if(plan===pending)pending=null}
     });
     add('合并为单窗格',()=>preset('single'));
     if(id!=='start')add('关闭标签',()=>closeTab(id));
@@ -1081,6 +1118,7 @@ window.mtDock=(()=>{
   return {get enabled(){return !!target},mount,unmount,open,accepts,select,close,render,scriptOutput,back,
     getRatio,setRatio,maximizeTerminal,get maximized(){return terminalOnly},
     hasFiles:()=>!!files.size,get folded(){return folded},syncTools,exitReading,endSession,openShell,toggleTerminal,split,preset,beginFile,openBeside,ignoreClick,
+    workspaceTabs,rekey,notify,
     order(ids){model.order(ids);rerender()},
     drag(id){dragId=id},dragEnd:clearDrag,
     refresh(){if(target)syncTabs(!$('termLive').hidden)}

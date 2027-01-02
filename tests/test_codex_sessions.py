@@ -13,7 +13,8 @@ import tempfile
 import unittest
 import uuid
 
-SCRIPT = (Path(__file__).resolve().parents[1] / "mosslab/codex_sessions.py").read_bytes()
+SCRIPT = b"\n".join((Path(__file__).resolve().parents[1] / "mosslab" / f).read_bytes()
+                    for f in ("workspace.py", "codex_sessions.py"))
 SLOT = "a" * 32
 TMUX = shutil.which("tmux")
 

@@ -46,12 +46,13 @@ function setup(){
     addEventListener(name,fn){this[name]=fn},ipc:{postMessage:json=>transfers.push(JSON.parse(json))}};
   const document=window.document={body:new Element(),defaultView:window,createElement:()=>new Element(),
     getElementById:$,querySelector:()=>null,addEventListener(k,cb){this[k]=cb},removeEventListener(){}};
-  window.mossSettings={openSettings(section,owner){
+  $('appSettings').hidden=true;
+  window.mossSettings={close(){$('appSettings').hidden=true},openSettings(section,owner){
     if(section==='general'){assert.equal(owner,document);calls.push('general');return}
     assert.equal(section,'workspace');
     assert.equal(owner,document);
     $('pref-workspace').hidden=false;
-    $('appSettings').showModal();
+    $('appSettings').hidden=false;
   }};
   const first={id:-1,host:'lab',root:'/data/Marchantia'};
   const second={id:-2,host:'node',root:'/other/results'};
@@ -131,7 +132,7 @@ test('sorting and hiding controls never replace a running view and a canceled ex
   $('mtPreferences').click();
   assert.equal(calls.at(-1),'general');
   api.openOptions();
-  assert.ok($('appSettings').open);
+  assert.equal($('appSettings').hidden,false);
   assert.equal($('mtOptions').open,undefined);
   $('mtReset').click();
   assert.equal($('mtTabs').children.length,2);

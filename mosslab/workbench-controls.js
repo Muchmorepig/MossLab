@@ -40,7 +40,7 @@ window.MossWorkbench=(()=>{
   }
   function warn(){
     const error=name('未能保存显示偏好，当前窗口仍可使用。');
-    const note=$('appSettings')?.open?$('settingsError'):frame.querySelector('.mt-dock-note');
+    const note=window.mossSettings?.visible?$('settingsError'):frame.querySelector('.mt-dock-note');
     if(!note){console.warn(error);return}
     note.textContent=error;note.hidden=false;
     setTimeout(()=>{if(note.textContent===error)note.textContent=''},4200);
@@ -109,7 +109,7 @@ window.MossWorkbench=(()=>{
     if(channel)channel.onmessage=reload;
     // Independent native launches use different ports and cannot share a
     // BroadcastChannel. Reconcile their device preferences on return.
-    window.addEventListener?.('focus',()=>{if(!$('appSettings')?.open)reload()});
+    window.addEventListener?.('focus',()=>{if(!window.mossSettings?.visible)reload()});
   },{once:true});
   new MutationObserver(paint).observe(root,{attributes:true,attributeFilter:['data-theme','data-moss-scene']});
 
@@ -163,7 +163,7 @@ window.MossWorkbench=(()=>{
     if(existing){anchor.before(existing);syncControls();return}
     const group=make('div','mw-controls');
     const type=button('终端字体','mw-type',()=>window.mossSettings.openTerminalText(type.ownerDocument));
-    type.setAttribute('aria-haspopup','dialog');type.setAttribute('aria-controls','appSettings');
+    type.setAttribute('aria-controls','appSettings');
     const family=make('span','mw-family'),pixels=make('span','mw-pixels');
     family.translate=pixels.translate=false;
     type.append(icon('M2.5 7V4.5H15V7M8.75 4.5V20m-3 0h6M13.5 12v-1.5H22V12m-4-1v9m-2 0h4'),family,pixels);

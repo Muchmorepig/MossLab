@@ -81,7 +81,7 @@ async def serve(tmp):
             agent = b"".join((ROOT / "mosslab" / name).read_bytes()+b"\n"
                              for name in ("codex_socket.py", "managed_codex.py"))
             assert await process.stdin.readexactly(len(agent)) == agent
-            source = (ROOT / "mosslab/codex_sessions.py").read_bytes()
+            source = (ROOT / "mosslab/workspace.py").read_bytes() + b"\n" + (ROOT / "mosslab/codex_sessions.py").read_bytes()
             assert await process.stdin.readexactly(len(source)) == source
             query = json.loads(await process.stdin.readline())
             assert query["root"] == REMOTE_ROOT and re.fullmatch("[0-9a-f]{32}", query["slot"])
@@ -102,7 +102,7 @@ async def serve(tmp):
             return
         if process.command and process.command.startswith("python3 -I -u -c "):
             source = b"\n".join((ROOT / "mosslab" / name).read_bytes() for name in (
-                "tmux_control.py", "shell_hooks.py", "cli_foreground.py", "remote_pty.py"))
+                "workspace.py", "tmux_control.py", "shell_hooks.py", "cli_foreground.py", "remote_pty.py"))
             assert await process.stdin.readexactly(len(source)) == source
             config = json.loads(await process.stdin.readline())
             assert config["root"] == REMOTE_ROOT and config["mode"] == "shell"

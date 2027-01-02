@@ -27,7 +27,7 @@ if "CodexSocket" not in globals():
 
 def _record(root, slot, lane, create=False):
     if (not os.path.isabs(root) or not re.fullmatch("[a-f0-9]{16,32}", slot)
-            or type(lane) is not int or lane not in range(5)):
+            or type(lane) is not int or lane not in range(32)):
         raise ValueError
     folder = Path("/tmp") / ("mosslab-control-%d" % os.geteuid())
     if create:

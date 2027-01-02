@@ -3,6 +3,27 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const layout=require('../mosslab/term-layout.js');
 
+test('tmux restores the focused window geometry and keeps other windows as tabs',()=>{
+  const rows=[
+    {id:'s32',window:'@1',left:0,top:0,width:40,height:30},
+    {id:'s11',window:'@1',left:41,top:0,width:39,height:15},
+    {id:'s21',window:'@1',left:41,top:16,width:39,height:14},
+    {id:'s3',window:'@2',left:0,top:0,width:80,height:30}
+  ];
+  const tree=layout.tmuxTree(rows,'s11');
+  assert.equal(tree.axis,'x');
+  assert.equal(tree.b.axis,'y');
+  assert.deepEqual(tree.b.a,{tabs:['s11','s3'],active:'s11'});
+  assert.equal(tree.a.active,'s32');
+  assert.equal(tree.b.b.active,'s21');
+  assert.equal(layout.tmuxTree(rows,'s3'),null);
+  rows[2].top=0;
+  assert.equal(layout.tmuxTree(rows,'s11'),null);
+  const model=layout();
+  model.add('s32');model.add('c31');
+  assert.deepEqual(model.ids(),['s32','c31']);
+});
+
 function workspace() {
   const l=layout();
   for(const id of ['s1','c0','s2','f:analysis/plot.R','f:heatmap.pdf','f:table.csv'])l.add(id);

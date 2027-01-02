@@ -1,10 +1,18 @@
-<dialog id="appSettings" aria-labelledby="settingsHeading">
+<section id="appSettings" role="tabpanel" aria-labelledby="settingsTab" hidden>
+  <div id="settingsHomeBar">
+    <div id="settingsTabStrip" role="tablist" aria-label="设置" hidden>
+      <button type="button" id="settingsTab" role="tab" aria-label="设置" aria-controls="appSettings" aria-selected="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h9m4 0h5"/><circle cx="10" cy="7" r="2"/><circle cx="14" cy="17" r="2"/></svg>
+        <span>设置</span>
+      </button>
+      <button type="button" id="closeSettings" aria-label="关闭设置" title="关闭 (Esc)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
+      </button>
+    </div>
+  </div>
   <div class="settings-frame">
     <div class="settings-side">
       <h2 id="settingsHeading">MossLab 设置</h2>
-      <button class="closeDialog" id="closeSettings" aria-label="关闭设置" title="关闭 (Esc)">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
-      </button>
       <nav id="settingsNav" aria-label="设置分类">
         <button data-pref="general" aria-current="page" aria-controls="pref-general">通用</button>
         <button data-pref="appearance" aria-controls="pref-appearance">外观与布局</button>
@@ -199,7 +207,7 @@
             <span><strong>程序正常退出后自动收起输出</strong><small>出错或正在回看输出时保持展开。</small></span>
             <input id="settingsAutoCollapse" type="checkbox" role="switch" disabled>
           </label>
-          <button id="termMobile" class="pref-line" type="button" aria-haspopup="dialog" aria-controls="mobileDialog" disabled>
+          <button id="termMobile" class="pref-line" type="button" aria-controls="mobileDialog" disabled>
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18.5h4M9 10l2 2 4-4"/></svg>
             <span>持久会话与微信审批</span>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
@@ -243,7 +251,7 @@
       <button type="button" id="settingsDone" class="primary">完成</button>
     </div>
   </div>
-</dialog>
+</section>
 <dialog id="keyDialog" aria-labelledby="keyHeading">
   <h2 id="keyHeading">API 密钥</h2>
   <strong id="keyName"></strong><small id="keyHost"></small>

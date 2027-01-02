@@ -10,8 +10,8 @@ use tokio::{
     time::timeout,
 };
 
-const BOOT: &[u8] = include_bytes!("../mosslab/mobile_setup.py");
-const APPROVAL: &str = include_str!("../mosslab/approval.py");
+const BOOT: &[u8] = concat!(include_str!("../mosslab/workspace.py"), "\n", include_str!("../mosslab/mobile_setup.py")).as_bytes();
+const APPROVAL: &str = concat!(include_str!("../mosslab/workspace.py"), "\n", include_str!("../mosslab/approval.py"));
 const TRANSPORT: &str = include_str!("../mosslab/wechat_ilink.py");
 const TASKS: &str = include_str!("../mosslab/wechat_tasks.py");
 const SOCKET: &str = include_str!("../mosslab/codex_socket.py");

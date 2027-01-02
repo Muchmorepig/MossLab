@@ -635,9 +635,13 @@ def check_tmux_scrollback(page, base, headers, body, home):
         enter("after-wheel")
         expect(rows).to_contain_text("received-after-wheel")
 
-        # Closing a persistent tab detaches. Reattach the exact running pane
-        # through the center and prove the foreground process is still there.
-        page.once("dialog", lambda d: d.accept())
+        # Closing a busy persistent tab silently detaches. Reopen the exact
+        # pane from the start page, without a trip to the session center.
+        page.locator(".shell-close").click()
+        expect(surface).to_have_count(0)
+        page.locator("#termShell").click()
+        expect(page.locator("#termState")).to_have_text("已连接 · tmux", timeout=25000)
+        expect(rows).to_contain_text("received-after-wheel")
         page.locator(".shell-close").click()
         expect(surface).to_have_count(0)
         page.locator("#termCenterStart").click()

@@ -25,7 +25,7 @@
   <button id="landingShortcuts" hidden type="button" class="shortcut-trigger" title="查看快捷键 (Ctrl+Shift+/)" aria-label="查看快捷键" aria-keyshortcuts="Control+Shift+/" aria-haspopup="dialog" aria-controls="shortcutDialog">
     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M6 12h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M9 15.5h6"/></svg>
   </button>
-  <button id="landingSettings" hidden class="settings-trigger" type="button" title="MossLab 设置" aria-label="MossLab 设置" aria-haspopup="dialog" aria-controls="appSettings">
+  <button id="landingSettings" hidden class="settings-trigger" type="button" title="MossLab 设置" aria-label="MossLab 设置" aria-controls="appSettings" aria-keyshortcuts="Control+,">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.6 3 10 1.8h4l.9 2.7 2 .9 2.6-1.1 2 3.5-2.1 2v4.4l2.1 2-2 3.5-2.6-1.1-2 .9-.9 2.7h-4l-.9-2.7-2-.9-2.6 1.1-2-3.5 2.1-2V9.8l-2.1-2 2-3.5 2.6 1.1 2-.9Z"/><circle cx="12" cy="12" r="3.4"/></svg>
   </button>
   <div class="start">
@@ -142,7 +142,7 @@
   <button id="deskShortcuts" hidden type="button" class="shortcut-trigger" title="查看快捷键 (Ctrl+Shift+/)" aria-label="查看快捷键" aria-keyshortcuts="Control+Shift+/" aria-haspopup="dialog" aria-controls="shortcutDialog">
     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M6 12h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M9 15.5h6"/></svg>
   </button>
-  <button id="deskSettings" hidden class="settings-trigger" type="button" title="MossLab 设置" aria-label="MossLab 设置" aria-haspopup="dialog" aria-controls="appSettings">
+  <button id="deskSettings" hidden class="settings-trigger" type="button" title="MossLab 设置" aria-label="MossLab 设置" aria-controls="appSettings" aria-keyshortcuts="Control+,">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.6 3 10 1.8h4l.9 2.7 2 .9 2.6-1.1 2 3.5-2.1 2v4.4l2.1 2-2 3.5-2.6-1.1-2 .9-.9 2.7h-4l-.9-2.7-2-.9-2.6 1.1-2-3.5 2.1-2V9.8l-2.1-2 2-3.5 2.6 1.1 2-.9Z"/><circle cx="12" cy="12" r="3.4"/></svg>
   </button>
 </div>
@@ -1048,7 +1048,7 @@
       <input type="checkbox" id="termAutoCollapse">程序正常退出后自动收起输出
     </label>
     <small id="termTip"></small>
-    <button id="termStartSettings" hidden aria-haspopup="dialog" aria-controls="appSettings">终端设置</button>
+    <button id="termStartSettings" hidden aria-controls="appSettings" aria-keyshortcuts="Control+,">终端设置</button>
     <div id="termError" class="error" role="alert"></div>
   </div>
   <div id="termLive" hidden>
@@ -1175,7 +1175,7 @@
         <span><kbd data-key-hint="terminalToggle">Ctrl+&#96;</kbd> 收起</span>
       </span>
     </div>
-    <button id="termSettings" hidden aria-label="终端设置" title="终端设置" aria-haspopup="dialog" aria-controls="appSettings">
+    <button id="termSettings" hidden aria-label="终端设置" title="终端设置" aria-controls="appSettings" aria-keyshortcuts="Control+,">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.6 3 10 1.8h4l.9 2.7 2 .9 2.6-1.1 2 3.5-2.1 2v4.4l2.1 2-2 3.5-2.6-1.1-2 .9-.9 2.7h-4l-.9-2.7-2-.9-2.6 1.1-2-3.5 2.1-2V9.8l-2.1-2 2-3.5 2.6 1.1 2-.9Z"/><circle cx="12" cy="12" r="3.4"/></svg>
     </button>
   </footer>
@@ -1213,10 +1213,10 @@
     </div>
   </form>
 </dialog>
-<dialog id="mobileDialog" aria-labelledby="mobileTitle">
+<section hidden id="mobileDialog" aria-labelledby="mobileTitle">
   <div class="term-settings-head">
     <h2 id="mobileTitle">持久会话与微信审批</h2>
-    <button id="mobileClose" type="button" aria-label="关闭远程设置">×</button>
+    <button id="mobileClose" type="button" aria-label="返回终端与连接">← 返回</button>
   </div>
   <div id="mobileProject"><strong></strong><small></small></div>
   <div class="mobile-row">
@@ -1234,7 +1234,7 @@
   </div>
   <div class="mobile-options">
     <label for="mobilePersistent">
-      <span>用 tmux 保持 Shell 会话<small>仅影响新建的 Shell。断线后从会话中心接回。退出 Codex 后输入 <code>exit</code> 结束 Shell。</small></span>
+      <span>用 tmux 保持 Shell 会话<small>每个课题独立保留工作空间，断线后可接回。退出 Codex 后输入 <code>exit</code> 结束 Shell。</small></span>
       <input id="mobilePersistent" type="checkbox" role="switch" disabled>
     </label>
     <label for="mobileWechat">
@@ -1308,7 +1308,7 @@
     </div>
     <button id="mobileSave" class="primary" type="button" disabled>保存设置</button>
   </div>
-</dialog>
+</section>
 <dialog id="onlineDialog"><h2>导入在线文献</h2>
 <form id="paperSearch"><label for="onlineQuery">DOI、PMID、论文标题或链接</label><input id="onlineQuery" required placeholder="在 Europe PMC 中查找"><button class="primary">查找文献</button></form>
 <p id="onlineStatus" role="status"></p><div id="onlineResults"></div>

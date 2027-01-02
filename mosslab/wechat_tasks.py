@@ -248,7 +248,8 @@ def run_pane(args):
         db = a.connect()
     finally:
         os.umask(old_mask)
-    if (not os.environ.get("TMUX") or os.getcwd() != root or a.read(db, TARGET) != slot
+    if (os.environ.get("MOSSLAB_LANE") != "0" or os.environ.get("MOSSLAB_WECHAT") != "1"
+            or not os.environ.get("TMUX") or os.getcwd() != root or a.read(db, TARGET) != slot
             or not db.execute("SELECT 1 FROM projects WHERE slot=? AND root=?", (slot, root)).fetchone()):
         os.execvp("codex", ["codex", *args])
     try:
@@ -265,14 +266,18 @@ def run_pane(args):
 def task_pane(db, pane):
     """Share only the opted-in primary pane. Recheck the grant after startup."""
     with a.transaction(db):
-        if connected(db, pane):
+        # A primary from a pre-workspace release may still be processing
+        # tasks. Never reassign its queue when a second client starts Codex.
+        claimed = connected(db, pane) and not connected(db, a.read(db, PANE))
+        if claimed:
             a.put(db, PANE, pane)
     try:
         yield
     finally:
-        with a.transaction(db):
-            if a.read(db, PANE) == pane:
-                db.execute("DELETE FROM state WHERE key=?", (PANE,))
+        if claimed:
+            with a.transaction(db):
+                if a.read(db, PANE) == pane:
+                    db.execute("DELETE FROM state WHERE key=?", (PANE,))
 
 
 if __name__ == "__main__":

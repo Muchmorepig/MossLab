@@ -506,8 +506,9 @@ def relay(master, images, history):
     inbound, keys, output = bytearray(), bytearray(), bytearray()
     probe_at = 0
     if images.pane and images.tracking:
-        control(output, {"channel": {k: images.pane[k] for k in
-                                     ("instance", "lane", "shell", "wechat")}})
+        channel = {k: images.pane[k] for k in ("instance", "lane", "shell", "wechat")}
+        channel["workspace"] = images.pane.get("workspace") is True
+        control(output, {"channel": channel})
     os.set_blocking(master, False)
     os.set_blocking(1, False)
     while True:
@@ -655,20 +656,97 @@ def prepare_tmux():
     return mask
 
 
-def free_lane(tmux, slot, preferred):
-    # Keep detached panes. new-session (without -A) decides any concurrent race.
-    for lane in dict.fromkeys([preferred, *range(5)]):
-        name = tmux_name(slot, lane)
-        try:
-            if _tmux_socket(name, creating=True) is None:
-                return lane
-            _tmux_check_attach(tmux, name, None)
-        except subprocess.CalledProcessError:
-            # A normal tmux exit may leave a stale socket.
-            return lane
-        except (OSError, ValueError, subprocess.TimeoutExpired):
-            continue
-    launch_error("五个持久会话均被占用或无法核对，请在会话中心接回已有会话。")
+def workspace_create(tmux, name, argv, lane, shell, wechat, existing, split):
+    """Create only a new pane. Never use -k or a tmux default session."""
+    cols, rows = os.get_terminal_size(0)
+    cols, rows = str(cols or 80), str(rows or 24)
+    if split:
+        parent = next((p for p in existing if p['instance'] == split.get('instance')), None)
+        if not parent or split.get('axis') not in ('x', 'y') or parent['clients'] != 1:
+            raise ValueError('split parent changed')
+        action = ['split-window', '-h' if split['axis'] == 'x' else '-v', '-d', '-t', parent['pane']]
+    elif existing:
+        indices = _ws_query(tmux, name, 'list-windows', '-t', '=' + name, '-F', '#{window_index}').splitlines()
+        number = next(n for n in range(WORKSPACE_LIMIT) if str(n) not in indices)
+        action = ['new-window', '-d', '-t', name + ':' + str(number)]
+    else:
+        action = ['new-session', '-d', '-s', name, '-x', cols, '-y', rows]
+    # A later window must not inherit the first window's hook flag, lane,
+    # managed mode or account identity from the tmux server environment.
+    action += ['-P', '-F', '#{pane_id}', '-c', '#{MOSSLAB_PROJECT_ROOT}']
+    for key in ('MOSSLAB_PROJECT_ROOT', 'MOSSLAB_SLOT', 'MOSSLAB_LANE', 'MOSSLAB_SHELL',
+                'MOSSLAB_WECHAT', 'MOSSLAB_CODEX_HOOK'):
+        action += ['-e', key + '=' + os.environ.get(key, '')]
+    pane = subprocess.check_output([tmux, '-L', name, '-f', '/dev/null', *action, '--', *argv],
+        stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4).decode('ascii').strip()
+    if not re.fullmatch('%[0-9]+', pane):
+        raise ValueError
+    options = []
+    if not existing:
+        for scope, key, value in (('-g', 'status', 'off'), ('-g', 'prefix', 'None'),
+                                  ('-g', 'mouse', 'on'), ('-s', 'escape-time', '30')):
+            options += ['set-option', scope, key, value, ';']
+    for key, value in [('lane', lane), ('shell', int(shell)), ('wechat', int(wechat)), ('used', 0)]:
+        options += ['set-option', '-p', '-t', pane, '@moss-' + key, str(value), ';']
+    if not split:
+        # resize-window selects manual sizing for this window. Setting it
+        # globally can crash tmux 3.4 as it computes sizes for a new window.
+        options += ['resize-window', '-t', pane, '-x', cols, '-y', rows, ';']
+    _ws_query(tmux, name, *options[:-1])
+    return next(p for p in workspace_panes(tmux, name) if p['pane'] == pane and p['lane'] == lane)
+
+
+def workspace_launch(tmux, root, slot, lane, intent, expected, argv, shell, wechat, mask, ready_fd, split):
+    """Resolve identity in the canonical project before handing any bytes to xterm."""
+    name = workspace_name(root, slot)
+    key = os.fsencode(root) + b'\0' + slot.encode('ascii')
+    def previous(i):
+        suffix = b'\0' + str(i).encode('ascii') if i else b''
+        return 'mosslab-' + hashlib.sha256(key + suffix).hexdigest()[:24]
+
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(workspace_lock())
+        if intent == 'attach' and lane < 5:
+            # Legacy sockets never move. A worker can still explicitly rejoin
+            # its exact old instance while a new workspace exists beside it.
+            old = previous(lane)
+            prefix = _ws_socket(old)
+            if prefix and expected and expected.startswith('%d-%d-' % prefix):
+                stack.close()
+                return run_tmux_control(tmux, old, None, ready_fd, expected)
+        panes = workspace_panes(tmux, name)
+        if intent == 'attach':
+            target = next((p for p in panes if p['lane'] == lane and p['instance'] == expected), None)
+            if not target or target['shell'] != bool(shell):
+                raise ValueError('stale workspace pane')
+        else:
+            occupied = {p['lane'] for p in panes}
+            # Never reuse an unverified old slot. In particular the WeChat
+            # relay must not acquire a second primary while lane zero lives.
+            for i in range(5):
+                old = previous(i)
+                try:
+                    if _ws_live(tmux, old, 'list-sessions', '-F', '#{session_name}'):
+                        occupied.add(i)
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    occupied.add(i)
+            if lane in occupied:
+                if not shell:
+                    raise ValueError('lane already reserved')
+                lane = next((i for i in range(WORKSPACE_LIMIT) if i not in occupied), None)
+                if lane is None:
+                    launch_error('当前课题已达窗口上限，请接回或结束不再需要的终端。')
+            os.environ['MOSSLAB_LANE'] = str(lane)
+            if shell:
+                argv = shell_argv(shell, wechat_override() if wechat else None, lane)
+            launch = 'umask "$1" && shift && exec "$@"'
+            if wechat:
+                launch = 'export MOSSLAB_TMUX="$TMUX" MOSSLAB_TMUX_PANE="$TMUX_PANE"; ' + launch
+            argv = ['/bin/sh', '-c', launch, 'sh', f'{mask:04o}', *argv]
+            target = workspace_create(tmux, name, argv, lane, bool(shell), wechat, panes, split)
+        if target['clients'] == 0 and (intent == 'attach' or split):
+            workspace_resize(tmux, name, target, *os.get_terminal_size(0))
+        return run_tmux_control(tmux, name, None, ready_fd, target['instance'], target, stack.close)
 
 
 def tmux_binary():
@@ -679,19 +757,30 @@ def tmux_binary():
     return tmux
 
 
-def persistent_codex(argv, slot, wechat, lane, intent, ready_fd=None, instance=None):
+def persistent_codex(argv, slot, wechat, lane, intent, ready_fd=None, instance=None, shell=None, split=None):
     tmux = tmux_binary()
     name = tmux_name(slot, lane)
     os.environ["MOSSLAB_WECHAT"] = "1" if wechat else "0"
+    root = os.getcwd()
     mask = prepare_tmux()
+    if ready_fd is not None:
+        try:
+            sys.exit(workspace_launch(tmux, root, slot, lane, intent, instance, argv,
+                                      shell, wechat, mask, ready_fd, split))
+        except subprocess.CalledProcessError as problem:
+            step = problem.cmd[5] if len(problem.cmd) > 5 else ''
+            # Only the operation name may leave the relay, never shell arguments.
+            label = step if step in ('new-session', 'new-window', 'split-window', 'list-panes',
+                                     'list-clients', 'list-windows', 'resize-window', 'set-option') else 'tmux'
+            launch_error("无法完成工作空间操作（" + label + "），请检查 tmux 版本和会话状态。")
+        except (OSError, ValueError, StopIteration, subprocess.SubprocessError):
+            launch_error("无法核对课题工作空间。原有任务已保留，请刷新后重新连接。")
     # Preserve pane identity if a CLI strips the standard TMUX variable
     # from the hook environment. Only trust it after checking the live server.
     launch = 'umask "$1" && shift && exec "$@"'
     if wechat:
         launch = 'export MOSSLAB_TMUX="$TMUX"; ' + launch
     argv = ["/bin/sh", "-c", launch, "sh", f"{mask:04o}", *argv]
-    if ready_fd is not None:
-        sys.exit(run_tmux_control(tmux, name, None if intent == "attach" else argv, ready_fd, instance))
     # The pane's -c is a tmux format. Look up the original directory once so
     # literal # sequences, spaces and shell metacharacters in paths stay data.
     # An explicit new launch must fail if another window won the race. A
@@ -749,7 +838,7 @@ def main():
         lane = config.get("lane", 0)
         intent = config.get("intent", "auto")
         thread = config.get("thread")
-        if type(lane) is not int or not 0 <= lane < 5 or intent not in ("auto", "new", "attach"):
+        if type(lane) is not int or not 0 <= lane < (32 if mux else 5) or intent not in ("auto", "new", "attach"):
             launch_error("会话编号或连接方式无效。")
         if thread is not None and (intent != "new" or config["mode"] not in ("resume", "fork")
                 or not isinstance(thread, str) or not re.fullmatch(
@@ -770,11 +859,8 @@ def main():
                 launch_error("接回会话需要原实例标识，请刷新会话中心。")
             os.environ["MOSSLAB_SHELL"] = "1" if config["mode"] == "shell" else "0"
             if config["mode"] == "shell":
-                if intent != "attach":
-                    lane = free_lane(tmux_binary(), slot, lane)
-                    os.environ["MOSSLAB_LANE"] = str(lane)
-                argv = shell_argv(shell, wechat_override() if wechat else None, lane)
-                persistent_codex(argv, slot, wechat, lane, intent, writer, config.get("instance"))
+                persistent_codex(None, slot, wechat, lane, intent, writer, config.get("instance"),
+                                 shell, config.get("split"))
         # Per-launch notification options only. Leave the user's approval
         # policy, sandbox and configuration files untouched. MossLab tracks
         # foreground/background itself, including in the same desktop window.
