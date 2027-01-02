@@ -206,6 +206,7 @@ function createTermWorkspace({frame, command, display, child, key}) {
           win(s).mossTerm.applyDisplay(prefs);
           activate(id);resolve();
         },
+        reveal(){if(spaces.get(id)===s)activate(id)},
         options:openOptions,order:reorder,
         // Windows sends completion events to the top WebView. Keep ownership
         // by ticket even when that workspace is no longer in front.
@@ -415,5 +416,9 @@ function createTermWorkspace({frame, command, display, child, key}) {
     recent=[];form.reset();tabs.replaceChildren();
     frame.classList.remove('mt-child-zen');
   }
-  return {mount,unmount,canLeave,otherWork,applyDisplay,toggleZen,exitZen,takeSpace,forwardTransfer,openOptions};
+  function reveal(){
+    if (child) child.reveal();
+    else if(primary && active!==primary.id) activate(primary.id);
+  }
+  return {mount,unmount,canLeave,otherWork,reveal,applyDisplay,toggleZen,exitZen,takeSpace,forwardTransfer,openOptions};
 }

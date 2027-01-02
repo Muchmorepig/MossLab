@@ -101,6 +101,19 @@
     if(!response.ok)throw Error(body.error||'读取会话失败。');
     return body;
   }
+  const reader=window.mossConversationReader({
+    dialog,request,valid,
+    primary(thread) {
+      const snapshot=api().snapshot();
+      return historyAction(thread,snapshot,reason(snapshot));
+    },
+    back(thread,scroll){
+      $('centerScroll').scrollTop=scroll;
+      const row=[...historyList.children].find(item=>item.dataset.thread===thread.id);
+      (row?.querySelector('[data-action=read]') || filter).focus({preventScroll:true});
+    },
+    close(){if(canLeave())dialog.close()}
+  });
   // Queue label updates so an earlier save cannot overwrite a later rename.
   window.addEventListener('mosslab:codex-renamed',({detail})=>{
     const target=binding, seq=++version;
@@ -218,6 +231,7 @@
     $('ccTitle').textContent=$('ccSummary').textContent=message.textContent='';
   }
   function clearTasks(){
+    reader.dismiss();
     clearTimeout(nextCollection);
     collection?.abort();collection=null;
     statuses.clear();closeTools();
@@ -519,6 +533,16 @@
     if(refocus)live.querySelector('[data-lane="'+selectedLane+'"] [data-action="'+refocus+'"]')?.focus({preventScroll:true});
     $('centerCount').textContent='终端标签（含 Shell） '+s.total+' / '+s.max;
   }
+  function historyAction(h,s,why){
+    const local=s.items.find(x=>x.lane===h.lane&&!x.ended);
+    const pane=data.lanes.find(x=>x.lane===h.lane);
+    if(h.locked&&local&&pane&&!local.persistent)
+      return button('核对会话','conflict',()=>{},'该编号对应多个连接，请在上方分别核对。');
+    if(h.locked&&local)return button('切换','focus',()=>focus(local.lane));
+    if(h.locked&&pane)return attach(pane.lane,s);
+    return button('继续','resume',()=>go(freeLane(api().snapshot()),'resume',h.id),
+      h.locked?'该对话正在其他进程中打开':why,'在独立终端中继续这条对话');
+  }
   function renderHistory(s,why) {
     const query=filter.value.trim().toLowerCase(), rows=data?.history||[];
     const count=rows.filter(r=>r.locked).length;
@@ -533,20 +557,17 @@
     for(const h of rows){
       if(onlyLocked&&!h.locked)continue;
       if(query && ![h.title,h.owner,h.id,h.pid].join(' ').toLowerCase().includes(query))continue;
-      const local=s.items.find(x=>x.lane===h.lane&&!x.ended);
-      const pane=data.lanes.find(x=>x.lane===h.lane);
       const owner=h.locked?[h.owner||'未知进程',h.pid?'PID '+h.pid:''].filter(Boolean).join(' · '):'';
       const meta=[owner,when(h.updated),h.id.slice(-8)].filter(Boolean).join(' · ');
       const text=h.locked?'占用中':h.locked===false?'未见占用':'占用未知';
       const {row,actions}=line(h.title||'未命名对话',meta,text,h.locked?'warn':'');
       row.dataset.thread=h.id;row.dataset.locked=String(h.locked??'unknown');
       row.querySelector('small').title=meta+' · '+h.id;
-      if(h.locked&&local&&pane&&!local.persistent)
-        actions.append(button('核对会话','conflict',()=>{},'该编号对应多个连接，请在上方分别核对。'));
-      else if(h.locked&&local)actions.append(button('切换','focus',()=>focus(local.lane)));
-      else if(h.locked&&pane)actions.append(attach(pane.lane,s));
-      else actions.append(button('继续','resume',()=>go(freeLane(api().snapshot()),'resume',h.id),
-          h.locked?'该对话正在其他进程中打开':why,'在独立终端中继续这条对话'));
+      row.querySelector('strong').setAttribute('translate','no');
+      actions.append(button('阅读','read',()=>{
+        if(scan||detail?.writing||handoff||!data?.history.includes(h))return;
+        reader.open(binding,h,$('centerScroll').scrollTop);
+      },scan||detail?.writing||handoff?'请稍候':''),historyAction(h,s,why));
       if(data.tmux&&!h.locked)actions.append(button('托管继续','managedResume',
         ()=>go(freeLane(api().snapshot()),'resume',h.id,'new',true),why,'在新的托管会话中继续这条对话'));
       actions.append(button('分支','fork',()=>go(freeLane(api().snapshot()),'fork',h.id),why,'从现有记录创建新对话，后续消息独立保存'));
@@ -569,6 +590,7 @@
     status.classList.toggle('cc-error',!!(error||saveError));
     renderLive(s);
     renderHistory(s,why);
+    reader.updatePrimary();
   }
   async function inspect() {
     if(detail?.writing||handoff)return;
@@ -612,7 +634,8 @@
     inspect();filter.focus({preventScroll:true});
   }
   dialog.oncancel=e=>{
-    if(edit!=null){e.preventDefault();endRename()}
+    if(reader.active){e.preventDefault();reader.back()}
+    else if(edit!=null){e.preventDefault();endRename()}
     else if(!canLeave())e.preventDefault();
   };
   dialog.onclose=()=>{

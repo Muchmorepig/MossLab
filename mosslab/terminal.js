@@ -246,29 +246,155 @@ window.projectTerminal = (() => {
   }
   $('termProbeRetry').onclick=$('termRecheckCodex').onclick=()=>checkCodex(true);
 
-  // Only enum values from OSC 7501 reach the UI. A startup dialog has its
-  // own lifecycle and can block an otherwise idle foreground Codex process.
+  // The PTY host verifies the foreground process. Everything inferred from
+  // the terminal remains a display hint. Never send screen text to an API.
+  const cliNames={codex:'Codex',claude:'Claude Code',gemini:'Gemini CLI'};
   const programLabels = new Map([
     ['working','运行中'], ['idle','空闲'], ['done','已完成'], ['error','任务出错'],
     ['permission','待确认'], ['question','等待输入'], ['auth','等待登录'], ['blocked','待查看'],
   ]);
-  function programStatus(s, data) {
-    if (!present(s) || s.ended || data.length > 180) return;
-    const report = /^state=(?:(working|idle|done|error|blocked):app=codex(?::kind=(permission|question|auth))?|clear)(?::id=(startup\/(?:trust|hooks|update)))?$/.exec(data);
-    if (!report) return;
-    const [,state,kind,id] = report;
-    const info = state && {state, blocked:state==='blocked', label:programLabels.get(kind || state)};
-    if (id) {
-      if (info?.blocked) { s.dialog = {...info,id}; s.attention = false; }
-      else if (!state && s.dialog?.id===id) s.dialog = null;
-      else return;
-    } else {
-      if (s.program?.blocked || !state) s.attention = false;
-      s.program = info;
+  const glyphs={
+    idle:'M12 3 Q13 11 21 12 Q13 13 12 21 Q11 13 3 12 Q11 11 12 3Z',
+    working:'M12 3a9 9 0 1 1-8.7 6.7',
+    done:'m4 12 5 5L20 6',
+    error:'M12 4v10m0 5v1',
+    permission:'M12 2 4 5v6q0 7 8 11 8-4 8-11V5ZM12 8v4m0 4v.1',
+    question:'M4 4h16v13H9l-5 4ZM9 9a3 3 0 1 1 4 2.8l-1 .2m0 2v.1',
+    auth:'M6 10h12v11H6ZM8 10V7a4 4 0 0 1 8 0v3',
+    blocked:'M4 4h16v13H9l-5 4ZM12 8v3m0 3v.1'
+  };
+  const tr=text=>window.mossLocale?.t(text)??text;
+  function program(s=session) { return s?.program; }
+  function markCli(s) {
+    const b=s.button, p=program(s), cli=s.cli || (s.agent?'codex':'');
+    if(!s.ready || !cli){
+      delete b.dataset.cli;
+      delete b.dataset.activity;
+      b.removeAttribute('aria-description');
+      s.glyph?.remove();
+      return;
     }
-    updateStatus();
+    const type=p?.state||'idle';
+    b.dataset.cli=cli;
+    b.dataset.activity=type;
+    b.setAttribute('aria-description',cliNames[cli]+' · '+tr(p?.label||'已连接'));
+    if(!s.glyph){
+      const ns='http://www.w3.org/2000/svg';
+      s.glyph=document.createElementNS(ns,'svg');
+      s.glyph.setAttribute('viewBox','0 0 24 24');
+      s.glyph.setAttribute('aria-hidden','true');
+      s.glyph.classList.add('cli-glyph');
+      s.glyph.append(document.createElementNS(ns,'path'));
+    }
+    if(!s.glyph.parentNode)b.prepend(s.glyph);
+    s.glyph.firstChild.setAttribute('d',glyphs[type]||glyphs.idle);
   }
-  function program(s=session) { return s?.dialog || s?.agent || s?.program; }
+
+  function dismissNotice(s) {
+    clearTimeout(s.noticeTimer);
+    s.notice?.remove();
+    s.notice=null;
+  }
+  window.addEventListener('mosslab:mute-cli',()=>sessions.forEach(dismissNotice));
+  window.addEventListener('pagehide',()=>sessions.forEach(dismissNotice));
+
+  function notifyCli(s,kind){
+    if(!$('settingsCliAlerts').checked || !sameTarget(s))return;
+    const doc=panel.ownerDocument, view=doc.defaultView;
+    if(visible(s) && doc.hasFocus() && s.surface.contains(doc.activeElement))return;
+    // A workspace may be in an inactive same-origin frame or in its own
+    // window. Only a deliberate click can change workspace or keyboard focus.
+    const host=view.top.document;
+    let tray=host.getElementById('cliNotices');
+    if(!tray){
+      tray=host.createElement('div');
+      tray.id='cliNotices';
+      tray.setAttribute('role','status');
+      host.body.append(tray);
+    }
+    dismissNotice(s);
+    const card=s.notice=host.createElement('div');
+    card.dataset.alert=kind;
+    const jump=host.createElement('button'), close=host.createElement('button');
+    const label=host.createElement('b'), text=host.createElement('span');
+    label.translate=false;
+    label.textContent=[currentProject()?.name || s.root.split('/').filter(Boolean).pop(), s.name].filter(Boolean).join(' · ');
+    text.textContent=(cliNames[s.cli]||'Codex')+' · '+tr(programLabels.get(kind));
+    jump.append(label,text);
+    close.textContent='×';
+    close.setAttribute('aria-label',tr('关闭提醒'));
+    close.onclick=()=>dismissNotice(s);
+    const token=s.cliGeneration;
+    jump.onclick=()=>{
+      dismissNotice(s);
+      if(!present(s)||!s.ready||s.cliGeneration!==token||!sameTarget(s))return;
+      if(!foreground())window.mossTerm?.reveal();
+      activate(s,false);
+      openSplit();
+    };
+    card.append(jump,close);
+    tray.append(card);
+    s.noticeTimer=setTimeout(()=>dismissNotice(s),8000);
+    // Send only a fixed signal to the desktop host. Never include project
+    // names, commands, paths, model output or approval details.
+    if(!host.hasFocus()){
+      const w=host.defaultView;
+      w.ipc?.postMessage(w===window.top?'mt-frame:notice':'notice');
+    }
+  }
+  function forgetCli(s){
+    clearTimeout(s.quietTimer);
+    clearTimeout(s.scanTimer);
+    s.scanTimer=0;
+    s.activity=s.program=null;
+    s.finished=s.reviewing=false;
+    dismissNotice(s);
+  }
+  function trackCli(s, event={}) {
+    if(!present(s)||!s.ready)return;
+    const cli=s.cli||(s.agent?'codex':'');
+    if(!cli)return;
+    const activity=s.activity??=window.mossCliActivity.create();
+    const result=activity.update({...event,cli,generation:s.cliGeneration||1});
+    clearTimeout(s.quietTimer);
+    if(result.delay!==null){
+      s.quietTimer=setTimeout(()=>{
+        if(s.activity===activity)trackCli(s);
+      },result.delay);
+    }
+    // A CLI can emit done followed immediately by idle. Keep a discreet
+    // check mark on the background tab until it is visited or work resumes.
+    if(!['done','idle'].includes(result.state))s.finished=false;
+    else if(result.notify==='done'&&!visible(s))s.finished=true;
+    const type=s.finished?'done':result.state, old=program(s);
+    if(type!==(old?.state||'') || result.source!==(old?.source||'')){
+      const blocked=['permission','question','blocked','auth'].includes(type);
+      if(old?.blocked || blocked || !type || type==='working')s.attention=false;
+      if(old?.state!==type)dismissNotice(s);
+      s.program=type?{state:type,label:result.source==='report' && s.agent && type===result.state?s.agent.label:programLabels.get(type),
+        source:result.source,blocked}:null;
+      updateStatus();
+    }
+    if(result.notify)notifyCli(s,result.notify);
+  }
+  // Coalesce high-rate redraws. This reads at most one screen tail and
+  // never reads the scrollback, triggers SSH traffic or stalls xterm's ACK.
+  function scanCli(s){
+    if(!s.cli || !s.ready || s.scanTimer || s.agent)return;
+    s.scanTimer=setTimeout(()=>{
+      s.scanTimer=0;
+      if(!present(s)||!s.ready||!s.cli||s.agent)return;
+      const buffer=s.term.buffer.active, lines=[];
+      const reviewing=buffer.viewportY<buffer.baseY;
+      if(!reviewing){
+        const end=buffer.baseY+s.term.rows;
+        for(let i=Math.max(buffer.baseY,end-24);i<end;i++){
+          lines.push(buffer.getLine(i)?.translateToString(true)||'');
+        }
+      }
+      trackCli(s,{lines,reviewing,output:true});
+    },125);
+  }
   function needsAttention(s) { return s.attention || program(s)?.blocked; }
   function pendingSession() {
     // Prefer a specific approval to an unrelated bell. Never switch away
@@ -310,6 +436,7 @@ window.projectTerminal = (() => {
     const name = document.createElement('span');
     name.textContent = s.name;
     s.button.replaceChildren(name);
+    if(s.cli||s.agent)markCli(s);
     if (s.name!==defaultName(s)) {
       const number = document.createElement('small');
       number.textContent = s.mode==='shell' ? s.slot : 'C'+(s.lane+1);
@@ -435,10 +562,12 @@ window.projectTerminal = (() => {
     $('terminalTab').title = '终端 · Alt+7'+(pending ? ' · '+attentionText+' ('+keys.label('terminalJump')+')' : connected() ? ' · 已连接' : '');
     alert.textContent = (pending && pending!==session ? defaultName(pending)+' · ' : '') + attentionText;
     if (pending) alert.title = tabName(pending)+' · '+attentionText+' ('+keys.label('terminalJump')+')';
-    const cliLabel={codex:'Codex',claude:'Claude Code',gemini:'Gemini CLI'}[session?.cli];
-    $('termProgram').textContent = activeReport && !activeReport.blocked ? 'Codex · ' + activeReport.label :
-      session?.ready && cliLabel ? cliLabel + (session.cli==='codex' && session.wechatConfigured ?
-        (session.wechat?' · 请核对 /hooks':' · 微信审批未确认'):'') : '';
+    const cliLabel=cliNames[session?.cli] || (session?.agent?'Codex':'');
+    const hookText=session?.cli==='codex' && session.wechatConfigured ?
+      ' · '+tr(session.wechat?'请核对 /hooks':'微信审批未确认'):'';
+    $('termProgram').textContent=session?.ready && cliLabel ?
+      cliLabel+(activeReport && !activeReport.blocked?' · '+tr(activeReport.label):'')+hookText:'';
+    $('termProgram').title=$('termProgram').textContent;
     const p = currentProject();
     const label = $('termPeekLabel'), indicator = $('termPeekState');
     const action = $('termAction'), hint = $('termPeekKey');
@@ -464,8 +593,7 @@ window.projectTerminal = (() => {
       action.textContent + (hint.hidden ? '' : ' (' + hint.textContent + ')');
     for (const s of sessions) {
       const b = s.button;
-      if(s.ready && s.cli)b.dataset.cli=s.cli;
-      else delete b.dataset.cli;
+      markCli(s);
       s.retry.hidden = !s.ended;
       s.close.title = '关闭 '+tabName(s)+(s.persistent && s.ready ? '，保留 tmux 会话' : '')+(s===session ? ' ('+keys.label('terminalClose')+')' : '');
       b.setAttribute('aria-pressed',String(s===session));
@@ -473,7 +601,7 @@ window.projectTerminal = (() => {
         s===session ? 'active' : s.backgroundOutput ? 'unread' : s.state;
       b.title = tabName(s)+' · '+s.host+' · '+(s.cwd||s.root)+
         (s.persistent?' · tmux':'')+(s.cli==='codex'&&s.wechatConfigured?
-          (s.wechat?' · 已加载微信参数，请在 /hooks 核对信任':' · 微信审批未确认'):'')+' · '+(program(s)?.label || (s.attention ? '待查看' : s.message))+
+          (s.wechat?' · 已加载微信参数，请在 /hooks 核对信任':' · 微信审批未确认'):'')+' · '+tr(program(s)?.label || (s.attention ? '待查看' : s.message))+
         (s.backgroundOutput ? ' · 有新输出' : '')+' · '+hotkey(s)+' · 双击重命名 · 拖动或聚焦后 Alt+Shift+←/→ 排序 · 拖至窗格边缘分屏';
     }
     panes.refresh();
@@ -481,6 +609,8 @@ window.projectTerminal = (() => {
     notifyStatus();
     notifyTabs();
   }
+
+  window.addEventListener('mosslab:language-changed',()=>{if(sessions.length)updateStatus()});
 
   function attention(s) {
     if (!present(s) || s.ended || s.attention || program(s)?.blocked) return;
@@ -940,6 +1070,8 @@ window.projectTerminal = (() => {
   function activate(next, focus=true, placement=null, restoring=false) {
     if (!present(next)) return;
     const host=dockHost();
+    dismissNotice(next);
+    if(next.finished){next.finished=false;trackCli(next)}
     if (next===session) {
       if (next.collapsed) $('termRestore').click();
       if(host){host.select(dockId(next));layout()}
@@ -972,6 +1104,7 @@ window.projectTerminal = (() => {
   // Remove the tab before closing its transport. Late onclose, parser and
   // clipboard callbacks cannot write to a replacement shell with the same name.
   function dispose(s) {
+    forgetCli(s);
     cancelImage(s);
     sessions.splice(sessions.indexOf(s),1);
     if (session===s) session = null;
@@ -1124,7 +1257,8 @@ window.projectTerminal = (() => {
     s.wechat=false;
     s.ended = true;
     s.attention = false;
-    s.program = s.dialog = s.agent = null;
+    forgetCli(s);
+    s.agent = null;
     if(!disconnected && s.managed)unwatch(s.lane);
     s.failed = type === 'error';
     if (s.term) {
@@ -1622,14 +1756,24 @@ window.projectTerminal = (() => {
       if (data && !/^\d+;/.test(data)) attention(s);
       return true;
     });
-    term.parser.registerOscHandler(7501, data => { programStatus(s, data); return true; });
+    term.parser.registerOscHandler(7501, data => { trackCli(s,{osc:data}); return true; });
+    term.onTitleChange(title=>{
+      const b=term.buffer.active;
+      if(s.cli && b.viewportY===b.baseY)trackCli(s,{title});
+    });
     term.onBell(() => attention(s));
-    term.onKey(() => { if (s === session) acknowledge(); });
+    term.onKey(() => { if (s === session){dismissNotice(s);acknowledge()} });
     term.onData(text => input(s, encoder.encode(text)));
     term.onBinary(text => input(s, Uint8Array.from(text, c => c.charCodeAt(0))));
     term.attachCustomKeyEventHandler(e => shortcut(s, e));
-    term.onScroll(() => markPosition(s));
-    term.onWriteParsed(() => markPosition(s, true));
+    term.onScroll(() => {
+      markPosition(s);
+      if(!s.cli)return;
+      const b=term.buffer.active, reading=b.viewportY<b.baseY;
+      if(s.reviewing && !reading)scanCli(s);
+      s.reviewing=reading;
+    });
+    term.onWriteParsed(() => {markPosition(s, true);scanCli(s)});
     if(shown(s))fitScreen();
     if (visible(s)) {
       if (onPage() || panel.contains(panel.ownerDocument.activeElement) || panel.ownerDocument.activeElement===document.body) focusTerminal();
@@ -1749,10 +1893,13 @@ window.projectTerminal = (() => {
         if (result.image) imageReply(s,result.image);
         else if (result.foreground) {
           cancelImage(s);
+          forgetCli(s);
+          s.attention=false;
           s.cli=result.foreground.cli;
           s.cliGeneration=result.foreground.generation;
           s.wechat=!!(s.wechatConfigured && s.cli==='codex' && result.foreground.hooked);
-          if(s.cli!=='codex')s.program=s.dialog=null;
+          if(s.cli==='codex' && s.agent)trackCli(s,{report:s.agent});
+          else {s.agent=null;scanCli(s)}
           if (s===session) review?.sync(!live.hidden,canAttachCodex(s),true);
           updateStatus();
           notifyTabs();
@@ -1909,7 +2056,7 @@ window.projectTerminal = (() => {
     if(!w)return;
     clearTimeout(w.timer);w.abort?.abort();watches.delete(lane);
     const s=codex(lane);
-    if(s){s.agent=null;s.managed=false;updateStatus()}
+    if(s){if(s.agent)forgetCli(s);s.agent=null;s.managed=false;scanCli(s);updateStatus()}
   }
   function observe(lane,reply){
     if(!validLane(lane)||!snapshot().bound || !reply?.managed || !reply.generation)return;
@@ -1918,21 +2065,12 @@ window.projectTerminal = (() => {
     if(w.generation && w.generation!==reply.generation)return;
     w.generation=reply.generation;w.misses=0;
     const s=codex(lane), label=managedLabels.get(reply.state);
-    if(s?.ready&&s.persistent){
+    if(s?.ready&&s.persistent && (!s.cli||s.cli==='codex')){
       s.managed=true;
-      s.agent=label?{label,state:reply.state==='failed'?'error':reply.state,
-        blocked:['approval','input'].includes(reply.state)}:null;
-      if(s.agent&&!s.agent.blocked)s.attention=false;
-      updateStatus();
+      s.agent=label?{label,state:reply.state,turnId:reply.turnId}:null;
+      if(s.agent)trackCli(s,{report:s.agent});
+      else {forgetCli(s);scanCli(s);updateStatus()}
     }
-    const token=[reply.threadId,reply.turnId,reply.state].join('/');
-    if(label && w.last && w.last!==token && ['completed','failed','interrupted','approval','input'].includes(reply.state)){
-      const notice=$('termLimitNotice');
-      notice.textContent=displayName(lane)+' · 托管 · '+label;
-      notice.hidden=false;
-      clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>{notice.hidden=true},6000);
-    }
-    if(label)w.last=token;
   }
   function watch(lane,probeOnly=false){
     unwatch(lane);
@@ -1953,7 +2091,7 @@ window.projectTerminal = (() => {
           if(!current())return;
           w.misses++;
           const s=codex(lane);
-          if(s?.agent){s.agent=null;updateStatus()}
+          if(s?.agent){s.agent=null;forgetCli(s);scanCli(s);updateStatus()}
         }
       }
       if(current())w.timer=setTimeout(tick,w.misses?Math.min(45000,5000*w.misses):12000);

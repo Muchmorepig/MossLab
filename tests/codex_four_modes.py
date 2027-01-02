@@ -34,6 +34,10 @@ class Mock(http.server.BaseHTTPRequestHandler):
             self.wfile.flush()
 
         event('response.created', response={'id': 'r_123', 'status': 'in_progress'})
+        # Hold the fourth response until xterm has actually drawn the working
+        # indicator. A mock that responds instantly can skip this frame.
+        if self.server.release is not None:
+            self.server.release.wait(20)
         text = '\n\n'.join(f'ATAC-{i:03d} 分析图谱 plots/heatmap-{i:03d}.pdf 记录' for i in range(1, 81))
         item = dict(type='message', role='assistant', id='msg_1', status='in_progress', content=[])
         event('response.output_item.added', output_index=0, item=item)
@@ -47,7 +51,9 @@ class Mock(http.server.BaseHTTPRequestHandler):
         event('response.completed', response=dict(id='r_123', status='completed', output=[item]))
 
 
-def run(n, browser, h, port):
+def run(n, browser, h, server):
+    port = server.server_port
+    server.release = threading.Event() if n == 4 else None
     work = h / 'Work'
     work.mkdir()
     (h / '.codex').mkdir()
@@ -157,6 +163,15 @@ trust_level="trusted"
                 return
         raise AssertionError((n, token, state()['text'][-650:]))
 
+    def wait_activity(match):
+        deadline = time.monotonic() + 12
+        while not done and time.monotonic() < deadline:
+            pump(.12)
+            status = page.evaluate('()=>window.cliSummary')
+            if match(status):
+                return status
+        raise AssertionError((page.evaluate('()=>window.cliSummary'), state()['text'][-500:]))
+
     def wheel(dy):
         page.mouse.wheel(0, dy)
         page.wait_for_timeout(100)
@@ -176,9 +191,43 @@ trust_level="trusted"
             t.send(b'codex --no-daemon\r')
         wait_for('gpt-5.4')
         pump(.4)
+        if n == 4:
+            deadline = time.monotonic() + 5
+            while True:
+                jobs = [e['foreground'] for e in t.events if 'foreground' in e]
+                if jobs and jobs[-1]['cli'] == 'codex':
+                    break
+                assert time.monotonic() < deadline and not done, jobs
+                pump(.12)
+            page.add_script_tag(path=str(ROOT / 'mosslab/cli-activity.js'))
+            page.evaluate("""job=>{
+              const activity=mossCliActivity.create(), view=mossCliActivity.create();
+              const summary=window.cliSummary={notices:[]};
+              let timer;
+              function update(event={}) {
+                const r=activity.update({...job,...event});
+                summary.state=r.state;
+                summary.delay=r.delay;
+                if(r.notify)summary.notices.push(r.notify);
+                clearTimeout(timer);
+                if(r.delay!==null)timer=setTimeout(update,r.delay);
+              }
+              t.parser.registerOscHandler(7501,osc=>{update({osc});return true});
+              t.onTitleChange(title=>update({title}));
+              t.onWriteParsed(()=>{
+                const b=t.buffer.active;
+                const lines=Array.from({length:t.rows},(_,i)=>b.getLine(b.baseY+i)?.translateToString(true));
+                // Also exercise a terminal where OSC metadata is unavailable.
+                summary.screen=view.update({...job,lines,output:true}).state;
+                update({lines,output:true});
+              });
+            }""", jobs[-1])
         t.send(b'test-output')
         pump(.3)
         t.send(b'\r')
+        if n == 4:
+            wait_activity(lambda s: s.get('screen') == s.get('state') == 'working')
+            server.release.set()
         wait_for('ATAC-080')
         pump(.8)
         screen = state()
@@ -211,6 +260,9 @@ trust_level="trusted"
             wheel(1000)
             page.evaluate('()=>t.scrollToBottom()')
         if n == 4:
+            status = wait_activity(lambda s: s.get('screen') == 'idle' and s['notices'] and s['delay'] is None)
+            assert status['notices'] == ['done'], status
+            metrics['activity_notices'] = status['notices']
             instance = channel['instance']
             job = foreground_job(instance)
             p.stdin.close()
@@ -251,9 +303,26 @@ trust_level="trusted"
         assert done, (metrics, state()['text'][-500:])
         p.stdin.close()
         assert p.wait(timeout=5) == 0
+        if n == 1:
+            # The temporary real CLI rollout contains both event and response
+            # records. A history read must return each visible message once.
+            def history(**fields):
+                req = dict(root=str(work), slot=fixture.SLOT, **fields)
+                return json.loads(subprocess.check_output(
+                    [sys.executable, '-I', str(ROOT / 'mosslab/codex_sessions.py')],
+                    env=env, cwd=work, input=json.dumps(req).encode(), timeout=8))
+            thread, = history()['history']
+            messages = history(action='transcript', threadId=thread['id'])['messages']
+            assert [m['role'] for m in messages] == ['user', 'assistant'], [m['role'] for m in messages]
+            assert messages[0]['text'] == 'test-output' and markers(messages[1]['text']) == 80
+            results = history(action='transcript', threadId=thread['id'], query='ATAC-073')['messages']
+            assert results == messages[1:]
+            metrics['transcript_messages'] = len(messages)
         print('Real CLI', json.dumps(dict(metrics, exit_ok=True)), flush=True)
         return metrics
     finally:
+        if server.release is not None:
+            server.release.set()
         page.close()
         if p is not None:
             p.stdin.close()
@@ -275,7 +344,7 @@ if __name__ == '__main__':
         try:
             for n in list(map(int, sys.argv[1:])) or range(1, 5):
                 with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
-                    run(n, browser, Path(tmp), srv.server_port)
+                    run(n, browser, Path(tmp), srv)
         finally:
             srv.shutdown()
             browser.close()

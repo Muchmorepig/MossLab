@@ -207,6 +207,7 @@ window.mossLocale = (() => {
       }
       if (changed) render(doc, observer);
     }
+    if(changed)window.dispatchEvent(new Event("mosslab:language-changed"));
   }
   attach(document);
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('mosslab-ui-language') : null;

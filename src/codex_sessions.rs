@@ -73,6 +73,22 @@ pub(super) async fn check_thread(host: &str, root: &str, slot: &str, thread: &st
 
 // Never accept script, slot, socket or SSH target overrides from the renderer.
 fn control_payload(action: &str, v: &Value, root: &str, slot: &str) -> Result<Value> {
+    if action == "transcript" {
+        let id = v["threadId"].as_str().filter(|id| valid_thread(id))
+            .ok_or_else(|| bad("无效的对话编号"))?;
+        let query = super::field(v, "query", 160, true)?;
+        if query.chars().any(char::is_control) {
+            return Err(bad("请输入单行关键词。"));
+        }
+        let mut req = json!({"root":root, "slot":slot, "action":action, "threadId":id, "query":query});
+        if !v["before"].is_null() {
+            let cursor = v["before"].as_str().filter(|s| !s.is_empty() && s.len() <= 80 &&
+                s.bytes().all(|c| c.is_ascii_hexdigit() || c == b'r' || c == b'.'))
+                .ok_or_else(|| bad("请重新打开对话。"))?;
+            req["before"] = json!(cursor);
+        }
+        return Ok(req);
+    }
     let lane = v["lane"].as_u64().filter(|n| *n < TERMINAL_LIMIT as u64)
         .ok_or_else(|| bad("无效的会话编号"))?;
     let mut req = json!({"root":root, "slot":slot, "lane":lane, "action":action});
@@ -103,6 +119,7 @@ pub(super) async fn handle(app: App, body: &[u8]) -> Result<Response> {
         Some(Some("names")) => "names",
         Some(Some("rename")) => "rename",
         Some(Some("peek")) => "peek",
+        Some(Some("transcript")) => "transcript",
         Some(Some("status")) => "status",
         Some(Some("summary")) => "summary",
         Some(Some("add")) => "add",
@@ -148,7 +165,7 @@ pub(super) async fn handle(app: App, body: &[u8]) -> Result<Response> {
     }).await.map_err(internal)??;
     if !matches!(action, "inspect" | "names" | "rename") {
         let req = control_payload(action, &v, &root, &prefs.slot)?;
-        let write = !matches!(action, "peek" | "status" | "summary");
+        let write = !matches!(action, "peek" | "transcript" | "status" | "summary");
         let unknown = "操作结果未确认。请刷新任务与终端核对，不要重复提交。";
         let reply = remote(&host, req).await.map_err(|err| bad(if write { unknown } else { err }))?;
         tokio::task::spawn_blocking(move || terminal::target(&app.db, &v))
@@ -166,4 +183,24 @@ pub(super) async fn handle(app: App, body: &[u8]) -> Result<Response> {
     data["persistent"] = json!(prefs.persistent);
     data["wechat"] = json!(prefs.wechat);
     Ok(json_response(StatusCode::OK, data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transcript_request_never_forwards_paths_scripts_or_lane_controls() {
+        let id = "abcde123-1234-abcd-1234-567890abcdef";
+        let request = json!({"threadId":id, "query":"  地钱 β  ", "before":null,
+                             "generation":"other", "path":"/etc/passwd", "script":"echo injected",
+                             "lane":0, "slot":"other", "root":"/", "action":"steer"});
+        let build = |v: &Value| control_payload("transcript", v, "/project", "original");
+        assert_eq!(build(&request).ok(), Some(json!({"action":"transcript", "threadId":id,
+            "query":"地钱 β", "root":"/project", "slot":"original"})));
+        for invalid in [json!({"threadId":"../other"}), json!({"threadId":id, "query":"x".repeat(161)}),
+                        json!({"threadId":id, "before":"/other"}), json!({"threadId":id, "before":2})] {
+            assert!(build(&invalid).is_err());
+        }
+    }
 }

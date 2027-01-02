@@ -1,5 +1,6 @@
 """Bounded read-only session discovery for one SSH project. Sent on stdin."""
 import hashlib
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -83,7 +84,7 @@ def entry(tid, title, updated):
                 locked=None, owner="", pid=None, lane=None)
 
 
-def index_history(db_path, roots):
+def index_history(db_path, roots, paths=None):
     import sqlite3
     owned(db_path, stat.S_ISREG)
     # A read-only connection must see the live WAL, but must never create
@@ -121,15 +122,22 @@ def index_history(db_path, roots):
         times = [s + ("/1000" if s.endswith("_ms") else "")
                  for s in ("updated_at_ms", "updated_at", "created_at_ms", "created_at") if s in columns]
         updated = "coalesce(" + ", ".join(times) + ", 0)" if times else "0"
-        sql = ("SELECT id,substr(" + title + ",1,320)," + updated + " FROM threads WHERE "
+        # The pathname is only needed for an explicit read, never in the
+        # metadata response. Some old indexes have no rollout_path column.
+        path = "substr(rollout_path,1,4097)" if paths is not None and "rollout_path" in columns else "NULL"
+        sql = ("SELECT id,substr(" + title + ",1,320)," + updated + "," + path + " FROM threads WHERE "
                + " AND ".join(conditions) + " ORDER BY 3 DESC, id DESC LIMIT ?")
-        rows = [entry(*row) for row in db.execute(sql, (*roots, LIMIT + 1))]
+        rows = []
+        for tid, name, stamp, location in db.execute(sql, (*roots, LIMIT + 1)):
+            rows.append(entry(tid, name, stamp))
+            if paths is not None and location:
+                paths[tid] = location
         return [r for r in rows[:LIMIT] if r], len(rows) > LIMIT or None in rows
     finally:
         db.close()
 
 
-def rollout_history(folder, roots):
+def rollout_history(folder, roots, paths=None, only=None):
     # Fallback only when the index cannot be used. Never scan transcripts.
     rows, count, budget = {}, 0, 16 * 1024 * 1024
     stop = time.monotonic() + 1.8
@@ -146,7 +154,8 @@ def rollout_history(folder, roots):
                 if depth < 3:
                     if re.fullmatch(r"[0-9]{4}" if not depth else r"[0-9]{2}", child.name):
                         batch.append(Path(child.path))
-                elif child.name.startswith("rollout-") and child.name.endswith(".jsonl"):
+                elif (child.name.startswith("rollout-") and child.name.endswith(".jsonl")
+                      and (only is None or child.name.endswith("-" + only + ".jsonl"))):
                     batch.append(Path(child.path))
         for path in sorted(batch, reverse=True):
             if budget <= 0 or time.monotonic() >= stop or len(rows) >= LIMIT:
@@ -174,6 +183,8 @@ def rollout_history(folder, roots):
                 item = entry(data.get("id"), data.get("title"), meta.st_mtime)
                 if item and path.name.endswith("-" + item["id"] + ".jsonl"):
                     rows.setdefault(item["id"], item)
+                    if paths is not None:
+                        paths.setdefault(item["id"], str(path))
             except (ValueError, OSError, RecursionError):
                 continue
         return False
@@ -182,7 +193,7 @@ def rollout_history(folder, roots):
     return sorted(rows.values(), key=lambda r: r["updated"], reverse=True), truncated
 
 
-def history(home, roots):
+def history(home, roots, paths=None):
     db_home = Path(os.environ.get("CODEX_SQLITE_HOME") or home)
     incomplete = False
     try:
@@ -200,20 +211,216 @@ def history(home, roots):
         if versions:
             import sqlite3
             try:
-                items, partial = index_history(max(versions)[1], roots)
+                items, partial = index_history(max(versions)[1], roots, paths)
                 return items, partial or incomplete
             except (sqlite3.Error, ValueError, OSError):
                 incomplete = True
+                if paths is not None:
+                    paths.clear()
     except FileNotFoundError:
         pass
     except (OSError, ImportError):
         incomplete = True
     try:
-        return rollout_history(home / "sessions", roots)
+        return rollout_history(home / "sessions", roots, paths)
     except FileNotFoundError:
         return [], incomplete
     except OSError:
         return [], True
+
+
+# Keep the same 256 KiB SSH response envelope as the other session actions.
+PAGE_MESSAGES = 40
+PAGE_BYTES = 192 * 1024
+SCAN_BYTES = 16 * 1024 * 1024
+LINE_BYTES = 2 * 1024 * 1024
+
+
+def open_rollout(home, roots, tid):
+    """Resolve an indexed, visible thread. No path ever comes from the client."""
+    paths = {}
+    rows, _ = history(home, roots, paths)
+    if not any(row["id"] == tid for row in rows):
+        raise ValueError
+    if tid not in paths:
+        rollout_history(home / "sessions", roots, paths, only=tid)
+    path = paths.get(tid)
+    if not isinstance(path, str) or len(path) > 4096:
+        raise ValueError
+    parts = Path(path).relative_to(home / "sessions").parts
+    if (len(parts) != 4 or not re.fullmatch(r"[0-9]{4}/[0-9]{2}/[0-9]{2}", "/".join(parts[:3]))
+            or not parts[3].startswith("rollout-") or not parts[3].endswith("-" + tid + ".jsonl")):
+        raise ValueError
+
+    # Keep every directory pinned during traversal. Replacing a path with a
+    # symlink, FIFO or a hard link must not turn this into a generic file API.
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    directory = os.open(home, flags | os.O_DIRECTORY)
+    try:
+        for component in ("sessions", *parts):
+            meta = os.fstat(directory)
+            if meta.st_uid != os.getuid() or meta.st_mode & 0o022:
+                raise PermissionError
+            fd = os.open(component, flags | (0 if component == parts[-1] else os.O_DIRECTORY),
+                         dir_fd=directory)
+            os.close(directory)
+            directory = fd
+        meta = os.fstat(directory)
+        if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid()
+                or meta.st_nlink != 1 or meta.st_mode & 0o022):
+            raise PermissionError
+        return os.fdopen(os.dup(directory), "rb")
+    finally:
+        os.close(directory)
+
+
+def reverse_records(stream, start, end, resumed):
+    """Page backwards from a byte boundary without reading the entire log."""
+    # An oversized image/tool line may itself exceed one search window. A
+    # subsequent request then skips its unfinished prefix and keeps moving.
+    lower = max(start, end - SCAN_BYTES)
+    carry = b""
+    if resumed:
+        stream.seek(end - 1)
+        if stream.read(1) != b"\n":
+            carry = None
+    while end > lower:
+        base = max(lower, end - 65536)
+        stream.seek(base)
+        chunk = stream.read(end - base)
+        if len(chunk) != end - base:
+            raise ValueError
+        pos = len(chunk)
+        while pos:
+            idx = chunk.rfind(b"\n", 0, pos - (carry == b"")) + 1
+            if carry is not None:
+                carry = chunk[idx:pos] + carry if pos - idx + len(carry) <= LINE_BYTES else None
+            if not idx and base > start:
+                break
+            yield base + idx, carry
+            pos, carry = idx, b""
+        end = base
+
+
+def message_body(record):
+    """Only visible dialogue, never raw JSON, tool messages, images or reasoning."""
+    if not isinstance(record, dict):
+        return None
+    kind, item = record.get("type"), record.get("payload")
+    if (not isinstance(item, dict) or item.get("channel") not in (None, "commentary", "final")
+            or item.get("phase") not in (None, "commentary", "final_answer")):
+        return None
+    if kind == "response_item" and item.get("type") == "message":
+        role, content = item.get("role"), item.get("content")
+        if role not in ("user", "assistant") or item.get("recipient") not in (None, "all"):
+            return None
+        if isinstance(content, list):
+            field = "input_text" if role == "user" else "output_text"
+            content = "\n".join(part["text"] for part in content if isinstance(part, dict)
+                                and part.get("type") in (field, "text") and isinstance(part.get("text"), str))
+    elif kind == "event_msg" and item.get("type") in ("user_message", "agent_message"):
+        role = "user" if item["type"] == "user_message" else "assistant"
+        content = item.get("message")
+    else:
+        return None
+    if not isinstance(content, str) or not content.strip():
+        return None
+    if role == "user" and content.lstrip().startswith((
+            "# AGENTS.md instructions", "<environment_context>", "<permissions instructions>",
+            "<user_instructions>", "<developer_instructions>", "<turn_aborted>",
+            "<subagent_notification>", "<collaboration_mode>", "<skill>", "<INSTRUCTIONS>")):
+        return None
+    text = "".join(c for c in content if c in "\n\t\r" or unicodedata.category(c) not in ("Cc", "Cs", "Cf"))
+    if not text.strip():
+        return None
+    stamp = record.get("timestamp")
+    if isinstance(stamp, str):
+        try:
+            parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+            stamp = (parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)).timestamp()
+        except (ValueError, OSError, OverflowError):
+            stamp = 0
+    if not isinstance(stamp, (int, float)) or not 0 <= stamp <= 253402300799:
+        stamp = 0
+    return role, text, int(stamp), kind[0]
+
+
+def transcript(home, roots, request):
+    tid, query, before = request.get("threadId"), request.get("query", ""), request.get("before")
+    if (not isinstance(tid, str) or not THREAD.fullmatch(tid) or not isinstance(query, str)
+            or len(query) > 160 or not home.is_absolute() or home.resolve() != home):
+        raise ValueError
+    query = query.strip().lower()
+    owned(home, stat.S_ISDIR)
+    with open_rollout(home, roots, tid) as stream:
+        metadata = os.fstat(stream.fileno())
+        header = stream.readline(LINE_BYTES)
+        record = json.loads(header)
+        if not isinstance(record, dict) or record.get("type") != "session_meta":
+            raise ValueError
+        info = record.get("payload")
+        if (not isinstance(info, dict) or info.get("id") != tid or info.get("cwd") not in roots
+                or info.get("thread_source", "user") != "user" or info.get("agent_role")
+                or info.get("attached_thread_parent_id") or "subagent" in str(info.get("source", "")).lower()):
+            raise ValueError
+        # A cursor is only a bookmark, never authority. Reject changed logs,
+        # offsets and queries, but allow appends that leave the old page intact.
+        seed = hashlib.sha256(header + f"{metadata.st_dev}:{metadata.st_ino}:{query}".encode())
+
+        def cursor(offset, previous):
+            check = seed.copy()
+            check.update(f"{offset}:{previous}".encode())
+            stream.seek(max(0, offset - 256))
+            check.update(stream.read(min(offset, 256)))
+            return f"{offset}.{previous}.{check.hexdigest()[:24]}"
+
+        start, end, previous = len(header), metadata.st_size, ""
+        if before is not None:
+            if not isinstance(before, str) or not re.fullmatch(r"[0-9]{1,20}\.(?:[er][0-9a-f]{24})?\.[0-9a-f]{24}", before):
+                raise ValueError
+            offset, previous, _ = before.split(".")
+            if not start < int(offset) <= end or cursor(int(offset), previous) != before:
+                raise ValueError
+            end = int(offset)
+
+        deadline = time.monotonic() + 3
+        messages, remaining, partial = [], PAGE_BYTES, False
+        position = end
+        for idx, line in reverse_records(stream, start, end, before is not None):
+            if time.monotonic() >= deadline or len(messages) == PAGE_MESSAGES:
+                break
+            try:
+                body = message_body(json.loads(line)) if line else None
+                if not line:
+                    partial = True
+            except (ValueError, RecursionError):
+                partial, body = True, None
+            if body:
+                role, text, stamp, source = body
+                # Some CLI versions log both a display event and a response
+                # item. Keep repeated real messages and drop only mirrored pairs.
+                fingerprint = hashlib.sha256((role + text).encode()).hexdigest()[:24]
+                duplicate = previous and source != previous[0] and fingerprint == previous[1:]
+                match = -1 if duplicate else (text.lower().find(query) if query else 0)
+                if match >= 0:
+                    left = max(0, min(match - 12000, len(text) - 36000))
+                    msg = dict(role=role, text=text[left:left + 36000], timestamp=stamp,
+                               truncated=len(text) > 36000)
+                    size = len(json.dumps(msg, ensure_ascii=False).encode()) + 1
+                    if size > remaining:
+                        break
+                    messages.append(msg)
+                    remaining -= size
+                previous = "" if duplicate else source + fingerprint
+            position = idx
+        else:
+            # No complete record within this window, e.g. one giant image.
+            if position == end and start < end:
+                position, partial = max(start, end - SCAN_BYTES), True
+        if os.fstat(stream.fileno()).st_size < metadata.st_size:
+            raise ValueError
+        return dict(threadId=tid, messages=messages[::-1], partial=partial,
+                    next=cursor(position, previous) if position > start else None)
 
 
 def process_label(pid, slot):
@@ -309,6 +516,12 @@ def inspect_sessions(request):
     os.chdir(root.encode("utf-8"))
     canonical = os.getcwd()
     action = request.get("action", "inspect")
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    if action == "transcript":
+        try:
+            return transcript(home, (canonical, root.rstrip("/") or "/"), request)
+        except (OSError, ValueError, RuntimeError):
+            return {"error": "无法读取这段对话。请刷新会话中心，确认课题目录和历史记录仍然可用。"}
     if action != "inspect":
         lane = request.get("lane")
         if type(lane) is not int or lane not in LANES:
@@ -325,7 +538,6 @@ def inspect_sessions(request):
             raise ValueError("Invalid action")
         return agent["managed_request"](dict(request, root=canonical))
     tmux, lanes, partial = tmux_sessions(canonical, slot, detail="agent" in globals())
-    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
     rows, diagnostics = [], False
     try:
         if not home.is_absolute():

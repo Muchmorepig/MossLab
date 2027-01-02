@@ -59,7 +59,7 @@ function harness(){
     onRender(){return {dispose(){}}}
     loadAddon(addon){this.fit=addon}
     resize(cols,rows){this.cols=cols;this.rows=rows}
-    onBell(){} onKey(){} onData(){} onBinary(){} onScroll(){}
+    onTitleChange(){} onBell(){} onKey(){} onData(){} onBinary(){} onScroll(){}
     onWriteParsed(){} attachCustomKeyEventHandler(){} refresh(){} dispose(){}
     focus(){this.surface.focus()}
   }

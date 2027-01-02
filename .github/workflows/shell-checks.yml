@@ -17,6 +17,8 @@ jobs:
           python3 -c 'import tools.prepare_web as w; w.PACKAGES={k:v for k,v in w.PACKAGES.items() if k[0]=="@xterm/xterm"}; w.prepare()'
       - name: Compare four PTY paths with xterm
         run: |
+          node --test tests/cli-activity.test.js
+          python3 tests/test_codex_sessions.py
           python3 tests/compare_shell.py
           python3 tests/test_tmux_control.py -v
           python3 tests/test_shell_hooks.py -v

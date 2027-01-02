@@ -554,7 +554,7 @@ window.mossTerm=(()=>{
     $('landing').hidden=true;
     document.addEventListener('DOMContentLoaded',showHome,{once:true});
   }
-  return {command,display,element,route,openProjectWorkspace,scriptOutput,takeSpace:spaces.takeSpace,forwardTransfer:spaces.forwardTransfer,toggleZen:spaces.toggleZen,
+  return {command,display,element,route,openProjectWorkspace,scriptOutput,takeSpace:spaces.takeSpace,reveal:spaces.reveal,forwardTransfer:spaces.forwardTransfer,toggleZen:spaces.toggleZen,
     openLayout:spaces.openOptions,exitZen:spaces.exitZen,applyDisplay:spaces.applyDisplay,otherWork:spaces.otherWork,toggleTree:sidebar.toggle,resetTreeWidth:sidebar.resetWidth,previewPath:sidebar.previewPath,unmount,placeDialog,get target(){return target},
     get foreground(){return !mounted() || (!$('mtStage').hidden && !window.frameElement?.hidden)},
     get mounted(){return mounted()},get floating(){return !!popup}};

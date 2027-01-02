@@ -313,11 +313,42 @@ body:has(#termLive.expanded) { overflow:hidden; }
 #termTabs button:where([data-state]:not([data-state=""]))::before {
   content:""; flex:none; width:6px; height:6px; background:var(--term-ready,#92cda4); border-radius:50%;
 }
-/* The CLI marker follows the existing PTY, keeping the alert colour. */
-#termTabs button:where([data-cli]:not([data-cli=""]))::before {
-  content:""; flex:none; width:12px; height:12px; border-radius:0; background:var(--term-ready,#92cda4);
-  clip-path:polygon(50% 0,63% 36%,100% 50%,63% 64%,50% 100%,37% 64%,0 50%,37% 36%);
+/* One glyph within the existing tab. Its footprint never changes on a
+   status transition, so neither neighbouring tabs nor the PTY move. */
+#termTabs button[data-cli]::before { display:none; }
+#termTabs .cli-glyph {
+  flex:none; width:14px; height:14px; stroke:currentColor; fill:none;
+  stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round;
 }
+#termTabs [data-activity=working] .cli-glyph {color:var(--term-info,currentColor)}
+#termTabs [data-activity=done] .cli-glyph {color:var(--term-ready,currentColor)}
+#termTabs [data-state=attention] .cli-glyph {color:var(--term-pending,currentColor)}
+#termTabs [data-activity=error] .cli-glyph {color:var(--term-error,currentColor)}
+#mtWorkspace #termTabs [data-cli] .cli-glyph {color:var(--ml-accent)}
+#mtWorkspace #termTabs [data-activity=done] .cli-glyph {color:var(--ml-success)}
+#mtWorkspace #termTabs [data-state=attention] .cli-glyph,
+#mtWorkspace #termTabs [data-activity=error] .cli-glyph {color:var(--ml-error)}
+@media (prefers-reduced-motion:no-preference) {
+  #termTabs [data-activity=working] .cli-glyph { animation:cli-running 1.2s linear infinite; }
+}
+@keyframes cli-running { to { transform:rotate(360deg); } }
+#cliNotices {
+  position:fixed; top:54px; right:16px; z-index:1200; display:grid; gap:8px;
+  width:min(286px,calc(100vw - 32px)); pointer-events:none;
+}
+#cliNotices > div {
+  background:var(--ml-paper,#fff); color:var(--ml-ink,#17372c);
+  border:1px solid var(--ml-line,#d2ded7); border-left:3px solid var(--ml-accent,#38745b);
+  border-radius:9px; box-shadow:0 6px 24px #102a271f;
+  display:flex; align-items:center; pointer-events:auto;
+}
+#cliNotices > [data-alert=error] {border-left-color:var(--ml-error,#b94832)}
+#cliNotices button {background:none;color:inherit;border:0;padding:9px 12px;min-width:0;border-radius:7px}
+#cliNotices button:hover {background:var(--ml-hover,#f0f5ef)}
+#cliNotices button:first-child {flex:1;text-align:left;display:grid;gap:3px}
+#cliNotices b {font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#cliNotices span {font-size:12px;color:var(--ml-muted,#445e51)}
+#cliNotices button:last-child {font-size:18px;color:var(--ml-muted,#445e51);padding:5px 10px;margin-right:4px}
 #termTabs button[data-state=closed]::before { background:var(--term-subtle,#879994); }
 #termTabs button[data-state=pending]::before,#termTabs button[data-state=attention]::before { background:var(--term-pending,#ffbf56); }
 #termTabs button[data-state=unread]::before { background:var(--term-info,#84cfff); }

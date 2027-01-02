@@ -1,6 +1,7 @@
 """Project-scoped history, real Linux writer locks and simultaneous SSH PTYs."""
 from contextlib import closing, contextmanager
 import fcntl
+import json
 import os
 from pathlib import Path
 import shlex
@@ -17,6 +18,24 @@ from search_browser import context
 
 
 ENDPOINT = "/api/remote/codex-sessions"
+READER_TEXT = ("**ATAC[1]+**\n\n```python\nprint('地钱')\n```\n\n"
+               "<img src=bad onerror=alert(1)>\n\n![image](https://example.invalid/private)")
+
+
+def create_rollout(home, project, thread):
+    folder = home / "sessions/2026/12/25"
+    folder.mkdir(parents=True)
+    rows = [dict(type="session_meta", payload=dict(cwd=str(project), id=thread, source="cli"))]
+    for index in range(44):
+        role = "user" if index % 2 == 0 else "assistant"
+        text = {0: "earliest ATAC[1]+", 43: READER_TEXT}.get(index, f"message {index}")
+        item = dict(type="input_text" if role == "user" else "output_text", text=text)
+        rows.append(dict(type="response_item", timestamp="2026-12-25T01:00:00Z",
+                         payload=dict(type="message", role=role, content=[item])))
+    rows.append(dict(type="response_item", payload=dict(type="message", role="developer",
+                                                       content="not-for-display")))
+    path = folder / f"rollout-2026-12-25T12-00-00-{thread}.jsonl"
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
 
 
 @contextmanager
@@ -81,6 +100,7 @@ finally:
             (home / "tmux").symlink_to(tmux)
         binary.chmod(0o700)
         thread = str(uuid.uuid4())
+        create_rollout(home, project, thread)
         with closing(sqlite3.connect(home / "state_5.sqlite")) as db, db:
             db.execute("CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT, cwd TEXT, "
                        "updated_at INTEGER, archived INTEGER, source TEXT)")
@@ -147,6 +167,55 @@ def check_center_layout(page, center):
         }""", previous_theme)
 
 
+def check_reader(page, center, row, requests):
+    # The locked thread is safe to read. It must not be possible to resume it.
+    assert not requests
+    center.locator("#centerFilter").fill("PCA")
+    row.locator("[data-action=read]").click()
+    reader = center.locator("#conversationReader")
+    messages = reader.locator(".cr-message")
+    expect(messages).to_have_count(40, timeout=20000)
+    expect(reader.locator("#crLaunch [data-action=resume]")).to_be_disabled()
+    expect(reader.locator("img,em,script")).to_have_count(0)
+    expect(reader).not_to_contain_text("not-for-display")
+    expect(messages.last.locator("pre code")).to_have_text("print('地钱')")
+    messages.last.locator(".cr-copy").click()
+    expect(messages.last.locator(".cr-copy")).to_have_text("已复制")
+    assert page.evaluate("navigator.clipboard.readText()") == READER_TEXT
+    # Search all pages, including the first message that has not been loaded.
+    query = reader.locator("#crQuery")
+    query.fill("atac[1]+")
+    assert len(requests) == 1
+    query.press("Enter")
+    expect(reader.locator("mark")).to_have_count(2, timeout=20000)
+    expect(messages.first).to_contain_text("earliest")
+    reader.locator("#crNext").click()
+    expect(messages.last).to_have_attribute("aria-current", "true")
+    reader.locator("#crPrev").click()
+    expect(messages.first).to_have_attribute("aria-current", "true")
+    original = page.viewport_size
+    try:
+        page.set_viewport_size(dict(width=320, height=600))
+        assert reader.evaluate("""root => [root,...root.querySelectorAll('.cr-top,.cr-toolbar,.cr-body')]
+            .every(el => el.scrollWidth <= el.clientWidth + 1)""")
+    finally:
+        page.set_viewport_size(original)
+    reader.locator("#crReset").click()
+    expect(messages).to_have_count(40)
+    assert len(requests) == 2
+    reader.locator("#crEarlier").click()
+    expect(messages).to_have_count(44, timeout=20000)
+    expect(messages.first).to_contain_text("earliest")
+    assert requests[-1]["before"]
+    page.keyboard.press("Escape")
+    expect(reader).to_be_hidden()
+    expect(messages).to_have_count(0)
+    expect(center.locator("#centerFilter")).to_have_value("PCA")
+    expect(center.locator("#centerLocked")).to_have_attribute("aria-pressed", "true")
+    center.locator("#centerFilter").fill("")
+    print("PASS read-only conversation, paged SSH history, literal search, copy and resume guard")
+
+
 def check_center(page, url, project, tmp):
     base, headers, projects = context(url)
     current = projects["我的目录"]
@@ -167,6 +236,13 @@ def check_center(page, url, project, tmp):
         expect(page.locator("#termCodex,#termResume,#termTabCodex")).to_have_count(0)
         page.locator("#closeSettings").click()
         center = page.locator("#codexCenter")
+        reads = []
+
+        def track_reads(event):
+            if event.url.endswith(ENDPOINT) and event.post_data_json.get("action") == "transcript":
+                reads.append(event.post_data_json)
+
+        page.on("request", track_reads)
         with page.expect_response(lambda r: r.url.endswith(ENDPOINT) and
                                   r.request.post_data_json.get("action", "inspect") == "inspect",
                                   timeout=20000) as result:
@@ -192,6 +268,9 @@ def check_center(page, url, project, tmp):
         expect(center.locator("#centerHistory .cc-empty")).to_be_visible()
         center.locator("#centerFilter").fill("")
         expect(row).to_be_visible()
+        page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
+        check_reader(page, center, row, reads)
+        page.remove_listener("request", track_reads)
         locked.click()
         print("PASS session center themes, narrow layout and occupancy filter")
         # Leave the file in place to distinguish a live owner from an old file.
@@ -202,7 +281,6 @@ def check_center(page, url, project, tmp):
         expect(center).to_be_hidden()
         check_managed_center(page, center)
         print("PASS SSH session diagnostics, scoped history, writer lock and release")
-        page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
         check_parallel(page, center, row, thread, lock)
         page.context.clear_permissions()
         check_tmux_scrollback(page, base, headers, body, home)
@@ -409,7 +487,12 @@ def check_parallel(page, center, row, thread, lock):
         expect(center).to_be_visible()
         expect(row).to_have_attribute("data-locked", str(count == 2).lower(), timeout=20000)
         expect(row.locator("[data-action=resume]")).to_be_enabled(enabled=count == 1)
-        row.locator(f"[data-action={action}]").click()
+        if action == "resume":
+            row.locator("[data-action=read]").click()
+            expect(center.locator(".cr-message")).to_have_count(40, timeout=20000)
+            center.locator("#crLaunch [data-action=resume]").click()
+        else:
+            row.locator(f"[data-action={action}]").click()
         expect(center).to_be_hidden()
         expect(screens).to_have_count(count)
         expect(rows).to_contain_text(f"center-ready-{count - 1}", timeout=25000)

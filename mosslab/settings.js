@@ -360,6 +360,7 @@ window.mossSettings = (() => {
     document.documentElement.dataset.navIcons=String(!!prefs.nav_icons_only);
     $('chatHistoryLimit').value=prefs.history;
     $('settingsBar').checked=prefs.status_bar;
+    $('settingsCliAlerts').checked=prefs.cli_alerts!==false;
     if(workspace.figure_layout!==prefs.figure_layout)window.projectTerminal?.applyFigureLayout(prefs.figure_layout);
     syncFigureLayout(prefs.figure_layout);
     $('defaultFolder').value=prefs.default_location;
@@ -403,6 +404,19 @@ window.mossSettings = (() => {
   };
   $('appLanguage').onchange=e=>savePrefs({language:e.target.value},e.target);
   $('chatHistoryLimit').onchange=e=>savePrefs({history:Number(e.target.value)},e.target);
+  const alertChannel=typeof BroadcastChannel==='function' ? new BroadcastChannel('mosslab-cli-alerts') : null;
+  function syncAlerts(enabled){
+    if(prefs)prefs.cli_alerts=enabled;
+    $('settingsCliAlerts').checked=enabled;
+    if(!enabled)window.dispatchEvent(new Event('mosslab:mute-cli'));
+  }
+  if(alertChannel)alertChannel.onmessage=({data})=>{if(typeof data==='boolean')syncAlerts(data)};
+  $('settingsCliAlerts').onchange=async e=>{
+    const el=e.target;
+    await savePrefs({cli_alerts:el.checked},el);
+    syncAlerts(el.checked);
+    alertChannel?.postMessage(el.checked);
+  };
   $('settingsBar').onchange=e=>savePrefs({status_bar:e.target.checked},e.target);
   $('termFigureLayout').onchange=e=>{
     if(active)window.projectTerminal.changeFigureLayout(e.target.value);
