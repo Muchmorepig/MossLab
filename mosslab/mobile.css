@@ -2,14 +2,18 @@
   --line:var(--ml-line,#d5dfd3);
   --muted:var(--ml-muted,#52695a);
   --accent:var(--ml-accent,#23643d);
-  width:min(548px,94vw); max-width:94vw; padding:0 clamp(16px,4vw,24px);
+  min-width:0;
   color:var(--ml-ink,#1d392c); background:var(--ml-paper,#fffefa);
   font-size:14px; line-height:1.55; overflow-wrap:anywhere;
 }
-#mobileDialog .term-settings-head { padding-top:18px; }
+#pref-ssh:has(#mobileDialog:not([hidden])) > :not(#mobileDialog),
+#appSettings:has(#pref-ssh[hidden]) #mobileFoot {display:none!important}
+#mobileDialog .term-settings-head {padding:17px 0 5px;gap:8px}
+#mobileDialog .term-settings-head h2 {margin:0}
+#mobileDialog :is(#mobileProject,#mobileStatus) {overflow-wrap:anywhere}
 #mobileDialog button { font-size:14px; padding:6px 11px; white-space:nowrap; flex:none; }
 #mobileDialog button:disabled { cursor:default; }
-#mobileDialog #mobileClose { border:0; background:transparent; font:24px/1 system-ui; padding:2px 6px; }
+#mobileDialog #mobileClose { border:0; background:transparent; color:var(--ml-accent); padding:5px 7px; }
 #mobileDialog #mobileClose:hover { background:var(--ml-hover,#e6eee5); }
 #mobileDialog small:not([hidden]) { display:block; margin-top:3px; color:var(--muted); font-weight:400; }
 #mobileDialog code { font:13px/1.5 Consolas,monospace; }
@@ -52,15 +56,23 @@
 #mobileDialog ul li { padding:6px 0; border-top:1px solid var(--line); }
 #mobileDialog ul code { display:block; white-space:pre-wrap; }
 #mobileFoot {
-  position:sticky; bottom:0; border-top:1px solid var(--line); padding:14px 0 18px; margin-top:12px;
-  background:var(--ml-paper,#fffefa); font-size:13px;
+  flex:1;min-width:0;gap:8px;color:var(--ml-muted); font-size:13px;
+}
+#mobileFoot > div {overflow:auto;min-width:0;max-height:15vh}
+@container preferences (max-width:530px) {
+  #appSettings .pref-footer:has(#mobileFoot:not([hidden])) {align-items:end}
+  #appSettings .pref-footer #mobileFoot {display:contents}
+  #mobileFoot > div {flex:1 0 100%}
+  #appSettings .pref-footer #mobileSave {padding:7px 11px}
+  #mobilePair {flex-direction:column}
 }
 #mobileFoot #mobileSave {
+  flex:none;white-space:nowrap;
   padding:8px 14px; background:var(--ml-primary,#305b43); border-color:var(--ml-primary,#305b43);
   color:var(--ml-on-primary,white);
 }
 #mobileFoot #mobileSave:enabled:hover { background:var(--ml-primary-hover,#21472f); }
-#mobileFoot #mobileNote { color:var(--muted); }
+#mobileFoot #mobileNote { color:var(--ml-muted); }
 #mobileFoot #mobileError { color:var(--ml-error,#903420); }
 #mobileError:not(:empty) + #mobileNote { display:none; }
 @media (max-width:470px) {

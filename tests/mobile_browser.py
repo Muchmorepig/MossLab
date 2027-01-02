@@ -74,6 +74,8 @@ def check_mobile(page):
         expect(loc("#appSettings #pref-ssh")).to_be_visible()
         assert not calls
         loc("#termMobile").click()
+        expect(loc("#appSettings #mobileDialog")).to_be_visible()
+        expect(loc("dialog:modal")).to_have_count(0)
         expect(loc("#mobileStatus")).to_contain_text("微信未绑定")
         diagnostics, repair = loc("#mobileDiagnostics"), loc("#mobileRepair")
         expect(diagnostics).to_be_hidden()
@@ -219,6 +221,11 @@ def check_mobile(page):
         assert calls[-2]["native"] and calls[-1]["action"] == "status"
         expect(diagnostics).not_to_contain_text("旧版")
         expect(save).to_be_disabled()
+        host["workspaceRouting"] = False
+        loc("#mobileRefresh").click()
+        expect(loc("#mobileNote")).to_contain_text("新工作空间需更新微信审批组件")
+        assert calls[-1]["action"] == "status"
+        host["workspaceRouting"] = True
         # A native-only installation should explicitly offer the service update.
         del host["quickReplies"], host["tasks"]
         loc("#mobileRefresh").click()
@@ -262,6 +269,14 @@ def check_mobile(page):
         expect(wechat).to_be_disabled()
         expect(native).to_be_hidden()
         expect(tasks).to_be_hidden()
+        # Leaving the tab keeps edits. Closing it must first resolve unsaved changes.
+        loc("#settingsMain").evaluate("el => el.scrollTop = el.scrollHeight")
+        for button in ("#closeSettings", "#settingsDone", "#mobileSave"):
+            expect(loc(button)).to_be_in_viewport()
+        page.once("dialog", lambda d: d.dismiss())
+        loc("#settingsDone").click()
+        expect(persistent).not_to_be_checked()
+        page.once("dialog", lambda d: d.accept())
         loc("#mobileClose").click()
         loc("#termMobile").click()
         expect(wechat).to_be_checked()

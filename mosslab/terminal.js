@@ -23,8 +23,8 @@ window.projectTerminal = (() => {
   }
   let session = null, visit = 0;
   const present = s => sessions.includes(s);
-  // The primary and the four extra Codex lanes stay independent of
-  // shell shortcut digits. Closing or sorting tabs must never change a lane.
+  // Remote window identities stay independent of shortcut digits. Closing
+  // or sorting tabs must never change where PTY input is routed.
   const codex = (lane=0) => sessions.find(s => s.lane===lane && !s.ended) ||
     sessions.find(s => s.lane===lane && s.ended);
   function focusCli(){
@@ -41,7 +41,8 @@ window.projectTerminal = (() => {
   const defaultName = s => s.mode==='shell' ? 'Shell '+s.slot : laneName(s.lane);
   const tabName = s => s.name===defaultName(s) ? s.name : defaultName(s)+' · '+s.name;
   const keys = window.mossKeys;
-  const hotkey = s => s.mode==='shell' ? 'Ctrl+Alt+'+s.slot : s.lane===0 ? 'Ctrl+Alt+0' : keys.label('terminalCycle');
+  const hotkey = s => s.mode==='shell' && s.slot<=5 ? 'Ctrl+Alt+'+s.slot :
+    s.mode!=='shell' && s.lane===0 ? 'Ctrl+Alt+0' : keys.label('terminalCycle');
   const launchHint = () => keys.label('terminalShell')+' 新建 Shell · Ctrl + 单击路径预览文件';
   const shellTabs = $('termShellTabs');
   // The mixed workspace controls geometry only. Keep transport, launch
@@ -82,9 +83,11 @@ window.projectTerminal = (() => {
   const onPage = () => window.mossTerm?.mounted || $('terminalTab').hasAttribute('aria-current');
   let previous = 'overview', split = false, pinned = false, ratio = 35;
   let returnFocus = null, returnToBar = false;
-  // A deliberate close keeps only the launch choice in this project. Never
-  // keep a WebSocket, terminal buffer or queued input for the next connection.
-  let closedMode = null, closedPersistent = false, closedRequest = null;
+  // Keep only the identity of the most recently detached terminal. Never
+  // carry commands, queued input, or output into a new connection.
+  let closedMode = null, closedPersistent = false, lastDetached = null;
+  let recovery=null;
+  const releases=new Set();
   const shellButton=$('termShell');
   let probe=null;
   const sameTarget=(q,p=currentProject())=>!!q && !!p && q.id===p.id && q.host===p.host && q.root===p.root;
@@ -152,7 +155,7 @@ window.projectTerminal = (() => {
       full:sessions.length>=maxSessions,max:maxSessions,total:sessions.length,
       items:sessions.filter(s=>validLane(s.lane) && codex(s.lane)===s).map(s=>({
         shell:s.mode==='shell',cli:s.cli,instance:s.instance,
-        lane:s.lane,name:s.name,ready:s.ready,persistent:!!s.persistent,ended:s.ended,
+        lane:s.lane,name:s.name,ready:s.ready,persistent:!!s.persistent,ended:s.ended,dormant:s.dormant,
         wechat:!!s.wechat, managed:!!s.managed,
         active:s===session,attention:!!needsAttention(s),thread:s.thread,
         state:program(s)?.label || (s.attention ? '待查看' : s.message)
@@ -419,7 +422,24 @@ window.projectTerminal = (() => {
     button.dataset.kind = shell ? 'shell' : 'codex';
     if (!shell) button.dataset.lane=s.lane;
     button.ondblclick = () => renameTab(s);
-    if (shell) button.setAttribute('aria-keyshortcuts','Control+Alt+'+s.slot);
+    if (shell && s.slot<=5) button.setAttribute('aria-keyshortcuts','Control+Alt+'+s.slot);
+    button.addEventListener('contextmenu',event=>{
+      if(dockHost() || !s.persistent || !s.ready)return;
+      event.preventDefault();
+      const menu=document.createElement('div');
+      menu.className='term-window-actions';
+      menu.setAttribute('popover','auto');
+      const add=(label,mode)=>menu.append(btn(tr(label),()=>{menu.hidePopover();closeSession(s,mode)}));
+      add('后台保留','keep');
+      if(s.workspace)add('结束终端…','end');
+      panel.append(menu);
+      menu.addEventListener('toggle',()=>{if(!menu.matches(':popover-open'))menu.remove()});
+      menu.showPopover({source:button});
+      const view=panel.ownerDocument.defaultView;
+      menu.style.left=Math.max(4,Math.min(view.innerWidth-menu.offsetWidth-4,event.clientX))+'px';
+      menu.style.top=Math.max(4,Math.min(view.innerHeight-menu.offsetHeight-4,event.clientY))+'px';
+      menu.firstChild.focus();
+    });
     tab.replaceChildren(button, $('termTabControls').content.cloneNode(true));
     s.retry = tab.querySelector('.tab-retry');
     s.close = tab.querySelector('.tab-close');
@@ -447,7 +467,7 @@ window.projectTerminal = (() => {
     s.retry.title = '重新连接 '+label+'，清空上次输出';
     s.close.setAttribute('aria-label','关闭 '+label);
     s.close.title = '关闭 '+label;
-    if(s.reopen)s.reopen.textContent=s.mode==='shell'?'连接 '+s.name:'在会话中心核对';
+    if(s.reopen)s.reopen.textContent=s.instance?'接回 '+s.name:s.mode==='shell'?'连接 '+s.name:'在会话中心核对';
   }
   function rebuildTabs() {
     const list = orderedTabs(), firstShell=shells()[0];
@@ -728,7 +748,7 @@ window.projectTerminal = (() => {
       window.mossSettings.syncFigureLayout(result.figure_layout);
     } catch {
       const text='文件预览布局未保存，请重试。';
-      if (settings.open) $('termSettingsError').textContent=text;
+      if (!settings.hidden) $('termSettingsError').textContent=text;
       else imageNotice(text,true);
       setting.value=workspace.figure_layout || 'top';
       applyFigureLayout(setting.value);
@@ -747,7 +767,7 @@ window.projectTerminal = (() => {
     try {
       mobileAssets ??= Promise.all(['/mobile.css','/mobile.js'].map(loadFile));
       await mobileAssets;
-      if (settings.open && !$('pref-ssh').hidden && settingsProject()===project) window.openMobileSettings(project, key, loadFile);
+      if (!settings.hidden && !$('pref-ssh').hidden && settingsProject()===project) window.openMobileSettings(project, key, loadFile);
     } catch {
       mobileAssets = null;
       error.textContent = '无法加载远程设置，请重试。';
@@ -757,7 +777,7 @@ window.projectTerminal = (() => {
     }
   };
   settings.addEventListener('close',()=>{
-    if ($('desk').hidden || settings.open) return;
+    if ($('desk').hidden || !settings.hidden) return;
     const focus=panel.ownerDocument.activeElement;
     if (settings.ownerDocument!==panel.ownerDocument || (focus!==$('termSettings') && focus!==panel.ownerDocument.body)) return;
     if (!live.hidden) focusTerminal();
@@ -828,7 +848,7 @@ window.projectTerminal = (() => {
   peek.onclick = () => {
     if(dockHost())return dockHost().openShell();
     if (closedMode && closedMode!=='shell' && codexBlocked()) choosePanel('terminal');
-    else if (closedMode) start(closedMode,null,closedRequest);
+    else if (closedMode) openShell();
     else if (!session || session.collapsed) choosePanel('terminal');
     else jumpToAlert();
   };
@@ -921,6 +941,8 @@ window.projectTerminal = (() => {
 
   function show(section) {
     notifyProject();
+    if(section==='terminal'&&!window.mossTerm?.mounted && !sessions.length && !closedMode)
+      queueMicrotask(()=>restoreWorkspace());
     if (section && section!=='terminal') {
       previous = section;
       split = pinned;
@@ -951,7 +973,7 @@ window.projectTerminal = (() => {
     shellButton.textContent=closedMode ? reconnectLabel() : '打开 Shell';
     $('termIntro').textContent = !bound
       ? '关联服务器上的课题目录，即可打开 Shell。'
-      : closedPersistent ? '已断开持久终端。请从会话中心接回。'
+      : closedPersistent ? '打开 Shell 时会先查找可接回的工作空间。'
       : session?.collapsed ? '可回看上次输出，或在当前课题目录中开启新会话。'
       : '在 Shell 中运行交互式 CLI。按 Ctrl 单击输出中的文件路径即可预览。';
     $('termTip').textContent = !bound
@@ -972,7 +994,7 @@ window.projectTerminal = (() => {
       if (settingsProject()?.id === project.id) currentProject().terminal_auto_collapse = value;
     } catch {
       if (settingsProject()?.id === project.id) {
-        $(settings.open?'termSettingsError':'termError').textContent = '自动收起设置未保存，请重试。';
+        $(!settings.hidden?'termSettingsError':'termError').textContent = '自动收起设置未保存，请重试。';
       }
     } finally {
       const current = settingsProject();
@@ -1083,7 +1105,7 @@ window.projectTerminal = (() => {
     window.dispatchEvent(new Event('mossdirectorychange'));
     next.visited = ++visit;
     next.collapsed = false;
-    closedMode = closedRequest = null;
+    closedMode = null;
     if (focus && !onPage()) split = true;
     $('termLast').hidden = true;
     $('termLabel').textContent = next.host==='@local'?'本机':next.host;
@@ -1138,14 +1160,15 @@ window.projectTerminal = (() => {
   function leave() {
     probe?.controller.abort();
     probe=null;
-    closedMode = closedRequest = returnFocus = null;
+    cancelRecovery();
+    releases.clear();
+    closedMode = lastDetached = returnFocus = null;
     binding = null;
     for(const lane of watches.keys())unwatch(lane);
     laneNames = [];
     window.dispatchEvent(new CustomEvent('mosslab:codex-project',{detail:null}));
     closedPersistent = false;
-    if ($('mobileDialog').open) $('mobileDialog').close();
-    if (settings.open) settings.close();
+    window.mossSettings?.close(true);
     setHeight(35);
     for (const s of [...sessions]) dispose(s);
     if (renameDialog.open) renameDialog.close();
@@ -1165,24 +1188,54 @@ window.projectTerminal = (() => {
   }
   function retrySlot(s) {
     if(!present(s) || !s.ended)return false;
-    if(s.dormant && s.mode!=='shell')return focusCli();
+    if(s.dormant && !s.instance && s.mode!=='shell')return focusCli();
     const req=reconnect(s);
     if(s.mode!=='shell' && req.mode==='shell')return focusCli();
     return start(req.mode,s,req);
   }
   function reconnectLabel() {return '重新连接 Shell';}
-  function closeSession(s,confirmed=false) {
+  function workspaceNotice(message){
+    if(dockHost()?.notify)return dockHost().notify(message);
+    if(!live.hidden)imageNotice(message);
+    else $('termError').textContent=message;
+  }
+  // The server revalidates the socket, pane identity, attached clients and
+  // idle shell state after detach. Closing the app never enters this path.
+  function releaseWindow(s,force) {
+    const target=binding;
+    const pending=agentRequest(target,{action:'release',lane:s.lane,instance:s.instance,force})
+      .then(result=>{
+        if(target!==binding)return;
+        if(result.released){
+          if(lastDetached===s.instance)lastDetached=null;
+        }else if(force){
+          workspaceNotice('未结束终端。请核对会话状态或其他设备的连接。');
+        }
+      }).catch(()=>{
+        if(target===binding)workspaceNotice('未能确认终端是否结束，可在会话中心核对。');
+      }).finally(()=>releases.delete(pending));
+    releases.add(pending);
+  }
+  function closeSession(s,mode='auto') {
     if (!present(s)) return false;
-    const prompt = s.persistent
-      ? '断开此持久终端？服务器上的会话将继续运行，可从会话中心接回。'
+    const force=mode==='end';
+    if(force&&(!s.workspace || !s.instance || !s.ready))return false;
+    const prompt = force
+      ? '结束 '+tabName(s)+'？此窗格内正在运行的程序将被中断，操作无法撤销。'
       : '关闭 '+tabName(s)+' 将清空本次输出，前台程序可能停止。确定关闭？';
-    if (s.ready && !confirmed && !panel.ownerDocument.defaultView.confirm(window.mossLocale?.t(prompt)??prompt)) {
+    if (s.ready && (!s.persistent || force) && !panel.ownerDocument.defaultView.confirm(tr(prompt))) {
       focusTerminal();
       return false;
     }
+    cancelRecovery();
+    const release=s.workspace && s.ready && s.instance && (force ||
+      mode==='auto' && s.mode==='shell' && !s.cli && !s.script && !s.managed &&
+      !s.imageJob && !needsAttention(s) && !(s.lane===0 && s.wechatConfigured));
+    if(s.persistent && s.instance && !force)lastDetached=s.instance;
     const host=dockHost();
     let neighbor=host ? null : panes.remove(s);
     dispose(s);
+    if(release)releaseWindow(s,force);
     if(host)neighbor=byDockId(host.close(dockId(s)));
     if (sessions.length) {
       rebuildTabs();
@@ -1197,9 +1250,7 @@ window.projectTerminal = (() => {
       }
       return true;
     }
-    // Closing a tab never arms the next Shell command to start or rejoin a task.
     closedPersistent = !!(s.persistent && (s.ready||s.disconnected));
-    closedRequest = {mode:'shell'};
     closedMode = 'shell';
     resetDock();
     show();
@@ -1834,6 +1885,7 @@ window.projectTerminal = (() => {
   async function start(mode, retry=null, request={}) {
     const project=settingsProject();
     if (!key || !project?.root || (retry && !present(retry))) return false;
+    cancelRecovery();
     const {id, host, root} = project;
     const shell = mode==='shell';
     const lane = shell ? request.lane ?? null : request.lane ?? 0;
@@ -1892,6 +1944,10 @@ window.projectTerminal = (() => {
           if(shell)Object.assign(hello,{lane:lane??slot-1,intent:intent==='attach'?'attach':'new'});
           else Object.assign(hello,{lane,thread,intent});
           if(request.instance)hello.instance=request.instance;
+          const split=request.placement||request.split;
+          const parent=split?.anchor;
+          if(shell && intent!=='attach' && present(parent) && parent.ready && parent.workspace && parent.instance)
+            hello.split={instance:parent.instance,axis:split.axis};
         }
         if(request.managed===true)hello.managed=true;
         send(s, JSON.stringify(hello));
@@ -1937,7 +1993,22 @@ window.projectTerminal = (() => {
             s.persistent=true;
             s.lane=result.channel.lane;
             s.instance=result.channel.instance;
+            s.workspace=result.channel.workspace===true;
             s.wechatConfigured=result.channel.wechat;
+            if(lastDetached===s.instance)lastDetached=null;
+            // A new pane can occupy another slot when other clients have
+            // reserved our preferred lane. Keep cached layout IDs in sync.
+            if(shell && s.workspace && validLane(s.lane) && s.slot!==s.lane+1 &&
+                !sessions.some(t=>t.slot===s.lane+1)){
+              const oldId=dockId(s), named=s.name!==defaultName(s);
+              s.slot=s.lane+1;
+              if(!named)s.name=defaultName(s);
+              if(s.slot<=5)s.button.setAttribute('aria-keyshortcuts','Control+Alt+'+s.slot);
+              else s.button.removeAttribute('aria-keyshortcuts');
+              labelTab(s);
+              rebuildTabs();
+              dockHost()?.rekey(oldId,dockId(s));
+            }
             if(request.managed)watch(s.lane);
             else if(!shell && intent==='attach')watch(s.lane,true);
             else unwatch(s.lane);
@@ -1967,7 +2038,7 @@ window.projectTerminal = (() => {
   }
 
   $('termBind').onclick = () => $('linkDirectory').click();
-  shellButton.onclick=()=>start('shell');
+  shellButton.onclick=openShell;
   window.addEventListener('mosskeyschange', () => {
     $('termFocus').title = $('termFocus').getAttribute('aria-label')+' ('+keys.label('terminalFocus')+')';
     rebuildTabs();
@@ -2048,6 +2119,8 @@ window.projectTerminal = (() => {
     };
     const contact=async()=>{
       const status=await agentRequest(target,{action:'status'},true);
+      if(s.workspace && status.workspaceRouting===false)
+        throw Error('请先在设置中修复微信连接，以便按工作空间窗格交接审批。');
       if(!status.enabled||!status.online||!status.contact||status.expired||!status.fastDelivery)
         throw Error('微信审批未就绪，请检查绑定、私聊及后台服务。');
     };
@@ -2055,7 +2128,7 @@ window.projectTerminal = (() => {
     await contact();
     const before=await check();
     if(before.clients!==1 || !ready())throw Error('存在其他连接或会话状态发生变化，未断开。');
-    if(!closeSession(s,true))return false;
+    if(!closeSession(s,'keep'))return false;
     try{
       for(const delay of [300,700,1500]){
         await new Promise(resolve=>setTimeout(resolve,delay));
@@ -2142,16 +2215,88 @@ window.projectTerminal = (() => {
       activate(s);
       return true;
     },
-    close:lane=>validLane(lane) && snapshot().bound && closeSession(codex(lane)),
+    close:lane=>validLane(lane) && snapshot().bound && closeSession(codex(lane),'keep'),
   };
-  // Only deliberate navigation to a saved Shell may start it. Selecting
-  // output, restoring a layout and switching project windows stay passive.
+  // Saved layout IDs are never authority to start a PTY. Only attach
+  // verified, detached panes, and require a deliberate open for WeChat's
+  // primary pane. All ordinary launch paths cancel any overlapping scan.
+  function cancelRecovery(){
+    recovery?.controller.abort();
+    recovery=null;
+  }
+  function restoreWorkspace(explicit=false){
+    if(!snapshot().bound || !foreground() || sessions.some(s=>!s.dormant))return false;
+    if(recovery){
+      recovery.explicit ||= explicit;
+      return recovery.pending;
+    }
+    const scan=recovery={target:binding,controller:new AbortController(),host:dockHost(),explicit};
+    const current=()=>scan===recovery && binding===scan.target && snapshot().bound &&
+      dockHost()===scan.host && foreground() && (scan.explicit||onPage());
+    scan.pending=(async()=>{
+      await Promise.all([...releases]);
+      if(!current())return false;
+      let data;
+      try{
+        data=await agentRequest(scan.target,{action:'workspace'},false,scan.controller.signal);
+      }catch{
+        if(current() && scan.explicit)workspaceNotice('无法核对工作空间，请重试或在会话中心查看。');
+        return false;
+      }
+      if(!current() || sessions.some(s=>!s.dormant))return false;
+      recovery=null;
+      if(!data.persistent)return scan.explicit && start('shell',shells()[0]);
+      if(data.partial || !Array.isArray(data.lanes)){
+        if(scan.explicit)workspaceNotice('无法核对工作空间，请重试或在会话中心查看。');
+        return false;
+      }
+      const rows=data.lanes.filter(p=>p.workspace===true && !p.legacy && p.shell===true &&
+        validLane(p.lane) && p.attached===false && p.clients===0 &&
+        typeof p.instance==='string' && p.instance.length<=100 && /^\d+(?:-\d+){3}$/.test(p.instance))
+        .map(p=>({...p,id:'s'+(p.lane+1)}));
+      const ids=rows.map(p=>p.id);
+      if(new Set(ids).size!==ids.length)return false;
+      const previous=session && dockId(session);
+      for(const s of [...sessions])if(!ids.includes(dockId(s))){
+        if(!scan.host)panes.remove(s);
+        dispose(s);
+      }
+      for(const p of rows){
+        const props={lane:p.lane,instance:p.instance,workspace:true,persistent:true,
+          wechatConfigured:p.wechat,intent:'attach'};
+        const slot=byDockId(p.id);
+        if(slot){Object.assign(slot,props);labelTab(slot)}
+        else addSlot(settingsProject(),{...props,mode:'shell',slot:p.lane+1,name:'Shell '+(p.lane+1),
+          script:false,thread:null},sessions.length,true);
+      }
+      rebuildTabs();
+      const preferred=rows.find(p=>p.instance===lastDetached)?.id ||
+        (ids.includes(previous)?previous:ids[0]);
+      const tree=createMossLayout.tmuxTree(rows,preferred);
+      const visible=scan.host ? scan.host.workspaceTabs(ids,tree,preferred) :
+        tree ? createMossLayout({tree,focus:preferred}).leaves().map(n=>n.active) : ids.slice(0,1);
+      if(!ids.length){
+        layout();
+        return scan.explicit && start('shell');
+      }
+      const focus=scan.explicit?preferred:visible[0]||preferred;
+      if(!session)activate(byDockId(focus),false,null,true);
+      const candidates=visible.filter(id=>id!==focus);
+      if(scan.explicit||visible.includes(focus))candidates.push(focus);
+      const pending=candidates.map(byDockId).filter(s=>s &&
+        (s.lane!==0 || !s.wechatConfigured || scan.explicit&&dockId(s)===focus)).map(retrySlot);
+      if(!scan.host && tree)dock.resume(tree,focus);
+      if(!pending.length)return false;
+      return (await Promise.all(pending)).some(Boolean);
+    })().finally(()=>{if(scan===recovery)recovery=null});
+    return scan.pending;
+  }
   function selectTab(s) {
-    if(dockHost()&&s.dormant&&s.mode==='shell')return start('shell',s);
+    if(s.dormant&&s.mode==='shell')return retrySlot(s);
     activate(s);
   }
   function openShell() {
-    if(!dockHost()||!foreground()||!key||!settingsProject()?.root)return false;
+    if(!foreground()||!key||!settingsProject()?.root)return false;
     const slots=shells().filter(s=>!s.script).sort((a,b)=>b.visited-a.visited);
     // start() registers the slot before loading xterm or opening its socket.
     // Treat a pending handshake as occupied, even on a rapid second click.
@@ -2161,7 +2306,9 @@ window.projectTerminal = (() => {
       if(!active.ready)active.button.focus({preventScroll:true});
       return true;
     }
+    if(snapshot().bound && sessions.every(s=>s.dormant))return restoreWorkspace(true);
     const reuse=slots.includes(session)?session:slots.find(s=>s.dormant)||slots[0];
+    if(reuse?.instance && (reuse.dormant||reuse.disconnected))return retrySlot(reuse);
     return start('shell',reuse);
   }
   // Persisted data is limited to enumerated shell slots and Codex lanes.
@@ -2170,8 +2317,8 @@ window.projectTerminal = (() => {
     const project=settingsProject();
     if(!dockHost() || !key || !project?.root || sessions.length || !Array.isArray(ids))return [];
     for(const id of ids.slice(0,maxSessions)){
-      if(typeof id!=='string' || !/^[sc][0-9]$/.test(id) || byDockId(id))continue;
-      const shell=id[0]==='s', n=Number(id[1]);
+      if(typeof id!=='string' || !/^[sc](?:0|[1-9]\d?)$/.test(id) || byDockId(id))continue;
+      const shell=id[0]==='s', n=Number(id.slice(1));
       if(!validLane(shell?n-1:n))continue;
       addSlot(project,{mode:shell?'shell':'codex',slot:shell?n:null,lane:shell?null:n,
         name:shell?'Shell '+n:displayName(n),intent:!shell&&n?'new':'auto',thread:null,script:false},
@@ -2184,7 +2331,7 @@ window.projectTerminal = (() => {
     return sessions.map(dockId);
   }
   const dock={
-    openShell,snapshot:panes.snapshot,
+    openShell,restoreWorkspace,snapshot:panes.snapshot,
     resume(tree,focus){
       // The mixed renderer must release the screen before rebuilding its
       // project layout. Leave unrelated controls and other windows focused.
@@ -2197,6 +2344,7 @@ window.projectTerminal = (() => {
     },
     list:()=>sessions.map(s=>({
       id:dockId(s),name:s.name,label:tabName(s),kind:s.mode==='shell'?'shell':'codex',
+      persistent:s.persistent,workspace:s.workspace,
       ended:s.ended,ready:s.ready,dormant:s.dormant,script:s.script,state:s.state,message:s.message,
       surface:s.surface,tab:s.tab,button:s.button
     })),
@@ -2205,7 +2353,7 @@ window.projectTerminal = (() => {
     follow:id=>activate(byDockId(id),false,null,true),
     retry:id=>retrySlot(byDockId(id)),
     rename:id=>renameTab(byDockId(id)),
-    close:id=>closeSession(byDockId(id)),
+    close:(id,mode)=>closeSession(byDockId(id),mode),
     restore:restoreSlots,
     reorder(ids){
       if(ids.length!==sessions.length||new Set(ids).size!==ids.length)return;
@@ -2215,9 +2363,10 @@ window.projectTerminal = (() => {
       rebuildTabs();
     },
     fit:fitScreen,
-    launch(mode){
+    launch(mode,placement){
       if(!dockHost() || !foreground())return false;
-      return mode==='shell' && start(mode);
+      const split=placement && {anchor:byDockId(placement.id),axis:placement.axis};
+      return mode==='shell' && start(mode,null,{split,intent:'new'});
     }
   };
   return {show, leave, connected, layout, terminalShortcut, focusTerminal, attachCopyListeners, dock,

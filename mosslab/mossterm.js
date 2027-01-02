@@ -422,6 +422,7 @@ window.mossTerm=(()=>{
     if(pending){closeDetached(pending);pending=null}
     if(!mounted())return;
     const win=popup?.defaultView;
+    if($('appSettings')?.ownerDocument===frame.ownerDocument)window.mossSettings?.close(true);
     const returning=window.mtDock.unmount();
     spaces.unmount();
     if($('termLive').classList.contains('expanded'))$('termFocus').click();

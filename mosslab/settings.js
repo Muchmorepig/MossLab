@@ -77,7 +77,7 @@ window.mossSettings = (() => {
       if(key && !catalog.persistent)temporary.set(fields.service_id||model(data.saved_id).service_id,key);
       if(action==='forget')temporary.delete(fields.service_id);
       if(project)projectChat.setModel(project,selection());
-      if(dialog.open)renderModels();
+      if(!dialog.hidden)renderModels();
     }finally{busy=false;if(project && project===active)$('chatSend').disabled=false}
   }
   function complete(config,messages,signal,read){
@@ -141,9 +141,9 @@ window.mossSettings = (() => {
     if(!ready(s)){openKey(s,m);return}
     try{
       await change('select',{id:m.id});
-      if(dialog.open)dialog.close();
+      if(!dialog.hidden)dismiss();
       if(tab==='chat')$('chatInput').focus();
-    }catch(error){if(dialog.open)notice(error.message,true);else stat('chatStatus',error.message)}
+    }catch(error){if(!dialog.hidden)notice(error.message,true);else stat('chatStatus',error.message)}
   }
   function toggleMenu(){
     if(!menu.hidden){closeMenu();return}
@@ -278,9 +278,9 @@ window.mossSettings = (() => {
       await change('save',fields,$('chatKey').value.trim());
       editor.close();
       if(use){
-        if(dialog.open)dialog.close();
+        if(!dialog.hidden)dismiss();
         if(tab==='chat')$('chatInput').focus();
-      }else if(dialog.open)notice('模型已保存。');
+      }else if(!dialog.hidden)notice('模型已保存。');
       else stat('chatStatus','模型已保存，可在左上角切换。');
     }catch(err){stat('modelStatus',err.message)}
     finally{form.inert=false}
@@ -426,7 +426,7 @@ window.mossSettings = (() => {
     e.preventDefault();
     savePrefs({location:$('defaultFolder').value.trim()},e.submitter||$('defaultFolder'));
   };
-  $('toChat').onclick=()=>{dialog.close();choosePanel('chat');$('chatInput').focus()};
+  $('toChat').onclick=()=>{dismiss();choosePanel('chat');$('chatInput').focus()};
   // Keep the same pane when a terminal moves between windows. The dialog,
   // not its original document, owns every control and keyboard event.
   const sections=[...$('settingsNav').querySelectorAll('[data-pref]')];
@@ -500,10 +500,10 @@ window.mossSettings = (() => {
     try{await window.MossWorkbench.resetWidths()}
     catch(e){notice(e.message,true)}
   };
-  const refresh=()=>{if(dialog.open)updateAppearance()};
+  const refresh=()=>{if(!dialog.hidden)updateAppearance()};
   document.addEventListener('moss-workbench-change',refresh);
   document.body.addEventListener('mosstermappearancechange',refresh);
-  window.addEventListener('mosskeyschange',()=>{if(dialog.open)renderHints()});
+  window.addEventListener('mosskeyschange',()=>{if(!dialog.hidden)renderHints()});
   function panel(section){
     notice('');
     // Keep old deep links valid without a second tab for the same controls.
@@ -532,7 +532,7 @@ window.mossSettings = (() => {
   $('settingsBackdrop').onclick=()=>window.mossTermAppearance.open(dialog.ownerDocument);
   async function openTerminalText(owner=document){
     await openSettings('appearance',owner);
-    if(!dialog.open || dialog.ownerDocument!==owner || $('pref-appearance').hidden)return;
+    if(dialog.hidden || dialog.ownerDocument!==owner || $('pref-appearance').hidden)return;
     $('terminalText').scrollIntoView({block:'start'});
     $('terminalFonts').querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
   }
@@ -544,29 +544,119 @@ window.mossSettings = (() => {
     $('settingsWorkspace').focus();
   };
   $('settingsNav').onkeydown=e=>{
-    if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
+    if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key))return;
     const visible=sections.filter(b=>b.getClientRects().length);
     const index=visible.indexOf(e.target);
     if(index===-1)return;
     e.preventDefault();
     const n=e.key==='Home'?0:e.key==='End'?visible.length-1:
-      (index+(e.key==='ArrowLeft'?-1:1)+visible.length)%visible.length;
+      (index+(['ArrowLeft','ArrowUp'].includes(e.key)?-1:1)+visible.length)%visible.length;
     visible[n].focus();
     visible[n].click();
   };
-  // Closing by backdrop or Done respects the terminal layout's busy state.
-  function dismiss(){
-    if(!busy&&!$('closeSettings').inert&&!dialog.querySelector('.settings-frame').inert)dialog.close();
+  // A single, transient workbench tab per window. Suspending it preserves the
+  // user's section, scroll offset and unfinished edits without saving a PTY.
+  const strip=$('settingsTabStrip'), tabButton=$('settingsTab'), homeBar=$('settingsHomeBar');
+  const mobile=$('mobileDialog'), frame=dialog.querySelector('.settings-frame');
+  let opened=false, opening=0, backFocus=null, headerSize=null, mobileView=null;
+  const covered=[];
+  function expose(){
+    for(const node of covered.splice(0))node.inert=false;
+    headerSize?.disconnect();
+    headerSize=null;
   }
-  let outside=false;
-  dialog.addEventListener('pointerdown',e=>{outside=e.target===dialog&&e.clientX<dialog.getBoundingClientRect().left});
-  dialog.addEventListener('click',e=>{if(outside&&e.target===dialog)dismiss();outside=false});
-  $('settingsDone').onclick=dismiss;
-  let opening=0;
+  function pause(){
+    if(dialog.hidden)return;
+    dialog.hidden=true;
+    tabButton.setAttribute('aria-selected','false');
+    expose();
+  }
+  function resume(){
+    const owner=dialog.ownerDocument;
+    if(!opened || !dialog.hidden)return;
+    const term=dialog.classList.contains('pref-terminal');
+    const dock=term && !$('mtStage').hidden;
+    const lab=!term && !$('desk').hidden && !$('desk').classList.contains('study-focus');
+    const host=dock?$('termTabs'):lab?$('tabs'):homeBar;
+    backFocus=owner.activeElement;
+    strip.hidden=false;
+    if(strip.parentNode!==host)host.append(strip);
+    const container=dock?$('mtBody'):owner.body;
+    if(dialog.parentNode!==container)container.append(dialog);
+    if(lab){
+      const header=$('desk').querySelector('.desk-top');
+      const resize=()=>dialog.style.setProperty('--pref-top',Math.max(0,header.getBoundingClientRect().bottom)+'px');
+      headerSize=new ResizeObserver(resize);
+      headerSize.observe(header);
+      resize();
+    }else dialog.style.removeProperty('--pref-top');
+    const blocked=dock?'#termPanes,.mt-deck':lab?'#desk > main,#terminal':'#landing,#mtHome';
+    for(const node of owner.querySelectorAll(blocked)){
+      if(node.inert || node.contains(dialog) || node.contains(host))continue;
+      node.inert=true;
+      covered.push(node);
+    }
+    dialog.hidden=false;
+    tabButton.setAttribute('aria-selected','true');
+    tabButton.scrollIntoView({block:'nearest',inline:'nearest'});
+    focusPage();
+  }
+  function focusPage(){
+    const focus=frame.inert?tabButton:$('settingsNav').querySelector('[aria-current=page]');
+    focus?.focus({preventScroll:true});
+  }
+  function closeMobile(force=false){
+    if(!mobileView)return true;
+    if(!force && !mobileView.canLeave())return false;
+    mobileView.dispose();
+    mobileView=null;
+    mobile.hidden=true;
+    $('mobileFoot').hidden=true;
+    if(!force){
+      $('settingsMain').scrollTop=0;
+      $('termMobile').focus();
+    }
+    return true;
+  }
+  function openMobile(view){
+    if(!opened || dialog.hidden)return;
+    closeMobile(true);
+    mobileView=view;
+    $('pref-ssh').append(mobile);
+    $('settingsDone').before($('mobileFoot'));
+    mobile.hidden=$('mobileFoot').hidden=false;
+    $('settingsMain').scrollTop=0;
+    $('mobileClose').focus({preventScroll:true});
+  }
+  function dismiss(force=false){
+    if(!opened)return true;
+    if(!force && (busy || $('closeSettings').inert || !dialog.dispatchEvent(new Event('cancel',{cancelable:true}))))return false;
+    if(!closeMobile(force))return false;
+    const focused=!dialog.hidden;
+    pause();
+    ++opening;
+    opened=false;
+    frame.inert=false;
+    strip.hidden=true;
+    homeBar.append(strip);
+    dialog.ownerDocument.body.append(dialog);
+    if(focused && backFocus?.isConnected && !force)backFocus.focus({preventScroll:true});
+    backFocus=null;
+    dialog.dispatchEvent(new Event('close'));
+    return true;
+  }
+  tabButton.onclick=resume;
+  $('closeSettings').onclick=$('settingsDone').onclick=()=>dismiss();
+  $('mobileClose').onclick=()=>closeMobile();
   async function openSettings(section='general',owner=document){
-    if(dialog.open){
-      if(owner===dialog.ownerDocument && !$('settingsNav').inert)panel(section);
-      dialog.ownerDocument.defaultView.focus();
+    if(opened){
+      if(owner!==dialog.ownerDocument){
+        dialog.ownerDocument.defaultView.focus();
+        resume();
+        return;
+      }
+      resume();
+      if(section!=='general' && !$('settingsNav').inert)panel(section);
       return;
     }
     window.mossTerm?.placeDialog(dialog,owner);
@@ -580,13 +670,13 @@ window.mossSettings = (() => {
     closeMenu();
     $('toChat').hidden=!active;
     panel(section);
-    dialog.showModal();
-    dialog.querySelector('.settings-frame').inert=true;
+    opened=frame.inert=true;
+    resume();
     try{
       const [data,settings]=await Promise.all([
         post('chat/settings',{action:'list',project:active||null}),post('preferences',{})
       ]);
-      if(!dialog.open||generation!==opening)return;
+      if(generation!==opening)return;
       accept(data);
       $('addModel').disabled=$('defaultModel').disabled=false;
       preferences(settings);
@@ -594,14 +684,14 @@ window.mossSettings = (() => {
       updateAppearance();
       renderModels();
     }catch(e){
-      if(!dialog.open||generation!==opening)return;
+      if(generation!==opening)return;
       notice(e.message,true);
       $('addModel').disabled=!catalog;
       $('defaultModel').disabled=!catalog;
     }finally{
       if(generation===opening){
-        dialog.querySelector('.settings-frame').inert=false;
-        if(dialog.open)$('settingsNav').querySelector('[aria-current=page]').focus();
+        frame.inert=false;
+        if(!dialog.hidden)focusPage();
       }
     }
   }
@@ -615,16 +705,45 @@ window.mossSettings = (() => {
     button.onclick=()=>openSettings('general',button.ownerDocument);
   }
   function attach(owner){
+    const win=owner.defaultView;
     const onKey=e=>{
-      if(e.defaultPrevented||e.isComposing||e.keyCode===229||!e.ctrlKey||e.altKey||e.shiftKey||e.metaKey)return;
-      if(e.code!=='Comma'&&e.key!==',')return;
-      if(owner.querySelector('dialog[open],:popover-open'))return;
-      e.preventDefault();
-      e.stopPropagation();
-      openSettings('general',owner);
+      if(e.defaultPrevented || e.isComposing || e.keyCode===229 || owner.querySelector('dialog:modal,:popover-open'))return;
+      const ctrl=e.ctrlKey&&!e.altKey&&!e.shiftKey&&!e.metaKey;
+      if(ctrl && (e.code==='Comma'||e.key===',')){
+        e.preventDefault();e.stopPropagation();
+        openSettings('general',owner);
+        return;
+      }
+      if(dialog.hidden || dialog.ownerDocument!==owner)return;
+      if(e.key==='Escape' || (ctrl && e.code==='KeyW')){
+        e.preventDefault();e.stopPropagation();
+        if(e.repeat)return;
+        if(e.key==='Escape' && mobileView && !$('pref-ssh').hidden)closeMobile();
+        else dismiss();
+        return;
+      }
+      if(ctrl && e.code==='Backquote'){
+        pause();
+        return;
+      }
+      // Don't let the covered workspace treat a preference keystroke as
+      // a global command, e.g. Alt+digit or Ctrl+W on the previous file.
+      if(e.altKey && /^Digit[0-9]$/.test(e.code))e.stopPropagation();
     };
-    owner.addEventListener('keydown',onKey,true);
-    return ()=>owner.removeEventListener('keydown',onKey,true);
+    function onNavigate(e){
+      if(!opened || owner!==dialog.ownerDocument || strip.contains(e.target) || dialog.contains(e.target))return;
+      if(e.target.closest('#mtSwitch,#mtDock,#mtReturnLab,#studyTerm,#backHome,#deskProjects button')){
+        if(!dismiss()){e.preventDefault();e.stopPropagation()}
+      }else if(e.target.closest('#termTabs button,#mtSessions,#mtTabs button,#tabs [data-panel],#tree .remote-open,.mt-hide-console')){
+        pause();
+      }
+    }
+    win.addEventListener('keydown',onKey,true);
+    owner.addEventListener('click',onNavigate,true);
+    return ()=>{
+      win.removeEventListener('keydown',onKey,true);
+      owner.removeEventListener('click',onNavigate,true);
+    };
   }
   attach(document);
   const label = t => choices(t.service_id).find(m=>m.model===t.model)?.label;
@@ -654,5 +773,5 @@ window.mossSettings = (() => {
     }
     return data.theme;
   }
-  return {attach,load,complete,closeMenu,label,syncFigureLayout,saveShortcuts,syncTheme,syncLanguage,openSettings,openTerminalText,refreshTheme:applyTheme,get preferredTheme(){return prefs?.theme}};
+  return {attach,close:dismiss,openMobile,get visible(){return !dialog.hidden},load,complete,closeMenu,label,syncFigureLayout,saveShortcuts,syncTheme,syncLanguage,openSettings,openTerminalText,refreshTheme:applyTheme,get preferredTheme(){return prefs?.theme}};
 })();

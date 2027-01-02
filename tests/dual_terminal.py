@@ -461,14 +461,15 @@ def check_limit(page, tmp):
             expect(shells).to_have_count(count)
             expect(page.locator("#termState")).to_have_text("已连接", timeout=25000)
             expect(visible.locator("textarea")).to_be_focused()
-        expect(capacity).to_contain_text("5/5")
-        expect(page.locator("#termNewShell")).to_be_disabled()
+        expect(capacity).to_contain_text("5/32")
+        expect(page.locator("#termNewShell")).to_be_enabled()
         page.keyboard.press("Control+Alt+t")
-        expect(notice).to_be_visible()
-        expect(screens).to_have_count(5)
-        assert len(sockets) == 5
+        expect(screens).to_have_count(6)
+        expect(page.locator("#termState")).to_have_text("已连接", timeout=25000)
+        assert len(sockets) == 6
         expect(notice).to_be_hidden()
 
+        close_current(5)
         close_current(4)
         page.keyboard.press("Control+Alt+t")
         expect(page.locator("#termState")).to_have_text("已连接", timeout=25000)
@@ -477,8 +478,8 @@ def check_limit(page, tmp):
         expect(visible.locator(".xterm-rows")).to_contain_text("codex-ready", timeout=25000)
         expect(codex).to_have_attribute("aria-pressed", "true")
         expect(shells).to_have_count(5)
-        expect(capacity).to_contain_text("5/5")
-        expect(page.locator("#termNewShell")).to_be_disabled()
+        expect(capacity).to_contain_text("5/32")
+        expect(page.locator("#termNewShell")).to_be_enabled()
         page.keyboard.press("Control+Alt+1")
         expect(shells.first).to_have_attribute("aria-pressed", "true")
         page.keyboard.press("Control+Alt+c")
@@ -486,8 +487,8 @@ def check_limit(page, tmp):
         expect(visible.locator(".xterm-rows")).to_contain_text("codex-ready")
         expect(notice).to_be_hidden()
         expect(screens).to_have_count(5)
-        assert len(sockets) == 6
-        # Add existing Shell and Codex tabs at full capacity. Rearranging the
+        assert len(sockets) == 7
+        # Add existing Shell and Codex tabs. Rearranging the
         # views must not open another PTY or redirect the active shell input.
         page.keyboard.press("Control+Alt+d")
         page.locator('#paneMenu [data-axis=x]').click()
@@ -509,9 +510,9 @@ def check_limit(page, tmp):
         page.locator(".pane-heading.current").get_by_text("收起", exact=True).click()
         expect(visible).to_have_count(1)
         expect(codex).to_have_attribute("aria-pressed", "true")
-        assert len(sockets) == 6
+        assert len(sockets) == 7
         for remaining in range(4, -1, -1):
             close_current(remaining)
         expect(page.locator("#termStart")).to_be_visible()
     page.remove_listener("websocket", observe)
-    print("PASS five shared SSH slots, overflow feedback and Ctrl+Alt+C focus without launch")
+    print("PASS sixth SSH tab and Ctrl+Alt+C focus without launch")

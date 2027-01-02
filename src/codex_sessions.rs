@@ -250,4 +250,46 @@ mod tests {
             assert!(build(&invalid).is_err());
         }
     }
+
+    #[test]
+    fn grow_existing_names_without_losing_the_binding_or_cascade() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        let tables = [("codex_terminal_names", "mobile_terminal"),
+                      ("mossterm_terminal_names", "mossterm_target")];
+        for (table, owner) in tables {
+            db.execute_batch(&format!("CREATE TABLE {owner}(slot TEXT PRIMARY KEY);
+                INSERT INTO {owner} VALUES('existing');
+                CREATE TABLE {table}(slot TEXT REFERENCES {owner}(slot) ON DELETE CASCADE,
+                    lane INTEGER CHECK(lane BETWEEN 0 AND 4), name TEXT, PRIMARY KEY(slot,lane));
+                INSERT INTO {table} VALUES('existing',4,'untouched');")).unwrap();
+        }
+        migrate_names(&db).unwrap();
+        migrate_names(&db).unwrap();
+        for (table, owner) in tables {
+            let label: String = db.query_row(&format!("SELECT name FROM {table} WHERE lane=4"),
+                [], |r| r.get(0)).unwrap();
+            assert_eq!(label, "untouched");
+            let insert = format!("INSERT INTO {table} VALUES ('existing',?,'last')");
+            assert!(db.execute(&insert, [31]).is_ok());
+            assert!(db.execute(&insert, [32]).is_err());
+            db.execute(&format!("DELETE FROM {owner}"), []).unwrap();
+            assert_eq!(db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [],
+                |r| r.get::<_, i64>(0)).unwrap(), 0);
+        }
+    }
+
+    #[test]
+    fn release_requires_instance_and_explicit_mode_and_ignores_client_paths() {
+        let v = json!({"lane":31,"instance":"4-3-2-1","force":false,"root":"/elsewhere",
+                       "socket":"untrusted", "cmd":"kill-server"});
+        let build = |v: &Value| control_payload("release", v, "/project", "binding");
+        assert_eq!(build(&v).ok(), Some(json!({"lane":31,"instance":"4-3-2-1","force":false,
+            "root":"/project","slot":"binding","action":"release"})));
+        for (field, value) in [("lane",json!(32)),("force",json!("true")),("instance",json!("other"))] {
+            let mut wrong = v.clone();
+            wrong[field] = value;
+            assert!(build(&wrong).is_err());
+        }
+    }
 }

@@ -1,6 +1,6 @@
 'use strict';
 
-// Load only on demand. Keep the SSH binding fixed for the life of this dialog.
+// Load only on demand. Keep the SSH binding fixed for the life of this settings page.
 // A late answer from the last project (or its scan) may never update a new one.
 window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
   const dialog = $('mobileDialog');
@@ -12,16 +12,16 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
   const scan = $('mobilePair'), verify = $('mobileVerify'), code = $('mobileCode');
   const note = $('mobileNote'), error = $('mobileError'), status = $('mobileStatus');
   const diagnostics = $('mobileDiagnostics'), repair = $('mobileRepair');
-  let prefs, server, active, nonce, timer;
+  let prefs, server, active, nonce, timer, changed=false, saving=false;
   // Forwarding and task routing belong to the remote project binding.
   let savedNative = false, savedTasks = false;
   const needsUpdate = () => !server?.nativeAvailable || server.quickReplies !== true ||
-    server.pacedDelivery !== true || server.queuedDelivery !== true || server.fastDelivery === false;
+    server.pacedDelivery !== true || server.queuedDelivery !== true || server.fastDelivery === false || server.workspaceRouting === false;
 
   function render() {
     const busy = !!active || !!nonce, locked = busy || !prefs;
     const bound = server?.bound && !server.expired;
-    const changed = prefs && (persistent.checked !== prefs.persistent || wechat.checked !== prefs.wechat ||
+    changed = prefs && (persistent.checked !== prefs.persistent || wechat.checked !== prefs.wechat ||
       (wechat.checked && (shellHook.checked!==savedHook || native.checked !== savedNative || tasks.checked !== savedTasks || receipts.checked !== savedReceipts)));
     persistent.disabled = locked || (!persistent.checked && !server?.tmux);
     wechat.disabled = locked || (!wechat.checked && !(persistent.checked && bound && server.tmux));
@@ -50,7 +50,9 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
       : !server.online ? '已绑定，微信服务离线。审批将交回 Codex。'
       : '已建立私聊，同一服务器账号共用绑定。';
     if (!busy) {
-      note.textContent = !changed && bound && server.fastDelivery === false
+      note.textContent = !changed && bound && server.workspaceRouting === false
+        ? '新工作空间需更新微信审批组件，更新前由电脑终端审批。请在没有待审批项时点击「修复微信连接」，无需重新绑定。'
+        : !changed && bound && server.fastDelivery === false
         ? '自动切换审批尚未就绪。处理完待办后点「修复微信连接」更新，无需重新绑定。'
         : !changed && bound && needsUpdate()
         ? '处理完待审批请求后，点「修复微信连接」。无需改开关或重新保存。'
@@ -83,7 +85,7 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
   // Serialize all operations including long polls. Closing the dialog also
   // discards the QR, one-time code and nonce instead of persisting them.
   async function run(message, operation) {
-    if (active || !dialog.open) return;
+    if (active || dialog.hidden) return;
     const request = active = new AbortController();
     const { signal } = request;
     error.textContent = '';
@@ -92,19 +94,19 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     async function api(action, data = {}) {
       const response = await post(action, data, {signal});
       const result = await response.json();
-      if (signal.aborted || !dialog.open) throw Error();
+      if (signal.aborted || dialog.hidden) throw Error();
       if (!response.ok || result.error) throw Error(result.error || '操作失败，请重试。');
       return result;
     }
     try {
       const success = await operation(api, signal);
-      if (!signal.aborted && dialog.open) {
+      if (!signal.aborted && !dialog.hidden) {
         active = null;
         render();
         if (success) note.textContent = success;
       }
     } catch (err) {
-      if (signal.aborted || !dialog.open) return;
+      if (signal.aborted || dialog.hidden) return;
       active = null;
       cancelScan();
       render();
@@ -172,7 +174,7 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     try {
       server = await api('status');
     } catch (err) {
-      if (dialog.open && active) status.textContent = '无法检查服务器';
+      if (!dialog.hidden && active) status.textContent = '无法检查服务器';
       throw err;
     }
     // Another project or device can revoke a shared binding. Never silently
@@ -248,7 +250,7 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
 
   $('mobileBind').onclick = () => run('正在生成专用登录二维码…', async (api,signal) => {
     if (!window.qrcode) await loadFile('/qrcode.js');
-    if (signal.aborted || !dialog.open) return;
+    if (signal.aborted || dialog.hidden) return;
     const result = await api('begin');
     if (!result.url || !result.nonce) throw Error('无法取得登录二维码，请重试。');
     drawQR(result.url);
@@ -292,7 +294,7 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     return server.contact ? '已确认连续审批服务运行中，无需重新绑定。'
       : '已确认连续审批服务运行中。请重新私聊 ClawBot 发送「待审批」。';
   });
-  $('mobileSave').onclick = () => run(wechat.checked && needsUpdate()
+  const save = () => run(wechat.checked && needsUpdate()
     ? '正在更新微信服务并保存，可能需要几十秒…' : '正在保存…', async api => {
     const requested = wechat.checked && native.checked, receiveTasks = wechat.checked && tasks.checked;
     const enablingTasks = receiveTasks && !savedTasks, notify=receiveTasks && receipts.checked;
@@ -313,6 +315,10 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
     if (prefs.wechat) return '已保存。在新建的持久 Shell 中启动 Codex，用 /hooks 核对并信任钩子。';
     return prefs.persistent ? '已保存。新建的 Shell 将使用 tmux。' : '已保存。已有 tmux 会话需手动退出。';
   });
+  $('mobileSave').onclick = async () => {
+    saving=true;
+    try{await save()}finally{saving=false}
+  };
   persistent.onchange = () => {
     if (!persistent.checked) wechat.checked = native.checked = tasks.checked = receipts.checked = false;
     render();
@@ -324,19 +330,22 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
   };
   tasks.onchange=()=>{if(!tasks.checked)receipts.checked=false;render()};
   shellHook.onchange = native.onchange = receipts.onchange = render;
-  $('mobileClose').onclick = () => dialog.close();
-  dialog.onclose = () => {
-    window.removeEventListener('pagehide',dialog.onclose);
+  function canLeave(){
+    if(saving)return false;
+    const message='微信审批设置尚未保存，要放弃修改吗？';
+    return !changed || dialog.ownerDocument.defaultView.confirm(window.mossLocale?.t(message)??message);
+  }
+  function dispose(){
+    window.removeEventListener('pagehide',dispose);
     active?.abort();
-    active = null;
+    active=null;
     cancelScan();
-    diagnostics.hidden = true;
+    diagnostics.hidden=true;
     diagnostics.querySelector('dl').replaceChildren();
     $('mobilePending').querySelector('ul').replaceChildren();
     $('mobileHistory').querySelector('ul').replaceChildren();
-    $('termMobile').focus();
-  };
-  window.addEventListener('pagehide',dialog.onclose,{once:true});
+  }
+  window.addEventListener('pagehide',dispose,{once:true});
 
   $('mobileProject').querySelector('strong').textContent = name+' · '+host;
   $('mobileProject').querySelector('small').textContent = root;
@@ -344,7 +353,6 @@ window.openMobileSettings = ({id, name, host, root}, key, loadFile) => {
   $('mobileActivity').hidden = $('mobileSetup').hidden = $('mobileHistory').hidden = true;
   diagnostics.querySelector('details').open = $('mobileSetup').open = $('mobileHistory').open = false;
   status.textContent = '读取课题设置…';
-  dialog.showModal();
-  dialog.scrollTop = 0;
+  window.mossSettings.openMobile({dispose,canLeave});
   run('正在检查服务器…', api=>refresh(api));
 };

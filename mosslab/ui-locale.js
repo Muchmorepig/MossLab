@@ -103,6 +103,9 @@ window.mossLocale = (() => {
   const patterns = [
     [/^放弃 (.+) 中未保存的改动？$/, 'Discard unsaved changes to $1?'],
     [/^关闭 (.+) 将清空本次输出，前台程序可能停止。确定关闭？$/, 'Close $1? This clears its output and may stop the foreground program.'],
+    [/^结束 (.+)？此窗格内正在运行的程序将被中断，操作无法撤销。$/, 'End $1? Running programs in this pane will be interrupted. This cannot be undone.'],
+    [/^本机标签 (\d+) · 后台保留 (\d+)$/, 'Local tabs $1 · In background $2'],
+    [/^接回 (Shell \d+)$/, 'Reattach $1'],
     [/^(.+) 新建 Shell · Ctrl \+ 单击路径预览文件$/, '$1 New Shell · Ctrl-click a path to preview'],
     [/^粘贴图片到本机 (.+)$/, 'Paste image into local $1'],
     [/^粘贴图片到远端 (.+)$/, 'Paste image into remote $1'],

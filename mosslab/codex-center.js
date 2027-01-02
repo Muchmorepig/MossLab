@@ -138,15 +138,15 @@
   });
   function freeLane(snapshot) {
     const lanes=new Set([...snapshot.items,...(data?.lanes||[])].map(x=>x.lane));
-    return [0,1,2,3,4].find(l=>!lanes.has(l));
+    return Array.from({length:snapshot.max},(_,lane)=>lane).find(l=>!lanes.has(l));
   }
   function reason(s) {
-    if(handoff)return '正在核对微信交接状态…';
+    if(handoff)return handoff.ending?'正在结束终端…':'正在核对微信交接状态…';
     if(detail?.writing)return '正在等待 Codex 确认…';
     if(s.blocked)return $('termProbeStatus').textContent || '暂时无法启动 Codex，请先检测。';
     if(s.full)return '终端标签已满。请先关闭一个不再使用的标签。';
     if(scan)return '正在检查服务器上的会话…';
-    if(freeLane(s)==null)return '5 个位置均已使用。可接回已有会话，或退出不再需要的 Shell。';
+    if(freeLane(s)==null)return '工作空间已满，请接回已有窗口或结束不再需要的终端。';
     return '';
   }
   function button(text,action,fn,why='',title='') {
@@ -171,9 +171,9 @@
   function attach(lane,s) {
     const item=s.items.find(x=>x.lane===lane);
     const pane=paneAt(lane);
-    const why=!pane?.instance?'请刷新后再接回':s.full&&!item?'请先关闭一个标签':'';
+    const why=!pane?.instance?'请刷新后再接回':pane.attached?'其他窗口已连接':s.full&&!item?'请先关闭一个标签':'';
     return button('接回','attach',()=>{
-      if(item?.ended && !dialog.ownerDocument.defaultView.confirm('接回时会清空该标签的旧输出。继续？'))return;
+      if(item?.ended && !item.dormant && !dialog.ownerDocument.defaultView.confirm('接回时会清空该标签的旧输出。继续？'))return;
       go(lane,pane.shell?'shell':'codex',null,'attach',false,pane.instance);
     },why,'重新连接仍在服务器上运行的 tmux 会话');
   }
@@ -462,6 +462,29 @@
       if(valid(target)&&job===handoff){handoff=null;if(dialog.open)inspect()}
     }
   }
+  async function endPane(pane,name){
+    if(scan||!samePane(pane)||!canLeave())return;
+    const prompt='结束 '+name+'？此窗格内正在运行的程序将被中断，操作无法撤销。';
+    if(!dialog.ownerDocument.defaultView.confirm(window.mossLocale?.t(prompt)??prompt))return;
+    const target=binding,job=handoff={ending:true};
+    handoffNote.hidden=true;
+    closeTools();render();
+    try{
+      const result=await request(target,{action:'release',lane:pane.lane,instance:pane.instance,force:true});
+      if(!valid(target)||job!==handoff)return;
+      if(result.released){
+        const slot=api().snapshot().items.find(item=>item.lane===pane.lane);
+        if(slot?.dormant && slot.instance===pane.instance)api().close(pane.lane);
+      }else throw Error('未结束终端。请核对会话状态或其他设备的连接。');
+    }catch(e){
+      if(!valid(target)||job!==handoff)return;
+      handoffNote.hidden=false;
+      handoffNote.classList.add('cc-error');
+      handoffNote.textContent=e.message||'未能确认终端是否结束，可在会话中心核对。';
+    }finally{
+      if(valid(target)&&job===handoff){handoff=null;if(dialog.open)inspect()}
+    }
+  }
   function renderLive(s) {
     const local=new Map(s.items.map(item=>[item.lane,item]));
     const panes=new Map((data?.lanes||[]).map(item=>[item.lane,item]));
@@ -492,7 +515,7 @@
       }
       const writer=data?.history.find(h=>h.locked && h.lane===lane);
       const managedState=statuses.get(lane);
-      const meta=[lane===0?'主会话':'会话 '+(lane+1),item?.cli, pane?.managed?'托管':pane||item?.persistent?'tmux':'普通连接',
+      const meta=[lane===0?'主会话':'会话 '+(lane+1),item?.cli, pane?.legacy?'旧版 tmux':pane?.managed?'托管':pane||item?.persistent?'tmux':'普通连接',
         managedState?.count!=null?'排队 '+managedState.count+' 条':'',
         writer?.title || (pane?when(pane.created):''),item?.active?'当前标签':''].filter(Boolean);
       const state=states[managedState?.state] || (other?(pane.attached?'其他窗口已连接':'后台保留'):item?.state||'正在连接');
@@ -500,13 +523,13 @@
         managedState?.state==='failed'?'cc-error':managedState?.state==='unknown'||item?.ended&&!other?'':'live');
       const pending=managedState?.state==='approval'||item?.state==='待确认';
       const phone=data?.wechat&&pane?.wechat;
-      const route=phone&&!pane.attached?'微信审批已配置 · 仅限已接入的 Codex':pending||item?.wechat?'审批 · Codex 终端':'';
+      const route=phone&&!pane.attached&&(!shell||!lane||writer)?'微信审批已配置 · 仅限已接入的 Codex':pending||item?.wechat?'审批 · Codex 终端':'';
       if(route)row.querySelector('.cc-copy').append(node('small',route,'cc-route'));
       row.dataset.lane=lane;
       if(item?.active)row.classList.add('cc-current');
       if(separate&&!sameNumber.ended)row.querySelector('.cc-copy').append(node('small','关闭同编号的普通标签后可接回。'));
       else if(other)actions.append(attach(lane,s));
-      if(item)actions.append(button(item.ended?'查看输出':'切换','focus',()=>focus(lane)));
+      if(item&&!item.dormant)actions.append(button(item.ended?'查看输出':'切换','focus',()=>focus(lane)));
       if(pane?.instance){
         for(const mode of (pane.managed?['status','peek']:['peek'])){
           const peek=mode==='peek',selected=detail?.pane.lane===lane&&detail.mode===mode;
@@ -520,9 +543,11 @@
           actions.append(button('交给微信','handoff',()=>giveToPhone(pane),
             pending?'先在终端处理当前审批，再交给微信。':blocked,'脱离此会话后，确认后续符合条件的审批可转到微信'));
         }
+        if(pane.workspace && !pane.legacy && !pane.attached && pane.clients===0 && !item?.ready)
+          actions.append(button('结束终端…','end',()=>endPane(pane,name),blocked));
       }
       if(!shell)actions.append(button('重命名','rename',()=>startRename(lane)));
-      if(item)actions.append(button(item.ready&&item.persistent?'断开':'关闭','close',()=>{
+      if(item&&!item.dormant)actions.append(button(item.ready&&item.persistent?'断开':'关闭','close',()=>{
         if(!canLeave())return;
         dialog.close();api().close(lane);
       }));
@@ -531,7 +556,8 @@
     if(!lanes.length)content.append(node('p',scan?'正在查找可接回的会话…':'暂无打开的会话。可新建 Shell 或继续下方的课题对话。','cc-empty'));
     live.replaceChildren(content);
     if(refocus)live.querySelector('[data-lane="'+selectedLane+'"] [data-action="'+refocus+'"]')?.focus({preventScroll:true});
-    $('centerCount').textContent='终端标签（含 Shell） '+s.total+' / '+s.max;
+    const kept=[...panes.values()].filter(p=>p.attached===false).length;
+    $('centerCount').textContent='本机标签 '+s.total+' · 后台保留 '+kept;
   }
   function historyAction(h,s,why){
     const local=s.items.find(x=>x.lane===h.lane&&!x.ended);

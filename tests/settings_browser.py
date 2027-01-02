@@ -113,10 +113,12 @@ def check_settings(page, url):
     assert settings.evaluate("""async s => {
         await Promise.all(s.getAnimations().map(a => a.finished));
         const box = s.getBoundingClientRect();
-        return Math.abs(box.right - innerWidth) < 2 && box.width <= 435 &&
+        return Math.abs(box.right - innerWidth) < 2 && Math.abs(box.width - innerWidth) < 2 &&
             Math.abs(box.height - innerHeight) < 2 &&
             s.querySelector('#settingsMain').scrollWidth <= s.querySelector('#settingsMain').clientWidth + 1;
     }""")
+    expect(page.locator("dialog:modal")).to_have_count(0)
+    expect(settings.locator("#settingsHomeBar #settingsTab")).to_have_attribute("aria-selected", "true")
     expect(settings.locator(".settings-frame")).to_have_js_property("inert", False)
     settings.locator("[data-pref=general]").press("ArrowRight")
     expect(settings.locator("[data-pref=appearance]")).to_have_attribute("aria-current", "page")
@@ -188,6 +190,15 @@ def check_settings(page, url):
     expect(settings.locator("[data-pref=general]")).to_have_attribute("aria-current", "page")
     expect(settings.locator("#pref-general")).to_be_visible()
     expect(icons).to_be_checked()
+    tab = page.locator("#tabs #settingsTab")
+    expect(tab).to_have_attribute("aria-selected", "true")
+    page.locator("#tabs [data-panel=chat]").click()
+    expect(settings).to_be_hidden()
+    expect(tab).to_have_attribute("aria-selected", "false")
+    tab.click()
+    expect(settings).to_be_visible()
+    page.keyboard.press("Control+,")
+    expect(tab).to_have_count(1)
     check_shortcut_icons(page)
     if os.name != "nt":
         page.keyboard.press("Alt+3")

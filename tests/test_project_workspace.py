@@ -20,6 +20,12 @@ class ProjectWorkspace(unittest.TestCase):
         self.host.setUp()
         self.addCleanup(self.host.doCleanups)
         self.host.real_tmux()
+        # Retain diagnostics on the disposable test host only, never forward
+        # server stderr through a production PTY.
+        import shlex
+        self.errors = self.host.base / 'tmux.error'
+        (self.host.bin / 'tmux').write_text('#!/bin/sh\nexec ' + shlex.quote(fixture.TMUX) +
+            ' "$@" 2>>' + shlex.quote(str(self.errors)) + '\n')
         (self.host.home / '.bashrc').write_text('export PATH="$HOME:/usr/bin:/bin" PS1="fixture> "\n')
         self.script = b'\n'.join((ROOT / 'mosslab' / f).read_bytes()
                                  for f in ('workspace.py', 'codex_sessions.py'))
@@ -29,7 +35,11 @@ class ProjectWorkspace(unittest.TestCase):
         with patch.object(fixture, 'PTY', production_pty()), patch.object(fixture, 'Terminal', ShellTerminal):
             with self.host.launch(mode='shell', lane=lane, shellFirst=True, trackCli=True,
                                   intent='attach' if instance else 'new', instance=instance, **kwargs) as t:
-                t.metadata = t.event('channel')
+                try:
+                    t.metadata = t.event('channel')
+                except AssertionError:
+                    print(self.errors.read_text()[-1200:], flush=True)
+                    raise
                 t.until(b'fixture>')
                 yield t
 
