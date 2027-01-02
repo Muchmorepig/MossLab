@@ -280,11 +280,92 @@ def check_center(page, url, project, tmp):
         page.locator("#centerClose").click()
         expect(center).to_be_hidden()
         check_managed_center(page, center)
+        check_legacy_shells(page, center)
         print("PASS SSH session diagnostics, scoped history, writer lock and release")
         check_parallel(page, center, row, thread, lock)
         page.context.clear_permissions()
         check_tmux_scrollback(page, base, headers, body, home)
     print("PASS scoped resume, locked thread fork, rename, focus, new Shell and close")
+
+
+def check_legacy_shells(page, center):
+    """Ending idle old shells never attaches, guesses a target or closes the center."""
+    endpoint = "**" + ENDPOINT
+    writes = []
+    lanes = [
+        dict(lane=i, instance=f"11-22-{100+i}-44", legacy=True, workspace=False,
+             shell=True, attached=False, clients=0, canEndLegacy=not reason, endLegacyReason=reason)
+        for i, reason in enumerate(("protected", "", "busy", "", ""))
+    ]
+    lanes[0]["wechat"] = True
+    lanes.append(dict(lane=5, instance="11-22-105-44", workspace=True, shell=True,
+                      legacy=False, attached=False, clients=0))
+
+    def fixture(route):
+        req = route.request.post_data_json
+        if req["action"] == "inspect":
+            return route.fulfill(json=dict(names=[], history=[], tmux=True, persistent=True,
+                                           wechat=True, lanes=lanes))
+        assert req["action"] == "endLegacy" and req["confirmed"] is True
+        lane = req["lane"]
+        assert lane in (1, 3, 4) and req["instance"] == f"11-22-{100+lane}-44"
+        writes.append(lane)
+        target = next(p for p in lanes if p["lane"] == lane)
+        if lane == 3:  # A job started between the confirmation and the fresh server check.
+            target.update(canEndLegacy=False, endLegacyReason="busy")
+            return route.fulfill(json=dict(released=False, reason="busy"))
+        lanes.remove(target)
+        return route.fulfill(json=dict(released=True, reason=""))
+
+    def row(lane):
+        return center.locator(f"#centerLive [data-lane='{lane}']")
+
+    previous = page.viewport_size
+    page.route(endpoint, fixture)
+    try:
+        page.set_viewport_size({"width": 760, "height": 540})
+        page.locator("#termCenterStart").click()
+        batch = center.locator("#centerEndLegacy")
+        expect(batch).to_be_enabled()
+        expect(center.locator("[data-action=end-legacy]:enabled")).to_have_count(3)
+        for lane in (0, 2, 5):
+            expect(row(lane).locator("[data-action=end-legacy]:enabled")).to_have_count(0)
+        expect(row(5).locator("[data-action=end]")).to_be_enabled()
+        check_center_layout(page, center)
+        center.locator("#centerFilter").fill("preserved")
+        center.locator("#centerLocked").click()
+        end = row(4).locator("[data-action=end-legacy]")
+        page.once("dialog", lambda d: d.dismiss())
+        end.click()
+        expect(row(4)).to_be_visible()
+        assert not writes
+        scroll = center.locator("#centerScroll")
+        assert scroll.evaluate("el => el.scrollTop") > 0
+        page.once("dialog", lambda d: d.accept())
+        end.click()
+        expect(row(4)).to_have_count(0)
+        expect(batch).to_be_enabled()
+        assert writes == [4]
+        assert scroll.evaluate("el => el.scrollTop") > 0
+        page.once("dialog", lambda d: d.dismiss())
+        batch.click()
+        assert writes == [4]
+        page.once("dialog", lambda d: d.accept())
+        batch.click()
+        expect(row(1)).to_have_count(0)
+        expect(batch).to_be_hidden()
+        expect(row(3).locator("[data-action=end-legacy]:enabled")).to_have_count(0)
+        assert sorted(writes) == [1, 3, 4]
+        for lane in (0, 2, 3, 5):
+            expect(row(lane)).to_be_visible()
+        expect(center.locator("#centerFilter")).to_have_value("preserved")
+        expect(center.locator("#centerLocked")).to_have_attribute("aria-pressed", "true")
+        center.locator("#centerClose").click()
+        expect(center).to_be_hidden()
+    finally:
+        page.unroute(endpoint, fixture)
+        page.set_viewport_size(previous)
+    print("PASS individual and batch legacy cleanup, cancellation, task protection and center state")
 
 
 def check_managed_center(page, center):
@@ -642,11 +723,18 @@ def check_tmux_scrollback(page, base, headers, body, home):
         page.locator("#termShell").click()
         expect(page.locator("#termState")).to_have_text("已连接 · tmux", timeout=25000)
         expect(rows).to_contain_text("received-after-wheel")
-        page.locator(".shell-close").click()
-        expect(surface).to_have_count(0)
-        page.locator("#termCenterStart").click()
+        center = page.locator("#codexCenter")
+        page.keyboard.press("Control+Alt+m")
         pane = page.locator('#centerLive [data-lane="0"]')
         expect(pane).to_contain_text("主会话", timeout=15000)
+        disconnect = pane.locator("[data-action=close]")
+        expect(disconnect).to_have_text("断开")
+        disconnect.click()
+        expect(surface).to_have_count(0)
+        expect(center).to_be_visible()
+        expect(center.locator("#centerRefresh")).to_be_enabled(timeout=20000)
+        if not pane.locator("[data-action=attach]:enabled").count():
+            center.locator("#centerRefresh").click()
         pane.locator("[data-action=attach]").click()
         expect(page.locator("#termState")).to_have_text("已连接 · tmux", timeout=25000)
         expect(tab).to_have_attribute("data-cli", "codex")
@@ -661,8 +749,14 @@ def check_tmux_scrollback(page, base, headers, body, home):
         expect(page.locator("#termState")).to_have_attribute("data-state", "closed", timeout=15000)
         if page.locator("#termRestore").is_visible():
             page.locator("#termRestore").click()
-        page.locator(".shell-close").click()
+        page.keyboard.press("Control+Alt+m")
+        remove = pane.locator("[data-action=close]")
+        expect(remove).to_have_text("移除记录")
+        remove.click()
         expect(page.locator("#termScreen .xterm")).to_have_count(0)
+        expect(center).to_be_visible()
+        expect(center.locator("#centerLive .cc-empty")).to_be_visible(timeout=20000)
+        center.locator("#centerClose").click()
     finally:
         try:
             # Only this fake Codex's private socket directory, even on failure.

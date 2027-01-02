@@ -116,6 +116,17 @@ fn control_payload(action: &str, v: &Value, root: &str, slot: &str) -> Result<Va
     let identifier = |key: &str| v[key].as_str().filter(|t| !t.is_empty() && t.len() <= 160 &&
         t.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b)))
         .map(str::to_owned).ok_or_else(|| bad("请刷新会话后再试。"));
+    if action == "endLegacy" {
+        // The only user-selectable target is a previously inspected instance.
+        // The SSH helper derives the legacy socket and checks it again.
+        if lane >= 5 || v["confirmed"].as_bool() != Some(true) {
+            return Err(bad("请确认要结束的旧版 Shell。"));
+        }
+        let instance = v["instance"].as_str().filter(|s| terminal::valid_instance(s))
+            .ok_or_else(|| bad("请刷新后核对终端实例"))?;
+        return Ok(json!({"root":root,"slot":slot,"lane":lane,"instance":instance,
+                         "confirmed":true,"action":action}));
+    }
     if action == "release" {
         let instance = v["instance"].as_str().filter(|s| terminal::valid_instance(s))
             .ok_or_else(|| bad("请刷新后核对终端实例"))?;
@@ -145,6 +156,7 @@ pub(super) async fn handle(app: App, body: &[u8]) -> Result<Response> {
         None | Some(Some("inspect")) => "inspect",
         Some(Some("workspace")) => "workspace",
         Some(Some("release")) => "release",
+        Some(Some("endLegacy")) => "endLegacy",
         Some(Some("names")) => "names",
         Some(Some("rename")) => "rename",
         Some(Some("peek")) => "peek",
@@ -276,6 +288,21 @@ mod tests {
             db.execute(&format!("DELETE FROM {owner}"), []).unwrap();
             assert_eq!(db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [],
                 |r| r.get::<_, i64>(0)).unwrap(), 0);
+        }
+    }
+
+    #[test]
+    fn legacy_exit_is_confirmed_bounded_and_never_forced() {
+        let v = json!({"lane":4,"instance":"4-3-2-1","confirmed":true,"force":true,
+                       "root":"/elsewhere","socket":"foreign","slot":"untrusted","command":"exit"});
+        let build = |v: &Value| control_payload("endLegacy", v, "/project", "binding");
+        assert_eq!(build(&v).ok(), Some(json!({"lane":4,"instance":"4-3-2-1","confirmed":true,
+            "root":"/project","slot":"binding","action":"endLegacy"})));
+        for (key, value) in [("lane",json!(5)),("lane",json!(-1)),("confirmed",json!("true")),
+                             ("confirmed",json!(false)),("confirmed",Value::Null),("instance",json!("4-3-2"))] {
+            let mut wrong = v.clone();
+            wrong[key] = value;
+            assert!(build(&wrong).is_err());
         }
     }
 

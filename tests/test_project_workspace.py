@@ -3,6 +3,8 @@ from contextlib import contextmanager
 import hashlib
 import json
 import os
+from pathlib import Path
+import runpy
 import struct
 import subprocess
 import sys
@@ -12,6 +14,36 @@ from unittest.mock import patch
 
 from compare_shell import ROOT, fixture, production_pty
 from test_shell_integration import ShellTerminal
+
+
+@unittest.skipUnless(sys.platform.startswith('linux'), 'Linux /proc required')
+class LegacyJobs(unittest.TestCase):
+    def test_nonforeground_jobs_and_missing_children_file(self):
+        check = runpy.run_path(str(ROOT / 'mosslab/codex_sessions.py'))['legacy_has_jobs']
+        # The parent owns a new process session. Its child shares the session
+        # (as a reparented job would) or starts a separate one (PPID fallback).
+        for detached in (False, True):
+            command = ('import subprocess, sys; '
+                       'p = subprocess.Popen([sys.executable, "-c", "input()"], '
+                       f'start_new_session={detached}); print(p.pid, flush=True); p.wait()')
+            with subprocess.Popen([sys.executable, '-c', command], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, start_new_session=True) as parent:
+                try:
+                    child = int(parent.stdout.readline())
+                    self.assertEqual(os.getsid(child), child if detached else parent.pid)
+                    read = Path.read_bytes
+
+                    def children(path):
+                        if path.name == 'children':
+                            if detached:
+                                raise FileNotFoundError
+                            return b''
+                        return read(path)
+
+                    with patch.object(Path, 'read_bytes', children):
+                        self.assertTrue(check(parent.pid))
+                finally:
+                    parent.communicate(b'\n', timeout=5)
 
 
 @unittest.skipUnless(fixture.TMUX and sys.platform.startswith('linux'), 'Linux tmux required')
@@ -31,6 +63,9 @@ class ProjectWorkspace(unittest.TestCase):
         self.script = b'\n'.join((ROOT / 'mosslab' / f).read_bytes()
                                  for f in ('workspace.py', 'codex_sessions.py'))
 
+        self.agent = b'\n'.join((ROOT / 'mosslab' / f).read_bytes()
+                                 for f in ('codex_socket.py', 'managed_codex.py'))
+
     @contextmanager
     def pane(self, lane=0, instance=None, **kwargs):
         with patch.object(fixture, 'PTY', production_pty()), patch.object(fixture, 'Terminal', ShellTerminal):
@@ -46,8 +81,10 @@ class ProjectWorkspace(unittest.TestCase):
 
     def request(self, action='workspace', **kwargs):
         body = dict(root=str(self.host.project), slot=fixture.SLOT, action=action, **kwargs)
-        return json.loads(subprocess.check_output([sys.executable, '-I', '-c', self.script.decode()],
-            input=json.dumps(body).encode(), env=self.host.env, timeout=10))
+        boot = ('import sys;agent=dict(__name__="mosslab_agent");'
+                f'exec(sys.stdin.buffer.read({len(self.agent)}),agent);exec(sys.stdin.buffer.read({len(self.script)}))')
+        return json.loads(subprocess.check_output([sys.executable, '-I', '-c', boot],
+            input=self.agent + self.script + json.dumps(body).encode(), env=self.host.env, timeout=10))
 
     def test_split_rejoin_and_guard_release(self):
         with self.pane() as a:
@@ -116,6 +153,73 @@ class ProjectWorkspace(unittest.TestCase):
             self.assertEqual(rows[0]['instance'], primary.metadata['instance'])
             primary.until(b'completed-0')
             self.assertNotIn(b'isolated-', primary.output)
+
+    def legacy(self, lane, wechat=False):
+        # Old Shell launch, with its own private socket, env flags and exec chain.
+        raw = os.fsencode(self.host.project) + b'\0' + fixture.SLOT.encode()
+        if lane:
+            raw += b'\0' + str(lane).encode()
+        name = 'mosslab-' + hashlib.sha256(raw).hexdigest()[:24]
+        env = dict(self.host.env, MOSSLAB_SHELL='1', MOSSLAB_LANE=str(lane),
+                   MOSSLAB_WECHAT=str(int(wechat)), MOSSLAB_SLOT=fixture.SLOT,
+                   MOSSLAB_PROJECT_ROOT=str(self.host.project), TERM='xterm-256color')
+        env.pop('TMUX', None)
+        env.pop('TMUX_PANE', None)
+        self.host.logs.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+        def query(*args):
+            return subprocess.check_output([fixture.TMUX, '-L', name, '-f', '/dev/null', *args],
+                cwd=self.host.logs, env=env, text=True, timeout=4).strip()
+        query('new-session', '-d', '-s', name, '-c', '#{MOSSLAB_PROJECT_ROOT}', '--',
+              '/bin/sh', '-c', 'umask "$1" && shift && exec "$@"', 'sh', '0022', '/bin/bash', '-i')
+        for _ in range(80):
+            if 'fixture>' in query('capture-pane', '-p'):
+                break
+            time.sleep(.03)
+        else:
+            self.fail('legacy shell did not start')
+        return query
+
+    def test_legacy_close_only_the_confirmed_original_idle_pane(self):
+        self.legacy(2, wechat=True)
+        with self.pane() as live:
+            fresh, old = self.request('inspect')['lanes']
+            self.assertTrue(old['canEndLegacy'], old)
+            self.assertEqual(fresh['instance'], live.metadata['instance'])
+            args = dict(lane=2, instance=old['instance'])
+            for value in (False, 1, 'true', None):
+                self.assertFalse(self.request('endLegacy', confirmed=value, **args)['released'])
+            self.assertFalse(self.request('endLegacy', lane=0, instance=fresh['instance'], confirmed=True)['released'])
+            self.assertFalse(self.request('release', force=True, **args)['released'])
+            with self.pane(2, old['instance']):
+                self.assertEqual(self.request('endLegacy', confirmed=True, **args)['reason'], 'attached')
+            self.assertTrue(self.request('endLegacy', confirmed=True, **args)['released'])
+            self.assertEqual([p['instance'] for p in self.request()['lanes']], [fresh['instance']])
+            self.legacy(2)
+            self.assertFalse(self.request('endLegacy', confirmed=True, **args)['released'])
+            self.assertTrue(self.request('inspect')['lanes'][1]['canEndLegacy'])
+            live.send(b'echo live-$MOSSLAB_LANE\r')
+            live.until(b'live-0')
+
+    def test_legacy_close_protects_tasks_secondary_panes_and_primary(self):
+        self.legacy(0, wechat=True)
+        foreground = self.legacy(1)
+        background = self.legacy(2)
+        split = self.legacy(3)
+        snapshot = self.request('inspect')['lanes']
+        self.assertEqual(snapshot[0]['endLegacyReason'], 'protected')
+        self.assertTrue(all(p['canEndLegacy'] for p in snapshot[1:]), snapshot)
+        foreground('send-keys', 'sleep 60', 'Enter')
+        background('send-keys', 'sleep 60 &', 'Enter')
+        split('split-window', '-d', '/bin/bash', '-i')
+        time.sleep(.15)
+        for p in self.request('inspect')['lanes']:
+            self.assertFalse(p['canEndLegacy'], p)
+            self.assertIn(p['endLegacyReason'], ('protected', 'busy'))
+        for p in snapshot:
+            result = self.request('endLegacy', confirmed=True, instance=p['instance'], lane=p['lane'])
+            self.assertFalse(result['released'])
+        self.assertEqual([p['instance'] for p in self.request()['lanes']], [p['instance'] for p in snapshot])
 
     def test_legacy_is_never_moved_or_released(self):
         raw = os.fsencode(self.host.project) + b'\0' + fixture.SLOT.encode()

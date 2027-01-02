@@ -168,19 +168,40 @@ def workspace_resize(tmux, name, target, cols, rows):
 def _workspace_pristine(p):
     # No user input since launch, and a quiescent interactive shell with
     # no foreground, stopped or background children. Uncertainty means keep.
-    pid = p['pid']
-    proc = Path('/proc') / str(pid)
     if p['used'] or not p['shell'] or (p['wechat'] and not p['lane']):
         return False
+    return idle_shell(p['pid'])
+
+
+def idle_shell(pid, parent=None):
+    proc = Path('/proc') / str(pid)
     if proc.stat().st_uid != os.getuid() or (proc / 'exe').resolve(strict=True).name not in ('bash', 'zsh'):
         return False
     fields = (proc / 'stat').read_bytes().rsplit(b') ', 1)[-1].split()
     if fields[0] != b'S' or any(int(fields[i]) != pid for i in (2, 3, 5)):
         return False
-    if (proc / 'task' / str(pid) / 'children').read_bytes().strip():
+    if parent is not None:
+        # Legacy cleanup checks the whole process session separately.
+        if int(fields[1]) != parent:
+            return False
+    elif (proc / 'task' / str(pid) / 'children').read_bytes().strip():
         return False
     return (proc / 'wchan').read_text().strip() in ('wait_woken', 'do_select', 'do_poll', 'n_tty_read',
                                                       'poll_schedule_timeout.constprop.0', 'poll_schedule_timeout')
+
+
+def enter_workspace_lock_dir(root):
+    # Never follow links or create directories while ending a terminal.
+    flags = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
+    base = os.open(os.path.join(root, '.mosslab'), flags)
+    try:
+        folder = os.open('tmux', flags, dir_fd=base)
+        try:
+            os.fchdir(folder)
+        finally:
+            os.close(folder)
+    finally:
+        os.close(base)
 
 
 def workspace_release(tmux, root, slot, lane, instance, force):
@@ -191,13 +212,7 @@ def workspace_release(tmux, root, slot, lane, instance, force):
     def current():
         return next((p for p in workspace_panes(tmux, name)
                      if p['instance'] == instance and p['lane'] == lane), None)
-    base = Path(root) / '.mosslab'
-    if not stat.S_ISDIR(base.lstat().st_mode):
-        raise PermissionError
-    folder = base / 'tmux'
-    if not stat.S_ISDIR(folder.lstat().st_mode):
-        raise PermissionError
-    os.chdir(folder)
+    enter_workspace_lock_dir(root)
     with workspace_lock():
         # Allow the closing WebSocket's SSH client to finish detaching.
         for i in range(7):
