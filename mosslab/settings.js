@@ -427,8 +427,7 @@ window.mossSettings = (() => {
     savePrefs({location:$('defaultFolder').value.trim()},e.submitter||$('defaultFolder'));
   };
   $('toChat').onclick=()=>{dismiss();choosePanel('chat');$('chatInput').focus()};
-  // Keep the same pane when a terminal moves between windows. The dialog,
-  // not its original document, owns every control and keyboard event.
+  // Keep the same settings controls when a terminal moves between windows.
   const sections=[...$('settingsNav').querySelectorAll('[data-pref]')];
   function renderHints(){
     const keys=window.mossKeys, keysBox=$('settingsHints');
@@ -554,8 +553,8 @@ window.mossSettings = (() => {
     visible[n].focus();
     visible[n].click();
   };
-  // A single, transient workbench tab per window. Suspending it preserves the
-  // user's section, scroll offset and unfinished edits without saving a PTY.
+  // Keep one transient settings tab outside the terminal and file lists.
+  // Switching away retains the section, scroll offset and unfinished edits.
   const strip=$('settingsTabStrip'), tabButton=$('settingsTab'), homeBar=$('settingsHomeBar');
   const mobile=$('mobileDialog'), frame=dialog.querySelector('.settings-frame');
   let opened=false, opening=0, backFocus=null, headerSize=null, mobileView=null;
@@ -576,8 +575,9 @@ window.mossSettings = (() => {
     if(!opened || !dialog.hidden)return;
     const term=dialog.classList.contains('pref-terminal');
     const dock=term && !$('mtStage').hidden;
-    const lab=!term && !$('desk').hidden && !$('desk').classList.contains('study-focus');
-    const host=dock?$('termTabs'):lab?$('tabs'):homeBar;
+    const lab=!term && !$('desk').hidden && !$('desk').classList.contains('study-focus') &&
+      !owner.querySelector('#termLive.expanded');
+    const host=dock && !$('mtWorkspace').classList.contains('mt-zen')?$('termTabs'):lab?$('tabs'):homeBar;
     backFocus=owner.activeElement;
     strip.hidden=false;
     if(strip.parentNode!==host)host.append(strip);
@@ -590,7 +590,7 @@ window.mossSettings = (() => {
       headerSize.observe(header);
       resize();
     }else dialog.style.removeProperty('--pref-top');
-    const blocked=dock?'#termPanes,.mt-deck':lab?'#desk > main,#terminal':'#landing,#mtHome';
+    const blocked=dock?'#termPanes,.mt-deck':lab?'#desk > main,#terminal':'#landing,#mtHome,#desk,#mtWorkspace';
     for(const node of owner.querySelectorAll(blocked)){
       if(node.inert || node.contains(dialog) || node.contains(host))continue;
       node.inert=true;
@@ -598,7 +598,7 @@ window.mossSettings = (() => {
     }
     dialog.hidden=false;
     tabButton.setAttribute('aria-selected','true');
-    tabButton.scrollIntoView({block:'nearest',inline:'nearest'});
+    strip.scrollIntoView({block:'nearest',inline:'nearest'});
     focusPage();
   }
   function focusPage(){
@@ -732,7 +732,7 @@ window.mossSettings = (() => {
     };
     function onNavigate(e){
       if(!opened || owner!==dialog.ownerDocument || strip.contains(e.target) || dialog.contains(e.target))return;
-      if(e.target.closest('#mtSwitch,#mtDock,#mtReturnLab,#studyTerm,#backHome,#deskProjects button')){
+      if(e.target.closest('#mtSwitch,#mtDock,#mtReturnLab,#studyTerm,#backHome,#deskProjects button,#studyFocus')){
         if(!dismiss()){e.preventDefault();e.stopPropagation()}
       }else if(e.target.closest('#termTabs button,#mtSessions,#mtTabs button,#tabs [data-panel],#tree .remote-open,.mt-hide-console')){
         pause();

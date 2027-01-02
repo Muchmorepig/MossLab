@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import hashlib
 import json
 import os
+import struct
 import subprocess
 import sys
 import time
@@ -59,6 +60,13 @@ class ProjectWorkspace(unittest.TestCase):
                 self.assertNotEqual(left['pane'], sibling['pane'])
                 self.assertEqual((left['clients'], sibling['clients']), (1, 1))
                 self.assertTrue(sibling['left'] > left['left'])
+                b.process.stdin.write(struct.pack('>IHH', 0, 30, 72))
+                for _ in range(20):
+                    before, after = self.request()['lanes']
+                    if after['width'] == 72:
+                        break
+                    time.sleep(.05)
+                self.assertEqual((before['width'], after['width'], after['height']), (left['width'], 72, 30))
                 b.send(b'echo split-$MOSSLAB_LANE; sleep .3; echo done-$MOSSLAB_LANE\r')
                 b.until(b'split-1')
                 a.send(b'echo primary-$MOSSLAB_LANE\r')
@@ -74,6 +82,20 @@ class ProjectWorkspace(unittest.TestCase):
             a.send(b'echo survived-$MOSSLAB_LANE\r')
             a.until(b'survived-0')
             self.assertEqual(self.request()['lanes'][0]['instance'], primary)
+
+    def test_new_windows_do_not_disrupt_running_jobs(self):
+        with self.pane() as primary:
+            primary.send(b'sleep .3; echo completed-$MOSSLAB_LANE\r')
+            for i in range(1, 7):
+                with self.pane(i) as other:
+                    self.assertEqual(other.metadata['lane'], i)
+                    other.send(b'echo isolated-$MOSSLAB_LANE\r')
+                    other.until(b'isolated-%d' % i)
+            rows = self.request()['lanes']
+            self.assertEqual(len(set(p['window'] for p in rows)), 7)
+            self.assertEqual(rows[0]['instance'], primary.metadata['instance'])
+            primary.until(b'completed-0')
+            self.assertNotIn(b'isolated-', primary.output)
 
     def test_legacy_is_never_moved_or_released(self):
         raw = os.fsencode(self.host.project) + b'\0' + fixture.SLOT.encode()

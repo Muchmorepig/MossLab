@@ -684,12 +684,13 @@ def workspace_create(tmux, name, argv, lane, shell, wechat, existing, split):
     options = []
     if not existing:
         for scope, key, value in (('-g', 'status', 'off'), ('-g', 'prefix', 'None'),
-                                  ('-g', 'mouse', 'on'), ('-s', 'escape-time', '30'),
-                                  ('-g', 'window-size', 'manual')):
+                                  ('-g', 'mouse', 'on'), ('-s', 'escape-time', '30')):
             options += ['set-option', scope, key, value, ';']
     for key, value in [('lane', lane), ('shell', int(shell)), ('wechat', int(wechat)), ('used', 0)]:
         options += ['set-option', '-p', '-t', pane, '@moss-' + key, str(value), ';']
     if not split:
+        # resize-window selects manual sizing for this window. Setting it
+        # globally can crash tmux 3.4 as it computes sizes for a new window.
         options += ['resize-window', '-t', pane, '-x', cols, '-y', rows, ';']
     _ws_query(tmux, name, *options[:-1])
     return next(p for p in workspace_panes(tmux, name) if p['pane'] == pane and p['lane'] == lane)
@@ -743,6 +744,8 @@ def workspace_launch(tmux, root, slot, lane, intent, expected, argv, shell, wech
                 launch = 'export MOSSLAB_TMUX="$TMUX" MOSSLAB_TMUX_PANE="$TMUX_PANE"; ' + launch
             argv = ['/bin/sh', '-c', launch, 'sh', f'{mask:04o}', *argv]
             target = workspace_create(tmux, name, argv, lane, bool(shell), wechat, panes, split)
+        if target['clients'] == 0 and (intent == 'attach' or split):
+            workspace_resize(tmux, name, target, *os.get_terminal_size(0))
         return run_tmux_control(tmux, name, None, ready_fd, target['instance'], target, stack.close)
 
 

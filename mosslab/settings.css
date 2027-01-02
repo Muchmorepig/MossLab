@@ -51,6 +51,10 @@
 :is(#mtWorkspace,#desk,#settingsHomeBar) #settingsTabStrip #closeSettings {width:25px;padding:3px}
 #settingsTabStrip svg {width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round}
 #settingsTabStrip #closeSettings svg {width:14px;height:14px}
+#mtWorkspace #termTabs:has(#settingsTabStrip) .mt-terminal-actions {order:1}
+#desk .desk-header #tabs:has(#settingsTab[aria-selected=true]) button[data-panel][aria-current=page] {
+  color:var(--ml-muted);background:none;box-shadow:none
+}
 #mtWorkspace .mt-top-line #termTabs:has(#settingsTab[aria-selected=true]) :is(.mt-selected,.mt-doc-tab:has([aria-pressed=true])) {
   color:var(--ml-muted);background:none;box-shadow:none;border-color:transparent
 }
@@ -60,6 +64,12 @@
 }
 @media(max-width:680px){
   #mtWorkspace #settingsTabStrip #settingsTab span {display:none}
+}
+@media(max-width:520px) {
+  #desk #tabs:has(#settingsTabStrip) {
+    --icon-width:clamp(21px,calc((100vw - 222px) / 6),32px);
+    overflow:auto hidden;scrollbar-width:none;justify-content:safe center;
+  }
 }
 .settings-frame {display:grid;grid-template-rows:auto minmax(0,1fr) auto;flex:1;min-height:0;min-width:0}
 .settings-side {padding:14px var(--pref-gap) 0;border-bottom:1px solid var(--ml-line);background:var(--ml-paper)}

@@ -269,7 +269,11 @@ def check_mobile(page):
         expect(wechat).to_be_disabled()
         expect(native).to_be_hidden()
         expect(tasks).to_be_hidden()
-        # Leaving the tab keeps edits. Closing it must first resolve unsaved changes.
+        # Switching tabs keeps unsaved changes and the scroll offset.
+        loc("#tabs [data-panel=terminal]").click()
+        expect(loc("#appSettings")).to_be_hidden()
+        loc("#settingsTab").click()
+        expect(persistent).not_to_be_checked()
         loc("#settingsMain").evaluate("el => el.scrollTop = el.scrollHeight")
         for button in ("#closeSettings", "#settingsDone", "#mobileSave"):
             expect(loc(button)).to_be_in_viewport()

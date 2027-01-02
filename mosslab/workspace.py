@@ -142,6 +142,25 @@ def workspace_lock():
         os.close(fd)
 
 
+def workspace_resize(tmux, name, target, cols, rows):
+    # Caller holds workspace_lock. A split xterm reports its own cells only.
+    # Resize the containing window by the difference, then place the divider.
+    pane = target['pane']
+    result = _ws_query(tmux, name, 'display-message', '-p', '-t', pane,
+        '#{pane_pid}|#{window_width}|#{window_height}|#{pane_width}|#{pane_height}')
+    pid, width, height, x, y = map(int, result.split('|'))
+    if pid != target['pid'] or cols <= 0 or rows <= 0 or (x, y) == (cols, rows):
+        return
+    args = ['resize-window', '-t', pane, '-x', str(width - x + cols), '-y', str(height - y + rows)]
+    if x < width or y < height:
+        args.extend([';', 'resize-pane', '-t', pane])
+        if x < width:
+            args.extend(['-x', str(cols)])
+        if y < height:
+            args.extend(['-y', str(rows)])
+    _ws_query(tmux, name, *args)
+
+
 def _workspace_pristine(p):
     # No user input since launch, and a quiescent interactive shell with
     # no foreground, stopped or background children. Uncertainty means keep.

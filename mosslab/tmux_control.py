@@ -202,12 +202,11 @@ def run_tmux_control(tmux, name, argv=None, ready_fd=None, expected_instance=Non
             dimensions = size()
             if dimensions != dims:
                 dims = dimensions
-                if view:
-                    columns, lines = dims.split(',')
-                    # Keep unrelated windows independent of the last client size.
-                    cmd = 'resize-window -t %s -x %s -y %s' % (view, columns, lines)
-                    commands += (cmd + '\n').encode()
-                else:
+                if view and not target['clients']:
+                    lock = workspace_lock() if pane else contextlib.nullcontext()
+                    with lock:
+                        workspace_resize(tmux, name, target, *map(int, dims.split(',')))
+                elif not view:
                     commands += ('refresh-client -C ' + dims + '\n').encode()
             reads = [rx]
             if pane and len(commands) < 65536:
