@@ -240,5 +240,86 @@ class Control(unittest.TestCase):
             os.write(fd, b'exit\r')
 
 
+
+@unittest.skipUnless(REAL and sys.platform.startswith("linux"), "requires Linux tmux")
+class WorkspaceProtocol(unittest.TestCase):
+    """Prove multiplexing on disposable sockets before switching the live relay."""
+    def test_independent_windows_clients_and_legacy_survive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(HOME=tmp, TMUX_TMPDIR=tmp, SHELL='/bin/bash', TERM='xterm-256color',
+                       LANG='C.UTF-8', PATH='/usr/bin:/bin')
+            name, old = 'mosslab-ws-proof', 'mosslab-previous'
+            clients = []
+
+            def query(*args, server=name):
+                return subprocess.check_output([REAL, '-L', server, '-f', '/dev/null', *args],
+                    env=env, cwd=tmp, stdin=subprocess.DEVNULL, timeout=4, text=True).strip()
+
+            def connect(pane):
+                client = subprocess.Popen([REAL, '-C', '-L', name, '-f', '/dev/null',
+                    'attach-session', '-E', '-t', '=' + name], stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE, cwd=tmp, env=dict(env, MOSSLAB_VIEW_PANE=pane))
+                clients.append(client)
+                self.assertTrue(select.select([client.stdout], [], [], 4)[0])
+                self.assertTrue(client.stdout.readline().startswith(b'%begin'))
+                self.assertTrue(client.stdout.readline().startswith(b'%end'))
+                return client
+
+            def disconnect(client):
+                client.stdin.close()
+                client.wait(timeout=3)
+                client.stdout.close()
+                clients.remove(client)
+
+            def views():
+                seen = []
+                for pid in query('list-clients', '-t', '=' + name, '-F', '#{client_pid}').splitlines():
+                    self.assertTrue(pid.isdigit())
+                    fields = Path('/proc', pid, 'environ').read_bytes().split(b'\0')
+                    seen.extend(k.split(b'=')[1].decode() for k in fields if k.startswith(b'MOSSLAB_VIEW_PANE='))
+                return sorted(seen)
+
+            try:
+                query('new-session', '-d', '-s', old, '/bin/bash', '--norc', '-i', server=old)
+                legacy = query('display-message', '-p', '#{pane_pid}', server=old)
+                panes = []
+                for i in range(7):
+                    launch = ['new-session', '-d', '-s', name] if not i else ['new-window', '-d', '-t', name + ':' + str(i)]
+                    pane = query(*launch, '-P', '-F', '#{pane_id}', '-e', 'MOSSLAB_LANE=' + str(i),
+                                 '--', '/bin/bash', '--norc', '-i')
+                    query('set-option', '-p', '-t', pane, '@moss-lane', str(i))
+                    panes.append(pane)
+                query('set-option', '-g', 'window-size', 'manual')
+                identity = ('list-panes', '-s', '-F', '#{pane_id}:#{pane_pid}:#{@moss-lane}')
+                before = query(*identity)
+                a, b = connect(panes[0]), connect(panes[6])
+                self.assertEqual(views(), sorted([panes[0], panes[6]]))
+                for i in (0, 6):
+                    query('resize-window', '-t', panes[i], '-x', str(90 + i), '-y', '25')
+                    query('send-keys', '-t', panes[i], '-l', 'sleep .3; echo finished-$MOSSLAB_LANE')
+                    query('send-keys', '-t', panes[i], 'Enter')
+                disconnect(a)
+                self.assertEqual(views(), [panes[6]])
+                disconnect(b)
+                self.assertEqual(views(), [])
+                for _ in range(80):
+                    if 'finished-6' in query('capture-pane', '-p', '-t', panes[6]):
+                        break
+                    time.sleep(.03)
+                a = connect(panes[0])
+                for i in (0, 6):
+                    content = query('capture-pane', '-p', '-t', panes[i])
+                    self.assertIn('finished-' + str(i), content)
+                    self.assertNotIn('finished-' + str(6 - i), content)
+                    self.assertEqual(query('display-message', '-t', panes[i], '-p', '#{pane_width}'), str(90 + i))
+                self.assertEqual(query(*identity), before)
+                self.assertEqual(query('display-message', '-p', '#{pane_pid}', server=old), legacy)
+            finally:
+                for client in clients[:]:
+                    disconnect(client)
+                for server in (name, old):
+                    subprocess.run([REAL, '-L', server, 'kill-server'], env=env, cwd=tmp, timeout=3)
+
+
 if __name__ == '__main__':
     unittest.main()
