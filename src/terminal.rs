@@ -17,7 +17,12 @@ use tokio::{
     time::{sleep, timeout, Instant},
 };
 
-const PTY: &[u8] = include_bytes!("../mosslab/remote_pty.py");
+const PTY: &[u8] = concat!(
+    include_str!("../mosslab/tmux_control.py"), "\n",
+    include_str!("../mosslab/shell_hooks.py"), "\n",
+    include_str!("../mosslab/cli_foreground.py"), "\n",
+    include_str!("../mosslab/remote_pty.py")
+).as_bytes();
 const SCRIPT_PTY: &[u8] = concat!(
     include_str!("../mosslab/read_remote_file.py"),
     "\n",
@@ -46,8 +51,10 @@ pub(super) fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/mobile.js" => (js, include_bytes!("../mosslab/mobile.js")),
         "/mobile.css" => (css, include_bytes!("../mosslab/mobile.css")),
         "/qrcode.js" => (js, include_bytes!("../target/mosslab-web/qrcode.js")),
-        "/history-render.js" => (js, include_bytes!("../mosslab/history-render.js")),
         "/terminal-panes.js" => (js, include_bytes!("../mosslab/terminal-panes.js")),
+        "/cli-activity.js" => (js, include_bytes!("../mosslab/cli-activity.js")),
+        "/conversation-reader.js" => (js, include_bytes!("../mosslab/conversation-reader.js")),
+        "/conversation-reader.css" => (css, include_bytes!("../mosslab/conversation-reader.css")),
         "/terminal.js" => (js, include_bytes!("../mosslab/terminal.js")),
         "/codex-center.js" => (js, include_bytes!("../mosslab/codex-center.js")),
         "/codex-center.css" => (css, include_bytes!("../mosslab/codex-center.css")),
@@ -204,6 +211,11 @@ async fn probe_codex(host: &str, root: &str) -> Option<bool> {
     child.wait().await.ok()?.success().then_some(available)
 }
 
+fn valid_instance(id: &str) -> bool {
+    id.len() <= 100 && id.split('-').count() == 4
+        && id.split('-').all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()))
+}
+
 async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
     let Some(Ok(Message::Text(hello))) = timeout(WAIT, socket.recv()).await.map_err(|_| INVALID)?
     else {
@@ -233,10 +245,14 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
         Value::String(id) if super::codex_sessions::valid_thread(id) => Some(id.clone()),
         _ => return Err(INVALID),
     };
-    if (mode == "shell" && (lane != 0 || intent != "auto"))
+    let shell_first = v["shellFirst"] == true && v.get("script").is_none();
+    let instance = v["instance"].as_str().filter(|s| valid_instance(s)).map(str::to_owned);
+    if (mode == "shell" && !shell_first && (lane != 0 || intent != "auto"))
+        || (shell_first && intent == "attach" && instance.is_none())
+        || (shell_first && mode == "codex" && intent != "attach")
         || (mode == "fork" && thread.is_none())
         || (thread.is_some() && (!matches!(mode, "resume" | "fork") || intent != "new"))
-        || (intent == "attach" && mode != "codex") {
+        || (intent == "attach" && mode != "codex" && !(shell_first && mode == "shell")) {
         return Err(INVALID);
     }
     let db = app.db.clone();
@@ -246,7 +262,7 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
         if local && (intent == "attach" || !v["thread"].is_null() || mode == "fork") {
             return Err(INVALID);
         }
-        let prefs = if mode == "shell" || local {
+        let prefs = if (mode == "shell" && !shell_first) || local {
             super::mobile::Settings::default()
         } else {
             super::mobile::settings(&db, &v, true).map_err(|_| "无法读取持久会话设置。")?
@@ -255,6 +271,34 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
     })
         .await
         .map_err(|_| INVALID)??;
+    // Existing bindings may predate shell integration. Only a new interactive
+    // shell should prompt. Never change a running pane, or infer consent from a
+    // pre-existing setting for the legacy launcher.
+    if shell_first && mode == "shell" && intent != "attach" && prefs.wechat {
+        if prefs.shell_hook.is_none() {
+            socket.send(Message::Text(json!({"shellChoice":true}).to_string().into()))
+                .await.map_err(|_| LOST)?;
+            let Some(Ok(Message::Text(answer))) = timeout(Duration::from_secs(120), socket.recv())
+                .await.map_err(|_| INVALID)? else { return Err(INVALID) };
+            let enabled = serde_json::from_str::<Value>(&answer).map_err(|_| INVALID)?
+                ["shellHook"].as_bool().ok_or(INVALID)?;
+            let db = app.db.clone();
+            let slot = prefs.slot.clone();
+            let request = v.clone();
+            prefs = tokio::task::spawn_blocking(move || {
+                target(&db, &request)?;
+                let conn = connection(&db).map_err(|_| INVALID)?;
+                conn.execute("INSERT OR IGNORE INTO shell_integration(slot,enabled) VALUES(?,?)",
+                    rusqlite::params![slot,enabled]).map_err(|_| INVALID)?;
+                let p = super::mobile::settings(&db, &request, false).map_err(|_| INVALID)?;
+                if p.slot != slot || p.shell_hook != Some(enabled) || !p.wechat {
+                    return Err("微信设置已更改，请重新打开 Shell。");
+                }
+                Ok(p)
+            }).await.map_err(|_| INVALID)??;
+        }
+        prefs.wechat = prefs.shell_hook == Some(true);
+    }
     let script = match v.get("script") {
         Some(spec) if mode == "shell" && !super::remote_files::unsafe_script_path(&root) => {
             Some(super::remote_files::script_spec(spec).map_err(|_| INVALID)?)
@@ -286,6 +330,7 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
     let mut rx = child.stdout.take().ok_or(CONNECTION)?;
     let mut config = json!({"mode":mode,"root":root,"rows":rows,"cols":cols,
         "lane":lane,"intent":intent,"thread":thread,
+        "shellFirst":shell_first,"trackCli":shell_first,"instance":instance,
         "slot":prefs.slot,"persistent":prefs.persistent,"wechat":prefs.wechat});
     if let Some(script) = script {
         config["script"] = script;
@@ -316,6 +361,7 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
     let mut ready = json!({"ready":true});
     if managed { ready["managed"] = json!(true); }
     if prefs.persistent {
+        ready["pending"] = json!(shell_first);
         ready["persistent"] = json!(true);
         ready["wechat"] = json!(prefs.wechat);
     }
@@ -323,7 +369,7 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
         .send(Message::Text(ready.to_string().into()))
         .await
         .map_err(|_| LOST)?;
-    pump(socket, &mut tx, &mut rx, prefs.persistent).await
+    pump(socket, &mut tx, &mut rx, prefs.persistent && !shell_first).await
         .map_err(|message| if local && message == LOST { "本机终端已断开。" } else { message })?;
     drop(tx);
     let code = timeout(WAIT, child.wait())
@@ -399,8 +445,20 @@ fn control_reply(bytes: &[u8], waiting: &mut Option<u64>) -> Result<Option<Messa
         reply
     } else {
         if bytes.len() > 512 { return Err(LOST); }
-        let image = v.get("image").filter(|v| v.is_object()).ok_or(LOST)?;
-        json!({"image":image})
+        if let Some(fg) = v.get("foreground") {
+            let cli = fg["cli"].as_str()
+                .filter(|kind| matches!(*kind, "" | "codex" | "claude" | "gemini")).ok_or(LOST)?;
+            let generation = fg["generation"].as_u64().filter(|n| (1..(1u64 << 53)).contains(n)).ok_or(LOST)?;
+            json!({"foreground":{"cli":cli,"generation":generation,"hooked":cli == "codex" && fg["hooked"] == true}})
+        } else if let Some(channel) = v.get("channel") {
+            let lane = channel["lane"].as_u64().filter(|n| *n < super::TERMINAL_LIMIT as u64).ok_or(LOST)?;
+            let id = channel["instance"].as_str().filter(|s| valid_instance(s)).ok_or(LOST)?;
+            json!({"channel":{"lane":lane,"instance":id,
+                "shell":channel["shell"] == true,"wechat":channel["wechat"] == true}})
+        } else {
+            let image = v.get("image").filter(|v| v.is_object()).ok_or(LOST)?;
+            json!({"image":image})
+        }
     };
     Ok(Some(Message::Text(value.to_string().into())))
 }
@@ -540,6 +598,18 @@ async fn pump(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn foreground_requires_a_safe_generation_number() {
+        for generation in [json!(false), json!(null), json!(-1), json!(0), json!(1u64 << 53), json!("1")] {
+            let frame = json!({"foreground":{"cli":"codex","generation":generation}});
+            assert!(control_reply(frame.to_string().as_bytes(), &mut None).is_err());
+        }
+        let frame = json!({"foreground":{"cli":"codex","generation":7,"hooked":true}});
+        let Some(Message::Text(reply)) = control_reply(frame.to_string().as_bytes(), &mut None).unwrap()
+            else { panic!("expected foreground event") };
+        assert_eq!(serde_json::from_str::<Value>(&reply).unwrap(), frame);
+    }
+
     #[test]
     fn history_reply_is_bounded_and_cannot_impersonate_other_messages() {
         let mut waiting = Some(19);

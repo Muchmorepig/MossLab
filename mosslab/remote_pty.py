@@ -166,7 +166,12 @@ def saved_identity(path):
 
 class Images:
     """One bounded upload at a time. A shell needs a fresh foreground probe."""
-    def __init__(self, mode, master):
+    def __init__(self, mode, master, tracking=False, pane=None, disabled=False):
+        self.tracking = tracking
+        self.reported = None
+        self.generation = 0
+        self.pane = pane
+        self.disabled = disabled
         self.shell = mode not in ("codex", "resume", "fork")
         self.master = master
         self.number = self.target = self.saved = None
@@ -182,8 +187,18 @@ class Images:
             self.pending = None
             self.data.clear()
 
+    def foreground(self):
+        if self.disabled:
+            raise NotCodex
+        if self.tracking:
+            target = foreground_cli(self.master, self.pane)
+            if target is None:
+                raise NotCodex
+            return target
+        return foreground_codex(self.master)
+
     def check(self):
-        if time.monotonic() >= self.expires or foreground_codex(self.master) != self.target:
+        if time.monotonic() >= self.expires or self.foreground() != self.target:
             raise NotCodex
 
     def insert(self, image):
@@ -194,6 +209,22 @@ class Images:
         if (not isinstance(context, str) or (context and not context.isprintable())
                 or not path.isprintable() or saved_identity(path) != identity):
             raise NotCodex
+        self.paste(path, context)
+
+    def insert_tree(self, relative):
+        # The file tree can supply only a literal project-relative name.
+        # Resolve it on this PTY's host, independently of the CLI's cwd.
+        if (not self.tracking or self.target[0] != "codex" or self.saved or self.pending
+                or not isinstance(relative, str) or len(relative) > 4096
+                or any(not part or part.startswith(".") for part in relative.split("/"))):
+            raise NotCodex
+        path = os.path.abspath(relative)
+        if (not path.isprintable() or os.path.realpath(path) != path
+                or not (os.path.isfile(path) or os.path.isdir(path))):
+            raise NotCodex
+        self.paste(path)
+
+    def paste(self, path, context=""):
         # Codex parses a pasted path as one shell word: a literal space
         # otherwise turns the entire path into draft text, not an attachment.
         payload = b"".join(b"\x1b[200~" + text.encode() + b"\x1b[201~"
@@ -221,26 +252,37 @@ class Images:
         try:
             if self.shell:
                 if image.get("probe") is True:
-                    if self.number or keys or set(image) != {"id", "probe"}:
+                    fields = {"id", "probe", "generation"} if self.tracking else {"id", "probe"}
+                    if self.number or keys or set(image) != fields:
                         raise NotCodex
-                    self.target = foreground_codex(self.master)
+                    target = self.foreground()
+                    # Compare both the client's last observation and the live
+                    # PTY. A replacement job can start between two polls.
+                    if self.tracking and (type(image["generation"]) is not int
+                                          or image["generation"] != self.generation
+                                          or target != self.reported):
+                        raise NotCodex
+                    self.target = target
                     self.number = number
                     self.expires = time.monotonic() + 90
                     control(output, {"image": {"id": number, "ready": True}})
                     return
                 if image.get("insert") is True:
-                    if (number != self.number or not self.saved or keys
-                            or image.keys() - {"id", "insert", "context"}):
+                    if number != self.number or keys:
                         raise NotCodex
-                    self.insert(image)
+                    if set(image) == {"id", "insert", "tree"}:
+                        self.insert_tree(image["tree"])
+                    elif self.saved and not image.keys() - {"id", "insert", "context"}:
+                        self.insert(image)
+                    else:
+                        raise NotCodex
                     self.cancel(number)
                     control(output, {"image": {"id": number, "inserted": True}})
                     return
                 if (number != self.number or self.saved
                         or image.keys() - {"id", "format", "size", "offset", "data"}):
                     raise ValueError
-                if os.tcgetpgrp(self.master) != self.target[0][0]:
-                    raise NotCodex
+                self.check()
             path = self.append(number, image)
             if path is None:
                 return
@@ -462,10 +504,29 @@ def relay(master, images, history):
     # client to close stdin after the last bytes, before the SSH channel exits.
     # In both directions a set high bit marks a separate JSON control frame.
     inbound, keys, output = bytearray(), bytearray(), bytearray()
+    probe_at = 0
+    if images.pane and images.tracking:
+        control(output, {"channel": {k: images.pane[k] for k in
+                                     ("instance", "lane", "shell", "wechat")}})
     os.set_blocking(master, False)
     os.set_blocking(1, False)
     while True:
         reads, writes = [], []
+        timeout = None
+        if images.tracking and not images.disabled and len(output) < 65536:
+            now = time.monotonic()
+            if now >= probe_at:
+                current = foreground_cli(master, images.pane)
+                if current != images.reported:
+                    if images.number:
+                        images.cancel(images.number)
+                    images.reported = current
+                    images.generation += 1
+                    control(output, {"foreground": {"cli": current[0] if current else "",
+                                                    "hooked": bool(current and current[2]),
+                                                    "generation": images.generation}})
+                probe_at = now + 0.35
+            timeout = max(0, probe_at - now)
         # Keep accepting keystrokes under PTY backpressure. Only control
         # replies can grow output beyond the 64 KiB + one PTY read below.
         if len(keys) < 65536 and len(output) < (2 * MIB + 262144 if history.name else 131072):
@@ -476,10 +537,10 @@ def relay(master, images, history):
             writes.append(master)
         if output:
             writes.append(1)
-        timeout = None
         if history.job:
             reads.append(history.job.stdout)
-            timeout = max(0, history.deadline - time.monotonic())
+            left = max(0, history.deadline - time.monotonic())
+            timeout = left if timeout is None else min(left, timeout)
         if images.number:
             # Release abandoned uploads even when the terminal is idle. This
             # is a single deadline, not a periodic scan of foreground jobs.
@@ -594,11 +655,32 @@ def prepare_tmux():
     return mask
 
 
-def persistent_codex(argv, slot, wechat, lane, intent):
-    tmux = shutil.which("tmux")
+def free_lane(tmux, slot, preferred):
+    # Keep detached panes. new-session (without -A) decides any concurrent race.
+    for lane in dict.fromkeys([preferred, *range(5)]):
+        name = tmux_name(slot, lane)
+        try:
+            if _tmux_socket(name, creating=True) is None:
+                return lane
+            _tmux_check_attach(tmux, name, None)
+        except subprocess.CalledProcessError:
+            # A normal tmux exit may leave a stale socket.
+            return lane
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            continue
+    launch_error("五个持久会话均被占用或无法核对，请在会话中心接回已有会话。")
+
+
+def tmux_binary():
+    path = os.pathsep.join(p for p in os.get_exec_path() if os.path.isabs(p))
+    tmux = shutil.which("tmux", path=path)
     if not tmux:
         launch_error("远程服务器未找到 tmux。请安装 tmux 或关闭持久会话后重试。")
-    tmux = os.path.abspath(tmux)
+    return tmux
+
+
+def persistent_codex(argv, slot, wechat, lane, intent, ready_fd=None, instance=None):
+    tmux = tmux_binary()
     name = tmux_name(slot, lane)
     os.environ["MOSSLAB_WECHAT"] = "1" if wechat else "0"
     mask = prepare_tmux()
@@ -608,6 +690,8 @@ def persistent_codex(argv, slot, wechat, lane, intent):
     if wechat:
         launch = 'export MOSSLAB_TMUX="$TMUX"; ' + launch
     argv = ["/bin/sh", "-c", launch, "sh", f"{mask:04o}", *argv]
+    if ready_fd is not None:
+        sys.exit(run_tmux_control(tmux, name, None if intent == "attach" else argv, ready_fd, instance))
     # The pane's -c is a tmux format. Look up the original directory once so
     # literal # sequences, spaces and shell metacharacters in paths stay data.
     # An explicit new launch must fail if another window won the race. A
@@ -635,12 +719,17 @@ def main():
     except OSError:
         os.write(1, b"NO_DIR\n")
         return 1
+    unified = config.get("shellFirst") is True and "script" not in config
+    mux = unified and config.get("persistent") is True
+    reader, writer = os.pipe() if mux else (None, None)
     pid, master = pty.fork()
     if pid == 0:
+        if mux:
+            os.close(reader)
         resize(0, config["rows"], config["cols"])
         os.environ.update(TERM="xterm-256color", COLORTERM="truecolor", PWD=os.getcwd())
         shell = os.environ.get("SHELL") or "/bin/sh"
-        if config["mode"] == "shell":
+        if config["mode"] == "shell" and not mux:
             if "script" in config:
                 # Only a script launch prepends the trusted editor helper.
                 try:
@@ -667,7 +756,7 @@ def main():
                     r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", thread)):
             launch_error("历史会话标识无效。")
         if ((config["mode"] == "fork" and not thread)
-                or (intent == "attach" and (not persistent or config["mode"] != "codex"))):
+                or (intent == "attach" and (not persistent or (config["mode"] != "codex" and not mux)))):
             launch_error("该会话无法接回，请刷新会话中心。")
         os.environ["MOSSLAB_LANE"] = str(lane)
         if persistent or wechat:
@@ -676,19 +765,30 @@ def main():
             os.environ["MOSSLAB_SLOT"] = slot
         elif isinstance(slot, str) and re.fullmatch("[0-9a-f]{16,32}", slot):
             os.environ["MOSSLAB_SLOT"] = slot
+        if mux:
+            if intent == "attach" and not re.fullmatch(r"[0-9]+(?:-[0-9]+){3}", config.get("instance") or ""):
+                launch_error("接回会话需要原实例标识，请刷新会话中心。")
+            os.environ["MOSSLAB_SHELL"] = "1" if config["mode"] == "shell" else "0"
+            if config["mode"] == "shell":
+                if intent != "attach":
+                    lane = free_lane(tmux_binary(), slot, lane)
+                    os.environ["MOSSLAB_LANE"] = str(lane)
+                argv = shell_argv(shell, wechat_override() if wechat else None, lane)
+                persistent_codex(argv, slot, wechat, lane, intent, writer, config.get("instance"))
         # Per-launch notification options only. Leave the user's approval
         # policy, sandbox and configuration files untouched. MossLab tracks
         # foreground/background itself, including in the same desktop window.
         # tmux filters OSC 9 and 7501. MossLab also listens for ordinary BEL.
         method = "bel" if persistent else "osc9"
         command = (
-            "set -- --no-alt-screen "
+            ("set -- " if unified else "set -- --no-alt-screen ") +
             "-c 'tui.notifications=[\"approval-requested\"]' "
             f"-c 'tui.notification_method=\"{method}\"' "
             "-c 'tui.notification_condition=\"always\"' "
             '-C "$MOSSLAB_PROJECT_ROOT"'
         )
         if wechat:
+            os.environ["MOSSLAB_CODEX_HOOK"] = "1"
             command += " -c " + shlex.quote(wechat_override())
         if config["mode"] in ("resume", "fork"):
             command += " " + config["mode"]
@@ -724,11 +824,23 @@ def main():
         # Interpret the probe with /bin/sh even when the login shell is fish.
         argv = [shell, "-ic", "exec /bin/sh -c " + shlex.quote(command)]
         if persistent:
-            persistent_codex(argv, slot, wechat, lane, intent)
+            persistent_codex(argv, slot, wechat, lane, intent, writer, config.get("instance"))
         os.execv(shell, argv)
 
-    images = Images(config["mode"], master)
-    history = Scrollback(config)
+    pane = None
+    if mux:
+        os.close(writer)
+        try:
+            if select.select([reader], [], [], 12)[0]:
+                raw = os.read(reader, 4096)
+                if raw:
+                    pane = json.loads(raw)
+        finally:
+            os.close(reader)
+    tracking = unified and config.get("trackCli") is True
+    images = Images("shell" if tracking else config["mode"], master, tracking, pane,
+                    "script" in config or (mux and pane is None))
+    history = Scrollback({} if unified else config)
     # Unwind any in-progress file write when SSH signals a disconnection.
     for sig in (signal.SIGHUP, signal.SIGTERM):
         signal.signal(sig, lambda *_: sys.exit(0))

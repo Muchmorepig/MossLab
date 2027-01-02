@@ -12,11 +12,20 @@ window.figureLinks = (() => {
   const unsafe = /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/;
   const encoder = new TextEncoder();
 
-  function resolvePath(text, root, allowed) {
+  function resolvePath(text, root, allowed, cwd) {
     if (typeof text!=='string' || !root?.startsWith('/') || unsafe.test(text)) return null;
     let path = text.trim();
     if (quotes.has(path[0]) && quotes.get(path[0]) === path.at(-1)) path = path.slice(1,-1);
     if (!allowed.test(path) || /[\\:?#*]|^\/\/|^~(?:\/|$)/.test(path)) return null;
+    // Missing reports preserve the project-root rule. A reported directory
+    // outside the project must not resolve to a same-named project file.
+    if (!path.startsWith('/') && cwd!==undefined) {
+      if (typeof cwd!=='string' || !cwd.startsWith('/') || unsafe.test(cwd)) return null;
+      const dir=cwd.replace(/\/$/,'');
+      const base=root.replace(/\/+$/,'');
+      if (dir!==base && (!dir.startsWith(base+'/') || /[\\:?#*]/.test(dir.slice(base.length)))) return null;
+      path=dir+'/'+path;
+    }
     if (path.startsWith('/')) {
       const prefix = root.replace(/\/+$/, '') + '/';
       if (!path.startsWith(prefix)) return null;
@@ -31,14 +40,14 @@ window.figureLinks = (() => {
     return resolvePath(text,root,extension);
   }
   const anchor = /(?:#L([1-9]\d{0,8})(?:-L?([1-9]\d{0,8}))?|:([1-9]\d{0,8})(?::[1-9]\d{0,8})?)$/i;
-  function reference(text,root) {
+  function reference(text,root,cwd) {
     const suffix = anchor.exec(text);
     const line = suffix ? Number(suffix[1] || suffix[3]) : null;
     const endLine = suffix?.[2] ? Number(suffix[2]) : null;
     if (endLine && endLine<line) return null;
     const name = suffix ? text.slice(0,suffix.index) : text;
-    const path = resolvePath(name,root,source) ||
-      (!line && (resolve(name,root) || resolvePath(name,root,/\.xlsx$/i)));
+    const path = resolvePath(name,root,source,cwd) ||
+      (!line && (resolvePath(name,root,extension,cwd) || resolvePath(name,root,/\.xlsx$/i,cwd)));
     return path ? {path,line,endLine} : null;
   }
 
@@ -55,16 +64,16 @@ window.figureLinks = (() => {
     }
     return -1;
   }
-  function destination(text,root,markdown) {
+  function destination(text,root,markdown,cwd) {
     if (text.startsWith('file:')) return fromFileUri(text,root);
     text=text.replace(/\\([ ()\[\]_`"'])/g,'$1');
     if (markdown && text.includes('%')) {
       try { text=decodeURIComponent(text); } catch { return null; }
     }
     if (/[<>|]|\$\(|\$\{|%(?:2e|2f|5c|0[0-9a-f])/i.test(text)) return null;
-    return reference(text,root);
+    return reference(text,root,cwd);
   }
-  function candidate(value,start,end,root,markdown=false) {
+  function candidate(value,start,end,root,markdown=false,directory) {
     if (markdown) {
       // A Markdown title belongs to the link, never to its file name.
       const title=/ ["'][^"']*["']$/.exec(value.slice(start,end));
@@ -82,7 +91,7 @@ window.figureLinks = (() => {
     }
     if (start>=end) return null;
     const text=value.slice(start,end);
-    const target=destination(text,root,markdown);
+    const target=destination(text,root,markdown,directory?.(start));
     return target && {text,offset:start,...target};
   }
   // Path fields accept one complete reference, including unquoted spaces.
@@ -139,7 +148,7 @@ window.figureLinks = (() => {
   const prose=/(?:[•●]|[\u3400-\u9fff]+(?=\.\/)|(?:请查看|详见|参见|已保存到|已保存至|和|或|与)(?=[a-zA-Z0-9_./]))/y;
   const external=/(?!file:\/\/\/)(?:[a-z][a-z\d+.-]*:\/\/|\/\/)[^\s，。；、！？]+/iy;
   const explicit=/(?:\.{0,2}\/|~\/|file:\/\/\/)/y;
-  function* scan(value,root) {
+  function* scan(value,root,directory) {
     if (typeof value!=='string' || value.length>8192 || !value.includes('.')) return;
     let i=0;
     while (i<value.length) {
@@ -155,7 +164,7 @@ window.figureLinks = (() => {
       if (markdownOpen.test(value)) {
         const start=markdownOpen.lastIndex, end=closing(value,start-1);
         if (end<0) break;
-        const hit=candidate(value,start,end,root,true);
+        const hit=candidate(value,start,end,root,true,directory);
         if (hit) {
           hit.markdown={from:i,to:end+1,label:value.slice(i+(ch==='!'?2:1),start-2)};
           yield hit;
@@ -205,7 +214,7 @@ window.figureLinks = (() => {
       }
       let end=i;
       while (end>start && /[.!:]/.test(value[end-1])) end--;
-      const hit=candidate(value,start,end,root);
+      const hit=candidate(value,start,end,root,false,directory);
       if (hit) yield hit;
     }
   }
@@ -293,7 +302,7 @@ window.figureLinks = (() => {
     const hit=preview(term,root,y).match;
     return hit && [hit.head,hit.file].some(p=>p.y===y && x>=p.start && x<=p.end) ? hit.target : null;
   }
-  function* rowLinks(term,root,y) {
+  function* rowLinks(term,root,y,directory) {
     const {match,blocked}=preview(term,root,y);
     if (match) {
       const p=[match.head,match.file].find(p=>p.y===y);
@@ -301,35 +310,137 @@ window.figureLinks = (() => {
     }
     const line=logicalLine(term,y);
     if (!line) return;
-    for (const hit of scan(line.text,root)) {
+    const origin=offset=>directory?.(line.positions[offset]);
+    for (const hit of scan(line.text,root,origin)) {
       const start=line.positions[hit.offset], end=line.positions[hit.offset+hit.text.length-1];
       if (y<start.y || y>end.y || blocked.some(p=>(start.y<y || start.x<=p.right) &&
           (end.y>y || end.x>=p.left))) continue;
       yield {...hit,start,end};
     }
   }
-  function atCell(term,root,x,y) {
+  function atCell(term,root,x,y,directory) {
     if (!Number.isInteger(x) || !Number.isInteger(y) || x<1 || x>term.cols || y<1) return null;
     const top=term.buffer.active.viewportY ?? 0;
     if (y<=top || y>top+term.rows) return null;
-    for (const {start,end,path,line,endLine} of rowLinks(term,root,y)) {
+    for (const {start,end,path,line,endLine} of rowLinks(term,root,y,directory)) {
       if ((y>start.y || x>=start.x) && (y<end.y || x<=end.x)) return {path,line,endLine};
     }
     return null;
   }
-  function register(term, root, onOpen, singleClick=false) {
-    return term.registerLinkProvider({
-      provideLinks(y, callback) {
-        const links = [];
-        for (const {text,start,end,path,line:row,endLine,preview} of rowLinks(term,root,y)) {
-          links.push({text, range:{start,end}, activate(event) {
-            if (preview && placeholderAtCell(term,root,start.x,y)?.path!==path) return;
-            if (singleClick || event.ctrlKey || event.metaKey) onOpen(path,row,endLine);
-          }});
+  // The sole activation path for text, Codex fallback panels and OSC 8.
+  // A mouse-tracking TUI must see ordinary mouse input unmodified. Consume
+  // the complete press/release pair only on a verified Ctrl + primary click.
+  function register(term, root, {surface,visit,osc,open,pending=[]}) {
+    // The marker tracks xterm's buffer row through scrollback and reflow.
+    // One marker per directory change, never one per line or per prompt.
+    const records=new Map();
+    function recordDirectory(cwd,buffer=term.buffer.active,column=buffer.cursorX??0,marker) {
+      if (marker?.isDisposed || !term.registerMarker) return;
+      if (!records.has(buffer)) records.set(buffer,{points:[]});
+      const history=records.get(buffer), points=history.points;
+      const last=points.at(-1);
+      if (last && last.cwd===cwd) { marker?.dispose(); return; }
+      marker ??= term.registerMarker();
+      if (!marker) return;
+      const point={cwd,column,marker};
+      points.push(point);
+      marker.onDispose(()=>{
+        const i=points.indexOf(point);
+        if (i<0) return;
+        // A trimmed prompt can still have following lines in scrollback.
+        if (i===0 && buffer.type==='normal' && buffer.baseY>0) history.prefix=cwd;
+        points.splice(i,1);
+      });
+      // Bound allocations even if a program emits untrusted OSC 7 in a loop.
+      if (points.length>1024) {
+        points.shift().marker.dispose();
+        delete history.prefix;
+      }
+    }
+    for (const {cwd,buffer,column,marker} of pending.splice(0)) recordDirectory(cwd,buffer,column,marker);
+    function directory({x,y},buffer=term.buffer.active) {
+      const history=records.get(buffer);
+      if (history) {
+        for (let i=history.points.length-1; i>=0; i--) {
+          const {marker,column,cwd}=history.points[i];
+          if (marker.line<y-1 || (marker.line===y-1 && column<x)) return cwd;
         }
-        callback(links);
+        if ('prefix' in history) return history.prefix;
+      }
+      // A TUI inherits the launching prompt. While the alternate screen
+      // is visible its parent buffer is inactive and cannot acquire new rows.
+      if (buffer.type==='alternate' && term.buffer.normal) {
+        const normal=term.buffer.normal;
+        return directory({x:normal.cursorX+1,y:normal.baseY+normal.cursorY+1},normal);
+      }
+    }
+    let press=null;
+    function target(e) {
+      if (e.button!==0 || !e.ctrlKey || e.metaKey || e.shiftKey || e.altKey ||
+          e.detail>1 || term.hasSelection()) return null;
+      const session=visit();
+      if (session==null) return null;
+      const box=e.target.closest('.xterm-screen')?.getBoundingClientRect();
+      if (!box?.width || !box.height) return null;
+      const x=1+Math.floor((e.clientX-box.left)*term.cols/box.width);
+      const row=1+Math.floor((e.clientY-box.top)*term.rows/box.height);
+      if (x<1 || x>term.cols || row<1 || row>term.rows) return null;
+      const buffer=term.buffer.active, top=buffer.viewportY, y=top+row;
+      // A terminal hyperlink may use any label. Never substitute the label
+      // of an unsupported, external or out-of-root OSC 8 destination.
+      const link=osc();
+      const explicit=link && link.range.start.y===y && link.range.end.y===y &&
+        x>=link.range.start.x && x<=link.range.end.x;
+      const hit=explicit ? fromFileUri(link.uri,root) : atCell(term,root,x,y,directory);
+      return hit && {hit,session,buffer,top,uri:explicit ? link.uri : null};
+    }
+    function consume(e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    function down(e) {
+      const start=target(e);
+      press=start && {...start,x:e.clientX,y:e.clientY};
+      if (press) consume(e);
+    }
+    function move(e) {
+      if (press && (!e.ctrlKey || Math.hypot(e.clientX-press.x,e.clientY-press.y)>4))
+        press.cancelled=true;
+    }
+    function up(e) {
+      const start=press;
+      press=null;
+      if (!start || e.button!==0) return;
+      consume(e);
+      if (start.cancelled || Math.hypot(e.clientX-start.x,e.clientY-start.y)>4) return;
+      const end=target(e);
+      if (!end || start.session!==end.session || start.buffer!==end.buffer ||
+          start.top!==end.top || start.uri!==end.uri) return;
+      const {path,line,endLine}=start.hit;
+      if (path===end.hit.path && line===end.hit.line && endLine===end.hit.endLine)
+        open(path,line,endLine);
+    }
+    function cancel() { press=null; }
+    const handlers={mousedown:down, mousemove:move, mouseup:up, mouseleave:cancel, pointercancel:cancel};
+    for (const [type,handler] of Object.entries(handlers)) surface.addEventListener(type,handler,true);
+    // xterm still draws hover decorations. Re-running its activate callback
+    // after capture must never open another preview or bypass the gesture.
+    const provider=term.registerLinkProvider({
+      provideLinks(y, callback) {
+        callback(Array.from(rowLinks(term,root,y,directory),({text,start,end})=>({
+          text,range:{start,end},activate(){}
+        })));
       }
     });
+    return {recordDirectory, dispose() {
+      cancel();
+      for (const {points} of records.values()) {
+        for (const {marker} of points.splice(0)) marker.dispose();
+      }
+      records.clear();
+      for (const [type,handler] of Object.entries(handlers)) surface.removeEventListener(type,handler,true);
+      provider.dispose();
+    }};
   }
   // An OSC 8 file link can shadow the plain text link provider. Only use
   // its absolute path on the current SSH project. Never launch a URL.

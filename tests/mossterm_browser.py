@@ -46,16 +46,9 @@ def expect_idle_workspace(page):
 
 
 def finish_shell(page, tmp, with_preview=False, sibling=False):
-    # The peer expects a synthetic clipboard probe before accepting the exit signal.
-    # A successful reply after re-docking proves that the original socket is usable.
+    # The peer accepts only the text part of a mixed clipboard in an idle Shell.
     active = page.locator("#termScreen .term-surface:visible")
-    assert active.locator(".xterm textarea").evaluate("""(input, png) => {
-        input.focus();
-        const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
-        const clipboardData = new DataTransfer();
-        clipboardData.items.add(new File([bytes], 'fixture.png', {type:'image/png'}));
-        return !input.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles:true, cancelable:true}));
-    }""", fixture.WINDOWS_PASTE_PNG)
+    fixture.paste_windows_fixture(page, mixed=True)
     expect(active.locator(".xterm-rows")).to_contain_text("shell-paste-ok", timeout=15000)
     marker = tmp / "finish-shells"
     marker.touch()
@@ -163,6 +156,11 @@ def check_browser(page, link, base, tmp):
     tree = page.locator("#mtWorkspace #server #tree")
     expect(tree).to_contain_text("review.md", timeout=45000)
     expect_idle_workspace(page)
+    expect(page.locator("#mtCodex, #termCodex, #termResume, #termTabResume")).to_have_count(0)
+    page.locator("#mtMore").click()
+    expect(page.locator("[data-action=termCenterStart]")).to_be_visible()
+    expect(page.locator(".mt-dock-menu")).not_to_contain_text("启动 Codex")
+    page.keyboard.press("Escape")
     tree.get_by_role("button", name="review.md", exact=True).click()
     expect(page.locator("#fileView")).to_contain_text("Approval test", timeout=15000)
     check_ssh_preview(page, base)

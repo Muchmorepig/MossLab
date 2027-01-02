@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 from playwright.sync_api import expect, sync_playwright
+from dual_terminal import install_manual_codex
 from local_terminal import EXE, fixture
 from research_browser import tiny_pdf
 from term_home_browser import check_home, check_workspace_background, check_theme_center
@@ -37,9 +38,11 @@ def check_session_bar(page):
     assert not blocked, blocked
     expect(page.locator("#termStatusBar #termSessions")).to_be_visible()
     expect(page.locator("#mtWorkspace .term-bar")).to_be_hidden()
-    expect(page.locator("#termTabCodex")).to_be_hidden()
-    page.locator("#mtRail #mtCodex").click()
-    expect(page.locator("[data-action=termTabResume]")).to_be_visible()
+    expect(page.locator("#mtRail [data-tool=codex], #mtCodex, #termCodexGroup, #termTabCodex")).to_have_count(0)
+    page.locator("#mtMore").click()
+    expect(page.locator(".mt-dock-menu")).to_contain_text("新建 Shell")
+    expect(page.locator(".mt-dock-menu")).not_to_contain_text("Codex")
+    expect(page.locator(".mt-dock-menu")).not_to_contain_text("粘贴图片")
     page.keyboard.press("Escape")
     expect(page.locator(".mt-dock-menu")).to_be_hidden()
     page.set_viewport_size({"width": 1180, "height": 740})
@@ -137,7 +140,7 @@ def check(page, link, folder):
     get("#fileSearchInput").fill("report")
     expect(get("#fileSearchResults [role=option]")).to_have_count(1)
     get("#fileSearchClose").click()
-    expect(get("#termResume")).to_have_attribute("title", "从本机 Codex 的会话列表中选择")
+    expect(get("#termCodex, #termResume, #termTabResume")).to_have_count(0)
     expect(get("#mtBar #mtLayout")).to_have_count(0)
     expect(get("#mtSwitch .moss-mark")).to_be_visible()
     expect(get("#mtReturnLab")).to_be_visible()
@@ -219,11 +222,39 @@ def check(page, link, folder):
     get("#mtChoices").get_by_role("button", name="results/qc/summary.md").click()
     expect(get("#tree [data-mt-current]")).to_contain_text("summary.md")
     expect(get("#treeFolder")).to_have_text("qc")
-    expect(get("#termCodex")).to_be_enabled(timeout=15000)
-    get("#mtCodex").click()
-    get(".mt-dock-menu").get_by_role("button", name="启动 Codex", exact=True).click()
+    get("#mtSessions").click()
+    expect(get("#termState")).to_have_text("已连接", timeout=15000)
+    expect(get("#termScreen .xterm textarea")).to_be_focused()
+    # The mixed document/terminal strip borrows the same Shell button. Its
+    # foreground marker and overflow menu must change without replacing the PTY.
+    install_manual_codex(folder)
+    tab = get("#mtWorkspace #termTabs #termTabShell")
+    expect(tab).to_have_attribute("data-kind", "shell")
+    shell = tab.element_handle()
+    page.keyboard.type('./.manual-cli/codex && echo shell-$((3+4))')
+    page.keyboard.press("Enter")
+    expect(get("#termScreen .xterm-rows")).to_contain_text("manual-ready", timeout=15000)
+    expect(tab).to_have_attribute("data-cli", "codex")
+    assert shell.evaluate("el=>el.isConnected && getComputedStyle(el,'::before').display==='none'")
+    expect(tab.locator("svg.cli-glyph")).to_be_visible()
+    expect(tab).to_have_attribute("data-activity", "idle")
+    get("#mtMore").click()
+    expect(get(".mt-dock-menu [data-action=termPasteImage]")).to_be_visible()
+    page.keyboard.press("Escape")
+    get("#termScreen textarea").focus()
+    page.keyboard.press("Enter")
+    expect(get("#termScreen .xterm-rows")).to_contain_text("shell-7")
+    expect(get("#termPasteImage")).to_have_js_property("hidden", True)
+    assert shell.evaluate("el=>el.isConnected && !el.hasAttribute('data-cli')")
+    get("#mtMore").click()
+    expect(get(".mt-dock-menu [data-action=termPasteImage]")).to_have_count(0)
+    page.keyboard.press("Escape")
+    get("#termScreen textarea").focus()
+    page.keyboard.type('MOSSLAB_PROJECT_ROOT="$PWD" codex')
+    page.keyboard.press("Enter")
     expect(get("#termScreen .xterm-rows")).to_contain_text("MOCK_CODEX", timeout=15000)
-    expect(get("#termState")).to_have_text("会话已结束", timeout=15000)
+    expect(get("#termState")).to_have_text("已连接")
+    expect(get("#termScreen .xterm")).to_have_count(1)
     # A second view keeps its own PTY, tree and draft. Layout changes are shared.
     get("#mtAdd").click()
     expect(get("#mtProtocol")).to_have_value("local")
@@ -274,6 +305,7 @@ def check(page, link, folder):
     get("#mtOptions [aria-label='关闭 results']").click()
     expect(get(".mt-child")).to_have_count(0)
     expect(get("#mtStage")).to_be_visible()
+    page.once("dialog", lambda dialog: dialog.accept())
     get("#mtSwitch").click()
     get("#mtLab").click()
     expect(get("#landing")).to_be_visible()

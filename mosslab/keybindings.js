@@ -11,13 +11,13 @@ window.mossKeys=(()=>{
     terminalTreeQuick:['快速收起或展开 MossTerm 文件树',mac?'Cmd+B':'Ctrl+B'],
     terminalTree:['展开或收起 MossTerm 文件树','Ctrl+Alt+B'],
     help:['查看或关闭快捷键','Ctrl+Shift+/'],
-    codexCenter:['Codex 会话中心','Ctrl+Alt+M'],
+    codexCenter:['会话中心','Ctrl+Alt+M'],
     terminalToggle:['展开或收起终端','Ctrl+`'],
     terminalFocus:['切换专注模式','Ctrl+Shift+J'],
     terminalSplit:['打开终端分屏菜单','Ctrl+Alt+D'],
     terminalJump:['定位到终端提醒','Ctrl+Alt+J'],
     terminalCycle:['切换已打开的会话','Ctrl+Alt+K'],
-    terminalCodex:['启动或切回 Codex CLI','Ctrl+Alt+C'],
+    terminalCodex:['定位已打开的 Codex','Ctrl+Alt+C'],
     terminalShell:['新建 Shell','Ctrl+Alt+T'],
     terminalRename:['重命名当前终端标签','Ctrl+Alt+R'],
     terminalClose:['关闭当前终端标签','Ctrl+Alt+W']
@@ -95,12 +95,12 @@ window.mossKeys=(()=>{
       fileSearch:'#deskFileSearch,#projectFileSearch,#fileSearchAgain,#figureSearch',
       codexCenter:'#termCenterStart,#termCenter',
       terminalShell:'#termShell,#termNewShell',terminalToggle:'#termMinimize',
-      terminalSplit:'#termSplit',terminalFocus:'#termFocus',terminalCodex:'#termCodex',terminalJump:'#termAlert'
+      terminalSplit:'#termSplit',terminalFocus:'#termFocus',terminalJump:'#termAlert'
     };
     for(const [id,selector] of Object.entries(buttons)){
       for(const b of document.querySelectorAll(selector)){
         b.setAttribute('aria-keyshortcuts',aria(id));
-        if(!['termCodex','termAlert','termNewShell','termFocus'].includes(b.id))
+        if(!['termAlert','termNewShell','termFocus'].includes(b.id))
           b.title=b.title.replace(/ \([^()]*\)$/,'')+' ('+label(id)+')';
       }
     }

@@ -70,9 +70,9 @@ window.mossShortcuts = (() => {
       binding('terminal','terminalToggle'),
       binding('terminal','terminalTreeQuick','工作目录 文件树 侧栏 tmux'),
       binding('terminal','terminalTree','工作目录 文件树 侧栏'),
-      binding('terminal','codexCenter','并行 新建 历史 占用 诊断 分支'),
+      binding('terminal','codexCenter','并行 接回 历史 占用 诊断 分支'),
       binding('terminal','terminalCodex'),
-      ['terminal','切换到 Codex 主会话','Ctrl+Alt+0'],
+      ['terminal','定位已有 Codex 会话','Ctrl+Alt+0'],
       binding('terminal','terminalShell'),
       ['terminal','按编号切换 Shell','Ctrl+Alt+1–5','Ctrl+Alt+1 Ctrl+Alt+2 Ctrl+Alt+3 Ctrl+Alt+4 Ctrl+Alt+5'],
       ['terminal','切换其他终端标签','Ctrl+Alt+← / →','Ctrl+Alt+→'],
@@ -84,9 +84,9 @@ window.mossShortcuts = (() => {
       binding('terminal','terminalFocus'),
       ['terminal','复制选中内容','鼠标拖选松开 / Ctrl+Shift+C'],
       ['terminal','粘贴到终端','Ctrl+Shift+V'],
-      ['terminal','粘贴截图到 Codex（含 Shell 手动启动）','Ctrl+V','图片'],
+      ['terminal','粘贴截图到支持的前台 CLI','Ctrl+V','图片'],
       ['terminal','取消上传截图','Esc','图片'],
-      ['terminal','预览课题文件','Ctrl+单击路径 / 单击无法预览的文件名','点击 PDF 图片 Markdown'],
+      ['terminal','预览课题文件','Ctrl+单击文件路径','点击 PDF 图片 Markdown'],
       ['terminal','取消框选或关闭文件预览','Esc','选区']
     );
     return rows;

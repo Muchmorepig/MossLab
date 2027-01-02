@@ -116,6 +116,7 @@ fn focus(window: &Window, view: &WebView) {
 // PTYs and SSH sockets alive when their DOM is moved to the new window.
 #[derive(Clone, Copy)]
 enum TermCommand {
+    Notice,
     Release,
     Minimize,
     Maximize,
@@ -127,6 +128,7 @@ impl TermCommand {
     fn parse(message: &str) -> Option<Self> {
         use ResizeDirection::*;
         Some(match message {
+            "notice" => Self::Notice,
             "close" => Self::Release,
             "minimize" => Self::Minimize,
             "maximize" => Self::Maximize,
@@ -529,7 +531,7 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
             }
             Event::UserEvent(Action::Terminal(id, cmd)) => {
                 let frame = if id == workbench_id {
-                    if !custom_frame { return; }
+                    if !custom_frame && !matches!(cmd, TermCommand::Notice) { return; }
                     window.clone()
                 } else {
                     let Some(child) = terminal.borrow().as_ref()
@@ -545,6 +547,13 @@ pub fn run(port: u16, data_dir: &Path, terminal_key: &str,
                         let old = terminal.borrow_mut().take();
                         drop(old);
                         focus(&window, &workbench);
+                    }
+                    // An unfocused window may flag its taskbar button. No log
+                    // text enters IPC and the active application keeps focus.
+                    TermCommand::Notice => {
+                        if !frame.is_focused() {
+                            frame.request_user_attention(Some(tao::window::UserAttentionType::Informational));
+                        }
                     }
                     TermCommand::Minimize => frame.set_minimized(true),
                     TermCommand::Maximize => frame.set_maximized(!frame.is_maximized()),

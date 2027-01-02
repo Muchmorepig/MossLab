@@ -143,6 +143,140 @@ class SessionDiagnostics(unittest.TestCase):
         self.locks.rmdir()
         self.assertIsNone(self.check()["history"][0]["locked"])
 
+    def rollout(self, events, index=False):
+        folder = self.home / "sessions" / "2027" / "01" / "02"
+        folder.mkdir(parents=True, exist_ok=True)
+        tid = str(uuid.uuid4())
+        path = folder / ("rollout-2027-01-02T10-20-30-" + tid + ".jsonl")
+        header = dict(type="session_meta", payload=dict(id=tid, cwd=str(self.root), source="cli",
+                                                        base_instructions="SENSITIVE"))
+        with path.open("w", encoding="utf8") as f:
+            for event in [header, *events]:
+                f.write(json.dumps(event, ensure_ascii=False) + "\n")
+        if index:
+            with closing(sqlite3.connect(self.db)) as db, db:
+                db.execute("CREATE TABLE threads(id,cwd,archived,rollout_path)")
+                db.execute("INSERT INTO threads VALUES (?,?,0,?)", (tid, str(self.root), str(path)))
+        return tid, path
+
+    @staticmethod
+    def message(text, role="user"):
+        field = "input_text" if role == "user" else "output_text"
+        return dict(type="response_item", timestamp="2027-01-02T00:00:00.000Z",
+                    payload=dict(type="message", role=role, content=[dict(type=field, text=text)]))
+
+    def test_reader_is_explicit_text_only_and_keeps_code_formatting(self):
+        question = self.message("地钱分析")
+        question["payload"]["content"].append(dict(type="input_image", image_url="SENSITIVE"))
+        hidden = self.message("SENSITIVE", "assistant")
+        hidden["payload"]["channel"] = "analysis"
+        tid, path = self.rollout([
+            self.message("# AGENTS.md instructions for /tmp\nSENSITIVE"),
+            self.message("<environment_context>\nSENSITIVE"), self.message("SENSITIVE", "system"),
+            self.message("SENSITIVE", "developer"), hidden,
+            dict(type="response_item", payload=dict(type="function_call_output", output="SENSITIVE")),
+            dict(type="event_msg", payload=dict(type="agent_reasoning", text="SENSITIVE")),
+            dict(type="event_msg", payload=dict(type="user_message", message="地钱分析")), question,
+            self.message("  a = 1\n  print(a)\x1b\r\n", "assistant"),
+            dict(type="event_msg", payload=dict(type="agent_message", message="legacy text")),
+        ], index=True)
+        original = path.read_bytes()
+        summary = self.check()
+        self.assertNotIn("地钱", json.dumps(summary, ensure_ascii=False))
+        self.assertNotIn(str(path), json.dumps(summary, ensure_ascii=False))
+        page = self.control("transcript", threadId=tid, path="/etc/passwd")
+        self.assertNotIn("SENSITIVE", json.dumps(page))
+        self.assertFalse(page["partial"])
+        self.assertIsNone(page["next"])
+        self.assertEqual([(m["role"], m["text"]) for m in page["messages"]],
+                         [("user", "地钱分析"), ("assistant", "  a = 1\n  print(a)\r\n"),
+                          ("assistant", "legacy text")])
+        self.assertGreater(page["messages"][0]["timestamp"], 0)
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_reader_search_and_older_pages_survive_appends_not_rotation(self):
+        items = [self.message("ATAC [%03d]" % i) for i in range(83)]
+        items.insert(43, dict(type="event_msg", payload=dict(type="user_message", message="ATAC [043]")))
+        tid, path = self.rollout(items)
+        read = lambda **kw: self.control("transcript", threadId=tid, **kw)
+        newest = read()
+        self.assertEqual(len(newest["messages"]), 40)
+        with path.open("a") as f:
+            f.write(json.dumps(self.message("newer")) + "\n")
+        older = read(before=newest["next"])
+        first = read(before=older["next"])
+        self.assertEqual([m["text"] for p in (first, older, newest) for m in p["messages"]],
+                         ["ATAC [%03d]" % i for i in range(83)])
+        self.assertIsNone(first["next"])
+        self.assertEqual(read(query="atac [001]")["messages"], first["messages"][1:2])
+        self.assertIn("error", read(query="changed", before=newest["next"]))
+        self.assertIn("error", read(before="1.abc.invalid"))
+        replacement = path.with_suffix(".tmp")
+        replacement.write_bytes(path.read_bytes())
+        replacement.replace(path)
+        self.assertIn("error", read(before=newest["next"]))
+
+    def test_reader_checks_index_project_metadata_and_every_path_component(self):
+        tid, path = self.rollout([self.message("SENSITIVE")], index=True)
+        def denied():
+            self.assertIn("error", self.control("transcript", threadId=tid))
+        self.assertIn("error", self.control("transcript", threadId=str(uuid.uuid4())))
+        self.assertIn("error", self.control("transcript", threadId=tid, query="a" * 161))
+        with closing(sqlite3.connect(self.db)) as db:
+            for sql, args in [("UPDATE threads SET archived=1", ()),
+                              ("UPDATE threads SET archived=0,cwd=?", (str(self.home),)),
+                              ("UPDATE threads SET cwd=?,rollout_path=?", (str(self.root), "/tmp/outside"))]:
+                db.execute(sql, args)
+                db.commit()
+                denied()
+            db.execute("UPDATE threads SET rollout_path=?", (str(path),))
+            db.commit()
+        original = path.read_bytes()
+        header, rest = original.split(b"\n", 1)
+        for change in ({"id": str(uuid.uuid4())}, {"cwd": str(self.home)}, {"source": "subagent"}):
+            obj = json.loads(header)
+            obj["payload"].update(change)
+            path.write_bytes(json.dumps(obj).encode() + b"\n" + rest)
+            denied()
+        path.write_bytes(original)
+        other = self.home / "other"
+        os.link(path, other)
+        denied()
+        path.unlink()
+        path.symlink_to(other)
+        denied()
+        path.unlink()
+        other.rename(path)
+        path.parent.rename(self.home / "date")
+        path.parent.symlink_to(self.home / "date")
+        denied()
+
+    def test_reader_bounds_scan_and_handles_oversized_or_partial_lines(self):
+        tid, path = self.rollout([self.message("earliest")])
+        with path.open("ab") as f:
+            f.write(b'{"blob":"' + b"x" * (17 * 1024 * 1024) + b'"}\n')
+            for i in range(3):
+                row = self.message("文" * 60000 + "target-" + str(i), "assistant")
+                f.write(json.dumps(row, ensure_ascii=False).encode() + b"\n")
+            f.write(b'{"type": "response_item", "payload":')
+        page = self.control("transcript", threadId=tid, query="TARGET")
+        self.assertTrue(page["partial"])
+        for i in reversed(range(3)):
+            self.assertLess(len(json.dumps(page, ensure_ascii=False).encode()), 262144)
+            msg, = page["messages"]
+            self.assertTrue(msg["truncated"])
+            self.assertTrue(msg["text"].endswith("target-" + str(i)))
+            if i:
+                page = self.control("transcript", threadId=tid, query="TARGET", before=page["next"])
+        page = self.control("transcript", threadId=tid, query="earliest")
+        for _ in range(3):
+            if page["messages"]:
+                break
+            self.assertTrue(page["next"])
+            page = self.control("transcript", threadId=tid, query="earliest", before=page["next"])
+        self.assertEqual(page["messages"][0]["text"], "earliest")
+        self.assertIsNone(page["next"])
+
     def server_name(self, lane):
         identity = os.fsencode(self.root) + b"\0" + SLOT.encode("ascii")
         if lane:

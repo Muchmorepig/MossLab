@@ -27,8 +27,7 @@ window.mtDock=(()=>{
   const openButton=button('打开 Shell','打开 Shell',()=>toggleTerminal());
   const welcome=make('strong','mt-idle-name');
   const idleTools=make('div','mt-idle-tools');
-  idleTools.append(openButton,button('Codex','Codex',()=>codexMenu()),
-    button('搜索文件','搜索文件',()=>$('mtSearch').click()));
+  idleTools.append(openButton,button('搜索文件','搜索文件',()=>$('mtSearch').click()));
   empty.append(welcome,idleTools);
   layer.append(empty);
   const isFile=id=>id?.startsWith('f:');
@@ -652,7 +651,6 @@ window.mtDock=(()=>{
     line.classList.toggle('mt-idle',!live);
     const tabs=sessions();
     const runningShell=tabs.some(s=>s.kind==='shell'&&!s.script&&!s.ended);
-    $('mtCodex').classList.toggle('mt-codex-live',tabs.some(s=>s.kind==='codex'&&!s.ended));
     for(const s of tabs){
       // Keep finished output in the session list, outside the document strip.
       const archive=s.kind==='shell'&&!s.script&&s.ended&&!s.dormant&&ended.has(s.id)&&!runningShell;
@@ -711,27 +709,11 @@ window.mtDock=(()=>{
       .map(id=>[id,$(id).title||$(id).getAttribute('aria-label')]);
     menuActions(anchor,actions);
   }
-  function codexMenu(){
-    if(!target)return;
-    const cli=sessions().filter(s=>s.kind==='codex');
-    const anchor=$('mtCodex').getClientRects().length?$('mtCodex'):more;
-    const actions=cli.map(s=>[null,s.label+' · '+(s.ended?'查看输出':'切换'),()=>activate(s.id)]);
-    const blocked=$('termCodex').disabled;
-    if(blocked){
-      actions.push([null,'重新检测 Codex',()=>$('termProbeRetry').click()]);
-    }else{
-      actions.push([null,cli.length?'新建 Codex':'启动 Codex',()=>terminals().launch('codex')]);
-    }
-    const live=!$('termLive').hidden;
-    actions.push([live?'termTabResume':'termResume','继续 Codex 会话'],
-      [live?'termCenter':'termCenterStart','Codex 会话中心']);
-    menuActions(anchor,actions);
-  }
   function workspaceMenu(anchor){
     const live=!$('termLive').hidden;
     menuActions(anchor,[
       [null,'新建 Shell',()=>terminals().launch('shell')],
-      ...($('mtCodex').getClientRects().length?[]:[[null,'Codex',codexMenu]]),
+      [live?'termCenter':'termCenterStart','会话中心'],
       [null,boxes.some(b=>!isFile(b.id))?'收起终端窗格':'显示终端窗格',toggleTerminal],
       ...(live?[
         [null,'全部会话与重命名',()=>$('termSessions').click()],
@@ -912,7 +894,6 @@ window.mtDock=(()=>{
       const plan=pending={anchor:id,edge};
       try{await terminals().launch('shell')}finally{if(plan===pending)pending=null}
     });
-    add('打开 Codex',()=>terminals().launch('codex'));
     add('合并为单窗格',()=>preset('single'));
     if(id!=='start')add('关闭标签',()=>closeTab(id));
     showMenu(anchor);
@@ -1085,7 +1066,7 @@ window.mtDock=(()=>{
   });
   return {get enabled(){return !!target},mount,unmount,open,accepts,select,close,render,scriptOutput,back,
     getRatio,setRatio,maximizeTerminal,get maximized(){return terminalOnly},
-    hasFiles:()=>!!files.size,get folded(){return folded},syncTools,exitReading,endSession,openShell,toggleTerminal,codexMenu,split,preset,beginFile,openBeside,ignoreClick,
+    hasFiles:()=>!!files.size,get folded(){return folded},syncTools,exitReading,endSession,openShell,toggleTerminal,split,preset,beginFile,openBeside,ignoreClick,
     order(ids){model.order(ids);rerender()},
     drag(id){dragId=id},dragEnd:clearDrag,
     refresh(){if(target)syncTabs(!$('termLive').hidden)}

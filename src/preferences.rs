@@ -30,6 +30,16 @@ pub(super) fn migrate(db: &Connection) -> rusqlite::Result<()> {
              DEFAULT 'zh-CN' CHECK(language IN ('zh-CN','en'))",
         )?;
     }
+    let has_alerts: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('app_preferences') WHERE name='cli_alerts')",
+        [], |row| row.get(0),
+    )?;
+    if !has_alerts {
+        tx.execute_batch(
+            "ALTER TABLE app_preferences ADD COLUMN cli_alerts INTEGER NOT NULL
+             DEFAULT 1 CHECK(cli_alerts IN (0,1))",
+        )?;
+    }
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS shortcut_overrides(
             action TEXT PRIMARY KEY NOT NULL, chord TEXT NOT NULL
@@ -146,19 +156,27 @@ pub(super) fn handle(db: &Connection, obj: &Value) -> Result<Response> {
             [icons],
         )?;
     }
+    if let Some(alerts) = obj.get("cli_alerts") {
+        let enabled = alerts.as_bool().ok_or_else(|| bad("无效的终端提醒设置"))?;
+        tx.execute(
+            "INSERT INTO app_preferences(id,cli_alerts) VALUES(1,?)
+             ON CONFLICT(id) DO UPDATE SET cli_alerts=excluded.cli_alerts",
+            [enabled],
+        )?;
+    }
     let bindings = shortcuts(&tx, obj.get("shortcuts"))?;
     update_terminal(&tx, obj)?;
-    let (theme, history, nav_icons_only, language) = tx
+    let (theme, history, nav_icons_only, language, cli_alerts) = tx
         .query_row(
-            "SELECT theme,history,nav_icons_only,language FROM app_preferences WHERE id=1",
+            "SELECT theme,history,nav_icons_only,language,cli_alerts FROM app_preferences WHERE id=1",
             [],
             |row| Ok((
                 row.get::<_, String>(0)?, row.get::<_, i64>(1)?,
-                row.get::<_, bool>(2)?, row.get::<_, String>(3)?,
+                row.get::<_, bool>(2)?, row.get::<_, String>(3)?, row.get::<_, bool>(4)?,
             )),
         )
         .optional()?
-        .unwrap_or_else(|| ("auto".into(), 6, false, "zh-CN".into()));
+        .unwrap_or_else(|| ("auto".into(), 6, false, "zh-CN".into(), true));
     let bar = tx
         .query_row(
             "SELECT status_bar FROM terminal_settings WHERE id=1",
@@ -180,6 +198,6 @@ pub(super) fn handle(db: &Connection, obj: &Value) -> Result<Response> {
     Ok(json_response(
         StatusCode::OK,
         json!({"theme":theme,"history":history,"nav_icons_only":nav_icons_only,"shortcuts":bindings,
-               "language":language,"status_bar":bar,"figure_layout":layout,"default_location":default}),
+               "language":language,"cli_alerts":cli_alerts,"status_bar":bar,"figure_layout":layout,"default_location":default}),
     ))
 }

@@ -1,9 +1,9 @@
 """Multiple real SSH PTYs with a deterministic, offline Codex stand-in on Linux."""
 from contextlib import contextmanager
-import json
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 
 from playwright.sync_api import expect
@@ -17,35 +17,52 @@ def mock_codex(tmp, *, approvals=True):
     # Change only this fixture's ssh wrapper. The application still goes through
     # /usr/bin/ssh, sshd, the shipped remote_pty.py and an interactive shell.
     codex = tmp / "codex"
-    codex.write_text(r"""#!/bin/sh
-set -eu
-if [ "$1" = "--help" ]; then echo '  --no-daemon'; exit; fi
-case " $* " in *" --no-daemon "*) ;; *) exit 2 ;; esac
-echo codex-ready
-for turn in $MOCK_APPROVALS; do
-    while [ ! -e ".approval-$turn" ]; do sleep .05; done
-    printf '\033]7501;state=blocked:app=codex:kind=permission\007'
-    printf 'request-%d?\n' "$turn"
-    read -r answer
-    printf 'received-%d-%s\n' "$turn" "$answer"
-    printf '\033]7501;state=done:app=codex\007'
-done
-printf '\033[?2004himage-ready\n'
-IFS= read -r line
-printf '%s' "$line" > .codex-input
-echo image-received
-echo review.pdf
-IFS= read -r region
-printf '%s' "$region" > .figure-input
-echo region-received
-read -r unused
+    # A real Linux executable in the foreground, with a raw TTY like the
+    # interactive CLI. The temporary driver never calls an external service.
+    shutil.copy("/usr/bin/python3", codex)
+    driver = tmp / "shell_fixture.py"
+    driver.write_text(r"""
+import os, termios, time, tty
+from pathlib import Path
+
+def reply(s):
+    os.write(1, (s + "\r\n").encode())
+
+def read_line():
+    line = bytearray()
+    while True:
+        part = os.read(0, 1)
+        if part in (b"", b"\r", b"\n"):
+            return bytes(line)
+        line.extend(part)
+        if line.endswith(b"\x1b[201~"):
+            reply("attachment-ready")
+
+saved = termios.tcgetattr(0)
+try:
+    tty.setraw(0)
+    reply("codex-ready")
+    for turn in os.environ["MOCK_APPROVALS"].split():
+        while not Path(".approval-" + turn).exists():
+            time.sleep(.05)
+        reply("\033]7501;state=blocked:app=codex:kind=permission\007request-" + turn + "?")
+        reply("received-" + turn + "-" + read_line().decode())
+        reply("\033]7501;state=done:app=codex\007")
+    reply("\033[?2004himage-ready")
+    Path(".codex-input").write_bytes(read_line())
+    reply("image-received")
+    reply("review.pdf")
+    Path(".figure-input").write_bytes(read_line())
+    reply("region-received")
+    read_line()
+finally:
+    termios.tcsetattr(0, termios.TCSANOW, saved)
 """)
-    codex.chmod(0o700)
     wrapper = tmp / "ssh"
     original = wrapper.read_bytes()
     # A capacity-only run must not react to another test's .approval-* files.
     turns = shlex.quote("1 2" if approvals else "")
-    prefix = f"env SHELL=/bin/sh PATH={shlex.quote(str(tmp))}:/usr/bin:/bin MOCK_APPROVALS={turns} "
+    prefix = f"env SHELL=/bin/sh PATH={shlex.quote(str(tmp))}:/usr/bin:/bin MOCK_APPROVALS={turns} MOCK_FIXTURE={shlex.quote(str(driver))} "
     try:
         wrapper.write_text(
             '#!/bin/bash\nargs=("$@")\n'
@@ -56,6 +73,7 @@ read -r unused
     finally:
         wrapper.write_bytes(original)
         codex.unlink()
+        driver.unlink()
 
 
 def paste_png(page, visible, marker):
@@ -88,21 +106,24 @@ def paste_png(page, visible, marker):
 def check_image_paste(page, visible, project):
     rows = visible.locator(".xterm-rows")
     expect(rows).to_contain_text("image-ready")
-    pasted = paste_png(page, visible, ".png")
+    pasted = paste_png(page, visible, "attachment-ready")
     # The suffix must reach the mock on the same line, with no automatic Enter.
     page.keyboard.type(" check")
     page.keyboard.press("Enter")
     expect(rows).to_contain_text("image-received")
     line = (project / ".codex-input").read_bytes()
-    match = re.fullmatch(rb"\x1b\[200~(\.mosslab/images/\d{8}-\d{6}-[a-f0-9]{16}\.png)\x1b\[201~ check", line)
+    match = re.fullmatch(rb"\x1b\[200~([^\x1b\r\n]+)\x1b\[201~ check", line)
     assert match, line[:160]
-    path = project / match[1].decode("ascii")
+    name, = shlex.split(match[1].decode())
+    path = Path(name)
+    assert path.parent == project / ".mosslab/images"
+    assert re.fullmatch(r"\d{8}-\d{6}-[a-f0-9]{16}\.png", path.name)
     assert len(pasted) > 24576 and path.read_bytes() == pasted
     assert (path.stat().st_mode | path.parent.stat().st_mode) & 0o077 == 0
     return path, pasted
 
 
-def check_manual_codex(page, visible, project, socket, enter):
+def install_manual_codex(project):
     # This fixture must be an actual foreground executable, not a shell script
     # named codex (which would run as /bin/sh). It is local to this test project.
     tools = project / ".manual-cli"
@@ -140,6 +161,11 @@ int main(void) {
     return !out || fwrite(draft, 1, n, out) != n || fclose(out);
 }
 """)
+    return tools
+
+
+def check_manual_codex(page, visible, project, socket, enter):
+    tools = install_manual_codex(project)
     rows = visible.locator(".xterm-rows")
     output = tools / "input"
     images = project / ".mosslab" / "images"
@@ -148,6 +174,7 @@ int main(void) {
     (project / "plot" / "test.pdf").write_bytes(two_pages(b"0 1 0"))
     enter('PATH="$PWD/.manual-cli:$PATH" codex && echo back-$ml')
     expect(rows).to_contain_text("/plot/")
+    expect(page.locator("#termPasteImage")).to_have_js_property("hidden", False)
     # Exercise the placeholder in the right pane with TUI mouse tracking active.
     # The draft comparison below also detects stray mouse reports sent to Codex.
     panel = page.locator("#figurePanel")
@@ -164,15 +191,13 @@ int main(void) {
             text = "plot/test.pdf" if direct else "No preview available for this file"
             target = screen_rows.filter(has_text=text)
             expect(target).to_be_visible()
-            if direct:
-                page.keyboard.down("Control")
+            page.keyboard.down("Control")
             try:
                 target.scroll_into_view_if_needed()
                 box = target.bounding_box()
                 page.mouse.click(box["x"] + (30 if direct else 150), box["y"] + box["height"] / 2)
             finally:
-                if direct:
-                    page.keyboard.up("Control")
+                page.keyboard.up("Control")
         expect(panel, f"Manual Codex PDF from {action}").to_be_visible()
         expect(page.locator("#figurePath")).to_have_value("plot/test.pdf")
         expect(page.locator("#figureStage canvas")).to_be_visible(timeout=15000)
@@ -190,7 +215,8 @@ int main(void) {
     assert shlex.split(word.decode()) == [str(path)]
 
     # Same PTY, same clipboard, but the foreground process is now a plain Shell.
-    # Only a capability probe may leave the browser, never screenshot bytes.
+    # A plain Shell does not expose the image tool or send screenshots.
+    expect(page.locator("#termPasteImage")).to_have_js_property("hidden", True)
     frames = []
 
     def record(frame):
@@ -199,11 +225,9 @@ int main(void) {
     socket.on("framesent", record)
     try:
         page.keyboard.press("Control+v")
-        notice = page.locator("#termImageStatus")
-        expect(notice).to_contain_text("请在当前 Shell 里启动 Codex")
-        assert not any(isinstance(frame, bytes) for frame in frames)
-        probe, = [json.loads(f)["image"] for f in frames if '"image"' in f]
-        assert set(probe) == {"id", "probe"} and probe["probe"] is True
+        # Wait for the clipboard task and avoid depending on transient messages.
+        page.evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+        assert not any(isinstance(f, bytes) or '"image"' in f for f in frames), frames
         assert set(images.iterdir()) == before | {path}
     finally:
         socket.remove_listener("framesent", record)
@@ -215,14 +239,14 @@ int main(void) {
         expect(rows).to_contain_text("pasted-two")
     finally:
         page.context.clear_permissions()
-    print("PASS manual Codex placeholder click, toolbar PDF, image paste, explicit Enter and plain Shell fallback")
+    print("PASS manual Codex Ctrl-click placeholder, toolbar PDF, image paste, explicit Enter and plain Shell fallback")
 
 
 def check_dual(page, project_path, tmp):
     project = Path(project_path)
     visible = page.locator("#termScreen .term-surface:not([hidden])")
     rows = visible.locator(".xterm-rows")
-    codex = page.locator("#termTabCodex")
+    codex = page.locator("#termShellTabs [data-cli=codex]")
     shell = page.locator("#termTabShell")
     shells = page.locator("#termTabs [data-kind=shell]")
     tabs = page.locator("#termShellTabs .shell-tab")
@@ -264,31 +288,26 @@ def check_dual(page, project_path, tmp):
         expect(page.locator("#termProbeResult")).to_contain_text(result)
         page.locator("#closeSettings").click()
         page.unroute(endpoint)
-        expect(page.locator("#termCodex")).to_be_disabled()
-        expect(page.locator("#termResume")).to_be_disabled()
+        expect(page.locator("#termCodex,#termResume,#termTabResume,#termTabCodex,#termCodexGroup,#termHistoryMode")).to_have_count(0)
         expect(page.locator("#termShell")).to_be_enabled()
         page.keyboard.press("Control+Alt+c")
+        if page.locator("#codexCenter").is_visible():
+            page.keyboard.press("Escape")
         expect(page.locator("#termStart")).to_be_visible()
         assert not sockets
     with mock_codex(tmp):
         page.locator("#termProbeRetry").click()
-        expect(page.locator("#termCodex")).to_be_enabled(timeout=20000)
-        expect(page.locator("#termResume")).to_be_enabled()
+        expect(page.locator("#termProbeResult")).to_contain_text("可使用 Codex", timeout=20000)
         expect(page.locator("#termStart .term-launch .primary:visible")).to_have_id("termShell")
-        print("PASS missing Codex, SSH errors, disabled shortcuts and live account recheck")
-        page.keyboard.press("Control+Alt+c")
-        expect(rows).to_contain_text("codex-ready", timeout=25000)
-        page.keyboard.press("Control+Alt+c")
-        expect(codex).to_have_attribute("aria-pressed", "true")
+        print("PASS missing Codex, SSH errors, non-launching shortcuts and live account recheck")
+        page.locator("#termShell").click()
+        expect(page.locator("#termState")).to_have_text("已连接", timeout=25000)
+        expect(page.locator("#termPasteImage")).to_have_js_property("hidden", True)
         expect(page.locator("#termScreen .xterm")).to_have_count(1)
         assert len(sockets) == 1
-        shell.click()
-        expect(shell).to_have_attribute("aria-pressed", "true")
-        expect(page.locator("#termState")).to_have_text("已连接", timeout=25000)
-        expect(page.locator("#termScreen .xterm")).to_have_count(2)
         # Ordinary shells must retain xterm's plain text paste, without an upload.
         frames = []
-        sockets[1].on("framesent", lambda frame: frames.append(frame))
+        sockets[0].on("framesent", lambda frame: frames.append(frame))
         visible.locator("textarea").evaluate("""(field, png) => {
             const data = new DataTransfer();
             data.items.add(new File([new Uint8Array(png)], 'sample.png', {type:'image/png'}));
@@ -302,8 +321,18 @@ def check_dual(page, project_path, tmp):
         expect(shells).to_have_count(2)
         expect(second).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#termState")).to_have_text("已连接", timeout=25000)
+        enter("ml=two; echo shell-$ml")
+        expect(rows).to_contain_text("shell-two")
+        page.locator("#termNewShell").click()
+        expect(shells).to_have_count(3)
+        expect(page.locator("#termState")).to_have_text("已连接", timeout=25000)
+        enter('codex -I "$MOCK_FIXTURE"')
+        expect(rows).to_contain_text("codex-ready", timeout=25000)
+        expect(codex).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#termScreen .xterm")).to_have_count(3)
-        enter("ml=two; echo shell-$ml; touch .approval-1")
+        expect(page.locator("#termPasteImage")).to_have_js_property("hidden", False)
+        second.click()
+        enter("touch .approval-1")
         expect(rows).to_contain_text("shell-two")
         expect(rows).not_to_contain_text("shell-one")
         expect(page.locator("#termAlert")).to_contain_text("待确认")
@@ -314,10 +343,10 @@ def check_dual(page, project_path, tmp):
         shell.click()
         expect(rows).to_contain_text("shell-one")
         expect(rows).not_to_contain_text("shell-two")
-        # Wrap both ways without visiting the live Codex session.
-        page.keyboard.press("Control+Alt+ArrowLeft")
-        expect(second).to_have_attribute("aria-pressed", "true")
+        # Relative navigation switches between ordinary Shell slots.
         page.keyboard.press("Control+Alt+ArrowRight")
+        expect(second).to_have_attribute("aria-pressed", "true")
+        page.keyboard.press("Control+Alt+ArrowLeft")
         expect(shell).to_have_attribute("aria-pressed", "true")
 
         rename = page.locator("#termRenameInput")
@@ -352,7 +381,7 @@ def check_dual(page, project_path, tmp):
         check_figure(page, visible, project)
         assert page.evaluate("typeof window.createReviewLayout === 'function'")
         page.once("dialog", lambda d: d.accept())
-        page.locator("#termCloseCodex").click()
+        codex.locator("..").locator(".shell-close").click()
         expect(second).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#termScreen .xterm")).to_have_count(2)
         enter("echo surviving-$ml")
@@ -397,7 +426,7 @@ def check_dual(page, project_path, tmp):
         expect(rows).to_contain_text("surviving-two")
         enter("echo remaining-$ml")
         expect(rows).to_contain_text("remaining-two")
-        check_manual_codex(page, visible, project, sockets[2], enter)
+        check_manual_codex(page, visible, project, sockets[1], enter)
         assert len(sockets) == 4
         close_session(page)
         expect(page.locator("#termStart")).to_be_visible()
@@ -410,7 +439,7 @@ def check_limit(page, tmp):
     shells = page.locator("#termShellTabs [data-kind=shell]")
     screens = page.locator("#termScreen .xterm")
     visible = page.locator("#termScreen .term-surface:not([hidden])")
-    codex = page.locator("#termTabCodex")
+    codex = page.locator("#termShellTabs [data-cli=codex]")
     capacity = page.locator("#termCapacity")
     notice = page.locator("#termLimitNotice")
     sockets = []
@@ -433,20 +462,21 @@ def check_limit(page, tmp):
             expect(page.locator("#termState")).to_have_text("已连接", timeout=25000)
             expect(visible.locator("textarea")).to_be_focused()
         expect(capacity).to_contain_text("5/5")
-        for selector in ("#termNewShell", "#termTabCodex", "#termTabResume"):
-            expect(page.locator(selector)).to_be_disabled()
-        for key in ("c", "t"):
-            page.keyboard.press("Control+Alt+" + key)
-            expect(notice).to_be_visible()
-            expect(screens).to_have_count(5)
-            assert len(sockets) == 5
+        expect(page.locator("#termNewShell")).to_be_disabled()
+        page.keyboard.press("Control+Alt+t")
+        expect(notice).to_be_visible()
+        expect(screens).to_have_count(5)
+        assert len(sockets) == 5
         expect(notice).to_be_hidden()
 
         close_current(4)
-        expect(codex).to_be_enabled()
-        page.keyboard.press("Control+Alt+c")
+        page.keyboard.press("Control+Alt+t")
+        expect(page.locator("#termState")).to_have_text("已连接", timeout=25000)
+        page.keyboard.type('codex -I "$MOCK_FIXTURE"')
+        page.keyboard.press("Enter")
         expect(visible.locator(".xterm-rows")).to_contain_text("codex-ready", timeout=25000)
-        expect(shells).to_have_count(4)
+        expect(codex).to_have_attribute("aria-pressed", "true")
+        expect(shells).to_have_count(5)
         expect(capacity).to_contain_text("5/5")
         expect(page.locator("#termNewShell")).to_be_disabled()
         page.keyboard.press("Control+Alt+1")
@@ -468,7 +498,7 @@ def check_limit(page, tmp):
         page.keyboard.type("echo split-active")
         page.keyboard.press("Enter")
         expect(pane.locator(".xterm-rows")).to_contain_text("split-active")
-        expect(page.locator('.term-surface[data-lane="0"] .xterm-rows')).not_to_contain_text("split-active")
+        expect(page.locator('.term-surface[aria-label="Shell 5"] .xterm-rows')).not_to_contain_text("split-active")
         page.locator("#termSplit").click()
         page.locator('#paneMenu [data-pane-action=rotate]').click()
         expect(page.locator(".pane-divider")).to_have_attribute("aria-orientation", "horizontal")
@@ -484,4 +514,4 @@ def check_limit(page, tmp):
             close_current(remaining)
         expect(page.locator("#termStart")).to_be_visible()
     page.remove_listener("websocket", observe)
-    print("PASS five shared SSH slots, overflow feedback and Ctrl+Alt+C launch or switch")
+    print("PASS five shared SSH slots, overflow feedback and Ctrl+Alt+C focus without launch")

@@ -103,7 +103,11 @@ window.mossLocale = (() => {
   const patterns = [
     [/^放弃 (.+) 中未保存的改动？$/, 'Discard unsaved changes to $1?'],
     [/^关闭 (.+) 将清空本次输出，前台程序可能停止。确定关闭？$/, 'Close $1? This clears its output and may stop the foreground program.'],
-    [/^断开 (.+) 会清空本地输出，此会话将保留在服务器的 tmux 中。要结束会话，请返回 Codex 输入 \/exit。确定断开？$/, 'Disconnect $1? Local output will be cleared. The tmux session will stay on the server. To end it, enter /exit in Codex.'],
+    [/^(.+) 新建 Shell · Ctrl \+ 单击路径预览文件$/, '$1 New Shell · Ctrl-click a path to preview'],
+    [/^粘贴图片到本机 (.+)$/, 'Paste image into local $1'],
+    [/^粘贴图片到远端 (.+)$/, 'Paste image into remote $1'],
+    [/^粘贴图片到 (.+)，并保存在 (.+) 的工作目录 \.mosslab\/images\/ \(Ctrl\+V\)$/, 'Paste image into $1 and save to .mosslab/images/ on $2 (Ctrl+V)'],
+    [/^图片已保存到 (.+)。焦点已离开原输入框，未插入附件。$/, 'Image saved to $1. The prompt lost focus, so the image was not attached.'],
     [/^上移 (.+)$/, 'Move $1 up'], [/^下移 (.+)$/, 'Move $1 down'],
     [/^第 (\d+) 行$/, 'Line $1'], [/^第 (\d+)–(\d+) 行$/, 'Lines $1–$2'],
     [/^(.+) · 只读$/, '$1 · Read only'],
@@ -134,7 +138,7 @@ window.mossLocale = (() => {
 
   const protectedContent = [
     'script','style','svg','canvas','pre','code','[translate=no]','[dir=auto]','[contenteditable]',
-    '.xterm','.term-history','.term-surface','#termRoot','#termPath','#termLabel','#termProgram',
+    '.xterm','.term-surface','#termRoot','#termPath','#termLabel','#termProgram',
     '.session-tab [role=tab]','.session-tab button:first-child','.mt-shortcut','.mt-layout-row [translate=no]','.remote-md','.remote-text','.remote-table','.file-grid',
     '.mt-reader-body','.mt-outline-list','.md-outline','.mt-script-view',
     '.mt-tab-target','.mt-drag-label','.mt-recent','#mtTabs','#mtPath','#mtSessionName',
@@ -203,6 +207,7 @@ window.mossLocale = (() => {
       }
       if (changed) render(doc, observer);
     }
+    if(changed)window.dispatchEvent(new Event("mosslab:language-changed"));
   }
   attach(document);
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('mosslab-ui-language') : null;

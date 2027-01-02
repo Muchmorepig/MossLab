@@ -177,20 +177,15 @@ def check_dock(page, directory, command):
     page.keyboard.press("Control+Alt+j")
     expect(rows).to_be_visible()
     expect(view).to_contain_text("0777")
-    # A structured blocked state survives viewing and is cleared only by
-    # the terminal program itself. It never answers the request for the user.
+    # Arbitrary shell output cannot identify a CLI or announce a fake
+    # approval. The foreground process test in dual_terminal covers real OSC.
     page.keyboard.type(r"printf '\033]7501;state=blocked:app=codex:kind=permission\007'; "
-                       r"read -r answer; printf '\033]7501;state=done:app=codex\007'")
+                       r"printf '\033]7501;state=done:app=codex\007'; echo plain-$((20+7))")
     page.keyboard.press("Enter")
-    expect(page.locator("#termAlert")).to_have_text("待确认")
-    page.locator("#termMinimize").click()
-    expect(page.locator("#termPeekState")).to_have_text("待确认")
-    peek.click()
-    expect(page.locator("#termAlert")).to_be_visible()
-    page.keyboard.type("decline")
-    page.keyboard.press("Enter")
-    expect(page.locator("#termProgram")).to_have_text("Codex · 已完成")
+    expect(rows).to_contain_text("plain-27")
+    expect(page.locator("#termProgram")).to_be_empty()
     expect(page.locator("#termAlert")).to_be_hidden()
+    expect(page.locator("#cliNotices > div")).to_have_count(0)
     expect(page.locator("#termScreen .xterm")).to_have_count(1)
     page.locator("#fileClose").click()
     page.locator("#terminalTab").click()
@@ -215,7 +210,7 @@ def check_scrollback(page, directory):
     expect(page.locator("#termDetails #termRoot")).to_have_text(directory)
     # Test the first Shell, before the tmux history test explicitly opens a file.
     assert not page.evaluate("typeof window.createReviewLayout === 'function'")
-    expect(page.locator("#termPasteImage")).to_be_visible()
+    expect(page.locator("#termPasteImage")).to_have_js_property("hidden", True)
     expect(page.locator(".term-bar .term-identity")).to_have_count(0)
     expect(page.locator("#termCollapse")).to_be_hidden()
     rows = page.locator("#termScreen .xterm-rows")
@@ -403,6 +398,19 @@ def check_scrollback(page, directory):
 WINDOWS_PASTE_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOISuH+DwADrgHJDBBcpAAAAABJRU5ErkJggg=="
 
 
+def paste_windows_fixture(page, *, mixed=False):
+    """Exercise the WebView2 paste event without accessing the system clipboard."""
+    expect(page.locator("#termPasteImage")).to_have_js_property("hidden", mixed)
+    page.locator("#termScreen .term-surface:visible textarea").evaluate("""(el, [png, mixed]) => {
+        el.focus();
+        const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+        const clipboardData = new DataTransfer();
+        clipboardData.items.add(new File([bytes], 'fixture.png', {type:'image/png'}));
+        if (mixed) clipboardData.setData('text/plain', 'SHELL_PASTE');
+        el.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles:true, cancelable:true}));
+    }""", [WINDOWS_PASTE_PNG, mixed])
+
+
 def check_windows_terminal(page, tmp, close_native):
     """Windows WebView2 talks to the local AsyncSSH test peer in windows_tree."""
     from figure_browser import choose_layout
@@ -417,25 +425,40 @@ def check_windows_terminal(page, tmp, close_native):
     page.on("websocket", observe)
     page.locator("#terminalTab").click()
     expect(page.locator("#termStatusBar")).to_be_visible()
-    page.locator("#termCodex").click()
+    expect(page.locator("#termCodex, #termResume, #termTabCodex")).to_have_count(0)
+    page.locator("#termShell").click()
     status = page.locator("#termState")
     expect(status).to_have_text("已连接", timeout=25000)
     rows = page.locator("#termScreen .xterm-rows")
+    expect(rows).to_contain_text("shell-ready")
+    expect(page.locator("#termPasteImage")).to_have_js_property("hidden", True)
+    page.keyboard.type("codex")
+    page.keyboard.press("Enter")
     expect(rows).to_contain_text("codex-ready")
-    expect(page.locator("#termCloseCodex")).to_have_accessible_name("关闭 Codex")
-    def paste_fixture():
-        # Use WebView2's paste event without accessing the Windows clipboard.
-        assert page.locator("#termScreen .term-surface:not([hidden]) textarea").evaluate("""(el, png) => {
-            el.focus();
-            const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
-            const clipboardData = new DataTransfer();
-            clipboardData.items.add(new File([bytes], 'fixture.png', {type: 'image/png'}));
-            return !el.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles:true, cancelable:true}));
-        }""", WINDOWS_PASTE_PNG)
-
-    paste_fixture()
+    expect(page.locator("#termTabShell")).to_have_attribute("data-cli", "codex")
+    expect(page.locator(".shell-close")).to_have_accessible_name("关闭 Shell 1")
+    # Resolve the asynchronous clipboard read only after a replacement Codex
+    # has appeared in this very tab. Neither job should receive the old file.
+    page.evaluate("""() => {
+        const item = {types:['image/png'], getType:()=>new Promise(resolve=>{
+            window.releaseTestImage = () => resolve(new Blob(['stale'], {type:'image/png'}));
+        })};
+        Object.defineProperty(navigator, 'clipboard', {
+            configurable:true, value:{read:async()=>[item]}
+        });
+    }""")
+    try:
+        page.keyboard.press("Control+Shift+v")
+        page.wait_for_function("typeof window.releaseTestImage === 'function'")
+        page.keyboard.type("x")
+        expect(rows).to_contain_text("new-codex-ready")
+        page.evaluate("window.releaseTestImage()")
+        expect(page.locator("#termImageStatus")).to_be_hidden()
+    finally:
+        page.evaluate("() => { delete navigator.clipboard; delete window.releaseTestImage; }")
+    paste_windows_fixture(page)
     expect(rows).to_contain_text("image-pasted", timeout=15000)
-    print("PASS WebView2 image paste and bracketed Codex path over Windows OpenSSH", flush=True)
+    print("PASS WebView2 verified CLI, image paste and targeted insertion over Windows OpenSSH", flush=True)
     opener = page.locator("#termFigure")
     opener.click()
     expect(page.locator("#figurePanel")).to_be_visible()
@@ -527,27 +550,26 @@ def check_windows_terminal(page, tmp, close_native):
         # Exercise the same tab controls and accelerators inside WebView2.
         active = page.locator("#termScreen .term-surface:not([hidden]) .xterm-rows")
         tabs = page.locator(".shell-tab [data-kind=shell]")
-        page.locator("#termTabShell").click()
-        expect(active).to_contain_text("shell-ready", timeout=25000)
-        paste_fixture()
-        expect(active).to_contain_text("shell-paste-ok", timeout=15000)
-        page.keyboard.press("Control+Alt+t")
-        expect(tabs).to_have_count(2)
-        expect(active).to_contain_text("shell-ready", timeout=25000)
-        paste_fixture()
-        expect(active).to_contain_text("shell-paste-ok", timeout=15000)
+        # Keep the finished first tab intact while using two more plain shells.
+        for count in (2, 3):
+            page.keyboard.press("Control+Alt+t")
+            expect(tabs).to_have_count(count)
+            expect(active).to_contain_text("shell-ready", timeout=25000)
+            paste_windows_fixture(page, mixed=True)
+            expect(active).to_contain_text("shell-paste-ok", timeout=15000)
         page.keyboard.press("Control+Alt+ArrowLeft")
-        expect(tabs.first).to_have_attribute("aria-pressed", "true")
-        page.keyboard.press("Control+Alt+2")
+        expect(tabs.nth(1)).to_have_attribute("aria-pressed", "true")
+        page.keyboard.press("Control+Alt+3")
         expect(tabs.last).to_have_attribute("aria-pressed", "true")
-        print("PASS WebView2 Shell image probe, transfer and targeted insert on two tabs", flush=True)
+        print("PASS WebView2 mixed clipboard sends only text to plain Shell tabs", flush=True)
         (tmp/"finish-shells").touch()
-        expect(page.locator(".shell-tab [data-state=closed]")).to_have_count(2, timeout=25000)
-        page.locator(".shell-close").first.click()
+        expect(page.locator(".shell-tab [data-state=closed]")).to_have_count(3, timeout=25000)
+        page.locator(".shell-close").nth(1).click()
+        expect(tabs).to_have_count(2)
+        expect(tabs.last).to_have_accessible_name("Shell 3")
+        expect(tabs.last).to_have_attribute("aria-pressed", "true")
+        page.locator(".shell-close").last.click()
         expect(tabs).to_have_count(1)
-        expect(tabs.first).to_have_accessible_name("Shell 2")
-        expect(tabs.first).to_have_attribute("aria-pressed", "true")
-        page.locator(".shell-close").click()
         expect(rows).to_contain_text("remote-echo-ok")
         print("PASS WebView2 Shell shortcuts and independent close")
     finally:

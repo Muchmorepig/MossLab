@@ -199,8 +199,8 @@
 }
 .mt-top-line > :not(#termInline:empty) {pointer-events:auto}
 #mtWorkspace.mt-unified #mtBody #termLive .term-bar,
-#mtWorkspace.mt-unified #mtTreeTools,#mtWorkspace .mt-top-line #termTabResume,
-#mtWorkspace .mt-idle :is(#termShellTabs,#termCodexGroup,#termNewShell,#termCollapse,#termAlert),
+#mtWorkspace.mt-unified #mtTreeTools,
+#mtWorkspace .mt-idle :is(#termShellTabs,#termNewShell,#termCollapse,#termAlert),
 #mtWorkspace.mt-unified:has(.mt-top-line.mt-idle) #termSessions,
 #mtWorkspace.mt-unified.mt-zen .mt-top-line,
 #mtWorkspace.mt-unified:not(.mt-zen) #mtSessionName {display:none!important}
@@ -272,13 +272,6 @@
   #mtWorkspace .mt-top-line :is(.tab-close,.mt-tab-x) {opacity:1}
 }
 
-/* Codex launches from the rail. Running sessions stay in the shared tab strip. */
-#mtWorkspace.mt-unified .mt-top-line #termTabs #termCodexGroup:not(:has([data-kind])) {display:none!important}
-#mtRail #mtCodex {position:relative}
-#mtRail #mtCodex.mt-codex-live::after {
-  content:"";position:absolute;right:3px;top:3px;width:6px;height:6px;
-  border-radius:50%;background:var(--ml-success,var(--ml-accent))
-}
 #mtWorkspace.mt-reading :is(#mtRail,#mtGrip,#mtShade,#projectFiles) {display:none!important}
 #mtWorkspace.mt-reading:not(.mt-inside) {--mt-directory-size:clamp(194px,18vw,250px)}
 .mt-deck .mt-folded-empty:not([hidden]) {

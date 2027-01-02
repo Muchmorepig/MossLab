@@ -23,7 +23,7 @@ test('only paths inside the project resolve, with literal UTF-8 component names'
 
 // A physical xterm row is made of cells, including zero-width continuation
 // cells and empty cells used for padding before a wrapped wide character.
-function terminal(rows, cols=100, codex=false, wrapped=true) {
+function terminal(rows, cols=100, tracking=false, wrapped=true) {
   const lines = rows.map((row, i) => {
     const cells = [];
     for (const ch of row) {
@@ -38,8 +38,32 @@ function terminal(rows, cols=100, codex=false, wrapped=true) {
   const opened = [];
   const disposable = {dispose() {provider=null;}};
   const term = {cols,rows:rows.length,buffer:{active:{viewportY:0,getLine:i=>lines[i]}}, registerLinkProvider(p){provider=p;return disposable;}};
-  assert.equal(register(term, root, (path,line,endLine)=>opened.push(line?[path,line,endLine]:path),codex),disposable);
-  return {term,opened, links(y=1){
+  const handlers={}, state={visit:1,hover:null,selected:false};
+  const surface={
+    addEventListener(type,listener,capture){assert.equal(capture,true);handlers[type]=listener;},
+    removeEventListener(type,listener){assert.equal(handlers[type],listener);delete handlers[type];},
+    closest:()=>({getBoundingClientRect:()=>({left:0,top:0,width:term.cols*8,height:term.rows*16})})
+  };
+  term.hasSelection=()=>state.selected;
+  term.modes={mouseTrackingMode:tracking?'any':'none'};
+  const binding=register(term,root,{
+    surface,visit:()=>state.visit,osc:()=>state.hover,
+    open:(path,line,endLine)=>opened.push(line?[path,line,endLine]:path)
+  });
+  const mouse=(event,x,y,keys={})=>{
+    const e={button:0,clientX:x*8-4,clientY:(y-term.buffer.active.viewportY)*16-8,target:surface,
+      preventDefault(){this.prevented=true;},stopPropagation(){this.stopped=true;},...keys};
+    handlers[event]?.(e);
+    return !!(e.prevented && e.stopped);
+  };
+  const click=(link,keys={})=>{
+    const {x,y}=link.range.start;
+    const down=mouse('mousedown',x,y,keys);
+    const up=mouse('mouseup',x,y,keys);
+    link.activate(keys); // redundant xterm activation must not repeat the open
+    return down && up;
+  };
+  return {term,opened,state,mouse,click,binding, links(y=1){
     let links;
     provider.provideLinks(y, result=>{ links = Array.from(result); });
     return links;
@@ -70,7 +94,7 @@ test('the Codex split pane binds both heading and filename to the displayed dire
 
 test('the native provider and mouse tracking agree and discard stale placeholders',()=>{
   const block=[heading,'','图1.PDF','in '+root+'/结果/'];
-  const {term,links,opened}=terminal(['old',...block,'next'],100,true,false);
+  const {term,links,opened,click}=terminal(['old',...block,'next'],100,true,false);
   const buffer=term.buffer.active;
   buffer.viewportY=1;
   term.rows=4;
@@ -79,12 +103,15 @@ test('the native provider and mouse tracking agree and discard stale placeholder
   assert.equal(placeholder(term,root).path,'结果/图1.PDF');
   buffer.getLine=original;
   const [title]=links(2), [file]=links(4);
-  title.activate({});
-  file.activate({});
+  assert.equal(click(title),false);
+  assert.equal(click(file),false);
+  assert.deepEqual(opened,[]);
+  assert.equal(click(title,{ctrlKey:true}),true);
+  assert.equal(click(file,{ctrlKey:true}),true);
   assert.deepEqual(opened,['结果/图1.PDF','结果/图1.PDF']);
   assert.equal(atCell(term,root,2,4).path,'结果/图1.PDF');
   buffer.viewportY=2;
-  file.activate({});
+  click(file,{ctrlKey:true});
   assert.equal(opened.length,2);
   assert.equal(placeholder(term,root),null);
   assert.equal(atCell(term,root,1,4),null);
@@ -136,12 +163,12 @@ test('cell lookups preserve anchored logical links and reject invalid click loca
 });
 
 test('Markdown, quoted filenames, CJK punctuation and explicit Ctrl+click', () => {
-  const {links,opened} = terminal(['已生成：`图 1.pdf`、[图](./plots/A.png) 和 “图 B.jpg”。']);
+  const {links,opened,click} = terminal(['已生成：`图 1.pdf`、[图](./plots/A.png) 和 “图 B.jpg”。']);
   const found = links();
   assert.deepEqual(found.map(l=>l.text),['图 1.pdf','./plots/A.png','图 B.jpg']);
-  for (const link of found) link.activate({ctrlKey:false});
+  for (const link of found) click(link,{ctrlKey:false});
   assert.deepEqual(opened,[]);
-  for (const link of found) link.activate({ctrlKey:true});
+  for (const link of found) click(link,{ctrlKey:true});
   assert.deepEqual(opened,['图 1.pdf','plots/A.png','图 B.jpg']);
 });
 
@@ -159,7 +186,7 @@ test('link ranges target just the destination, including parentheses and spaces'
 });
 
 test('wrapped CJK paths use inclusive, 1-based xterm cells, not JS offsets', () => {
-  const {links,opened} = terminal(['图: /data/', '实验/图😀.', 'pdf。'],10);
+  const {links,opened,click} = terminal(['图: /data/', '实验/图😀.', 'pdf。'],10);
   for (let i=1;i<=3;i++) {
     const [link] = links(i);
     assert.equal(link.text,'/data/实验/图😀.pdf');
@@ -167,7 +194,7 @@ test('wrapped CJK paths use inclusive, 1-based xterm cells, not JS offsets', () 
     assert.equal(link.range.start.y,1);
     assert.equal(link.range.end.x,3);
     assert.equal(link.range.end.y,3);
-    link.activate({ctrlKey:true});
+    click(link,{ctrlKey:true});
   }
   assert.deepEqual(opened,Array(3).fill('图😀.pdf'));
 });
@@ -180,11 +207,16 @@ test('explicit file links stay bound to the current SSH root',()=>{
     'file:///data/实验/%zz.pdf','file:///data/实验/.hidden/a.pdf']) assert.equal(fromFileUri(url,root),null);
 });
 
-test('Codex opens file and line references on a single click in prose',()=>{
-  const {links,opened}=terminal(['第 241–247 行 (Results_academic_humanizer.md#L241)，(Results.md#L199) 和 (figures/22_Fig5d_RNA_ATAC_TOGCN_by_day.pdf)。'],160,true);
+test('Codex uses the same Ctrl + primary click for file and line references',()=>{
+  const {links,opened,click}=terminal(['第 241–247 行 (Results_academic_humanizer.md#L241)，(Results.md#L199) 和 (figures/22_Fig5d_RNA_ATAC_TOGCN_by_day.pdf)。'],160,true);
   const found=links();
   assert.deepEqual(found.map(l=>l.text),['Results_academic_humanizer.md#L241','Results.md#L199','figures/22_Fig5d_RNA_ATAC_TOGCN_by_day.pdf']);
-  for (const link of found) link.activate({});
+  for (const link of found) {
+    assert.equal(click(link),false);
+    assert.equal(click(link,{metaKey:true}),false);
+  }
+  assert.deepEqual(opened,[]);
+  for (const link of found) assert.equal(click(link,{ctrlKey:true}),true);
   assert.deepEqual(opened,[['Results_academic_humanizer.md',241,null],['Results.md',199,null],'figures/22_Fig5d_RNA_ATAC_TOGCN_by_day.pdf']);
   assert.equal(resolve('Results.md',root),null);
 });
@@ -199,9 +231,9 @@ test('history, wrapped terminals and OSC 8 understand the same source anchors',(
   ]);
   const hit=fromFileUri('file:///data/实验/草图%20A.md#L241-L247',root);
   assert.deepEqual([hit.path,hit.line,hit.endLine],['草图 A.md',241,247]);
-  const {links,opened}=terminal(['> notes.md','#L241-L247'],10,true);
+  const {links,opened,click}=terminal(['> notes.md','#L241-L247'],10,true);
   assert.equal(links(2)[0].range.start.x,3);
-  links(2)[0].activate({});
+  click(links(2)[0],{ctrlKey:true});
   assert.deepEqual(opened,[['notes.md',241,247]]);
 });
 
@@ -312,4 +344,138 @@ test('history can render a Markdown label while the terminal retains the precise
     assert.ok(from<hit.offset && hit.offset+hit.text.length<to);
   }
   assert.deepEqual(hits.map(h=>[h.path,h.line,h.endLine]),[['稿件/结果 A(v2).md',3,5],['figures/a.pdf',null,null]]);
+});
+
+test('plain and mouse-tracking terminals consume only deliberate Ctrl + primary clicks',()=>{
+  const ctrl={ctrlKey:true};
+  for (const tracking of [false,true]) {
+    const {opened,links,click,state,mouse,binding}=terminal(['review.pdf'],80,tracking);
+    const [link]=links();
+    for (const keys of [{},{metaKey:true},{...ctrl,button:1},{...ctrl,button:2},
+        {...ctrl,detail:2},{...ctrl,altKey:true},{...ctrl,shiftKey:true},{...ctrl,metaKey:true}])
+      assert.equal(click(link,keys),false);
+    state.selected=true;
+    assert.equal(click(link,ctrl),false);
+    state.selected=false;
+    assert.equal(mouse('mousedown',30,1,ctrl),false);
+    mouse('mouseup',1,1,ctrl);
+    mouse('mousedown',1,1,{});
+    mouse('mouseup',1,1,ctrl);
+    assert.equal(mouse('mousedown',1,1,ctrl),true);
+    assert.equal(mouse('mouseup',1,1,{}),true);
+    mouse('mousedown',1,1,ctrl);
+    mouse('mousemove',5,1,ctrl);
+    mouse('mouseup',1,1,ctrl);
+    mouse('mousedown',1,1,ctrl);
+    state.visit++;
+    mouse('mouseup',1,1,ctrl);
+    mouse('mousedown',1,1,ctrl);
+    mouse('pointercancel',1,1);
+    mouse('mouseup',1,1,ctrl);
+    assert.deepEqual(opened,[]);
+    assert.equal(click(link,ctrl),true);
+    assert.deepEqual(opened,['review.pdf']);
+    binding.dispose();
+    assert.equal(click(link,ctrl),false);
+  }
+});
+
+test('OSC 8 checks the bound absolute destination and rejects stale or deceptive links',()=>{
+  const ctrl={ctrlKey:true};
+  const {links,click,mouse,state,opened}=terminal(['label.pdf']);
+  const [label]=links();
+  const uri='file:///data/实验/actual.R#L10-L13';
+  for (const invalid of ['file:///elsewhere.pdf', 'https://host/label.pdf']) {
+    state.hover={uri:invalid,range:label.range};
+    assert.equal(click(label,ctrl),false);
+  }
+  state.hover={uri,range:label.range};
+  click(label);
+  click(label,{metaKey:true});
+  mouse('mousedown',1,1,ctrl);
+  state.hover=null;
+  mouse('mouseup',1,1,ctrl);
+  assert.deepEqual(opened,[]);
+  state.hover={uri,range:label.range};
+  assert.equal(click(label,ctrl),true);
+  assert.deepEqual(opened,[['actual.R',10,13]]);
+});
+
+function reported(rows,tracking=false) {
+  const fixture=terminal(rows,120,tracking,false);
+  const {term,binding}=fixture, markers=[];
+  const normal=term.buffer.normal=term.buffer.active;
+  Object.assign(normal,{type:'normal',baseY:0,cursorY:0,cursorX:0});
+  term.registerMarker=()=>{
+    const b=term.buffer.active;
+    const marker={line:b.baseY+b.cursorY,isDisposed:false,
+      onDispose(f){ this.release=f; },
+      dispose(){ this.line=-1; this.isDisposed=true; this.release(); }};
+    markers.push(marker);
+    return marker;
+  };
+  function report(y,cwd,column=0) {
+    Object.assign(term.buffer.active,{cursorY:y-1,cursorX:column});
+    binding.recordDirectory(cwd);
+  }
+  return {...fixture,markers,normal,report};
+}
+
+test('Ctrl+click resolves each relative reference at its original OSC 7 directory',()=>{
+  const ctrl={ctrlKey:true};
+  const {report,links,click,opened,binding,markers}=reported([
+    'before.md', 'run.py:11', '[读图](./图%20A.pdf) data.xlsx', 'old.md new.md', 'run.py:11'
+  ],true);
+  report(2,root+'/子 目录/');
+  for (let i=0;i<100;i++) report(3,root+'/子 目录/');
+  report(4,root+'/after',7);
+  assert.equal(markers.length,2);
+  for (let y=1;y<=5;y++) for (const link of links(y)) {
+    assert.equal(click(link),false);
+    assert.equal(click(link,ctrl),true);
+  }
+  assert.deepEqual(opened,['before.md',['子 目录/run.py',11,null],'子 目录/图 A.pdf','子 目录/data.xlsx',
+                           '子 目录/old.md','after/new.md',['after/run.py',11,null]]);
+  binding.dispose();
+  assert.ok(markers.every(m=>m.isDisposed));
+});
+
+test('directory markers follow reflow and trimming, without leaking between xterm buffers',()=>{
+  const ctrl={ctrlKey:true};
+  const {term,report,normal,links,click,opened,markers}=reported(['x.md','x.md','x.md','x.md','x.md']);
+  report(1,root+'/first');
+  report(3,root+'/second');
+  markers[1].line=3;
+  click(links(3)[0],ctrl);
+  click(links(4)[0],ctrl);
+  normal.baseY=1;
+  markers[0].dispose();
+  markers[1].line--;
+  click(links(1)[0],ctrl);
+  click(links(3)[0],ctrl);
+  term.buffer.active={...normal,type:'alternate',baseY:0};
+  click(links(1)[0],ctrl);
+  report(1,root+'/tui');
+  click(links(1)[0],ctrl);
+  term.buffer.active=normal;
+  click(links(1)[0],ctrl);
+  assert.deepEqual(opened,['first/x.md','second/x.md','first/x.md','second/x.md',
+                           'second/x.md','tui/x.md','first/x.md']);
+});
+
+test('out-of-workspace reports cannot rebase relative links or alter absolute and OSC 8 targets',()=>{
+  for (const cwd of ['/elsewhere',root+'-other',root+'/.ssh',root+'/bad/..',null]) {
+    const {report,links,click,opened,state}=reported([
+      'secret.md', root+'/absolute.pdf', 'file://'+root+'/file.md', '../test.md'
+    ]);
+    report(1,cwd);
+    assert.deepEqual(links(1),[]);
+    assert.deepEqual(links(4),[]);
+    click(links(2)[0],{ctrlKey:true});
+    click(links(3)[0],{ctrlKey:true});
+    const label={range:{start:{x:1,y:1},end:{x:9,y:1}},activate(){}};
+    state.hover={uri:'file://'+root+'/target.md#L3',range:label.range};
+    click(label,{ctrlKey:true});
+    assert.deepEqual(opened,['absolute.pdf','file.md',['target.md',3,null]]);
+  }
 });

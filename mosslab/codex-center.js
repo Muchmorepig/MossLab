@@ -13,14 +13,13 @@
     <div class="cc-top">
       <div class="cc-identity">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="15" height="14" rx="2"/><path d="m7 10 3 3-3 3m5 0h2M7 3h12a2 2 0 0 1 2 2v11"/></svg>
-        <div><h2 id="centerHeading">Codex 会话中心</h2><div id="centerTarget"></div></div>
+        <div><h2 id="centerHeading">会话中心</h2><div id="centerTarget"></div></div>
       </div>
       <button id="centerRefresh" title="刷新会话与占用信息">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg>刷新
       </button>
-      <button id="centerManaged" type="button" disabled>新建托管</button>
       <button id="centerNew" class="primary">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>新建 Codex
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>新建 Shell
       </button>
       <button id="centerClose" aria-label="关闭会话中心" title="关闭 (Esc)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
@@ -76,7 +75,7 @@
   document.body.append(dialog);
   const live=$('centerLive'), historyList=$('centerHistory'), status=$('centerStatus');
   const rename=$('centerRename'), alias=$('centerName'), filter=$('centerFilter');
-  const fresh=$('centerNew'), managed=$('centerManaged'), refresh=$('centerRefresh'), locked=$('centerLocked');
+  const fresh=$('centerNew'), refresh=$('centerRefresh'), locked=$('centerLocked');
   const tools=$('centerTools'), display=$('ccDisplay'), tabs=$('ccTabs'), draft=$('ccDraft');
   const handoffNote=$('centerHandoff'), message=$('ccMessage');
   const states={idle:'空闲',running:'运行中',approval:'待审批',input:'等待回答',
@@ -102,6 +101,19 @@
     if(!response.ok)throw Error(body.error||'读取会话失败。');
     return body;
   }
+  const reader=window.mossConversationReader({
+    dialog,request,valid,
+    primary(thread) {
+      const snapshot=api().snapshot();
+      return historyAction(thread,snapshot,reason(snapshot));
+    },
+    back(thread,scroll){
+      $('centerScroll').scrollTop=scroll;
+      const row=[...historyList.children].find(item=>item.dataset.thread===thread.id);
+      (row?.querySelector('[data-action=read]') || filter).focus({preventScroll:true});
+    },
+    close(){if(canLeave())dialog.close()}
+  });
   // Queue label updates so an earlier save cannot overwrite a later rename.
   window.addEventListener('mosslab:codex-renamed',({detail})=>{
     const target=binding, seq=++version;
@@ -134,7 +146,7 @@
     if(s.blocked)return $('termProbeStatus').textContent || '暂时无法启动 Codex，请先检测。';
     if(s.full)return '终端标签已满。请先关闭一个不再使用的标签。';
     if(scan)return '正在检查服务器上的会话…';
-    if(freeLane(s)==null)return '5 个位置均已使用。可接回已有会话，或在其中输入 /exit 结束。';
+    if(freeLane(s)==null)return '5 个位置均已使用。可接回已有会话，或退出不再需要的 Shell。';
     return '';
   }
   function button(text,action,fn,why='',title='') {
@@ -144,11 +156,11 @@
     b.onclick=()=>{if(valid(binding))fn()};
     return b;
   }
-  function go(lane,mode='codex',thread=null,intent='new',useManaged=false) {
+  function go(lane,mode,thread=null,intent='new',useManaged=false,instance=null) {
     const target=binding;
     if(!valid(target)||lane==null||!canLeave())return;
     dialog.close();
-    api().launch(lane,mode,thread,intent,useManaged).then(ok=>{
+    api().launch(lane,mode,thread,intent,useManaged,instance).then(ok=>{
       if(!ok && valid(target) && !dialog.ownerDocument.querySelector('dialog:modal'))open();
     });
   }
@@ -158,10 +170,11 @@
   }
   function attach(lane,s) {
     const item=s.items.find(x=>x.lane===lane);
-    const why=s.blocked?'请检查 Codex 是否可用':s.full&&!item?'请先关闭一个标签':'';
+    const pane=paneAt(lane);
+    const why=!pane?.instance?'请刷新后再接回':s.full&&!item?'请先关闭一个标签':'';
     return button('接回','attach',()=>{
       if(item?.ended && !dialog.ownerDocument.defaultView.confirm('接回时会清空该标签的旧输出。继续？'))return;
-      go(lane,'codex',null,'attach');
+      go(lane,pane.shell?'shell':'codex',null,'attach',false,pane.instance);
     },why,'重新连接仍在服务器上运行的 tmux 会话');
   }
   function when(seconds) {
@@ -218,6 +231,7 @@
     $('ccTitle').textContent=$('ccSummary').textContent=message.textContent='';
   }
   function clearTasks(){
+    reader.dismiss();
     clearTimeout(nextCollection);
     collection?.abort();collection=null;
     statuses.clear();closeTools();
@@ -462,10 +476,11 @@
       const sameNumber=local.get(lane), pane=panes.get(lane);
       // A regular, non-persistent CLI can occupy the same number locally as
       // a detached tmux pane. Never put one process's controls on the other.
-      const separate=!!(pane && sameNumber && !sameNumber.persistent);
+      const separate=!!(pane && sameNumber && (!sameNumber.persistent || (sameNumber.instance && pane.instance!==sameNumber.instance)));
       const item=separate?null:sameNumber;
       const other=pane&&(!item||item.ended);
-      const name=api().name(lane);
+      const shell=pane?.shell||item?.shell;
+      const name=shell ? item?.name || 'Shell '+(lane+1) : api().name(lane);
       if(separate){
         const {row,actions}=line(name+' · 普通连接',sameNumber.active?'当前标签':'本机标签',
           sameNumber.state||'正在连接',sameNumber.attention?'warn':'');
@@ -477,7 +492,7 @@
       }
       const writer=data?.history.find(h=>h.locked && h.lane===lane);
       const managedState=statuses.get(lane);
-      const meta=[lane===0?'主会话':'Codex '+(lane+1), pane?.managed?'托管':pane||item?.persistent?'tmux':'普通连接',
+      const meta=[lane===0?'主会话':'会话 '+(lane+1),item?.cli, pane?.managed?'托管':pane||item?.persistent?'tmux':'普通连接',
         managedState?.count!=null?'排队 '+managedState.count+' 条':'',
         writer?.title || (pane?when(pane.created):''),item?.active?'当前标签':''].filter(Boolean);
       const state=states[managedState?.state] || (other?(pane.attached?'其他窗口已连接':'后台保留'):item?.state||'正在连接');
@@ -485,7 +500,7 @@
         managedState?.state==='failed'?'cc-error':managedState?.state==='unknown'||item?.ended&&!other?'':'live');
       const pending=managedState?.state==='approval'||item?.state==='待确认';
       const phone=data?.wechat&&pane?.wechat;
-      const route=phone&&!pane.attached?'符合条件的新审批 · 微信':pending||phone?'审批 · Codex 终端':'';
+      const route=phone&&!pane.attached?'微信审批已配置 · 仅限已接入的 Codex':pending||item?.wechat?'审批 · Codex 终端':'';
       if(route)row.querySelector('.cc-copy').append(node('small',route,'cc-route'));
       row.dataset.lane=lane;
       if(item?.active)row.classList.add('cc-current');
@@ -506,17 +521,27 @@
             pending?'先在终端处理当前审批，再交给微信。':blocked,'脱离此会话后，确认后续符合条件的审批可转到微信'));
         }
       }
-      actions.append(button('重命名','rename',()=>startRename(lane)));
+      if(!shell)actions.append(button('重命名','rename',()=>startRename(lane)));
       if(item)actions.append(button(item.ready&&item.persistent?'断开':'关闭','close',()=>{
         if(!canLeave())return;
         dialog.close();api().close(lane);
       }));
       content.append(row);
     }
-    if(!lanes.length)content.append(node('p',scan?'正在查找可接回的会话…':'暂无打开的会话。可新建 Codex 或继续下方的课题对话。','cc-empty'));
+    if(!lanes.length)content.append(node('p',scan?'正在查找可接回的会话…':'暂无打开的会话。可新建 Shell 或继续下方的课题对话。','cc-empty'));
     live.replaceChildren(content);
     if(refocus)live.querySelector('[data-lane="'+selectedLane+'"] [data-action="'+refocus+'"]')?.focus({preventScroll:true});
     $('centerCount').textContent='终端标签（含 Shell） '+s.total+' / '+s.max;
+  }
+  function historyAction(h,s,why){
+    const local=s.items.find(x=>x.lane===h.lane&&!x.ended);
+    const pane=data.lanes.find(x=>x.lane===h.lane);
+    if(h.locked&&local&&pane&&!local.persistent)
+      return button('核对会话','conflict',()=>{},'该编号对应多个连接，请在上方分别核对。');
+    if(h.locked&&local)return button('切换','focus',()=>focus(local.lane));
+    if(h.locked&&pane)return attach(pane.lane,s);
+    return button('继续','resume',()=>go(freeLane(api().snapshot()),'resume',h.id),
+      h.locked?'该对话正在其他进程中打开':why,'在独立终端中继续这条对话');
   }
   function renderHistory(s,why) {
     const query=filter.value.trim().toLowerCase(), rows=data?.history||[];
@@ -532,20 +557,17 @@
     for(const h of rows){
       if(onlyLocked&&!h.locked)continue;
       if(query && ![h.title,h.owner,h.id,h.pid].join(' ').toLowerCase().includes(query))continue;
-      const local=s.items.find(x=>x.lane===h.lane&&!x.ended);
-      const pane=data.lanes.find(x=>x.lane===h.lane);
       const owner=h.locked?[h.owner||'未知进程',h.pid?'PID '+h.pid:''].filter(Boolean).join(' · '):'';
       const meta=[owner,when(h.updated),h.id.slice(-8)].filter(Boolean).join(' · ');
       const text=h.locked?'占用中':h.locked===false?'未见占用':'占用未知';
       const {row,actions}=line(h.title||'未命名对话',meta,text,h.locked?'warn':'');
       row.dataset.thread=h.id;row.dataset.locked=String(h.locked??'unknown');
       row.querySelector('small').title=meta+' · '+h.id;
-      if(h.locked&&local&&pane&&!local.persistent)
-        actions.append(button('核对会话','conflict',()=>{},'该编号对应多个连接，请在上方分别核对。'));
-      else if(h.locked&&local)actions.append(button('切换','focus',()=>focus(local.lane)));
-      else if(h.locked&&pane)actions.append(attach(pane.lane,s));
-      else actions.append(button('继续','resume',()=>go(freeLane(api().snapshot()),'resume',h.id),
-          h.locked?'该对话正在其他进程中打开':why,'在独立终端中继续这条对话'));
+      row.querySelector('strong').setAttribute('translate','no');
+      actions.append(button('阅读','read',()=>{
+        if(scan||detail?.writing||handoff||!data?.history.includes(h))return;
+        reader.open(binding,h,$('centerScroll').scrollTop);
+      },scan||detail?.writing||handoff?'请稍候':''),historyAction(h,s,why));
       if(data.tmux&&!h.locked)actions.append(button('托管继续','managedResume',
         ()=>go(freeLane(api().snapshot()),'resume',h.id,'new',true),why,'在新的托管会话中继续这条对话'));
       actions.append(button('分支','fork',()=>go(freeLane(api().snapshot()),'fork',h.id),why,'从现有记录创建新对话，后续消息独立保存'));
@@ -559,9 +581,8 @@
   function render() {
     if(!dialog.open||!valid(binding))return;
     const s=api().snapshot(), why=reason(s);
-    fresh.disabled=!!why;fresh.title=why||'使用下一个空闲位置打开独立的 Codex';
-    managed.disabled=!!why||!data?.tmux;
-    managed.title=why||(!data?.tmux?'请在 SSH 服务器上安装 tmux 后刷新。':'用 tmux 保持 Codex，启用任务队列与运行详情');
+    fresh.disabled=s.full||!!(handoff||detail?.writing);
+    fresh.title=fresh.disabled?'请先完成当前操作或关闭一个标签':'在当前工作目录新建 Shell';
     refresh.disabled=!!(scan||handoff||detail?.writing);
     $('centerScroll').setAttribute('aria-busy',String(!!scan));
     status.textContent=[error,saveError,why,data&&!data.tmux?'服务器未检测到 tmux，可继续使用原生 Codex。':'',
@@ -569,6 +590,7 @@
     status.classList.toggle('cc-error',!!(error||saveError));
     renderLive(s);
     renderHistory(s,why);
+    reader.updatePrimary();
   }
   async function inspect() {
     if(detail?.writing||handoff)return;
@@ -612,7 +634,8 @@
     inspect();filter.focus({preventScroll:true});
   }
   dialog.oncancel=e=>{
-    if(edit!=null){e.preventDefault();endRename()}
+    if(reader.active){e.preventDefault();reader.back()}
+    else if(edit!=null){e.preventDefault();endRename()}
     else if(!canLeave())e.preventDefault();
   };
   dialog.onclose=()=>{
@@ -624,8 +647,11 @@
   };
   $('centerClose').onclick=()=>{if(canLeave())dialog.close()};
   refresh.onclick=inspect;
-  fresh.onclick=()=>go(freeLane(api().snapshot()));
-  managed.onclick=()=>go(freeLane(api().snapshot()),'codex',null,'new',true);
+  fresh.onclick=()=>{
+    if(!valid(binding)||!canLeave())return;
+    dialog.close();
+    api().newShell();
+  };
   locked.onclick=()=>{onlyLocked=!onlyLocked;render()};
   filter.oninput=render;
   $('termCenterStart').onclick=$('termCenter').onclick=open;

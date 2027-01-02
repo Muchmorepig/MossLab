@@ -158,3 +158,13 @@ test('native transfer results return to the originating workspace after switchin
   assert.deepEqual(received,[[ticket,{done:true}]]);
   api.unmount();
 });
+
+test('a saved legacy rail order cannot restore a separate Codex launcher',()=>{
+  const {api,$}=setup();
+  api.applyDisplay({tools:['codex','sessions','files'],hiddenTools:['codex']});
+  const tools=$('mtRail').children.map(t=>t.dataset.tool);
+  assert.deepEqual(tools.slice(0,2),['sessions','files']);
+  assert.equal(tools.includes('codex'),false);
+  assert.equal($('mtSessions').hidden,false);
+  api.unmount();
+});

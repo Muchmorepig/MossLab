@@ -1030,9 +1030,7 @@
     </div>
     <div class="term-launch">
       <button class="primary" id="termShell" title="新建 Shell (Ctrl+Alt+T)" aria-keyshortcuts="Control+Alt+T">打开 Shell</button>
-      <button id="termCodex" title="启动 Codex (Ctrl+Alt+C)" aria-keyshortcuts="Control+Alt+C">启动 Codex</button>
-      <button id="termResume" title="从远端 Codex 的会话列表中选择">继续会话</button>
-      <button id="termCenterStart" type="button" hidden title="Codex 会话中心 (Ctrl+Alt+M)" aria-keyshortcuts="Control+Alt+M" aria-haspopup="dialog" aria-controls="codexCenter">会话中心</button>
+      <button id="termCenterStart" type="button" hidden title="会话中心 (Ctrl+Alt+M)" aria-keyshortcuts="Control+Alt+M" aria-haspopup="dialog" aria-controls="codexCenter">会话中心</button>
       <button id="terminalShareContext" type="button" aria-haspopup="dialog" aria-controls="contextShare" title="选择个人记忆和当前课题资料">共享上下文</button>
       <button id="termBind" class="primary" hidden>关联服务器目录</button>
     </div>
@@ -1057,12 +1055,6 @@
     <div class="term-bar">
       <div id="termTabs" role="group" aria-label="SSH 会话">
         <div id="termShellTabs"></div>
-        <div id="termCodexGroup" class="session-tab">
-          <button id="termTabCodex" type="button" aria-pressed="false">Codex</button>
-        </div>
-        <button id="termTabResume" type="button" title="继续远端 Codex 会话" aria-label="继续远端 Codex 会话">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></svg>
-        </button>
         <button id="termNewShell" type="button" title="新建 Shell (Ctrl+Alt+T)" aria-label="新建 Shell" aria-keyshortcuts="Control+Alt+T">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         </button>
@@ -1076,17 +1068,17 @@
       <button id="termPin" aria-pressed="false" aria-label="固定终端" title="固定终端，切换工作区时保持展开" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v3l-1 1v4l3 3v1H6v-1l3-3V7L8 6ZM12 15v6"/></svg><span>固定</span>
       </button>
-      <button id="termCenter" type="button" hidden title="Codex 会话中心 (Ctrl+Alt+M)" aria-label="Codex 会话中心" aria-keyshortcuts="Control+Alt+M" aria-haspopup="dialog" aria-controls="codexCenter">
+      <button id="termCenter" type="button" hidden title="会话中心 (Ctrl+Alt+M)" aria-label="会话中心" aria-keyshortcuts="Control+Alt+M" aria-haspopup="dialog" aria-controls="codexCenter">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="15" height="14" rx="2"/><path d="m7 10 3 3-3 3m5 0h2M7 3h12a2 2 0 0 1 2 2v11"/></svg>
       </button>
       <button id="termSplit" type="button" aria-label="终端分屏" aria-haspopup="dialog" aria-controls="paneMenu" aria-expanded="false" title="终端分屏">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg><span>分屏</span>
       </button>
       <div id="paneMenu" popover="auto" role="dialog" aria-label="终端分屏"></div>
-      <button id="termFigure" type="button" title="文件预览 · Ctrl + 单击路径，或单击 Codex 中无法预览的文件名" aria-label="文件预览" aria-expanded="false" aria-controls="figurePanel">
+      <button id="termFigure" type="button" title="文件预览 · Ctrl + 单击路径" aria-label="文件预览" aria-expanded="false" aria-controls="figurePanel">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v16m3-4 3-4 2 2 2-4"/></svg>
       </button>
-      <button id="termPasteImage" type="button" title="粘贴图片到远端 Codex (Ctrl+V)" aria-label="粘贴图片到远端 Codex" aria-keyshortcuts="Control+V" hidden>
+      <button id="termPasteImage" type="button" title="粘贴图片到前台 CLI (Ctrl+V)" aria-label="粘贴图片到前台 CLI" aria-keyshortcuts="Control+V" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m3 18 5-5 4 4 5-6 4 5"/></svg>
       </button>
       <button id="termFocusShortcuts" hidden type="button" class="shortcut-trigger" title="查看快捷键 (Ctrl+Shift+/)" aria-label="查看快捷键" aria-keyshortcuts="Control+Shift+/" aria-haspopup="dialog" aria-controls="shortcutDialog">
@@ -1106,7 +1098,6 @@
     <div class="term-stage">
       <div id="termScreen"></div>
       <div id="termImageStatus" role="status" hidden></div>
-      <button id="termHistoryMode" type="button" hidden>查看原文</button>
       <button id="termLatest" hidden>↓ 回到最新</button>
     </div>
     <div id="figureDivider" role="separator" aria-label="调整文件预览大小" aria-controls="figurePanel" aria-orientation="vertical" tabindex="0" title="拖动或按方向键调整大小，双击复原" hidden></div>
@@ -1243,29 +1234,33 @@
   </div>
   <div class="mobile-options">
     <label for="mobilePersistent">
-      <span>用 tmux 保持 Codex 会话<small>断线后继续运行，重连可接回。输入 <code>/exit</code> 结束会话。</small></span>
+      <span>用 tmux 保持 Shell 会话<small>仅影响新建的 Shell。断线后从会话中心接回。退出 Codex 后输入 <code>exit</code> 结束 Shell。</small></span>
       <input id="mobilePersistent" type="checkbox" role="switch" disabled>
     </label>
     <label for="mobileWechat">
       <span>微信 ClawBot 审批
         <small><strong>电脑连着该会话时在终端审批，断开后才转微信。</strong>切换标签或最小化可能仍保持连接。接回会话后，未处理的审批交回终端。</small>
-        <small>默认仅转发白名单只读命令，附主机名和课题目录名。5 分钟未处理则交回 Codex。</small>
+        <small>请用持久 Bash 或 Zsh 在绑定根目录运行 codex。默认仅转发白名单只读命令，附主机名和课题目录名。5 分钟未处理则交回 Codex。</small>
       </span>
       <input id="mobileWechat" type="checkbox" role="switch" disabled>
+    </label>
+    <label id="mobileShellHookRow" for="mobileShellHook" hidden>
+      <span>在 Shell 手动启动时接入微信审批<small>仅影响新建的持久 Shell。关闭后手动输入的 codex 命令保持原样。</small></span>
+      <input id="mobileShellHook" type="checkbox" role="switch" disabled>
     </label>
     <label id="mobileNativeRow" for="mobileNative" hidden>
       <span>转发复合命令与文件补丁<small>微信将收到完整 Bash 命令和补丁，可能含课题数据。仅转发从课题根目录发起的操作，仍可向目录外写入或删除。超过 1800 字节或疑含凭据则交回 Codex。</small></span>
       <input id="mobileNative" type="checkbox" role="switch" disabled>
     </label>
     <label id="mobileTasksRow" for="mobileTasks" hidden>
-      <span>接收微信任务<small>本人私聊「任务 具体要求」即可让主会话按现有权限执行，忙时排队。每个服务器账号仅限一个课题。</small></span>
+      <span>接收微信任务<small>本人私聊「任务 具体要求」，仅由会话中心标注的「主会话」按现有权限执行，忙时排队。每个服务器账号仅限一个课题。</small></span>
       <input id="mobileTasks" type="checkbox" role="switch" disabled>
     </label>
     <label id="mobileReceiptRow" for="mobileReceipts" hidden>
       <span>微信任务完成通知<small>仅为开启后从微信提交的任务发送编号和本轮完成、失败或中断状态。不会发送对话内容或文件。后台作业需另行核对。</small></span>
       <input id="mobileReceipts" type="checkbox" role="switch" disabled>
     </label>
-    <small id="mobileTaskHint" hidden>首次开启后，等当前工作结束再输入 <code>/exit</code>，从「继续会话」选回原会话以保留上下文。微信可发「任务状态」或「取消排队」。</small>
+    <small id="mobileTaskHint" hidden>首次开启后，等工作结束再退出旧主会话。用 <code>/exit</code>退出 Codex，再输入 <code>exit</code> 结束 Shell。在新的主会话中输入 <code>codex resume</code> 继续对话。微信可发「任务状态」或「取消排队」。</small>
     <div class="mobile-row">
       <small id="mobileAccount"></small>
       <button id="mobileBind" type="button" hidden>扫码绑定</button>
@@ -1299,7 +1294,7 @@
     <summary>首次启用与钩子检查</summary>
     <ol>
       <li>在微信给 ClawBot 发「待审批」，建立私聊。</li>
-      <li>保存后启动 Codex，在 <code>/hooks</code> 核对并信任 MossLab 的 <code>PermissionRequest</code> 钩子。</li>
+      <li>保存后新建持久 Bash 或 Zsh，在绑定根目录输入 codex。用 <code>/hooks</code> 核对并信任 MossLab 的 <code>PermissionRequest</code> 钩子。</li>
       <li>如需亲自处理交回终端的请求，在 <code>/permissions</code> 选择 <code>Ask for approval</code>。MossLab 不更改权限设置。</li>
     </ol>
   </details>

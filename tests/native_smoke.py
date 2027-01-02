@@ -139,6 +139,11 @@ def run():
                 bindings = {"fileSearch": "Ctrl+Shift+P", "terminalToggle": "Ctrl+`",
                             "help": "Ctrl+Shift+/", "terminalJump": "Alt+Shift+L"}
                 assert prefs["shortcuts"] == (bindings if attempt else {})
+                assert prefs["cli_alerts"] is (not attempt)
+                if not attempt:
+                    assert request(base, "/api/preferences", {"cli_alerts": "true"}, headers)[0] == 400
+                    assert preferences(cli_alerts=False) == dict(prefs, cli_alerts=False)
+                    prefs["cli_alerts"] = False
                 assert prefs["nav_icons_only"] is bool(attempt)
                 assert prefs["language"] == ("en" if attempt else "zh-CN")
                 assert prefs["theme"] == ("night-flat" if attempt else "dark")
