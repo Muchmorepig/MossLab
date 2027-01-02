@@ -24,7 +24,6 @@
   & .term-symbol path { stroke:var(--ml-on-primary); }
   & #termLive { box-shadow:inset 0 0 0 1px var(--ml-line); }
   & #termLive #termFocus[aria-pressed=true] { background:var(--term-active); color:var(--ml-accent); }
-  & #termScreen .xterm-viewport { scrollbar-color:var(--term-scroll) var(--term-bg); }
 }
 :root:is([data-theme=one-dark-pro],[data-theme=night-flat]) {
   --term-ready:#a8d68b;
@@ -199,7 +198,10 @@ body:has(#termLive.expanded) { overflow:hidden; }
 .term-stage { flex:1; position:relative; min-width:0; min-height:0; }
 #termScreen { position:absolute; inset:12px 6px 6px 17px; overflow:hidden; }
 #termScreen .xterm { height:100%; padding:0; }
-#termScreen .xterm-viewport { background:var(--term-bg,#111e1c); }
+/* Hide the native track and xterm's overlay without disabling scrollback. */
+#termScreen .xterm-viewport { background:var(--term-bg,#111e1c); scrollbar-width:none; }
+#termScreen .xterm-viewport::-webkit-scrollbar { display:none; width:0; }
+#termScreen .xterm-scrollable-element > .scrollbar.vertical { display:none; }
 #termScreen textarea { outline:0; }
 #termImageStatus, #termCopyStatus {
   position:absolute; top:8px; right:16px; z-index:7; pointer-events:none;
