@@ -51,14 +51,18 @@ def _ws_live(tmux, name, *args):
     try:
         return _ws_query(tmux, name, *args)
     except subprocess.CalledProcessError:
-        import errno
-        import socket
         path = Path(os.environ.get('TMUX_TMPDIR') or '/tmp') / ('tmux-%d' % os.getuid()) / name
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
-            probe.settimeout(.25)
-            if probe.connect_ex(str(path)) in (errno.ECONNREFUSED, errno.ENOENT):
-                return ''
+        if _ws_stale(path):
+            return ''
         raise
+
+
+def _ws_stale(path):
+    import errno
+    import socket
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+        probe.settimeout(.25)
+        return probe.connect_ex(str(path)) in (errno.ECONNREFUSED, errno.ENOENT)
 
 
 def workspace_clients(tmux, name):

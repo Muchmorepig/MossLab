@@ -63,15 +63,14 @@ def tmux_sessions(root, slot, only=None, detail=False):
             meta = owned(sock, stat.S_ISSOCK)
             args = [tmux, "-S", str(sock), "display-message", "-p", "-t", "=" + name + ":",
                     "#{session_name} #{session_attached} #{pane_pid} #{session_created} #{MOSSLAB_WECHAT} #{MOSSLAB_SHELL}"]
-            if '_ws_live' in globals():
-                content = _ws_live(tmux, name, *args[3:])
-                if not content:
-                    continue
-            else:
+            try:
                 reply = subprocess.run(args, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                        stderr=subprocess.DEVNULL, timeout=0.65, check=True)
-                content = reply.stdout.decode("ascii")
-            label, attached, pid, created, *flag = content.split()
+            except subprocess.CalledProcessError:
+                if '_ws_stale' in globals() and _ws_stale(sock):
+                    continue
+                raise
+            label, attached, pid, created, *flag = reply.stdout.decode("ascii").split()
             if label != name or not all(s.isdigit() for s in (attached, pid, created)):
                 raise ValueError("Invalid tmux response")
             pane = dict(lane=lane, attached=bool(int(attached)), pid=int(pid), created=int(created))
