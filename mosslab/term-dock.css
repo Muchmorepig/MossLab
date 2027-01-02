@@ -288,14 +288,6 @@ body.mt-preview-child .mt-file-pane.mt-clean-viewer .mt-file-menu {
   :is(#mtWorkspace,body.mt-preview-child) .mt-clean-viewer .mt-outline .mt-outline-row .mt-outline-fold {width:32px}
 }
 
-/* Keep the scenery in the workspace, outside the active terminal's cells.
-   The four insets match the available cell area in render(). Never tint
-   the ANSI spans or place interactive overlays over a CLI prompt. */
-html:is([data-moss-terminal-tone=pine],[data-moss-terminal-tone=light])
-#mtWorkspace.mt-unified #mtStage #mtBody #termScreen .term-surface {
-  background:var(--term-bg);box-shadow:0 0 0 10px var(--term-bg);
-  clip-path:inset(-7px -6px -5px -10px)
-}
 #mtWorkspace.mt-unified .mt-top-line #termTabs .mt-terminal-actions:not([hidden]) {
   display:flex;align-items:center;flex:none;gap:3px;margin-left:auto;
   & button {width:27px;height:27px;padding:0}

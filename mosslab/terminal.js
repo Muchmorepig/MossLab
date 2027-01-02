@@ -1655,7 +1655,11 @@ window.projectTerminal = (() => {
   function terminalAppearance(){
     const style=getComputedStyle(document.documentElement);
     const color=name=>style.getPropertyValue('--term-'+name).trim();
-    const theme={background:color('bg')||'#111e1c',foreground:color('fg'),cursor:color('cursor'),
+    const base=color('bg')||'#111e1c';
+    // Retain the palette RGB for minimum contrast and inverse video, while
+    // leaving default cells clear for the backdrop. ANSI fills stay opaque.
+    const theme={background:/^#[0-9a-f]{6}$/i.test(base)?base+'00':base,
+      foreground:color('fg'),cursor:color('cursor'),
       selectionBackground:color('selection')};
     const names=['black','red','green','yellow','blue','magenta','cyan','white'];
     for (const [i,value] of color('ansi').split(/\s+/).entries()) theme[names[i]]=value;
@@ -1663,40 +1667,59 @@ window.projectTerminal = (() => {
       const name=names[i];
       theme['bright'+name[0].toUpperCase()+name.slice(1)]=value;
     }
-    // Let xterm lift faint foregrounds without changing ANSI background colours.
-    return {theme, minimumContrastRatio:Number(color('min-contrast')) || 1,
-      fontSize:Number(color('font-size')) || 15};
+    const {fontSize,fontFamily,lineHeight}=window.MossWorkbench.get();
+    return {theme,minimumContrastRatio:Number(color('min-contrast'))||1,
+      fontFamily,fontSize,lineHeight,fontWeight:400,fontWeightBold:600};
   }
-  let appliedPalette;
-  function refreshAppearance(){
+  let appearanceRevision=0;
+  async function refreshAppearance(){
     const appearance=terminalAppearance();
     const signature=JSON.stringify(appearance);
-    if(signature===appliedPalette)return;
-    appliedPalette=signature;
+    const revision=++appearanceRevision;
+    if(!sessions.some(s=>s.term&&s.appearance!==signature))return;
+    await window.MossTerminalAppearance.load(screen.ownerDocument,window.MossWorkbench.get());
+    if(revision!==appearanceRevision)return;
     for (const s of sessions) {
-      if (s.term) s.term.options=appearance;
+      if (!s.term||s.appearance===signature)continue;
+      s.term.options=appearance;
+      s.appearance=signature;
     }
-    // A new glyph size changes cell counts even in a stationary window.
     fitScreen();
     screen.ownerDocument.defaultView?.requestAnimationFrame?.(fitScreen);
+  }
+  // Inspect only the visible bottom band, once per rendered frame. Do not
+  // mutate PTY bytes, the scrollback, link markers, or the current selection.
+  function updateBackdrop(s){
+    const {rows,buffer}=s.term;
+    const view=buffer.active;
+    let dense=false;
+    for(let row=rows-1;row>=Math.floor(rows*.76);row--){
+      if(view.getLine(view.viewportY+row)?.translateToString(true).trim()){
+        dense=true;
+        break;
+      }
+    }
+    s.surface.toggleAttribute('data-moss-dense',dense);
   }
   window.addEventListener('mossthemechange',refreshAppearance);
   document.addEventListener('moss-workbench-change',refreshAppearance);
   function createScreen(s) {
+    const appearance=terminalAppearance();
+    s.appearance=JSON.stringify(appearance);
     const term = s.term = new Terminal({
       scrollback: 50000, smoothScrollDuration: 0, scrollOnUserInput: false,
-      cursorBlink: true, cursorStyle: 'bar', lineHeight: 1.24,
-      fontFamily: '"Cascadia Mono", Consolas, "DejaVu Sans Mono", "Microsoft YaHei", monospace',
+      cursorBlink: true, cursorStyle: 'bar', allowTransparency: true,
       disableStdin: true, linkHandler: {
         allowNonHttpProtocols:true,
         hover(event,uri,range) { s.previewUri={uri,range}; },
         leave() { s.previewUri=null; },
         activate() {} // Handled once by the shared Ctrl + primary gesture.
       },
-      ...terminalAppearance()
+      ...appearance
     });
     s.fit = new FitAddon.FitAddon();
     term.loadAddon(s.fit);
+    term.onRender(()=>updateBackdrop(s));
     term.open(s.surface);
     paneSize.observe(s.surface);
     s.previewUri=null;
@@ -1855,7 +1878,7 @@ window.projectTerminal = (() => {
     if(foreground())s.button.focus({preventScroll:true});
     try {
       assets ??= Promise.all(['/xterm.css','/xterm.js','/addon-fit.js'].map(loadFile));
-      await assets;
+      await Promise.all([assets,window.MossTerminalAppearance.load(screen.ownerDocument,window.MossWorkbench.get())]);
       if (!present(s) || s.ended) return false;
       createScreen(s);
       const ws = s.socket = new WebSocket('ws://' + location.host + '/api/terminal', 'mosslab.' + key);

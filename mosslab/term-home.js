@@ -34,7 +34,7 @@ window.mossTermAppearance = (() => {
   if (!window.mossSettings) return null;
   const dialog=$('mtAppearance'), theme=$('mtTheme'), pattern=$('mtPattern');
   const strength=$('mtStrength'), notice=$('mtAppearanceNotice');
-  const scope=$('mtBackgroundScope'), workspace=$('mtWorkspace');
+  const scope=$('mtBackgroundScope'), workspace=$('mtWorkspace'), terminal=$('terminal');
   const mode=$('mtForestMode'), restore=$('mtRestoreLayout'), restoreError=$('mtRestoreError');
   const landscape=window.mossForest?.mount();
   // The same dialog is used from the launcher and the detached workspace.
@@ -58,7 +58,9 @@ window.mossTermAppearance = (() => {
   let saved=mtBackdrop(), requestedForest=false, revision=0, writes=Promise.resolve();
   function draw() {
     const forest=pattern.value==='forest', background=forest?'off':pattern.value;
-    const shared=pattern.value!=='off' && scope.value==='workspace' && strength.valueAsNumber>0;
+    const enabled=pattern.value!=='off' && strength.valueAsNumber>0;
+    const shared=enabled && scope.value==='workspace';
+    terminal.classList.toggle('mt-artwork',enabled);
     for(const surface of surfaces.keys()){
       surface.classList.toggle('mt-shared-bg',shared);
       surface.classList.toggle('mt-with-forest',forest && strength.valueAsNumber>0);

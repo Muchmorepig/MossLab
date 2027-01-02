@@ -365,7 +365,6 @@ function createTermWorkspace({frame, command, display, child, key}) {
   for(const btn of $('mtPages').children)btn.onclick=()=>openOptions(btn.dataset.page);
   options.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
   $('mtPreferences').onclick=()=>window.mossSettings.openSettings('general',frame.ownerDocument);
-  $('mtSpaces').onclick=()=>openOptions();
   $('mtAdd').onclick=()=>openOptions('add');
   $('mtReset').onclick=()=>{
     save({top:true,rail:true,order:[],tools:[],hiddenSpaces:[],hiddenTools:[]});renderOptions();
@@ -373,7 +372,6 @@ function createTermWorkspace({frame, command, display, child, key}) {
   $('mtImmersive').onclick=()=>{
     options.close();win(visible()).mossTerm.toggleZen();
   };
-  $('mtStyle').onclick=()=>window.mossTermAppearance.open(frame.ownerDocument);
   $('mtSessions').onclick=()=>window.mtDock?.openShell();
   function refreshAppearance(source) {
     if(child){child.appearance();return}

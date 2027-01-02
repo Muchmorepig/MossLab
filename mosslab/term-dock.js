@@ -446,7 +446,7 @@ window.mtDock=(()=>{
     bar=make('div','mt-resize');
     handles.set(n,bar);marks.append(bar);
     bar.tabIndex=0;bar.setAttribute('role','separator');
-    bar.title=n===model.rowSplit()?'拖动调整比例，双击恢复协作布局':'拖动调整比例，双击均分';
+    bar.title=n===model.rowSplit()?'拖动调整比例，双击复位':'拖动调整比例，双击均分';
     bar.setAttribute('aria-label','调整窗格大小');
     bar.dataset.axis=n.axis;
     bar.setAttribute('aria-orientation',n.axis==='x'?'vertical':'horizontal');
@@ -466,8 +466,10 @@ window.mtDock=(()=>{
       const r=layer.getBoundingClientRect();
       set(((n.axis==='x'?e.clientX-r.left:e.clientY-r.top)-bar.base-2)/bar.space,true);
     };
-    bar.ondblclick=()=>set(n===model.rowSplit() ? .6 : .5);
+    const reset=()=>set(n===model.rowSplit() ? .6 : .5);
+    bar.ondblclick=reset;
     bar.onkeydown=e=>{
+      if(e.key==='Home'){e.preventDefault();reset();return}
       const i=(n.axis==='x'?['ArrowLeft','ArrowRight']:['ArrowUp','ArrowDown']).indexOf(e.key);
       if(i>=0){e.preventDefault();set(n.ratio+(i?.04:-.04))}
     };
@@ -555,15 +557,25 @@ window.mtDock=(()=>{
     model.move(other,id,id.startsWith('c')&&other.startsWith('s')?'left':'right');
     model.select(id);rerender();projectTerminal.focusTerminal();
   }
-  const layout=button('','工作空间与布局',()=>window.mossTerm.openLayout(),'mt-layout-shortcut');
-  layout.setAttribute('aria-haspopup','dialog');
-  layout.append($('termSplit').querySelector('svg').cloneNode(true));
   const showTerm=button('','显示终端窗格',toggleTerminal,'mt-show-console');
   showTerm.append($('mtSessions').querySelector('svg').cloneNode(true));
-  const more=button('···','更多操作',()=>workspaceMenu(more),'mt-more');
-  more.id='mtMore';more.setAttribute('aria-haspopup','true');
-  const fileTools=button('···','文件树操作',()=>treeMenu(fileTools),'mt-tree-more');
-  fileTools.id='mtTreeMore';fileTools.setAttribute('aria-haspopup','true');
+  function menuButton(id,title,cls,open){
+    const trigger=button('···',title,event=>{
+      event.preventDefault();
+      if(trigger.getAttribute('aria-expanded')==='true')menu.hidePopover();
+      else open(trigger);
+    },cls);
+    // Associate the invoker with the native popover so pressing it a second
+    // time does not light-dismiss on pointerdown and then reopen on click.
+    trigger.id=id;trigger.popoverTargetElement=menu;
+    trigger.setAttribute('aria-haspopup','true');trigger.setAttribute('aria-expanded','false');
+    menu.addEventListener('beforetoggle',e=>{
+      if(e.newState==='closed')trigger.setAttribute('aria-expanded','false');
+    });
+    return trigger;
+  }
+  const more=menuButton('mtMore','更多操作','mt-more',workspaceMenu);
+  const fileTools=menuButton('mtTreeMore','文件树操作','mt-tree-more',treeMenu);
   const origins=[];
   function borrow(node,to,before=null){
     const mark=doc().createComment('MossTerm');
@@ -592,8 +604,8 @@ window.mtDock=(()=>{
     // The comment left by borrow(termSessions) still marks the final slot.
     $('termTabs').prepend(strip,headers);
     for(const name of ['termInline','termAlert','termCollapse'])borrow($(name),line);
-    line.append(showTerm,layout,more);
-    window.MossWorkbench?.controls(line,layout);
+    line.append(showTerm,more);
+    window.MossWorkbench?.controls(line,more);
     syncTools();
   }
   function releaseLine(){
@@ -682,7 +694,8 @@ window.mtDock=(()=>{
   }
   function showMenu(anchor){
     if(!menu.children.length)return;
-    menu.showPopover();
+    menu.showPopover({source:anchor});
+    if(anchor===more||anchor===fileTools)anchor.setAttribute('aria-expanded','true');
     const box=anchor.getBoundingClientRect();
     menu.style.left=Math.max(4,Math.min(owner().innerWidth-menu.offsetWidth-5,box.left))+'px';
     menu.style.top=Math.max(4,Math.min(owner().innerHeight-menu.offsetHeight-5,box.bottom))+'px';
@@ -723,7 +736,6 @@ window.mtDock=(()=>{
       [null,'当前标签与分屏',()=>options(model.focus,anchor)],
       ['termFocus','沉浸模式'],
       [null,'搜索文件',()=>$('mtSearch').click()],
-      [null,'主题与背景',()=>$('mtStyle').click()],
       [null,'工作空间与布局',()=>window.mossTerm.openLayout()],
       [null,'终端设置',()=>$('termSettings').click()]
     ]);
@@ -810,6 +822,8 @@ window.mtDock=(()=>{
       bar.min=Math.max(.05,a[size]/space);bar.max=Math.min(.95,1-b[size]/space);
       bar.base=across?x:y;bar.space=space;
       const p=Math.round(space*Math.max(bar.min,Math.min(bar.max,n.ratio)));
+      bar.setAttribute('aria-valuemin',Math.round(bar.min*100));
+      bar.setAttribute('aria-valuemax',Math.round(bar.max*100));
       bar.setAttribute('aria-valuenow',Math.round(p*100/space));
       if(across){
         rect(bar,x+p,y,gap,h);place(n.a,x,y,p,h);place(n.b,x+p+gap,y,space-p,h);

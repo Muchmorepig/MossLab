@@ -131,11 +131,9 @@ def check_workspace_background(page):
                panes.some(el=>el.querySelector('.mt-script-source')) &&
                panes.every(el=>translucent(el) && translucent(el.querySelector('[data-mt-field=fileView]')));
     }""")
-    if get("#mtStyle").is_visible():
-        get("#mtStyle").click()
-    else:
-        get("#mtMore").click()
-        get(".mt-dock-menu").get_by_role("button", name="主题与背景").click()
+    get("#mtPreferences").click()
+    get("#settingsNav [data-pref=appearance]").click()
+    get("#settingsBackdrop").click()
     expect(get("#mtPattern")).to_have_value("forest")
     for enabled in (False, True):
         with page.expect_response(lambda r: r.url.endswith("/api/mossterm") and
@@ -148,6 +146,8 @@ def check_workspace_background(page):
         else:
             expect(forest).to_be_hidden()
     get("#mtAppearanceClose").click()
+    if get("#appSettings").is_visible():
+        get("#closeSettings").click()
     expect(get("#fileView")).to_contain_text("RESULT_VIEW")
     print("PASS one workspace landscape, translucent Markdown/editor and persistent terminal-only switch")
 

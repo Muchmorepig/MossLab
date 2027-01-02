@@ -74,7 +74,7 @@ window.mossForest=(()=>{
     const box=canvas.getBoundingClientRect(),w=box.width||canvas.parentElement.clientWidth,h=box.height||canvas.parentElement.clientHeight;
     if(!w||!h)return;
     const d=Math.min(2,canvas.ownerDocument.defaultView?.devicePixelRatio||1,3000/w,2000/h), W=1024,H=592;
-    const wide=unmasked||canvas.id==='mtWorkspaceForest'||canvas.id==='mlDeskForest'||canvas.id==='mlHomeForest'&&canvas.clientWidth<880;
+    const wide=unmasked||canvas.id==='mtWorkspaceForest'||canvas.id==='mtLiveForest'||canvas.id==='mlDeskForest'||canvas.id==='mlHomeForest'&&canvas.clientWidth<880;
     canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);
     const c=canvas.getContext('2d'),ratio=w/h*H/W;
     if(!c)return;
@@ -299,7 +299,7 @@ window.mossForest=(()=>{
     // The launcher is full strength, while the workspace and MossLab
     // surfaces already use contrast masks and the shared opacity slider.
     const base=dark?(stars?'#101d32':'#121a1b'):'#f6f8f5';
-    const left=['mtForest','mtStartForest','mtLiveForest','mlHomeForest'].includes(canvas.id)||!!canvas.parentElement?.classList.contains('study-scene');
+    const left=['mtForest','mtStartForest','mlHomeForest'].includes(canvas.id)||!!canvas.parentElement?.classList.contains('study-scene');
     const mist=left?c.createLinearGradient(w*.35,0,w*.78,0):c.createLinearGradient(0,0,0,h);
     const stops=left?['ff','ed','a5','39','00']:['85','52','17','00'];
     stops.forEach((alpha,i)=>mist.addColorStop(i/(stops.length-1),base+alpha));

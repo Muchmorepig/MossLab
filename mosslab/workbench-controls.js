@@ -4,8 +4,8 @@
 // mossterm_display and geometry next to the existing verified directory binding.
 window.MossWorkbench=(()=>{
   const root=document.documentElement;
+  const typography=window.MossTerminalAppearance;
   const defaults={terminalSize:'auto',readerSize:17,readerSpacing:185,readerWidth:47,readerSerif:false};
-  const modes=new Map([[70,'阅读模式'],[60,'协作模式'],[50,'编程模式'],[25,'终端模式']]);
   const frame=$('mtWorkspace');
   const readerKeys=['readerSize','readerSpacing','readerWidth','readerSerif'];
   const deviceKeys=[...readerKeys,'terminalSize','terminalTone'];
@@ -18,10 +18,11 @@ window.MossWorkbench=(()=>{
   function get(){
     const forest=!root.dataset.mossScene||root.dataset.mossScene==='forest';
     const tone=device.terminalTone||((root.dataset.theme||'light')==='light'&&forest?'pine':'theme');
-    return {tone,size:device.terminalSize,ratio:binding?.workRatio??60,bound:!!binding};
+    return {...typography.read(device),tone,size:device.terminalSize,ratio:binding?.workRatio??60,bound:!!binding};
   }
   function mirror(doc){
-    const html=doc.documentElement,{tone,size}=get();
+    const html=doc.documentElement,values=get(),{tone,size}=values;
+    typography.mirror(html,values);
     html.dataset.mossTerminalTone=tone;
     html.dataset.mossTerminalSize=size;
     html.style.setProperty('--moss-reader-size',device.readerSize+'px');
@@ -70,8 +71,14 @@ window.MossWorkbench=(()=>{
     paint();
     return save(binding.project,patch);
   }
+  // Slider feedback is local until the user finishes a drag. Persist the
+  // final value through the same device queue as font and palette changes.
+  function preview(patch){
+    Object.assign(device,typography.patch(patch));
+    paint();
+  }
   function update(patch){
-    const changes=pick(patch,readerKeys);
+    const changes={...pick(patch,readerKeys),...typography.patch(patch)};
     if(['theme','pine','light'].includes(patch.tone))changes.terminalTone=patch.tone;
     if(['small','auto','large'].includes(patch.size))changes.terminalSize=patch.size;
     if(Object.keys(changes).length){
@@ -91,14 +98,18 @@ window.MossWorkbench=(()=>{
     const prior=pending;
     request.then(saved=>{
       if(prior!==pending)return;
-      device={...defaults,...pick(saved,deviceKeys)};
+      device={...defaults,...pick(saved,deviceKeys),...typography.patch(saved)};
       paint();
     }).catch(warn);
   }
   document.addEventListener('DOMContentLoaded',()=>{
     if(!window.mossTerm)return;
     readDevice(window.mossTerm.display);
-    if(channel)channel.onmessage=()=>pending.then(()=>readDevice(window.mossTerm.command('display')));
+    const reload=()=>pending.then(()=>readDevice(window.mossTerm.command('display')));
+    if(channel)channel.onmessage=reload;
+    // Independent native launches use different ports and cannot share a
+    // BroadcastChannel. Reconcile their device preferences on return.
+    window.addEventListener?.('focus',()=>{if(!$('appSettings')?.open)reload()});
   },{once:true});
   new MutationObserver(paint).observe(root,{attributes:true,attributeFilter:['data-theme','data-moss-scene']});
 
@@ -122,7 +133,9 @@ window.MossWorkbench=(()=>{
     body.setAttribute('role','group');
     body.setAttribute('aria-label',trigger.title);
     trigger.setAttribute('aria-haspopup','true');trigger.setAttribute('aria-expanded','false');
+    trigger.popoverTargetElement=body;
     trigger.onclick=event=>{
+      event.preventDefault();
       if(body.matches(':popover-open'))return body.hidePopover();
       const win=trigger.ownerDocument.defaultView,rect=trigger.getBoundingClientRect();
       refresh();body.showPopover({source:trigger});
@@ -145,29 +158,15 @@ window.MossWorkbench=(()=>{
     button.replaceChildren(make('span','mw-prefix',prefix),make('span','mw-suffix',suffix));
     button.classList.add('mw-long');
   }
-  function controls(line,layout){
+  function controls(line,anchor){
     const existing=line.querySelector('.mw-controls');
-    if(existing){layout.before(existing);syncControls();return}
+    if(existing){anchor.before(existing);syncControls();return}
     const group=make('div','mw-controls');
-    const mode=button('切换工作区布局','mw-mode');
-    const caption=make('span','mw-caption');
-    mode.append(icon('M3 4h18v16H3zM9 4v16m0-7h12'),caption,icon('m6 9 6 6 6-6'));
-    const menu=make('div','mw-pop mw-modes');
-    menu.append(make('strong','','文稿与终端比例'));
-    for(const [ratio,label] of modes){
-      const choice=button(label,'mw-mode-item',()=>{
-        menu.hidePopover();update({ratio});
-      });
-      const preview=make('i','mw-tile');
-      preview.style.setProperty('--pct',ratio+'%');
-      choice.dataset.ratio=ratio;
-      choice.append(preview,make('span','',label),make('small','',ratio+' ∶ '+(100-ratio)),icon('m5 12 4 4 10-10'));
-      menu.append(choice);
-    }
-    const max=button('最大化终端','mw-action',()=>{menu.hidePopover();window.mtDock.maximizeTerminal()});
-    const advanced=button('工作空间与布局','mw-action',()=>{menu.hidePopover();window.mossTerm.openLayout()});
-    advanced.textContent='工作空间与布局';
-    menu.append(max,advanced);
+    const type=button('终端字体','mw-type',()=>window.mossSettings.openTerminalText(type.ownerDocument));
+    type.setAttribute('aria-haspopup','dialog');type.setAttribute('aria-controls','appSettings');
+    const family=make('span','mw-family'),pixels=make('span','mw-pixels');
+    family.translate=pixels.translate=false;
+    type.append(icon('M2.5 7V4.5H15V7M8.75 4.5V20m-3 0h6M13.5 12v-1.5H22V12m-4-1v9m-2 0h4'),family,pixels);
     const activePane=()=>frame.querySelector('.mt-file-pane.mt-pane-focus[data-mt-read-kind]:not([hidden])')||
       frame.querySelector('.mt-file-pane[data-mt-read-kind]:not([hidden])');
     const outline=button('切换文稿目录','mw-outline',()=>activePane()?.querySelector('.mt-outline-toggle')?.click());
@@ -197,19 +196,15 @@ window.MossWorkbench=(()=>{
     }
     const reset=button('恢复默认排版','mw-action',()=>update(pick(defaults,readerKeys)));
     reset.textContent='恢复默认排版';panel.append(reset);
-    group.append(mode,aa,outline,focus,menu,panel);layout.before(group);
+    group.append(type,aa,outline,focus,panel);anchor.before(group);
     syncControls=()=>{
-      const ratio=get().ratio;
-      const label=window.mtDock?.maximized?'终端全屏':modes.get(ratio)||ratio+' ∶ '+(100-ratio);
-      caption.textContent=name(label);
-      for(const b of menu.querySelectorAll('[data-ratio]'))b.setAttribute('aria-pressed',String(+b.dataset.ratio===ratio));
-      max.hidden=!window.mtDock?.hasFiles()||!frame.querySelector('.term-surface .xterm');
-      max.textContent=name(window.mtDock?.maximized?'恢复文稿':'最大化终端');
-      max.setAttribute('aria-label',max.title=max.textContent);
+      const {fontName,fontSize}=get();
+      family.textContent=fontName;
+      pixels.textContent=fontSize+' px';
       size.textContent=device.readerSize+' px';dec.disabled=device.readerSize<=13;inc.disabled=device.readerSize>=24;
       for(const b of panel.querySelectorAll('[data-field]'))b.setAttribute('aria-pressed',String(b.dataset.value===String(device[b.dataset.field])));
     };
-    popover(mode,menu,syncControls);popover(aa,panel,syncControls);
+    popover(aa,panel,syncControls);
     syncControls();
   }
   function outlineGrip(body,side){
@@ -246,5 +241,5 @@ window.MossWorkbench=(()=>{
     const mounted=window.mossTerm.resetTreeWidth();
     return geometry(mounted?{outlineWidth:null}:{width:null,outlineWidth:null});
   }
-  return {get,update,bind,unbind,controls,mirror,filename,outlineGrip,resetWidths,refresh:()=>syncControls()};
+  return {get,update,preview,bind,unbind,controls,mirror,filename,outlineGrip,resetWidths,refresh:()=>syncControls()};
 })();

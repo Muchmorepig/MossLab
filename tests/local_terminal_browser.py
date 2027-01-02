@@ -6,6 +6,7 @@ import tempfile
 from playwright.sync_api import expect, sync_playwright
 from dual_terminal import install_manual_codex
 from local_terminal import EXE, fixture
+from terminal_appearance_browser import check_terminal_appearance
 from research_browser import tiny_pdf
 from term_home_browser import check_home, check_workspace_background, check_theme_center
 from script_editor_browser import check as check_editor
@@ -43,6 +44,10 @@ def check_session_bar(page):
     expect(page.locator(".mt-dock-menu")).to_contain_text("新建 Shell")
     expect(page.locator(".mt-dock-menu")).not_to_contain_text("Codex")
     expect(page.locator(".mt-dock-menu")).not_to_contain_text("粘贴图片")
+    page.locator("#mtMore").click()
+    expect(page.locator(".mt-dock-menu")).to_be_hidden()
+    page.locator("#mtMore").click()
+    expect(page.locator("#mtMore")).to_have_attribute("aria-expanded", "true")
     page.keyboard.press("Escape")
     expect(page.locator(".mt-dock-menu")).to_be_hidden()
     page.set_viewport_size({"width": 1180, "height": 740})
@@ -144,7 +149,10 @@ def check(page, link, folder):
     expect(get("#mtBar #mtLayout")).to_have_count(0)
     expect(get("#mtSwitch .moss-mark")).to_be_visible()
     expect(get("#mtReturnLab")).to_be_visible()
-    expect(get(".mt-layout-shortcut")).to_be_visible()
+    expect(get(".mt-layout-shortcut, .mw-mode, #mtStyle, #mtSpaces")).to_have_count(0)
+    expect(get("#mtRail #mtPreferences")).to_be_visible()
+    expect(get("#termSettings")).to_be_hidden()
+    expect(get(".mw-type")).to_be_visible()
     expect(get("#termStart")).to_be_hidden()
     expect(get(".mt-start-tab")).to_have_count(0)
     get("#mtSessions").click()
@@ -281,7 +289,8 @@ def check(page, link, folder):
     get("#mtTabs button").first.click()
     expect(get("#mtPath")).to_have_text(str(folder))
     expect(get("#termScreen .xterm-rows")).to_contain_text("MOCK_CODEX")
-    get("#mtSpaces").click()
+    get("#mtMore").click()
+    get(".mt-dock-menu").get_by_role("button", name="工作空间与布局").click()
     expect(get("#appSettings #pref-workspace")).to_be_visible()
     get("#mtOptions [aria-label='上移 results']").click()
     expect(get("#mtTabs button").first).to_have_text("results")
@@ -292,6 +301,7 @@ def check(page, link, folder):
     expect(get("#mtRail #mtTree")).to_be_visible()
     get("#mtOptions [data-pref=rail]").uncheck()
     expect(get("#mtRail")).to_be_hidden()
+    expect(get("#termSettings")).to_be_visible()
     get("#closeSettings").click()
     get("#mtMore").click()
     get(".mt-dock-menu").get_by_role("button", name="工作空间与布局").click()
@@ -300,7 +310,8 @@ def check(page, link, folder):
     get("#mtTabs button").filter(has_text="results").click()
     expect(child.locator("#termScreen .xterm-rows")).to_contain_text("CHILD_OK")
     expect(child.locator("#mtRail #mtTree")).to_be_visible()
-    child.locator("#mtSpaces").click()
+    child.locator("#mtMore").click()
+    child.locator(".mt-dock-menu").get_by_role("button", name="工作空间与布局").click()
     page.once("dialog", lambda dialog: dialog.accept())
     get("#mtOptions [aria-label='关闭 results']").click()
     expect(get(".mt-child")).to_have_count(0)
@@ -406,6 +417,10 @@ def check_layout(page, link, folder):
     expect(get("#termStart")).to_be_hidden()
     expect(get(".mt-start-tab")).to_have_count(0)
     # Reader controls are local UI. They must not mutate the Markdown.
+    get(".mw-aa").click()
+    expect(get(".mw-font")).to_be_visible()
+    get(".mw-aa").click()
+    expect(get(".mw-font")).to_be_hidden()
     get(".mw-aa").click()
     get(".mw-font [aria-label=增大字号]").click()
     expect(get("#fileView .remote-md")).to_have_css("font-size", "18px")
@@ -548,16 +563,28 @@ def check_layout(page, link, folder):
     capture_layout(page, "workspace")
     # Return the same live PTY below the editor. Exercise the real ANSI
     # renderer with fixed text; never export prompts or shell history.
-    get("#mtSpaces").click()
+    get("#mtMore").click()
+    get(".mt-dock-menu").get_by_role("button", name="工作空间与布局").click()
     get("#mtOptions [data-preset=bottom]").click()
     get("#termTabShell").click()
     expect(source).to_have_value('print("unsaved")')
     terminal = get("#termScreen .term-surface:visible")
     expect(get(".mt-console-strip #termTabShell")).to_be_visible()
     expect(get(".mt-console-strip .mt-hide-console")).to_be_visible()
-    get(".mw-mode").click()
-    get(".mw-modes [data-ratio='60']").click()
-    expect(get(".mw-caption")).to_have_text("协作模式")
+    # Resize the document/terminal separator directly and restore its default.
+    split = get(".mt-deck .mt-resize[data-axis=y]")
+    split.press("Home")
+    expect(split).to_have_attribute("aria-valuenow", "60")
+    handle = split.bounding_box()
+    x = handle["x"] + handle["width"] / 2
+    y = handle["y"] + handle["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x, y - 42, steps=4)
+    page.mouse.up()
+    assert int(split.get_attribute("aria-valuenow")) < 60
+    split.dblclick()
+    expect(split).to_have_attribute("aria-valuenow", "60")
     surface = terminal.locator(".xterm").element_handle()
     old_height = terminal.bounding_box()["height"]
     initial = get("html").get_attribute("data-moss-terminal-tone")
@@ -633,6 +660,7 @@ if __name__ == "__main__":
                         check_layout(context.new_page(), url, folder)
                     check_editor(browser.new_page(), url, folder)
                     check_theme_center(browser.new_page(), url)
+                    check_terminal_appearance(browser)
                 finally:
                     browser.close()
                 assert not (Path(tmp) / "unexpected-ssh").exists()

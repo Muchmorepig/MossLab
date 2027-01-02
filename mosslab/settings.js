@@ -457,7 +457,8 @@ window.mossSettings = (() => {
     const values=window.MossWorkbench?.get();
     for(const box of dialog.querySelectorAll('.pref-workbench'))box.hidden=!values;
     if(!values)return;
-    for(const name of ['tone','size','ratio']){
+    window.MossTerminalAppearance.sync(values);
+    for(const name of ['tone','ratio']){
       for(const b of dialog.querySelectorAll('[data-'+name+']'))
         b.setAttribute('aria-pressed',String(b.dataset[name]===String(values[name])));
     }
@@ -484,12 +485,12 @@ window.mossSettings = (() => {
   }
   for(const b of dialog.querySelectorAll('.pref-grid button')){
     b.onclick=async()=>{
-      const {background,tone,size,ratio}=b.dataset;
+      const {background,tone,ratio}=b.dataset;
       b.disabled=true;
       try{
         notice('');
         if(background)await paintBackground(background);
-        else await window.MossWorkbench.update(tone?{tone}:size?{size}:{ratio:Number(ratio)});
+        else await window.MossWorkbench.update(tone?{tone}:{ratio:Number(ratio)});
       }catch(e){notice(e.message,true)}
       finally{b.disabled=false;updateAppearance()}
     };
@@ -527,6 +528,15 @@ window.mossSettings = (() => {
     if(section==='context')$('pref-context').scrollIntoView({block:'nearest'});
   }
   for(const b of sections)b.onclick=()=>panel(b.dataset.pref);
+  document.addEventListener('DOMContentLoaded',()=>window.MossTerminalAppearance.controls(),{once:true});
+  $('settingsBackdrop').onclick=()=>window.mossTermAppearance.open(dialog.ownerDocument);
+  async function openTerminalText(owner=document){
+    await openSettings('appearance',owner);
+    if(!dialog.open || dialog.ownerDocument!==owner || $('pref-appearance').hidden)return;
+    $('terminalText').scrollIntoView({block:'start'});
+    $('terminalFonts').querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
+  }
+  $('terminalFontSummary').onclick=()=>openTerminalText(dialog.ownerDocument);
   $('settingsWorkspace').onclick=()=>window.mossTerm.openLayout();
   $('settingsBack').onclick=()=>{
     if($('settingsNav').inert)return;
@@ -644,5 +654,5 @@ window.mossSettings = (() => {
     }
     return data.theme;
   }
-  return {attach,load,complete,closeMenu,label,syncFigureLayout,saveShortcuts,syncTheme,syncLanguage,openSettings,refreshTheme:applyTheme,get preferredTheme(){return prefs?.theme}};
+  return {attach,load,complete,closeMenu,label,syncFigureLayout,saveShortcuts,syncTheme,syncLanguage,openSettings,openTerminalText,refreshTheme:applyTheme,get preferredTheme(){return prefs?.theme}};
 })();

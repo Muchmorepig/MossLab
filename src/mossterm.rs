@@ -205,9 +205,12 @@ fn display(db: &Connection, obj: &Value) -> Result<Value> {
         for (name, value) in entries {
             let valid = match name.as_str() {
                 "top" | "rail" | "restoreLayout" | "workspaceForest" | "backgroundGlobal"
-                    | "followScene" => value.is_boolean(),
+                    | "followScene" | "terminalBoldDirectories" => value.is_boolean(),
                 "terminalTone" => matches!(value.as_str(), Some("theme" | "pine" | "light")),
                 "terminalSize" => matches!(value.as_str(), Some("small" | "auto" | "large")),
+                "terminalFont" => matches!(value.as_str(), Some("jetbrains" | "cascadia" | "plex" | "source" | "fira")),
+                "terminalFontSize" => matches!(value.as_u64(), Some(12..=22)),
+                "terminalLineHeight" => matches!(value.as_u64(), Some(120 | 135 | 155)),
                 "readerSize" => value.as_u64().is_some_and(|n| (13..=24).contains(&n)),
                 "readerSerif" => value.is_boolean(),
                 "readerSpacing" => matches!(value.as_u64(), Some(160 | 185 | 210)),
@@ -215,7 +218,7 @@ fn display(db: &Connection, obj: &Value) -> Result<Value> {
                 "scene" => themes::exists(&tx, value)?,
                 "art" => themes::valid_art(value),
                 "forestMode" => themes::valid_light(value),
-                "strength" => value.as_u64().is_some_and(|n| n <= 100),
+                "strength" | "terminalArtwork" => value.as_u64().is_some_and(|n| n <= 100),
                 "background" => matches!(value.as_str(), Some("off" | "ridge" | "wave")),
                 "tools" | "hiddenTools" => value.as_array().is_some_and(|v| v.len() <= 8 &&
                     v.iter().all(|t| matches!(t.as_str(), Some("spaces" | "files" | "search" |
@@ -385,6 +388,34 @@ mod tests {
         assert_eq!(prefs["rail"], false);
         assert_eq!(prefs["strength"], 42);
         assert_eq!(prefs["order"], json!([-3,-1]));
+    }
+
+    #[test]
+    fn terminal_typography_is_device_wide_and_does_not_overwrite_scene_or_reader() {
+        let db = database();
+        let save = |layout| run(&db, &json!({"action":"display", "layout":layout}));
+        let initial = json!({"terminalTone":"light", "terminalSize":"large", "strength":54, "readerSize":19});
+        assert!(save(initial).is_ok());
+        for font in ["jetbrains", "cascadia", "plex", "source", "fira"] {
+            assert!(save(json!({"terminalFont":font})).is_ok());
+        }
+        for (size, height, art) in [(12, 120, 0), (22, 155, 100), (16, 135, 76)] {
+            assert!(save(json!({"terminalFontSize":size, "terminalLineHeight":height,
+                                "terminalArtwork":art, "terminalBoldDirectories":false})).is_ok());
+        }
+        let expected = json!({"terminalTone":"light", "terminalSize":"large", "strength":54,
+                              "readerSize":19, "terminalFont":"fira", "terminalFontSize":16,
+                              "terminalLineHeight":135, "terminalArtwork":76, "terminalBoldDirectories":false});
+        for patch in [
+            json!({"terminalFont":"Arial"}), json!({"terminalFont":null}),
+            json!({"terminalFontSize":11}), json!({"terminalFontSize":23}), json!({"terminalFontSize":15.5}),
+            json!({"terminalLineHeight":130}), json!({"terminalLineHeight":"135"}),
+            json!({"terminalArtwork":-1}), json!({"terminalArtwork":101}),
+            json!({"strength":0, "terminalBoldDirectories":1}),
+        ] {
+            assert!(save(patch).is_err());
+        }
+        assert_eq!(read_display(&db).ok().unwrap(), expected);
     }
 
     fn theme_request() -> Value {

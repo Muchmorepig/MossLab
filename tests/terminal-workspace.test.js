@@ -86,6 +86,8 @@ function harness(){
     Terminal,WebSocket,FitAddon:{FitAddon:class {proposeDimensions(){return this.dims??null}}}};
   ctx.CustomEvent=ctx.Event;
   runInNewContext(asset('terminal-panes'),ctx);
+  runInNewContext(asset('terminal-appearance'),ctx);
+  window.MossWorkbench={get:()=>window.MossTerminalAppearance.read({})};
   runInNewContext(asset('terminal'),ctx);
   const open=async()=>{await $('termNewShell').onclick();sockets.at(-1).connect()};
   return {$,project,open,api:window.projectTerminal,sockets,terms,notices,window,document};
