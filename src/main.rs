@@ -19,6 +19,7 @@ mod result_records;
 mod hypothesis_history;
 mod evidence_reviews;
 mod experience;
+mod agenda;
 mod remote_files;
 mod workbook;
 mod storage;
@@ -334,6 +335,12 @@ async fn handle(app: App, request: Request) -> Result<Response> {
             "/evidence-reviews.js" => Some(("text/javascript; charset=utf-8",include_bytes!("../mosslab/evidence-reviews.js"))),
             "/evidence-reviews.css" => Some(("text/css; charset=utf-8",include_bytes!("../mosslab/evidence-reviews.css"))),
             "/experience-core.js" => Some(("text/javascript; charset=utf-8",include_bytes!("../mosslab/experience-core.js"))),
+            "/agenda-core.js" => Some(("text/javascript; charset=utf-8",include_bytes!("../mosslab/agenda-core.js"))),
+            "/agenda-model.js" => Some(("text/javascript; charset=utf-8",include_bytes!("../mosslab/agenda-model.js"))),
+            "/agenda-state.js" => Some(("text/javascript; charset=utf-8",include_bytes!("../mosslab/agenda-state.js"))),
+            "/agenda-view.js" => Some(("text/javascript; charset=utf-8",include_bytes!("../mosslab/agenda-view.js"))),
+            "/agenda.js" => Some(("text/javascript; charset=utf-8",include_bytes!("../mosslab/agenda.js"))),
+            "/agenda.css" => Some(("text/css; charset=utf-8",include_bytes!("../mosslab/agenda.css"))),
             "/experience-view.js" => Some(("text/javascript; charset=utf-8",include_bytes!("../mosslab/experience-view.js"))),
             "/experience.js" => Some(("text/javascript; charset=utf-8",include_bytes!("../mosslab/experience.js"))),
             "/experience.css" => Some(("text/css; charset=utf-8",include_bytes!("../mosslab/experience.css"))),
@@ -430,6 +437,9 @@ async fn handle(app: App, request: Request) -> Result<Response> {
     if path == "/api/research/experience" && !request.headers().contains_key(header::ORIGIN) {
         return Err(Problem(StatusCode::FORBIDDEN,"研究经验仅限本机工作台访问"));
     }
+    if path == "/api/research/agenda" && !request.headers().contains_key(header::ORIGIN) {
+        return Err(Problem(StatusCode::FORBIDDEN,"研究议程仅限本机工作台访问"));
+    }
     if path == "/api/directory/test" && !request.headers().contains_key(header::ORIGIN) {
         return Err(Problem(StatusCode::FORBIDDEN, "请从本机工作台测试连接"));
     }
@@ -478,6 +488,7 @@ async fn handle(app: App, request: Request) -> Result<Response> {
             Some(obj) if path == "/api/research/hypothesis-history" => hypothesis_history::handle(&db, &obj),
             Some(obj) if path == "/api/research/evidence-reviews" => evidence_reviews::handle(&db, &obj),
             Some(obj) if path == "/api/research/experience" => experience::handle(&db, &obj),
+            Some(obj) if path == "/api/research/agenda" => agenda::handle(&db, &obj),
             Some(obj) if path.starts_with("/api/research/") => research::handle(&db,&path,&obj),
             Some(obj) => store_record(&db, &path, &obj),
             None if path == "/api/workspace" => Ok(json_response(StatusCode::OK,list_workspace(&db)?)),
@@ -543,6 +554,7 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     db.execute_batch(include_str!("../mosslab/hypothesis_history.sql"))?;
     db.execute_batch(include_str!("../mosslab/evidence_reviews.sql"))?;
     db.execute_batch(include_str!("../mosslab/experience.sql"))?;
+    db.execute_batch(include_str!("../mosslab/agenda.sql"))?;
     preferences::migrate(&db)?;
     models::migrate(&db)?;
     drop(db);

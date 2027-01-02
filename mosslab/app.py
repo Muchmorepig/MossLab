@@ -1,5 +1,6 @@
 """Start MossLab locally with python app.py."""
 import argparse
+import agenda
 import base64
 import binascii
 import chat
@@ -154,6 +155,7 @@ class Handler(BaseHTTPRequestHandler):
                         "/hypothesis-history.js", "/hypothesis-history.css",
                         "/evidence-reviews.js", "/evidence-reviews.css",
                         "/experience-core.js", "/experience-view.js", "/experience.js", "/experience.css",
+                        "/agenda-core.js", "/agenda-model.js", "/agenda-state.js", "/agenda-view.js", "/agenda.js", "/agenda.css",
                         "/study-language.css",
                         "/study-home.css",
                         "/study-figures.css",
@@ -206,6 +208,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {"error":"研究假设仅限本机工作台访问"})
         if self.path == "/api/research/evidence-reviews" and not origin:
             return self.reply(403, {"error":"假设复评仅限本机工作台访问"})
+        if self.path == "/api/research/agenda" and not origin:
+            return self.reply(403, {"error":"研究议程仅限本机工作台访问"})
         if self.path == "/api/research/experience" and not origin:
             return self.reply(403, {"error":"研究经验仅限本机工作台访问"})
         if self.path == "/api/directory/test" and not origin:
@@ -250,6 +254,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(200, result)
                 if self.path == "/api/research/experience":
                     result = experience.run(db, obj)
+                    db.commit()
+                    return self.reply(200, result)
+                if self.path == "/api/research/agenda":
+                    result = agenda.run(db, obj)
                     db.commit()
                     return self.reply(200, result)
                 if self.path.startswith("/api/research/"):
@@ -329,6 +337,7 @@ if __name__ == "__main__":
         db.executescript((ROOT / "hypothesis_history.sql").read_text(encoding="utf-8"))
         db.executescript((ROOT / "evidence_reviews.sql").read_text(encoding="utf-8"))
         db.executescript((ROOT / "experience.sql").read_text(encoding="utf-8"))
+        db.executescript((ROOT / "agenda.sql").read_text(encoding="utf-8"))
         db.commit()
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print(f"苔序已启动：http://127.0.0.1:{server.server_port}\n项目数据库：{DATA / 'workspace.sqlite3'}", flush=True)

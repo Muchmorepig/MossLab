@@ -2,7 +2,7 @@
 
 const projectHome=(()=>{
   const {kinds,eligible,extract,grounded,key,compose}=ProjectSuggestions;
-  const views={summary:'projectSummary',gallery:'projectGallery',memory:'memory',review:'projectReview',lessons:'projectLessons',history:'projectHistory',edit:'briefForm'};
+  const views={agenda:'researchAgenda',summary:'projectSummary',gallery:'projectGallery',memory:'memory',review:'projectReview',lessons:'projectLessons',history:'projectHistory',edit:'briefForm'};
   const tabs=[...$('projectTabs').querySelectorAll('[role=tab]')];
   const initials=()=>({schema:1,enabled:true,suggestions:[],notes:[],handled:[]});
   const formatDate=new Intl.DateTimeFormat('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',year:'numeric'});
@@ -54,6 +54,7 @@ const projectHome=(()=>{
     if(next==='summary')summary();
     if(next==='gallery')gallery();
     if(next==='history')judgments();
+    if(requested==='agenda')window.studyAgenda.show();
     if(requested==='lessons')window.experience.show();
     if(requested==='review')window.evidenceReviews?.section(section,data.suggestions.length);
   }
@@ -345,7 +346,7 @@ const projectHome=(()=>{
     const meta=[brief.direction,brief.datasets].filter(Boolean).map(s=>s.split('\n')[0])
       .filter(line=>line!==focusQuestion&&line!==$('focusText').title).join('　/　');
     stat('overviewMeta',meta);$('overviewMeta').title=meta;$('overviewMeta').hidden=!meta;
-    const rows=[];
+    const rows=window.studyAgenda?.overview(watching)||[];
     if(watching){
       for(const item of data.suggestions)rows.push({title:item.text,state:'待确认',open:()=>startReview(item)});
       for(const r of results){
@@ -471,6 +472,7 @@ const projectHome=(()=>{
     snoozed.clear();watching=expanded=false;
     $('projectDetails').open=false;sidebar.scrollTop=0;
     window.experience.open();
+    window.studyAgenda.open();
     window.resultBook.open();
     window.evidenceReviews?.open();
     view='summary';queue=Promise.resolve();review=version=null;
@@ -489,6 +491,7 @@ const projectHome=(()=>{
     primaryResult=null;focusQuestion='';
     $('studyJudgments').replaceChildren();$('studyTypeTitle').textContent='';
     window.evidenceReviews?.leave();
+    window.studyAgenda.leave();
     window.experience.leave();
     window.resultBook.leave();
     snoozed.clear();$('agendaList').replaceChildren();
@@ -802,6 +805,6 @@ const projectHome=(()=>{
     }catch(e){if(task===digest)stat('digestStatus','整理失败。'+e.message)}
     finally{if(task===digest)$('digestChoices').inert=$('digestModel').disabled=$('digestConnect').disabled=$('runDigest').disabled=false}
   };
-  return {open,leave,refresh,show,closeDesk,enterDesk,judgments,currentView:()=>view,saved,propose,learn,updateAgenda,editing:()=>$('reviewDialog').open||window.experience.editing(),
+  return {open,leave,refresh,show,closeDesk,enterDesk,judgments,currentView:()=>view,saved,propose,learn,updateAgenda,editing:()=>$('reviewDialog').open||window.experience.editing()||window.studyAgenda.editing(),
     notes:()=>data?.notes||[],saveNotes:notes=>write(d=>({...d,notes}))};
 })();
