@@ -7,6 +7,7 @@ const {join}=require('node:path');
 const {runInNewContext}=require('node:vm');
 
 const script=readFileSync(join(__dirname,'../mosslab/workbench-controls.js'),'utf8');
+const typography=readFileSync(join(__dirname,'../mosslab/terminal-appearance.js'),'utf8');
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 
 function fixture(){
@@ -24,6 +25,7 @@ function fixture(){
     }
   };
   const window={mossTerm};
+  runInNewContext(typography,{window});
   runInNewContext(script,{window,document,$:()=>({}),CustomEvent:class {},
     MutationObserver:class {observe(){}},console});
   events.DOMContentLoaded();
@@ -76,4 +78,32 @@ test('stale directory reads never undo a resize or overwrite another project',as
   assert.equal(ui.get().tone,'theme');
   dataset.theme='one-dark-pro';
   assert.equal(ui.get().tone,'theme');
+});
+
+test('five bundled faces, legacy sizes and device-only live changes',async()=>{
+  const {ui,style,dataset,writes}=fixture();
+  assert.equal(ui.get().fontName,'JetBrains Mono');
+  assert.equal(ui.get().fontSize,16);
+  assert.equal(ui.get().lineHeight,1.35);
+  await settle();
+  assert.equal(ui.get().fontSize,17);
+  ui.preview({terminalFontSize:20,terminalArtwork:0});
+  assert.equal(writes.length,0);
+  assert.equal(style.get('--term-font-size'),'20');
+  assert.equal(style.get('--moss-terminal-artwork'),'0');
+  await ui.update({terminalFontSize:20,terminalArtwork:0,terminalLineHeight:155,terminalBoldDirectories:false});
+  assert.equal(dataset.mossBoldDirectories,'false');
+  assert.equal(style.get('--term-line-height'),'1.55');
+  assert.equal(writes.length,1);
+  assert.equal(writes[0][0],'display');
+  await ui.update({terminalFontSize:23,terminalArtwork:-1,terminalLineHeight:150,terminalFont:'other'});
+  assert.equal(writes.length,1);
+  assert.equal(ui.get().fontSize,20);
+  for(const [id,name] of Object.entries({jetbrains:'JetBrains Mono',cascadia:'Cascadia Code',
+    plex:'IBM Plex Mono',source:'Source Code Pro',fira:'Fira Code'})){
+    await ui.update({terminalFont:id});
+    assert.equal(ui.get().fontName,name);
+    assert.equal(style.get('--term-font-family').includes(name),true);
+    assert.deepEqual(writes.at(-1)[2],{terminalFont:id});
+  }
 });

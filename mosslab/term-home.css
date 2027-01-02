@@ -144,18 +144,14 @@
 #mtHills,#mtStartHills,#mtTermHills,#mtStartForest,#mtLiveForest,
 #mtWorkspaceForest,#mtWorkspaceHills {display:none}
 #mtWorkspace #termStart {position:relative}
-#mtWorkspace:not(.mt-shared-bg) #mtStartHills,
-#mtWorkspace:not(.mt-shared-bg) #termLive #mtTermHills {
+#mtWorkspace:not(.mt-shared-bg) #mtStartHills {
   display:block;position:absolute;pointer-events:none;user-select:none;
   inset:auto 0 0 auto;z-index:1;width:min(77%,840px);height:min(40%,270px);
   color:var(--ml-accent);fill:none;stroke:currentColor;stroke-width:1.15;
   mask-image:linear-gradient(to right,transparent 12%,#000 77%,transparent);
   opacity:calc(.16 * var(--mt-strength,.42))
 }
-#mtWorkspace:not(.mt-shared-bg) #termLive #mtTermHills {
-  color:var(--term-accent,#cbefb9);opacity:calc(.10 * var(--mt-strength,.42))
-}
-#mtWorkspace.mt-with-forest:not(.mt-shared-bg) :is(#mtStartForest,#mtLiveForest) {
+#mtWorkspace.mt-with-forest:not(.mt-shared-bg) #mtStartForest {
   display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none;
   user-select:none;z-index:1;opacity:var(--mt-forest-opacity,.055);
   mask-image:linear-gradient(to right,transparent 12%,#000 70%)
@@ -217,7 +213,6 @@
   :is(#mtWorkspace.mt-shared-bg.mt-unified,body.mt-preview-child.mt-shared-bg) {
     --mt-sheet:color-mix(in srgb,var(--ml-paper) calc(100% - 36% * var(--mt-wall-strength)),transparent);
     --mt-shade:color-mix(in srgb,var(--mt-chrome) calc(100% - 16% * var(--mt-wall-strength)),transparent);
-    --mt-glass:color-mix(in srgb,var(--term-bg,#111e1c) calc(100% - 12% * var(--mt-wall-strength)),transparent);
     & #mtStage,&.mt-preview-child {isolation:isolate;background:var(--ml-paper)}
     &.mt-with-forest #mtWorkspaceForest,
     & #mtWorkspaceHills:not([data-pattern=off]) {
@@ -248,16 +243,53 @@
       & :is(.file-image,.file-pdf,#mtReadContent) > :is(img,canvas) {background:var(--ml-media,#e7ece6)}
       & .remote-md img {background:var(--ml-paper)}
     }
-    /* #termPanes covers the entire grid behind the document deck. Tint
-       just the actual PTYs including their fitting insets, never the area
-       behind a document. Preserve content-specific ANSI backgrounds. */
     & #mtBody #termPanes {background:transparent}
-    & #mtBody #termScreen .term-surface {
-      background:var(--mt-glass);box-shadow:0 0 0 10px var(--mt-glass);
-      clip-path:inset(-7px -6px -5px -10px)
+  }
+
+  /* A drawer in MossLab can cover just a few rows. Give it a local crop,
+     as for a terminal-only background. Keep the live canvas *behind* the
+     screen: no image may wash out text, ANSI fills or the selection. */
+  :is(#desk > #terminal,#mtWorkspace:not(.mt-shared-bg) #terminal).mt-artwork .term-stage {
+    isolation:isolate;
+    & :is(#mtLiveForest,#mtTermHills) {
+      position:absolute;inset:0;width:100%;height:100%;z-index:-1;
+      user-select:none;pointer-events:none
     }
-    & #mtBody #termScreen .xterm,
-    & #mtBody #termScreen .xterm :is(.xterm-viewport,.xterm-screen,.xterm-rows) {
+    & #mtTermHills:not([data-pattern=off]) {
+      display:block;top:auto;height:58%;fill:none;color:var(--term-accent);
+      stroke:currentColor;stroke-width:1.15;opacity:.65
+    }
+  }
+  #desk.mt-with-forest > #terminal #mtLiveForest,
+  #mtWorkspace.mt-with-forest:not(.mt-shared-bg) #mtLiveForest {display:block}
+
+  /* In MossLab the whole stage belongs to the terminal. In MossTerm
+     it can also extend under document tiles. Tint each PTY separately,
+     including the four fitting insets in term-dock.js, without changing
+     the cell grid or tinting any part of the text layer. */
+  #desk > #terminal.mt-artwork .term-stage::before,
+  #mtWorkspace #terminal.mt-artwork .term-surface {
+    --mt-reveal:calc(var(--mt-wall-strength,.42) * var(--moss-terminal-artwork,.76));
+    --mt-edge:min(76%,calc(160% * var(--mt-reveal)));
+    --mt-paper:var(--term-bg,#111e1c);
+    --mt-veil:linear-gradient(to bottom,
+      var(--mt-paper) 32%,
+      color-mix(in srgb,var(--mt-paper) calc(100% - var(--mt-edge) * .11),transparent) 63%,
+      color-mix(in srgb,var(--mt-paper) calc(100% - var(--mt-edge) * .38),transparent) 82%,
+      color-mix(in srgb,var(--mt-paper) calc(100% - var(--mt-edge)),transparent))
+  }
+  #desk > #terminal.mt-artwork .term-stage:has(> #termScreen > .term-surface[data-moss-dense]:not([hidden]))::before,
+  #mtWorkspace #terminal.mt-artwork .term-surface[data-moss-dense] {
+    --mt-edge:min(16%,calc(36% * var(--mt-reveal)))
+  }
+  #desk > #terminal.mt-artwork .term-stage::before {
+    content:"";position:absolute;inset:0;pointer-events:none;background:var(--mt-veil)
+  }
+  #mtWorkspace #terminal.mt-artwork .term-surface {
+    border-image:var(--mt-veil) 0 fill / 0 / 7px 6px 5px 10px
+  }
+  #terminal.mt-artwork #termScreen {
+    & .xterm,& .xterm :is(.xterm-viewport,.xterm-scrollable-element,.xterm-screen,.xterm-rows) {
       background-color:transparent!important
     }
   }

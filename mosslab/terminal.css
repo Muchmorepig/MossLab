@@ -534,30 +534,34 @@ body:has(#termLive.expanded) { overflow:hidden; }
    Explicit RGB/ANSI backgrounds and CLI input handling remain xterm's own.
    With "theme" selected, leave every existing editor palette untouched. */
 html:root[data-theme][data-moss-terminal-tone=pine] {
-  --term-bg:#142622; --term-fg:#e0ebe4; --term-cursor:#a5d5b4; --term-selection:#3f675b;
-  --term-ansi:#354940 #e59086 #a5d5b4 #e5bb78 #92c8e7 #d0b0e3 #8acec2 #e0ebe4;
-  --term-bright:#a1b5ab #ffaba2 #c0eac9 #f1d3a2 #b0ddf7 #e7c4f8 #a4e7db #f7fffa;
+  --term-bg:#10231f; --term-fg:#e9f1ed; --term-cursor:#91dcaf; --term-selection:#345e50;
+  --term-ansi:#354940 #ff9c8e #91dcaf #f0c674 #8ccff8 #d6afe9 #8cded1 #e9f1ed;
+  --term-bright:#abc1b7 #ffb4a8 #b8efc6 #ffda99 #acdefe #e7c4f8 #a4e7db #f7fffa;
   --moss-pty-bar:#1b302b; --moss-pty-muted:#a1b5ab; --moss-pty-accent:#a5d5b4;
   --moss-pty-warn:#e5bb78; --moss-pty-error:#e59086;
   --term-bar:var(--moss-pty-bar); --term-surface:#223a34; --term-border:#344d43; --term-hover:#2c473d;
   --term-active:#2d4c41; --term-subtle:var(--moss-pty-muted); --term-accent:var(--moss-pty-accent);
   --term-text:var(--term-fg); --term-ready:var(--moss-pty-accent); --term-info:#92c8e7;
   --term-error:var(--moss-pty-error); --term-pending:var(--moss-pty-warn); --term-scroll:#668077;
-  --term-min-contrast:4.5;
+  --term-min-contrast:5;
 }
 html:root[data-theme][data-moss-terminal-tone=light] {
-  --term-bg:#f1f5ed; --term-fg:#223c30; --term-cursor:#246548; --term-selection:#bedac9;
-  --term-ansi:#263d30 #964231 #246548 #82541c #225f85 #7d4c94 #1b6868 #536c5b;
-  --term-bright:#597065 #a0362a #155d3a #77521b #205591 #81488d #146261 #385742;
+  --term-bg:#fafaf6; --term-fg:#202d29; --term-cursor:#186543; --term-selection:#bddfce;
+  --term-ansi:#202d29 #a4332a #186543 #89560e #155c92 #804885 #186d63 #516759;
+  --term-bright:#516759 #992f26 #105c39 #77521b #155d93 #773d81 #146261 #345344;
   --moss-pty-bar:#e6eee4; --moss-pty-muted:#52695e; --moss-pty-accent:#246548;
   --moss-pty-warn:#80501a; --moss-pty-error:#964231;
   --term-bar:var(--moss-pty-bar); --term-surface:#dfe9de; --term-border:#cddbcf; --term-hover:#d8e7d7;
   --term-active:#d3e4d5; --term-subtle:var(--moss-pty-muted); --term-accent:var(--moss-pty-accent);
   --term-text:var(--term-fg); --term-ready:var(--moss-pty-accent); --term-info:#225f85;
   --term-error:var(--moss-pty-error); --term-pending:var(--moss-pty-warn); --term-scroll:#87a393;
-  --term-min-contrast:4.5;
+  --term-min-contrast:5;
 }
 html[data-moss-terminal-tone=light] #termLive { color-scheme:light }
 html[data-moss-terminal-tone=pine] #termLive { color-scheme:dark }
-:root[data-moss-terminal-size=small] { --term-font-size:13 }
-:root[data-moss-terminal-size=large] { --term-font-size:17 }
+/* Make dim prompts readable without changing SGR data, explicit foregrounds
+   or the opacity of any other terminal text. */
+html[data-moss-terminal-tone=pine] { --moss-prompt:#abc1b7 }
+html[data-moss-terminal-tone=light] { --moss-prompt:#516759 }
+html:is([data-moss-terminal-tone=pine],[data-moss-terminal-tone=light]) #termScreen
+  .xterm-rows .xterm-dim:not([class*="xterm-fg-"],[style*="color:"]) {color:var(--moss-prompt)}

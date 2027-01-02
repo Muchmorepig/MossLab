@@ -59,7 +59,10 @@
         <div id="settingsBackground" hidden>
           <div class="pref-line">
             <strong>工作区背景</strong>
-            <button type="button" id="labThemes" aria-haspopup="dialog" hidden>主题中心</button>
+            <div class="pref-backdrop-links">
+              <button type="button" id="labThemes" aria-haspopup="dialog" hidden>主题中心</button>
+              <button type="button" id="settingsBackdrop" aria-haspopup="dialog">主题与背景</button>
+            </div>
           </div>
           <div class="pref-grid pref-scenery" role="group" aria-label="工作区背景">
             <button data-background="forest"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg></i>山林</button>
@@ -74,6 +77,45 @@
             <button data-tone="theme"><i aria-hidden="true">›_</i>跟随主题</button>
             <button data-tone="pine"><i aria-hidden="true">›_</i>深松绿</button>
             <button data-tone="light"><i aria-hidden="true">›_</i>暖白</button>
+          </div>
+          <div id="terminalText">
+            <div class="pref-line">
+              <strong id="terminalFontTitle">终端字体</strong>
+              <button type="button" id="terminalTextReset">恢复默认排版</button>
+            </div>
+            <div id="terminalFonts" role="group" aria-labelledby="terminalFontTitle" translate="no"></div>
+            <small>五款字体已内置，中文使用系统字体。</small>
+            <div class="pref-line">
+              <label for="terminalFontSize">终端字号</label>
+              <div class="term-step">
+                <button type="button" id="terminalSmaller" aria-label="减小字号">−</button>
+                <output id="terminalFontSizeLabel" for="terminalFontSize"></output>
+                <button type="button" id="terminalLarger" aria-label="增大字号">+</button>
+              </div>
+            </div>
+            <input id="terminalFontSize" type="range" min="12" max="22" step="1" value="16">
+            <div class="pref-line">
+              <strong id="terminalSpacingLabel">行距</strong>
+              <div id="terminalSpacing" role="group" aria-labelledby="terminalSpacingLabel">
+                <button type="button" data-height="120">紧凑</button>
+                <button type="button" data-height="135">标准</button>
+                <button type="button" data-height="155">宽松</button>
+              </div>
+            </div>
+            <label class="pref-line" for="terminalBoldDirectories">
+              <strong>加粗目录名</strong>
+              <input id="terminalBoldDirectories" type="checkbox" role="switch" checked aria-describedby="terminalBoldHint">
+            </label>
+            <small id="terminalBoldHint">适用于 ls 常用的蓝色粗体标记。</small>
+            <div id="settingsTerminalSample" aria-label="终端字号预览" translate="no">
+              <span>❯</span> ls <b>ATAC/</b>　地钱图谱<br>0O 1lI　{x &gt;= 0} &amp;&amp; x != 1
+            </div>
+            <div class="pref-line">
+              <label for="terminalArtwork">终端背景强度</label>
+              <output id="terminalArtworkLabel" for="terminalArtwork"></output>
+            </div>
+            <input id="terminalArtwork" type="range" min="0" max="100" step="1" value="76" aria-describedby="terminalArtHint">
+            <small id="terminalArtHint">跟随工作区背景，调到 0 可单独关闭终端背景。</small>
           </div>
           <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6l2 2h10v13H3zM3 10h18"/></svg><span id="layoutScope">当前课题</span><small id="layoutProject" translate="no"></small></h3>
           <div class="pref-line"><strong>文稿与终端比例</strong><span id="settingsRatio"></span></div>
@@ -125,15 +167,8 @@
         <h3>所有课题</h3>
         <div class="pref-card ssh-options">
           <div class="pref-line pref-workbench">
-            <strong>终端字号</strong>
-            <div class="pref-grid pref-segment" role="group" aria-label="终端字号">
-              <button data-size="small">小</button>
-              <button data-size="auto">标准</button>
-              <button data-size="large">大</button>
-            </div>
-          </div>
-          <div class="pref-workbench" id="settingsTerminalSample" aria-label="终端字号预览">
-            <span aria-hidden="true">›_</span> <span translate="no">Aa Bb Cc&nbsp; 01 23 45&nbsp; ~/</span>
+            <strong>终端字体</strong>
+            <button id="terminalFontSummary" type="button" aria-controls="terminalText" translate="no"></button>
           </div>
           <label class="pref-line" for="settingsCliAlerts">
             <span><strong>后台 CLI 提醒</strong><small>任务完成或需要处理时提醒。关闭后仍保留标签状态和微信审批。</small></span>

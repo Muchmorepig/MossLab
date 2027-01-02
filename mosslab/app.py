@@ -178,6 +178,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_bytes(200,file.read_bytes(),mime+"; charset=utf-8")
         if path == "/mosslab-logo.webp":
             return self.send_bytes(200, (ROOT / "assets" / "mosslab-logo.webp").read_bytes(), "image/webp")
+        if path in {"/fonts/P0.woff2", "/fonts/P1.woff2", "/fonts/P2-400.woff2", "/fonts/P2-600.woff2",
+                    "/fonts/P3.woff2", "/fonts/P4.woff2", "/fonts/font-licenses.txt"}:
+            mime = "font/woff2" if path.endswith(".woff2") else "text/plain; charset=utf-8"
+            return self.send_bytes(200, (ROOT / path[1:]).read_bytes(), mime)
         with closing(connect()) as db:
             if path == "/api/workspace":
                 projects = db.execute(remote_tree.PROJECTS).fetchall()

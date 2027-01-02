@@ -200,7 +200,7 @@ def check_figure(page, visible, project):
         expect(popup.locator("#figureFit")).to_have_text("125%")
         assert detached.evaluate("c => c === window.themeCanvas")
         assert detached.evaluate(pixel) == [0, 0, 255, 255]
-    for tone, background in (("pine", "rgb(20, 38, 34)"), ("light", "rgb(241, 245, 237)"),
+    for tone, background in (("pine", "rgb(16, 35, 31)"), ("light", "rgb(250, 250, 246)"),
                              ("theme", "rgb(32, 33, 31)")):
         tones.locator(f"[data-tone={tone}]").click()
         for surface in (page, popup):

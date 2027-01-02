@@ -166,7 +166,11 @@
 #mtWorkspace.mt-unified #mtTabs .mt-tab {padding:6px 9px;max-width:min(165px,100%);font-size:12px}
 #mtWorkspace.mt-unified #mtRail {width:var(--mt-rail-size);padding:7px 0;gap:6px}
 #mtWorkspace.mt-unified #mtRail button {border-radius:7px}
-#mtWorkspace.mt-unified #mtRail #mtStyle:has(+ #mtPreferences:last-child) {margin-top:auto}
+#mtWorkspace.mt-unified #mtRail #mtPreferences:last-child {margin-top:auto}
+/* Keep the status-bar fallback if the rail or its settings control is hidden. */
+#mtWorkspace.mt-unified:not(.mt-zen,.mt-reading) #mtRail:not([hidden]):has(#mtPreferences:not([hidden])) ~ #mtBody #termSettings {
+  display:none
+}
 
 /* Keep the real controls with their terminal, including a second directory
    in an iframe. Reserve the same space at both ends of the title row. */

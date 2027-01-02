@@ -37,6 +37,24 @@ def request(base, path, data=None, headers=None):
         return error.code, error.read()
 
 
+def check_terminal_fonts(base):
+    for path in ("/", "/mossterm-space.html"):
+        with urllib.request.urlopen(base + path, timeout=10) as page:
+            assert "font-src 'self'" in page.headers["Content-Security-Policy"].split("; ")
+            html = page.read()
+            assert b'href="/terminal-appearance.css"' in html
+            assert html.index(b'src="/terminal-appearance.js"') < html.index(b'src="/workbench-controls.js"')
+    names = ["P0.woff2", "P1.woff2", "P2-400.woff2", "P2-600.woff2", "P3.woff2", "P4.woff2"]
+    for name in names:
+        with urllib.request.urlopen(base + "/fonts/" + name, timeout=10) as reply:
+            assert reply.headers.get_content_type() == "font/woff2"
+            data = reply.read()
+            assert data.startswith(b"wOF2") and data == (ROOT / "mosslab/fonts" / name).read_bytes()
+    status, licenses = request(base, "/fonts/font-licenses.txt")
+    assert status == 200 and all(name.encode() in licenses for name in names)
+    print("PASS embedded terminal fonts, licenses and same-origin CSP on both entry points")
+
+
 def check_conversations(base, project, headers):
     def chat(action, **fields):
         status, body = request(base, "/api/research/chat-" + action, dict(project=project, **fields), headers)
@@ -129,6 +147,17 @@ def run():
                 base = proc.stdout.readline().strip().split()[-1]
                 key = proc.stdout.readline().strip().split('#terminal=')[-1]
                 headers = {'Origin':base,'X-MossLab-SSH':key}
+                if not attempt:
+                    check_terminal_fonts(base)
+                appearance = dict(terminalFont="plex", terminalFontSize=17, terminalLineHeight=155,
+                                  terminalArtwork=0, terminalBoldDirectories=False)
+                display = dict(action="display")
+                if not attempt:
+                    display["layout"] = appearance
+                status, body = request(base, "/api/mossterm", display, headers)
+                assert status == 200, body
+                restored = json.loads(body)
+                assert all(restored[k] == v for k, v in appearance.items())
                 # Upgrade the old schema in place without losing the theme or chat settings.
                 def preferences(**fields):
                     status, body = request(base, "/api/preferences", fields, headers)

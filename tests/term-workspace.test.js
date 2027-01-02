@@ -116,7 +116,7 @@ test('sorting and hiding controls never replace a running view and a canceled ex
   const {api,add,$,calls,writes,frame}=setup();
   const {child,view}=await add();
   assert.ok($('mtStage').hidden && !view.hidden && api.otherWork());
-  child.mossSpace.order('tools','search','spaces');
+  child.mossSpace.order('tools','search','files');
   child.mossSpace.order('order',-2,-1);
   await flush();
   assert.equal($('mtRail').children[0].dataset.tool,'search');
@@ -130,7 +130,7 @@ test('sorting and hiding controls never replace a running view and a canceled ex
   assert.ok(frame.flags.has('mt-top-off') && $('mtRail').hidden);
   $('mtPreferences').click();
   assert.equal(calls.at(-1),'general');
-  $('mtSpaces').click();
+  api.openOptions();
   assert.ok($('appSettings').open);
   assert.equal($('mtOptions').open,undefined);
   $('mtReset').click();
@@ -159,12 +159,12 @@ test('native transfer results return to the originating workspace after switchin
   api.unmount();
 });
 
-test('a saved legacy rail order cannot restore a separate Codex launcher',()=>{
+test('saved rail order ignores removed launchers and keeps live controls',()=>{
   const {api,$}=setup();
-  api.applyDisplay({tools:['codex','sessions','files'],hiddenTools:['codex']});
+  assert.deepEqual($('mtRail').children.map(t=>t.dataset.tool),['files','search','sessions','settings']);
+  api.applyDisplay({tools:['spaces','codex','sessions','appearance','files'],hiddenTools:['codex','appearance']});
   const tools=$('mtRail').children.map(t=>t.dataset.tool);
-  assert.deepEqual(tools.slice(0,2),['sessions','files']);
-  assert.equal(tools.includes('codex'),false);
+  assert.deepEqual(tools,['sessions','files','search','settings']);
   assert.equal($('mtSessions').hidden,false);
   api.unmount();
 });
