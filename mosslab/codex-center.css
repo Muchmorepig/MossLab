@@ -65,6 +65,12 @@
 }
 #codexCenter .cc-heading { margin:17px 0 10px; }
 #codexCenter #centerCount { margin-left:auto; font-variant-numeric:tabular-nums; }
+#codexCenter .cc-current-heading { flex-wrap:wrap; }
+#codexCenter #centerEndLegacy { padding:4px 9px; font-size:13px; }
+#codexCenter #centerLive .cc-protected { white-space:normal; overflow-wrap:anywhere; }
+#codexCenter :is(#centerEndLegacy,[data-action=end-legacy],[data-action=end]):enabled:hover {
+  color:var(--ml-error,#8b561b); border-color:currentColor;
+}
 #codexCenter .cc-history { flex-wrap:wrap; margin-top:18px; padding-top:16px; border-top:1px solid var(--ml-line); }
 #codexCenter input { background:var(--ml-soft); min-width:0; }
 #codexCenter input:focus {

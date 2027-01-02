@@ -101,6 +101,7 @@ window.mossLocale = (() => {
     '从课题概况开始，记录研究方向、计划和已有数据。':'Record your research direction, plans and existing data in the project brief.'
   });
   const patterns = [
+    [/^已结束 (\d+) 个旧版 Shell，跳过 (\d+) 个。$/, 'Legacy Shells ended $1 · Skipped $2'],
     [/^放弃 (.+) 中未保存的改动？$/, 'Discard unsaved changes to $1?'],
     [/^关闭 (.+) 将清空本次输出，前台程序可能停止。确定关闭？$/, 'Close $1? This clears its output and may stop the foreground program.'],
     [/^结束 (.+)？此窗格内正在运行的程序将被中断，操作无法撤销。$/, 'End $1? Running programs in this pane will be interrupted. This cannot be undone.'],

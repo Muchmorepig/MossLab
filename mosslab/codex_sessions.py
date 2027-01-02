@@ -1,4 +1,4 @@
-"""Bounded read-only session discovery for one SSH project. Sent on stdin."""
+"""Session discovery and explicit controls for one SSH binding. Sent on stdin."""
 import hashlib
 from datetime import datetime, timezone
 import json
@@ -24,7 +24,82 @@ def owned(path, test):
     return meta
 
 
-def tmux_sessions(root, slot, only=None, detail=False):
+def legacy_name(root, slot, lane):
+    suffix = b"\0" + str(lane).encode("ascii") if lane else b""
+    key = os.fsencode(root) + b"\0" + slot.encode("ascii") + suffix
+    return "mosslab-" + hashlib.sha256(key).hexdigest()[:24]
+
+
+# Snapshot the entire private server. Only validated identifiers and numeric
+# flags enter the final tmux format expression, never project paths or titles.
+_LEGACY_FORMAT = "|".join("#{%s}" % field for field in (
+    "session_name", "pid", "pane_id", "pane_pid", "session_created", "session_attached",
+    "session_windows", "window_panes", "window_linked", "pane_dead", "pane_in_mode",
+    "alternate_on", "MOSSLAB_SLOT", "MOSSLAB_LANE", "MOSSLAB_WECHAT", "MOSSLAB_SHELL"))
+
+
+def legacy_guard(tmux, root, slot, lane, instance):
+    """Return a reason, or a validated pane identity for a second check."""
+    name = legacy_name(root, slot, lane)
+    meta = _ws_socket(name)
+    if not meta or not instance.startswith("%d-%d-" % meta):
+        return "changed", None
+    rows = _ws_query(tmux, name, "list-panes", "-a", "-F", _LEGACY_FORMAT).splitlines()
+    if len(rows) != 1:
+        return "protected", None
+    (label, server, pane, pid, created, attached, windows, panes, linked, dead,
+     mode, alt, binding, number, wechat, shell) = rows[0].split("|")
+    if (label != name or binding != slot or number != str(lane)
+            or not all(n.isdigit() for n in (server, pid, created, attached))
+            or not re.fullmatch("%[0-9]+", pane) or wechat not in ("0", "1")):
+        return "unknown", None
+    if instance != "%d-%d-%s-%s" % (*meta, pid, created):
+        return "changed", None
+    if attached != "0":
+        return "attached", None
+    if (shell != "1" or (lane == 0 and wechat == "1") or (windows, panes, linked, dead) != ("1", "1", "0", "0")
+            or "agent" not in globals() or agent["managed_lane"](root, slot, lane)):
+        return "protected", None
+    if mode != "0" or alt != "0" or not idle_shell(int(pid), parent=int(server)):
+        return "busy", None
+    # A shell invoked with -c, a script, or a replaced foreground process is
+    # not the old interactive Shell that MossTerm launched.
+    proc = Path("/proc") / pid
+    args = (proc / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")[1:]
+    if args != [b"-i"] and not (len(args) == 3 and args[0] == b"--rcfile" and args[2] == b"-i"):
+        return "protected", None
+    with (proc / "environ").open("rb") as stream:
+        env = stream.read(262144).split(b"\0")
+    if (b"MOSSLAB_PROJECT_ROOT=" + os.fsencode(root) not in env
+            or b"TMUX_PANE=" + pane.encode("ascii") not in env or _ws_socket(name) != meta):
+        return "unknown", None
+    return "", (pane, rows[0])
+
+
+def end_legacy(tmux, root, slot, lane, instance, confirmed):
+    """Explicit close only. Never attach to, type into or stop a busy pane."""
+    if (confirmed is not True or lane not in range(5) or not tmux
+            or not isinstance(instance, str) or not re.fullmatch(r"[0-9]+(?:-[0-9]+){3}", instance)):
+        return dict(released=False, reason="unknown")
+    enter_workspace_lock_dir(root)
+    with workspace_lock():
+        reason, first = legacy_guard(tmux, root, slot, lane, instance)
+        if reason:
+            return dict(released=False, reason=reason)
+        time.sleep(.12)
+        reason, second = legacy_guard(tmux, root, slot, lane, instance)
+        if reason or first != second:
+            return dict(released=False, reason=reason or "changed")
+        pane, snapshot = second
+        # Recheck the original process, topology and absence of clients in
+        # tmux's command queue before addressing this single, immutable pane.
+        result = _ws_query(tmux, legacy_name(root, slot, lane), "if-shell", "-F", "-t", pane,
+                           "#{==:" + _LEGACY_FORMAT + "," + snapshot + "}",
+                           "kill-pane -t " + pane, "display-message -p changed")
+        return dict(released=not result, reason="changed" if result else "")
+
+
+def tmux_sessions(root, slot, only=None, detail=False, assess=False):
     # Use an absolute PATH entry, never a program relative to the project.
     path = os.pathsep.join(p for p in os.get_exec_path() if os.path.isabs(p))
     tmux = shutil.which("tmux", path=path)
@@ -38,7 +113,6 @@ def tmux_sessions(root, slot, only=None, detail=False):
         return True, [], False
     except OSError:
         return True, [], True
-    key = os.fsencode(root) + b"\0" + slot.encode("ascii")
     result, partial = [], False
     if 'workspace_panes' in globals():
         try:
@@ -55,8 +129,7 @@ def tmux_sessions(root, slot, only=None, detail=False):
     for lane in range(5):
         if only is not None and only != lane:
             continue
-        suffix = b"\0" + str(lane).encode("ascii") if lane else b""
-        name = "mosslab-" + hashlib.sha256(key + suffix).hexdigest()[:24]
+        name = legacy_name(root, slot, lane)
         sock = folder / name
         try:
             # Never probe a default tmux server or create a directory/socket.
@@ -84,6 +157,12 @@ def tmux_sessions(root, slot, only=None, detail=False):
                     info = agent["managed_lane"](root, slot, lane)
                     if info:
                         pane.update(managed=True, generation=info["generation"])
+                if assess:
+                    try:
+                        reason, _ = legacy_guard(tmux, root, slot, lane, pane["instance"])
+                    except (OSError, ValueError, subprocess.SubprocessError):
+                        reason = "unknown"
+                    pane.update(canEndLegacy=not reason, endLegacyReason=reason)
             result.append(pane)
         except FileNotFoundError:
             continue
@@ -516,8 +595,7 @@ def peek(root, slot, lane, instance):
             raise ValueError("session changed")
         return lanes[0]
     target = check()
-    suffix = b"\0" + str(lane).encode("ascii") if lane else b""
-    name = "mosslab-" + hashlib.sha256(os.fsencode(root) + b"\0" + slot.encode("ascii") + suffix).hexdigest()[:24]
+    name = legacy_name(root, slot, lane)
     folder = Path(os.environ.get("TMUX_TMPDIR") or "/tmp") / ("tmux-%d" % os.getuid())
     path = os.pathsep.join(p for p in os.get_exec_path() if os.path.isabs(p))
     if target.get("workspace"):
@@ -552,10 +630,13 @@ def inspect_sessions(request):
         lane = request.get("lane")
         if type(lane) is not int or lane not in LANES:
             raise ValueError("Invalid lane")
-        if action == "release":
+        if action in ("release", "endLegacy"):
             path = os.pathsep.join(p for p in os.get_exec_path() if os.path.isabs(p))
             try:
-                return workspace_release(shutil.which("tmux", path=path), canonical, slot, lane,
+                tmux = shutil.which("tmux", path=path)
+                if action == "endLegacy":
+                    return end_legacy(tmux, canonical, slot, lane, request.get("instance"), request.get("confirmed"))
+                return workspace_release(tmux, canonical, slot, lane,
                                          request.get("instance"), request.get("force"))
             except (ValueError, OSError, subprocess.SubprocessError):
                 return dict(released=False, reason="unknown")
@@ -570,7 +651,7 @@ def inspect_sessions(request):
         if action not in ("status", "add", "cancel", "steer", "interrupt"):
             raise ValueError("Invalid action")
         return agent["managed_request"](dict(request, root=canonical))
-    tmux, lanes, partial = tmux_sessions(canonical, slot, detail="agent" in globals())
+    tmux, lanes, partial = tmux_sessions(canonical, slot, detail="agent" in globals(), assess=True)
     rows, diagnostics = [], False
     try:
         if not home.is_absolute():

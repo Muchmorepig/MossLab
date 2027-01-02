@@ -26,7 +26,10 @@
       </button>
     </div>
     <div id="centerScroll">
-      <div class="cc-heading"><h3>当前会话</h3><span id="centerCount"></span></div>
+      <div class="cc-heading cc-current-heading">
+        <h3 id="centerCurrent" tabindex="-1">当前会话</h3><span id="centerCount"></span>
+        <button type="button" id="centerEndLegacy" hidden>结束空闲旧 Shell…</button>
+      </div>
       <div id="centerLive"></div>
       <form id="centerRename" hidden>
         <label for="centerName">标签名</label>
@@ -462,6 +465,96 @@
       if(valid(target)&&job===handoff){handoff=null;if(dialog.open)inspect()}
     }
   }
+  // Removing output or disconnecting is local. Never promote a row action
+  // to ending a process just because the server still reports the same lane.
+  async function closeLocal(item) {
+    const target=binding, detach=item.ready && item.persistent;
+    const slot=api().snapshot().items.find(s=>s.lane===item.lane);
+    if(!slot || slot.instance!==item.instance || slot.ready!==item.ready ||
+       slot.ended!==item.ended || slot.dormant || handoff || detail?.writing)return;
+    if(detach && !canLeave())return;
+    const area=$('centerScroll'), scroll=area.scrollTop;
+    if(!api().close(item.lane) || !valid(target) || !dialog.open)return;
+    if(edit===item.lane)endRename();
+    if(detach)closeTools();
+    render();
+    area.scrollTop=scroll;
+    $('centerCurrent').focus({preventScroll:true});
+    if(!detach)return;
+    await inspect();
+    // The SSH client can finish detaching just after the first read.
+    const previous=data, pane=paneAt(item.lane);
+    if(!pane?.attached || pane.instance!==item.instance)return;
+    await new Promise(resolve=>setTimeout(resolve,550));
+    if(dialog.open && valid(target) && previous===data && !scan && !handoff && !detail)inspect();
+  }
+  function localButton(item) {
+    const label=item.ended?'移除记录':item.ready && item.persistent?'断开':'关闭标签';
+    return button(label,'close',()=>closeLocal(item),handoff||detail?.writing?'请稍候':'',
+      item.ended?'仅移除本机标签和输出，保留服务器会话及对话历史':label);
+  }
+  const legacyReasons={
+    attached:'仍有客户端连接，请先断开。',
+    busy:'检测到运行中或暂停的任务，已保留。',
+    protected:'主会话或托管会话受保护，请接回后处理。',
+    unknown:'无法确认空闲状态，请接回后检查。',
+    changed:'会话已变化，请刷新后核对。'
+  };
+  function legacyBlock(pane,snapshot) {
+    if(!pane?.legacy || !pane.shell || pane.workspace || !samePane(pane))return 'changed';
+    if(pane.attached || pane.clients!==0 ||
+       snapshot.items.some(s=>s.lane===pane.lane && s.instance===pane.instance && !s.ended))return 'attached';
+    if(pane.managed || (pane.lane===0 && pane.wechat))return 'protected';
+    if(data.history.some(h=>h.locked && h.lane===pane.lane))return 'busy';
+    return pane.canEndLegacy===true?'':pane.endLegacyReason || 'unknown';
+  }
+  function availableLegacy(s) {
+    return (data?.lanes||[]).filter(p=>!legacyBlock(p,s));
+  }
+  async function endLegacy(panes) {
+    if(scan || handoff || !panes.length || !canLeave())return;
+    const target=binding, snapshot=api().snapshot();
+    if(panes.some(p=>legacyBlock(p,snapshot)))return;
+    const tr=text=>window.mossLocale?.t(text)??text;
+    const labels=panes.map(p=>'Shell '+(p.lane+1)).join(', ');
+    const prompt=tr('结束以下旧版 Shell？')+'\n'+labels+'\n\n'+
+      tr('将丢失这些 Shell 的终端输出和环境。仅结束经再次核实为空闲的会话。');
+    if(!dialog.ownerDocument.defaultView.confirm(prompt))return;
+    const job=handoff={ending:true};
+    const current=()=>valid(target) && dialog.open && job===handoff;
+    handoffNote.hidden=true;
+    closeTools();render();
+    let ended=0, uncertain=false;
+    try{
+      // Only process the exact instances listed at confirmation. A new scan
+      // or a reused lane must never expand the scope of a bulk action.
+      for(const pane of panes){
+        if(!current())return;
+        if(legacyBlock(pane,api().snapshot()))continue;
+        const result=await request(target,{action:'endLegacy',lane:pane.lane,
+          instance:pane.instance,confirmed:true});
+        if(!current())return;
+        if(result.released!==true)continue;
+        ended++;
+        const slot=api().snapshot().items.find(s=>s.lane===pane.lane);
+        if(slot?.dormant && slot.instance===pane.instance)api().close(pane.lane);
+      }
+    }catch{
+      // An SSH error leaves the outcome uncertain. Never retry a write.
+      uncertain=true;
+    }finally{
+      if(current()){
+        handoff=null;
+        handoffNote.hidden=false;
+        handoffNote.classList.toggle('cc-error',uncertain || ended!==panes.length);
+        handoffNote.textContent=uncertain?'操作结果未确认，已停止清理。请刷新核对。':
+          '已结束 '+ended+' 个旧版 Shell，跳过 '+(panes.length-ended)+' 个。';
+        $('centerCurrent').focus({preventScroll:true});
+        inspect();
+      }
+    }
+  }
+  $('centerEndLegacy').onclick=()=>endLegacy(availableLegacy(api().snapshot()));
   async function endPane(pane,name){
     if(scan||!samePane(pane)||!canLeave())return;
     const prompt='结束 '+name+'？此窗格内正在运行的程序将被中断，操作无法撤销。';
@@ -505,12 +598,13 @@
       const shell=pane?.shell||item?.shell;
       const name=shell ? item?.name || 'Shell '+(lane+1) : api().name(lane);
       if(separate){
-        const {row,actions}=line(name+' · 普通连接',sameNumber.active?'当前标签':'本机标签',
+        const label=sameNumber.name || name;
+        const {row,actions}=line(label+(sameNumber.persistent?' · 本机标签':' · 普通连接'),sameNumber.active?'当前标签':'本机标签',
           sameNumber.state||'正在连接',sameNumber.attention?'warn':'');
         row.dataset.lane=lane;
         if(sameNumber.active)row.classList.add('cc-current');
         actions.append(button(sameNumber.ended?'查看输出':'切换','focus',()=>focus(lane)),
-          button('关闭标签','close',()=>{if(canLeave()){dialog.close();api().close(lane)}}));
+          localButton(sameNumber));
         content.append(row);
       }
       const writer=data?.history.find(h=>h.locked && h.lane===lane);
@@ -545,18 +639,23 @@
         }
         if(pane.workspace && !pane.legacy && !pane.attached && pane.clients===0 && !item?.ready)
           actions.append(button('结束终端…','end',()=>endPane(pane,name),blocked));
+        if(pane.legacy && pane.shell && !pane.attached && !item?.ready){
+          const code=legacyBlock(pane,s);
+          const why=code?(legacyReasons[code]||legacyReasons.unknown):'';
+          if(why)row.querySelector('.cc-copy').append(node('small',why,'cc-protected'));
+          actions.append(button('结束旧 Shell…','end-legacy',()=>endLegacy([pane]),blocked||why));
+        }
       }
       if(!shell)actions.append(button('重命名','rename',()=>startRename(lane)));
-      if(item&&!item.dormant)actions.append(button(item.ready&&item.persistent?'断开':'关闭','close',()=>{
-        if(!canLeave())return;
-        dialog.close();api().close(lane);
-      }));
+      if(item&&!item.dormant)actions.append(localButton(item));
       content.append(row);
     }
     if(!lanes.length)content.append(node('p',scan?'正在查找可接回的会话…':'暂无打开的会话。可新建 Shell 或继续下方的课题对话。','cc-empty'));
     live.replaceChildren(content);
     if(refocus)live.querySelector('[data-lane="'+selectedLane+'"] [data-action="'+refocus+'"]')?.focus({preventScroll:true});
     const kept=[...panes.values()].filter(p=>p.attached===false).length;
+    $('centerEndLegacy').hidden=availableLegacy(s).length<2;
+    $('centerEndLegacy').disabled=!!blocked;
     $('centerCount').textContent='本机标签 '+s.total+' · 后台保留 '+kept;
   }
   function historyAction(h,s,why){
