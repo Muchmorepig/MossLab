@@ -15,7 +15,8 @@ import time
 import unittest
 
 SRC = Path(__file__).resolve().parents[1] / "mosslab"
-BOOT = (SRC / "mobile_setup.py").read_bytes()
+WORKSPACE = (SRC / "workspace.py").read_bytes() + b"\n"
+BOOT = WORKSPACE + (SRC / "mobile_setup.py").read_bytes()
 SLOT = "ab" * 16
 OTHER = "03" * 16
 TRANSPORT = '''
@@ -181,13 +182,13 @@ echo "$name 4567 \$0 $count"
         else:
             flag.unlink(missing_ok=True)
 
-    def hook(self, command="ls -lah", slot=SLOT, lane=0, **changes):
+    def hook(self, command="ls -lah", slot=SLOT, lane=0, pane_env=None, **changes):
         obj = dict(hook_event_name="PermissionRequest",tool_name="Bash",
                    cwd=str(self.project),session_id="session-q",turn_id="turn-1",
                    tool_input={"command":command,"description":"DO_NOT_SEND"})
         obj.update(changes)
-        env = dict(self.env, MOSSLAB_SLOT=slot, MOSSLAB_LANE=str(lane),
-                   TMUX=str(self.server(slot, lane)) + ",4567,0")
+        env = dict(self.env, MOSSLAB_SLOT=slot, MOSSLAB_LANE=str(lane))
+        env.update(pane_env or {"TMUX": str(self.server(slot, lane)) + ",4567,0"})
         p = subprocess.Popen([sys.executable,"-I",str(self.folder/"approval.py"),"hook"],
                              cwd=self.project,env=env,
                              stdin=subprocess.PIPE,stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -242,6 +243,57 @@ echo "$name 4567 \$0 $count"
         wait_for(lambda: any("同意"+code in text for text in self.notices()))
         self.message("拒绝"+code)
         self.outcome(second, "deny")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "tmux viewer markers require Linux /proc")
+    def test_workspace_approvals_follow_the_exact_pane_not_the_session(self):
+        self.pair()
+        # Simulate the explicit update of an existing installation. The old
+        # login and the pending-approval contract remain valid across upgrades.
+        self.assertFalse(self.call("status")["workspaceRouting"])
+        scripts = {"approval.py": WORKSPACE.decode() + (SRC / "approval.py").read_text(),
+                   "wechat_ilink.py": TRANSPORT}
+        self.assertTrue(self.call("repair", scripts=scripts)["ok"])
+        self.assertTrue(self.call("status")["workspaceRouting"])
+        key = os.fsencode(self.project) + b"\0" + SLOT.encode()
+        sock = self.sockets / ("mosslab-ws-" + hashlib.sha256(key).hexdigest()[:24])
+        os.mknod(sock, stat.S_IFSOCK | 0o600)
+        # Use real per-process viewer identities. Only tmux's two read-only
+        # commands are mocked here; test_shell_integration covers live tmux.
+        sibling = subprocess.Popen(["/bin/sleep", "60"], env={"MOSSLAB_VIEW_PANE": "%17"})
+        target = subprocess.Popen(["/bin/sleep", "60"], env={"MOSSLAB_VIEW_PANE": "%42"})
+        for viewer in (sibling, target):
+            self.addCleanup(viewer.wait, timeout=3)
+            self.addCleanup(viewer.terminate)
+        (self.home / "tmux").write_text(r"""#!/bin/sh
+set -eu
+case "$5" in
+  list-clients)
+    echo "$SIBLING|1"
+    if test -f "$HOME/view"; then echo "$TARGET|1"; fi ;;
+  list-panes)
+    n=1
+    if test -f "$HOME/view"; then n=2; fi
+    echo "$2|4567|\$0|900|$n|@0|%17|812|0|1|1|0|0|80|20|0|1"
+    echo "$2|4567|\$0|900|$n|@5|%42|834|31|1|1|0|0|80|20|0|1" ;;
+  *) exit 1 ;;
+esac
+""")
+        self.env.update(SIBLING=str(sibling.pid), TARGET=str(target.pid))
+        pane = dict(MOSSLAB_TMUX=str(sock) + ",4567,0", MOSSLAB_TMUX_PANE="%42")
+        status = self.call("status")
+        self.assertIn("Shell 32", status["diagnostics"]["session"])
+        # No conflicting lane, pane or server identity may send a request.
+        self.outcome(self.hook("pwd", lane=0, pane_env=pane))
+        self.outcome(self.hook("pwd", lane=31, pane_env=dict(pane, TMUX_PANE="%17")))
+        self.outcome(self.hook("pwd", lane=31, pane_env=dict(pane, TMUX=str(sock) + ",4568,0")))
+        self.assertFalse(self.call("status")["pending"])
+        pending = self.hook("pwd", lane=31, pane_env=pane)
+        code = self.pending()
+        self.assertEqual(self.call("status")["pending"][0]["lane"], 31)
+        wait_for(lambda: any("同意"+code in text for text in self.notices()))
+        (self.home / "view").touch()
+        self.outcome(pending)
+        self.assertEqual(self.call("status")["history"][0]["decision"], "交回 Codex")
 
     def test_reconnect_returns_unanswered_approval_to_codex_and_invalidates_code(self):
         self.pair()

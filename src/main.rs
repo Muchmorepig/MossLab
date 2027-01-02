@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS shell_integration(
 );
 CREATE TABLE IF NOT EXISTS codex_terminal_names(
  slot TEXT NOT NULL REFERENCES mobile_terminal(slot) ON DELETE CASCADE,
- lane INTEGER NOT NULL CHECK(lane BETWEEN 0 AND 4), name TEXT NOT NULL,
+ lane INTEGER NOT NULL CHECK(lane BETWEEN 0 AND 31), name TEXT NOT NULL,
  PRIMARY KEY(slot,lane)
 );
 CREATE TABLE IF NOT EXISTS app_preferences(
@@ -78,7 +78,7 @@ CREATE TABLE IF NOT EXISTS template(
 );
 ";
 const IMAGE_LIMIT: usize = 3 * 1024 * 1024;
-const TERMINAL_LIMIT: usize = 5;
+const TERMINAL_LIMIT: usize = 32;
 
 #[derive(Clone)]
 struct App {
@@ -555,6 +555,7 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     db.execute_batch(include_str!("../mosslab/evidence_reviews.sql"))?;
     db.execute_batch(include_str!("../mosslab/experience.sql"))?;
     db.execute_batch(include_str!("../mosslab/agenda.sql"))?;
+    codex_sessions::migrate_names(&db)?;
     preferences::migrate(&db)?;
     models::migrate(&db)?;
     drop(db);

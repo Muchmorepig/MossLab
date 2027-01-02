@@ -7,7 +7,28 @@ use serde_json::{json, Value};
 use std::{process::Stdio, time::Duration};
 use tokio::{io::{AsyncReadExt, AsyncWriteExt}, process::Command, time::timeout};
 
-const SCRIPT: &[u8] = include_bytes!("../mosslab/codex_sessions.py");
+const SCRIPT: &[u8] = concat!(include_str!("../mosslab/workspace.py"), "\n",
+                              include_str!("../mosslab/codex_sessions.py")).as_bytes();
+
+// SQLite CHECK constraints cannot be widened in place. Preserve every old
+// project binding and name, including on an interrupted application update.
+pub(super) fn migrate_names(db: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let tx = db.unchecked_transaction()?;
+    for (table, owner) in [("codex_terminal_names", "mobile_terminal"),
+                           ("mossterm_terminal_names", "mossterm_target")] {
+        let sql: String = tx.query_row("SELECT sql FROM sqlite_master WHERE name=? AND type='table'",
+            [table], |row| row.get(0))?;
+        if sql.contains("BETWEEN 0 AND 4") {
+            tx.execute_batch(&format!("ALTER TABLE {table} RENAME TO {table}_old;
+                CREATE TABLE {table}(slot TEXT NOT NULL REFERENCES {owner}(slot) ON DELETE CASCADE,
+                  lane INTEGER NOT NULL CHECK(lane BETWEEN 0 AND 31), name TEXT NOT NULL,
+                  PRIMARY KEY(slot,lane));
+                INSERT INTO {table}(slot,lane,name) SELECT slot,lane,name FROM {table}_old;
+                DROP TABLE {table}_old;"))?;
+        }
+    }
+    tx.commit()
+}
 pub(super) const AGENT: &str = concat!(
     include_str!("../mosslab/codex_socket.py"), "\n",
     include_str!("../mosslab/managed_codex.py"), "\n"
@@ -95,6 +116,12 @@ fn control_payload(action: &str, v: &Value, root: &str, slot: &str) -> Result<Va
     let identifier = |key: &str| v[key].as_str().filter(|t| !t.is_empty() && t.len() <= 160 &&
         t.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b)))
         .map(str::to_owned).ok_or_else(|| bad("请刷新会话后再试。"));
+    if action == "release" {
+        let instance = v["instance"].as_str().filter(|s| terminal::valid_instance(s))
+            .ok_or_else(|| bad("请刷新后核对终端实例"))?;
+        let force = v["force"].as_bool().ok_or_else(|| bad("请确认结束方式"))?;
+        return Ok(json!({"root":root,"slot":slot,"lane":lane,"instance":instance,"force":force,"action":action}));
+    }
     if action == "peek" {
         req["instance"] = json!(identifier("instance")?);
     } else if !matches!(action, "status" | "summary") {
@@ -116,6 +143,8 @@ pub(super) async fn handle(app: App, body: &[u8]) -> Result<Response> {
     let v: Value = serde_json::from_slice(body).map_err(|_| bad("会话请求无效"))?;
     let action = match v.get("action").map(Value::as_str) {
         None | Some(Some("inspect")) => "inspect",
+        Some(Some("workspace")) => "workspace",
+        Some(Some("release")) => "release",
         Some(Some("names")) => "names",
         Some(Some("rename")) => "rename",
         Some(Some("peek")) => "peek",
@@ -163,6 +192,24 @@ pub(super) async fn handle(app: App, body: &[u8]) -> Result<Response> {
         }
         Ok::<_, super::Problem>((host, root, prefs, names, v))
     }).await.map_err(internal)??;
+    if action == "workspace" {
+        let mut snapshot = if prefs.persistent {
+            let data = remote(&host, json!({"action":"workspace","root":root,"slot":prefs.slot}))
+                .await.map_err(bad)?;
+            tokio::task::spawn_blocking(move || terminal::target(&app.db, &v))
+                .await.map_err(internal)?.map_err(bad)?;
+            if !data["lanes"].as_array().is_some_and(|list| list.len() <= TERMINAL_LIMIT &&
+                list.iter().all(|p| p["lane"].as_u64().is_some_and(|n| n < TERMINAL_LIMIT as u64) &&
+                    p["instance"].as_str().is_some_and(terminal::valid_instance))) {
+                return Err(bad(FAILED));
+            }
+            data
+        } else { json!({"lanes":[],"partial":false}) };
+        snapshot["persistent"] = json!(prefs.persistent);
+        snapshot["names"] = json!(names);
+        snapshot["wechat"] = json!(prefs.wechat);
+        return Ok(json_response(StatusCode::OK, snapshot));
+    }
     if !matches!(action, "inspect" | "names" | "rename") {
         let req = control_payload(action, &v, &root, &prefs.slot)?;
         let write = !matches!(action, "peek" | "transcript" | "status" | "summary");

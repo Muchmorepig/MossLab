@@ -25,9 +25,10 @@ os.execv(home + '/native/codex', ['codex', home + '/tui.py', *sys.argv[1:]])
 '''
 
 TUI = r'''import json, os, sys, termios, tty
-fields = ('TMUX', 'MOSSLAB_TMUX', 'MOSSLAB_SLOT', 'MOSSLAB_LANE', 'MOSSLAB_PROJECT_ROOT',
+fields = ('TMUX', 'MOSSLAB_TMUX', 'TMUX_PANE', 'MOSSLAB_TMUX_PANE',
+          'MOSSLAB_SLOT', 'MOSSLAB_LANE', 'MOSSLAB_PROJECT_ROOT',
           'MOSSLAB_WECHAT', 'MOSSLAB_CODEX_HOOK')
-record = dict(args=sys.argv[1:], env={key:os.environ.get(key) for key in fields},
+record = dict(args=sys.argv[1:], env={key:os.environ[key] for key in fields if key in os.environ},
               pid=os.getpid(), sample=os.environ['SAMPLE'])
 with open('cli.jsonl', 'a') as log:
     print(json.dumps(record), file=log)
@@ -96,7 +97,8 @@ class ShellIntegration(unittest.TestCase):
         shutil.copy('/usr/bin/python3', self.host.home / 'native/codex')
         (self.host.home / 'tui.py').write_text(TUI)
         with patch.dict(os.environ, self.host.env, clear=True):
-            self.route = runpy.run_path(str(ROOT / 'mosslab/approval.py'))['session_route']
+            workspace = runpy.run_path(str(ROOT / 'mosslab/workspace.py'))
+            self.route = runpy.run_path(str(ROOT / 'mosslab/approval.py'), init_globals=workspace)['session_route']
 
     @contextmanager
     def connect(self, instance=None, persistent=True):
@@ -216,6 +218,13 @@ class ShellIntegration(unittest.TestCase):
             self.check_route(record, 'attached')
 
         self.check_route(record, 'detached')
+        # Some CLI versions discard the standard tmux variables. The two
+        # inherited identities must survive, but a conflicting one is unsafe.
+        env = record['env']
+        self.assertEqual(env['TMUX_PANE'], env['MOSSLAB_TMUX_PANE'])
+        self.check_route(dict(record, env=dict(env, TMUX='', TMUX_PANE='')), 'detached')
+        self.check_route(dict(record, env=dict(env, TMUX_PANE='%999999')), 'unknown')
+        self.check_route(dict(record, env=dict(env, MOSSLAB_LANE='1')), 'unknown')
         stale = instance.rsplit('-', 1)[0] + '-0'
         with self.connect(stale) as wrong:
             self.assertNotEqual(wrong.until(), 0)

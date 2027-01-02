@@ -18,6 +18,7 @@ use tokio::{
 };
 
 const PTY: &[u8] = concat!(
+    include_str!("../mosslab/workspace.py"), "\n",
     include_str!("../mosslab/tmux_control.py"), "\n",
     include_str!("../mosslab/shell_hooks.py"), "\n",
     include_str!("../mosslab/cli_foreground.py"), "\n",
@@ -223,7 +224,7 @@ async fn probe_codex(host: &str, root: &str) -> Option<bool> {
     child.wait().await.ok()?.success().then_some(available)
 }
 
-fn valid_instance(id: &str) -> bool {
+pub(super) fn valid_instance(id: &str) -> bool {
     id.len() <= 100 && id.split('-').count() == 4
         && id.split('-').all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()))
 }
@@ -324,6 +325,7 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
         return Err(INVALID);
     }
     if intent == "attach" || managed { prefs.persistent = true; }
+    let split_request = v.get("split").cloned();
     if let Some(id) = &thread {
         super::codex_sessions::check_thread(&host, &root, &prefs.slot, id, mode == "fork").await?;
         tokio::task::spawn_blocking(move || target(&app.db, &v)).await.map_err(|_| INVALID)??;
@@ -344,6 +346,12 @@ async fn session(socket: &mut WebSocket, app: App) -> Result<i32> {
         "lane":lane,"intent":intent,"thread":thread,
         "shellFirst":shell_first,"trackCli":shell_first,"instance":instance,
         "slot":prefs.slot,"persistent":prefs.persistent,"wechat":prefs.wechat});
+    if let Some(split) = split_request {
+        if !shell_first || mode != "shell" || intent == "attach" { return Err(INVALID); }
+        let axis = split["axis"].as_str().filter(|s| matches!(*s, "x" | "y")).ok_or(INVALID)?;
+        let parent = split["instance"].as_str().filter(|s| valid_instance(s)).ok_or(INVALID)?;
+        config["split"] = json!({"axis":axis,"instance":parent});
+    }
     if let Some(script) = script {
         config["script"] = script;
     }
@@ -466,6 +474,7 @@ fn control_reply(bytes: &[u8], waiting: &mut Option<u64>) -> Result<Option<Messa
             let lane = channel["lane"].as_u64().filter(|n| *n < super::TERMINAL_LIMIT as u64).ok_or(LOST)?;
             let id = channel["instance"].as_str().filter(|s| valid_instance(s)).ok_or(LOST)?;
             json!({"channel":{"lane":lane,"instance":id,
+                "workspace":channel["workspace"] == true,
                 "shell":channel["shell"] == true,"wechat":channel["wechat"] == true}})
         } else {
             let image = v.get("image").filter(|v| v.is_object()).ok_or(LOST)?;

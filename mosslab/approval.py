@@ -34,6 +34,7 @@ QUERY_ONLY = object()
 QUERY_WINDOW = 30
 ACK_IDLE = .8  # Only the reply worker waits. Never delay receiving a decision.
 ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+APPROVAL_LANE = re.compile(r"[0-9]|[12][0-9]|3[01]")
 ANSWER = re.compile(r"(同意|拒绝) ?([0-9]{4}|[" + ALPHABET + r"]{10})")
 QUOTE_ACTIONS = {"1": "同意", "2": "拒绝", "同意": "同意", "拒绝": "拒绝"}
 HELP = "未处理。引用原通知回 1 同意、2 拒绝。发「待审批」查短码。"
@@ -292,6 +293,7 @@ def status(db, slot):
                     starting=running() and not read(db, "diag:poll"),
                     contact=bool(read(db, "context")), online=online(db), pending=pending,
                     enabled=bool(db.execute("SELECT 1 FROM projects WHERE slot=?", (slot,)).fetchone()),
+                    workspaceRouting="workspace_panes" in globals(),
                     nativeAvailable=True, native=read(db, "native:" + slot, False) is True,
                     quickReplies=bool(read(db, "epoch") and read(db, "quick_worker") == read(db, "epoch")
                                       and running()),
@@ -719,19 +721,50 @@ def review_text(event, native):
     return title + "\n│ " + command.replace("\n", "\n│ "), None
 
 
+def workspace_route(name, address, pid, sid, lane):
+    """A sibling window's control client must not claim this pane's approvals."""
+    folder = Path(os.environ.get("TMUX_TMPDIR") or "/tmp") / f"tmux-{os.getuid()}"
+    pane = os.environ.get("TMUX_PANE") or os.environ.get("MOSSLAB_TMUX_PANE", "")
+    if (not folder.is_absolute() or Path(address) != folder / name
+            or not pid.isdigit() or not sid.isdigit() or not re.fullmatch(r"%[0-9]+", pane)
+            or os.environ.get("MOSSLAB_TMUX_PANE", pane) != pane):
+        return "unknown"
+    path = os.pathsep.join(p for p in os.get_exec_path() if os.path.isabs(p))
+    tmux = shutil.which("tmux", path=path)
+    if not tmux:
+        return "unknown"
+    for item in workspace_panes(tmux, name):
+        if (item["pane"] == pane and item["lane"] == int(lane) and item["wechat"]
+                and item["server"] == pid and item["sid"] == "$" + sid):
+            if item["clients"] == 0:
+                return "detached"
+            if item["clients"] > 0:
+                return "attached"
+    return "unknown"
+
+
 def session_route(slot, root):
     """Require positive evidence that this exact MossLab pane is detached."""
     lane = os.environ.get("MOSSLAB_LANE", "")
-    if not re.fullmatch("[0-4]", lane) or not re.fullmatch("[0-9a-f]{16,32}", slot):
+    if (not APPROVAL_LANE.fullmatch(lane) or not re.fullmatch("[0-9a-f]{16,32}", slot)
+            or not os.path.isabs(root)):
         return "unknown"
     try:
+        marker = os.environ.get("TMUX") or os.environ.get("MOSSLAB_TMUX", "")
+        if os.environ.get("MOSSLAB_TMUX", marker) != marker:
+            return "unknown"
+        address, pid, sid = marker.rsplit(",", 2)
+        if Path(address).name.startswith("mosslab-ws-"):
+            if "workspace_panes" not in globals():
+                return "unknown"
+            return workspace_route(workspace_name(root, slot), address, pid, sid, lane)
+        if int(lane) >= 5:
+            return "unknown"
         # Match remote_pty.tmux_name, including the legacy primary lane.
         key = os.fsencode(root) + b"\0" + slot.encode("ascii")
         if lane != "0":
             key += b"\0" + lane.encode("ascii")
         name = "mosslab-" + hashlib.sha256(key).hexdigest()[:24]
-        marker = os.environ.get("TMUX") or os.environ.get("MOSSLAB_TMUX", "")
-        address, pid, sid = marker.rsplit(",", 2)
         uid = os.getuid()
         folder = Path(os.environ.get("TMUX_TMPDIR") or "/tmp") / f"tmux-{uid}"
         sock = folder / name
@@ -752,7 +785,7 @@ def session_route(slot, root):
         session, server, current, clients = result.stdout.decode("ascii").split()
         if session == name and server == pid and current == "$" + sid and clients.isdigit():
             return "detached" if clients == "0" else "attached"
-    except (ValueError, OSError, subprocess.SubprocessError):
+    except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError):
         pass
     return "unknown"
 
@@ -806,7 +839,7 @@ def request(db, event, slot, root, parent, route):
                    (ident, epoch, slot, event["session_id"], event["turn_id"],
                     display, now, now + TTL))
         lane = os.environ.get("MOSSLAB_LANE", "")
-        if re.fullmatch("[0-4]", lane):
+        if APPROVAL_LANE.fullmatch(lane):
             db.execute("INSERT INTO approval_lanes VALUES(?,?)", (ident, int(lane)))
         if code:
             db.execute("INSERT INTO approval_codes VALUES(?,?)", (ident, code))

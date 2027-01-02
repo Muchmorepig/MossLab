@@ -59,7 +59,7 @@ class ShellHooks(unittest.TestCase):
                         os.environ.update(HOME=str(home), PATH=str(home) + ":/usr/bin:/bin",
                                           SHELL=shell, LANG="C.UTF-8", TERM="xterm-256color",
                                           MOSSLAB_WECHAT="1", MOSSLAB_PROJECT_ROOT=str(root),
-                                          TMUX="/tmp/test,1234,1", MOSSLAB_LANE=str(lane))
+                                          TMUX="/tmp/test,1234,1", TMUX_PANE="%7", MOSSLAB_LANE=str(lane))
                         argv = shell_argv(shell, HOOK, lane)
                         os.execv(argv[0], argv)
                     finally:
@@ -115,7 +115,7 @@ class ShellHooks(unittest.TestCase):
             self.assertIn("本次 Codex 不使用微信审批", text)
 
     def test_primary_task_relay_only(self):
-        for lane, program in ((0, "wechat_tasks.py"), (1, "codex")):
+        for lane, program in ((0, "wechat_tasks.py"), (1, "codex"), (31, "codex")):
             for calls, text in self.exercise("codex --no-daemon", lane=lane, task=True):
                 self.assertEqual(len(calls), 1)
                 self.assertEqual(calls[0][0], program, text)
@@ -123,9 +123,11 @@ class ShellHooks(unittest.TestCase):
                 self.assertEqual(calls[0][3], "1")
 
     def test_nounset_and_wrong_pane_do_not_enable_wechat(self):
-        for calls, text in self.exercise("unset TMUX\ncodex", "set -u\n"):
-            self.assertEqual(calls[0][1], [], text)
-            self.assertIsNone(calls[0][3])
+        for calls, text in self.exercise("export TMUX_PANE=%19\ncodex\nunset TMUX\ncodex", "set -u\n"):
+            self.assertEqual(len(calls), 2)
+            for call in calls:
+                self.assertEqual(call[1], [], text)
+                self.assertIsNone(call[3])
 
     def test_alias_and_function_win(self):
         for rc in ("alias codex='command codex mine'\n", 'codex() { command codex mine; }\n'):

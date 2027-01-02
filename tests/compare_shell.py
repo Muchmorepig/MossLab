@@ -24,7 +24,7 @@ terminal.write(require('fs').readFileSync(0),()=>{
 def production_pty():
     """Bundle the same standalone payload the desktop sends over SSH."""
     return b"\n".join((ROOT / "mosslab" / name).read_bytes() for name in (
-        "tmux_control.py", "shell_hooks.py", "cli_foreground.py", "remote_pty.py",
+        "workspace.py", "tmux_control.py", "shell_hooks.py", "cli_foreground.py", "remote_pty.py",
     ))
 
 

@@ -1,4 +1,4 @@
-"""Bridge a private, single-pane tmux server to MossTerm's existing SSH PTY."""
+"""Bridge a private tmux pane to MossTerm's existing SSH PTY."""
 
 
 def _tmux_socket(name, creating=False):
@@ -72,7 +72,7 @@ def _tmux_hello(line, name, expected):
         line.decode('ascii').split('|'))
     lane = lane or '0'
     if (session != name or not re.fullmatch(r'%[0-9]+', pane) or
-            not re.fullmatch(r'/dev/pts/[0-9]+', tty) or not re.fullmatch('[0-4]', lane) or
+            not re.fullmatch(r'/dev/pts/[0-9]+', tty) or not re.fullmatch('(?:[0-9]|[12][0-9]|3[01])', lane) or
             not all(v.isdigit() for v in (pid, created, col, row)) or
             not re.fullmatch('[01]{8}', flags)):
         raise ValueError
@@ -101,7 +101,7 @@ def _tmux_hello(line, name, expected):
     return info, int(col), int(row), flags[0] == '1', modes
 
 
-def run_tmux_control(tmux, name, argv=None, ready_fd=None, expected_instance=None):
+def run_tmux_control(tmux, name, argv=None, ready_fd=None, expected_instance=None, target=None, connected=None):
     """Called inside forkpty. None means attach-only, an argv means create-only."""
     import collections
     import json
@@ -125,6 +125,10 @@ def run_tmux_control(tmux, name, argv=None, ready_fd=None, expected_instance=Non
 
     dims = size()
     tag = 'ML-' + secrets.token_hex(16)
+    view = target['pane'] if target else None
+    directed = ['-t', view] if view else []
+    metadata = ('#{@moss-lane}|#{@moss-shell}|#{@moss-wechat}|' if view else
+                '#{MOSSLAB_LANE}|#{MOSSLAB_SHELL}|#{MOSSLAB_WECHAT}|')
     args = [tmux, '-C', '-L', name, '-f', '/dev/null']
     if argv is None:
         args += ['attach-session', '-E', '-t', '=' + name]
@@ -140,14 +144,14 @@ def run_tmux_control(tmux, name, argv=None, ready_fd=None, expected_instance=Non
     args += [';', 'refresh-client', '-C', dims]
     if argv is None:
         # A single command queue fences the snapshot and new pane output.
-        args += [';', 'display-message', '-p', tag + '-snapshot',
-                 ';', 'capture-pane', '-p', '-e', '-S', '-2000',
-                 ';', 'display-message', '-p',
+        args += [';', 'display-message', *directed, '-p', tag + '-snapshot',
+                 ';', 'capture-pane', *directed, '-p', '-e', '-S', '-2000',
+                 ';', 'display-message', *directed, '-p',
                  tag + '-saved #{pane_height}|#{alternate_saved_x}|#{alternate_saved_y}',
-                 ';', 'capture-pane', '-p', '-e', '-a', '-q']
-    args += [';', 'display-message', '-p',
+                 ';', 'capture-pane', *directed, '-p', '-e', '-a', '-q']
+    args += [';', 'display-message', *directed, '-p',
              tag + ' #{session_name}|#{pane_id}|#{pane_tty}|#{pane_pid}|#{session_created}|'
-             '#{MOSSLAB_LANE}|#{MOSSLAB_SHELL}|#{MOSSLAB_WECHAT}|#{cursor_x}|#{cursor_y}|'
+             + metadata + '#{cursor_x}|#{cursor_y}|'
              '#{alternate_on}#{cursor_flag}#{keypad_cursor_flag}#{keypad_flag}'
              '#{mouse_standard_flag}#{mouse_button_flag}#{mouse_all_flag}#{mouse_sgr_flag}|'
              '#{pane_private_modes}|#{@mossterm-input}']
@@ -181,11 +185,14 @@ def run_tmux_control(tmux, name, argv=None, ready_fd=None, expected_instance=Non
     tty.setraw(0, termios.TCSANOW)
     client = None
     try:
-        if argv is None:
+        if view:
+            _tmux_socket(name)
+        elif argv is None:
             expected_instance = _tmux_check_attach(tmux, name, expected_instance)
         else:
             _tmux_socket(name, creating=True)
         client = subprocess.Popen(args, bufsize=0, stdin=subprocess.PIPE,
+                                  env=dict(os.environ, MOSSLAB_VIEW_PANE=view) if view else None,
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         rx, tx = client.stdout.fileno(), client.stdin.fileno()
         os.set_blocking(tx, False)
@@ -195,7 +202,13 @@ def run_tmux_control(tmux, name, argv=None, ready_fd=None, expected_instance=Non
             dimensions = size()
             if dimensions != dims:
                 dims = dimensions
-                commands += ('refresh-client -C ' + dims + '\n').encode()
+                if view:
+                    columns, lines = dims.split(',')
+                    # Keep unrelated windows independent of the last client size.
+                    cmd = 'resize-window -t %s -x %s -y %s' % (view, columns, lines)
+                    commands += (cmd + '\n').encode()
+                else:
+                    commands += ('refresh-client -C ' + dims + '\n').encode()
             reads = [rx]
             if pane and len(commands) < 65536:
                 reads.append(0)
@@ -255,6 +268,11 @@ def run_tmux_control(tmux, name, argv=None, ready_fd=None, expected_instance=Non
                                 raise ValueError
                             info, col, row, alt, modes = _tmux_hello(
                                 line[len(marker) + 1:], name, expected_instance)
+                            if view:
+                                if info['pane'] != view or info['lane'] != target['lane']:
+                                    raise ValueError
+                                info['workspace'] = True
+                                connected()
                             pane = info['pane'].encode()
                             # Notify the parent before writing the snapshot. A large
                             # restore can fill this PTY while it waits for metadata.
@@ -287,14 +305,25 @@ def run_tmux_control(tmux, name, argv=None, ready_fd=None, expected_instance=Non
                         mode_tail = (mode_tail + live)[-7:]
                         if (paste, focus) != before:
                             bits = (b'p' if paste else b'') + (b'f' if focus else b'')
-                            commands += b'set-option -gq @mossterm-input ' + (bits or b'none') + b'\n'
+                            scope = b'-pq -t ' + pane if view else b'-gq'
+                            commands += b'set-option ' + scope + b' @mossterm-input ' + (bits or b'none') + b'\n'
                         write(live)
+                    elif view and line.startswith((b'%window-close ', b'%layout-change ', b'%unlinked-window-close ')):
+                        # Other tabs can outlive this pane (including a split).
+                        try:
+                            if _ws_query(tmux, name, 'display-message', '-p', '-t', view, '#{pane_pid}') != str(target['pid']):
+                                return 0
+                        except subprocess.CalledProcessError:
+                            return 0
                     elif line.startswith(b'%error '):
                         raise ValueError
             if 0 in readable:
                 keys = os.read(0, 1024)
                 if not keys:
                     return 0
+                if view and not target['used']:
+                    commands += b'set-option -p -t ' + pane + b' @moss-used 1\n'
+                    target['used'] = True
                 # Raw bytes only. No typed characters can become tmux commands.
                 commands += b'send-keys -H -t ' + pane + b' ' + b' '.join(hexkeys[n] for n in keys) + b'\n'
             if tx in writable:

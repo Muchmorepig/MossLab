@@ -118,6 +118,16 @@ class TasksTest(unittest.TestCase):
             return tasks.dispatch(self.db,"now",result)
         return result
 
+    def test_existing_primary_keeps_task_target_across_workspace_upgrade(self):
+        candidate = dict(self.pane, socket="/tmp/mosslab-next/codex.sock")
+        with tasks.task_pane(self.db, candidate):
+            self.assertEqual(a.read(self.db, tasks.PANE), self.pane)
+        self.assertEqual(a.read(self.db, tasks.PANE), self.pane)
+        with patch.object(tasks, "safe_socket", side_effect=lambda path: path == candidate["socket"]):
+            with tasks.task_pane(self.db, candidate):
+                self.assertEqual(a.read(self.db, tasks.PANE), candidate)
+            self.assertIsNone(a.read(self.db, tasks.PANE))
+
     def test_owner_queue_and_cancel_only_own(self):
         prompt="请把图另存为 a.pdf；不要运行 $(exit) ; /exit"
         self.assertIn("已接收", self.send("任务 "+prompt))

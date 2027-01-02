@@ -31,7 +31,8 @@ else
             command codex "$@"
             return $?
         fi
-        if [[ -z ${TMUX-} || $TMUX != "${MOSSLAB_TMUX-}" || ${MOSSLAB_WECHAT-} != 1 ||
+        if [[ -z ${TMUX-} || $TMUX != "${MOSSLAB_TMUX-}" || ${TMUX_PANE-} != "${MOSSLAB_TMUX_PANE-}" ||
+              ${MOSSLAB_WECHAT-} != 1 ||
               ${MOSSLAB_LANE-} != @LANE@ || $(builtin pwd -P) != "${MOSSLAB_PROJECT_ROOT-}" ]]; then
             printf '%s\n' 'MossTerm · 工作目录或会话不匹配，本次 Codex 不使用微信审批。' >&2
             command codex "$@"
@@ -59,6 +60,7 @@ _SHELL_BOOTSTRAP = r'''
 import os, shlex, sys, tempfile
 shell, integration = sys.argv[1:]
 os.environ["MOSSLAB_TMUX"] = os.environ.get("TMUX", "")
+os.environ["MOSSLAB_TMUX_PANE"] = os.environ.get("TMUX_PANE", "")
 os.environ.pop("MOSSLAB_CODEX_HOOK", None)
 zsh = os.path.basename(shell) == "zsh"
 directory = tempfile.mkdtemp(prefix="mossterm-", dir="/tmp")
@@ -100,7 +102,7 @@ def shell_argv(shell, hook, lane):
 
     if not hook:
         return [shell, "-i"]
-    if type(lane) is not int or lane not in range(5):
+    if type(lane) is not int or lane not in range(32):
         raise ValueError("Invalid lane")
     if os.path.basename(shell) not in ("bash", "zsh"):
         return ["/bin/sh", "-c", 'echo "MossTerm · 此 Shell 不支持自动接入微信审批。" >&2; exec "$1" -i',
