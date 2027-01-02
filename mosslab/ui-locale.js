@@ -106,6 +106,8 @@ window.mossLocale = (() => {
     [/^结束 (.+)？此窗格内正在运行的程序将被中断，操作无法撤销。$/, 'End $1? Running programs in this pane will be interrupted. This cannot be undone.'],
     [/^本机标签 (\d+) · 后台保留 (\d+)$/, 'Local tabs $1 · In background $2'],
     [/^接回 (Shell \d+)$/, 'Reattach $1'],
+    [/^关闭 (.+)，仅回收未使用的空闲 Shell，任务保留在后台( \(.+\))?$/, 'Close $1. Only an unused, idle Shell is released. Tasks stay in the background.$2'],
+    [/^关闭 (.+)，保留 tmux 会话( \(.+\))?$/, 'Close $1 and keep the tmux session$2'],
     [/^(.+) 新建 Shell · Ctrl \+ 单击路径预览文件$/, '$1 New Shell · Ctrl-click a path to preview'],
     [/^粘贴图片到本机 (.+)$/, 'Paste image into local $1'],
     [/^粘贴图片到远端 (.+)$/, 'Paste image into remote $1'],

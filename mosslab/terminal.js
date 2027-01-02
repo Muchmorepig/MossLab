@@ -615,7 +615,9 @@ window.projectTerminal = (() => {
       const b = s.button;
       markCli(s);
       s.retry.hidden = !s.ended;
-      s.close.title = '关闭 '+tabName(s)+(s.persistent && s.ready ? '，保留 tmux 会话' : '')+(s===session ? ' ('+keys.label('terminalClose')+')' : '');
+      const policy=eligibleForRelease(s)?'，仅回收未使用的空闲 Shell，任务保留在后台':
+        s.persistent&&s.ready?'，保留 tmux 会话':'';
+      s.close.title = '关闭 '+tabName(s)+policy+(s===session ? ' ('+keys.label('terminalClose')+')' : '');
       b.setAttribute('aria-pressed',String(s===session));
       b.dataset.state = needsAttention(s) ? 'attention' : s.ended ? s.state :
         s===session ? 'active' : s.backgroundOutput ? 'unread' : s.state;
@@ -1199,6 +1201,11 @@ window.projectTerminal = (() => {
     if(!live.hidden)imageNotice(message);
     else $('termError').textContent=message;
   }
+  function eligibleForRelease(s){
+    return s.workspace && s.ready && s.instance && s.mode==='shell' && !s.cli &&
+      !s.script && !s.managed && !s.imageJob && !needsAttention(s) &&
+      !(s.lane===0 && s.wechatConfigured);
+  }
   // The server revalidates the socket, pane identity, attached clients and
   // idle shell state after detach. Closing the app never enters this path.
   function releaseWindow(s,force) {
@@ -1228,9 +1235,7 @@ window.projectTerminal = (() => {
       return false;
     }
     cancelRecovery();
-    const release=s.workspace && s.ready && s.instance && (force ||
-      mode==='auto' && s.mode==='shell' && !s.cli && !s.script && !s.managed &&
-      !s.imageJob && !needsAttention(s) && !(s.lane===0 && s.wechatConfigured));
+    const release=force || mode==='auto' && eligibleForRelease(s);
     if(s.persistent && s.instance && !force)lastDetached=s.instance;
     const host=dockHost();
     let neighbor=host ? null : panes.remove(s);
@@ -1303,6 +1308,9 @@ window.projectTerminal = (() => {
     // failure must never attach to the unrelated process that won the race.
     const wasReady=s.ready;
     s.disconnected = disconnected && s.ready;
+    // After normal exit there is no pane left to reattach. A failed or
+    // interrupted reattach, however, must retry only the original identity.
+    if(wasReady&&!disconnected)s.intent='auto';
     s.ready = false;
     s.cli='';
     s.wechat=false;
@@ -1988,6 +1996,11 @@ window.projectTerminal = (() => {
             state(s,'connecting','正在核对 tmux 会话…');
             return;
           }
+          if(intent==='attach' && (result.channel?.instance!==request.instance ||
+              result.channel?.lane!==lane || result.channel?.shell!==shell)){
+            end(s,'error','连接中断，请刷新后重新核对目标。',true);
+            return;
+          }
           s.ready = true;
           if(result.channel){
             s.persistent=true;
@@ -2230,23 +2243,39 @@ window.projectTerminal = (() => {
       recovery.explicit ||= explicit;
       return recovery.pending;
     }
-    const scan=recovery={target:binding,controller:new AbortController(),host:dockHost(),explicit};
+    const scan=recovery={target:binding,controller:new AbortController(),host:dockHost(),page:onPage(),explicit};
     const current=()=>scan===recovery && binding===scan.target && snapshot().bound &&
-      dockHost()===scan.host && foreground() && (scan.explicit||onPage());
+      dockHost()===scan.host && foreground() && !window.mossSettings?.visible &&
+      !panel.ownerDocument.querySelector('dialog:modal') && (onPage() || scan.explicit&&!scan.page);
     scan.pending=(async()=>{
       await Promise.all([...releases]);
       if(!current())return false;
       let data;
       try{
-        data=await agentRequest(scan.target,{action:'workspace'},false,scan.controller.signal);
+        // The final close event can arrive just before the remote tmux
+        // client detaches. Don't allocate a new pane during that interval.
+        const read=()=>agentRequest(scan.target,{action:'workspace'},false,scan.controller.signal);
+        const detaching=()=>lastDetached&&scan.explicit&&data.lanes?.some(p=>
+          p.instance===lastDetached && p.workspace && (p.attached || p.clients>0));
+        data=await read();
+        for(const delay of [150,350]){
+          if(!current()||!detaching())break;
+          await new Promise(resolve=>setTimeout(resolve,delay));
+          if(!current())return false;
+          data=await read();
+        }
+        if(current()&&detaching()){
+          workspaceNotice('此终端仍有连接。请稍后重试，或在会话中心核对。');
+          return false;
+        }
       }catch{
         if(current() && scan.explicit)workspaceNotice('无法核对工作空间，请重试或在会话中心查看。');
         return false;
       }
       if(!current() || sessions.some(s=>!s.dormant))return false;
       recovery=null;
-      if(!data.persistent)return scan.explicit && start('shell',shells()[0]);
-      if(data.partial || !Array.isArray(data.lanes)){
+      if(data.persistent===false)return scan.explicit && start('shell',shells()[0]);
+      if(data.persistent!==true || data.partial || !Array.isArray(data.lanes)){
         if(scan.explicit)workspaceNotice('无法核对工作空间，请重试或在会话中心查看。');
         return false;
       }
@@ -2308,7 +2337,7 @@ window.projectTerminal = (() => {
     }
     if(snapshot().bound && sessions.every(s=>s.dormant))return restoreWorkspace(true);
     const reuse=slots.includes(session)?session:slots.find(s=>s.dormant)||slots[0];
-    if(reuse?.instance && (reuse.dormant||reuse.disconnected))return retrySlot(reuse);
+    if(reuse?.instance && (reuse.dormant||reuse.disconnected||reuse.intent==='attach'))return retrySlot(reuse);
     return start('shell',reuse);
   }
   // Persisted data is limited to enumerated shell slots and Codex lanes.

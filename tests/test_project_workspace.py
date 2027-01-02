@@ -83,6 +83,26 @@ class ProjectWorkspace(unittest.TestCase):
             a.until(b'survived-0')
             self.assertEqual(self.request()['lanes'][0]['instance'], primary)
 
+    def test_project_isolation_and_repeated_close(self):
+        other = self.host.base / 'second'
+        other.mkdir()
+        with self.pane(root=other) as b:
+            with self.pane() as a:
+                previous = a.metadata['instance']
+                self.assertNotEqual(previous, b.metadata['instance'])
+                a.send(b'export SAMPLE=working; echo job-$$\r')
+                a.until(b'job-' + previous.split('-')[2].encode())
+            for _ in range(7):
+                self.assertFalse(self.request('release', lane=0, instance=previous, force=False)['released'])
+                only, = self.request()['lanes']
+                self.assertEqual(only['instance'], previous)
+                with self.pane(instance=previous) as restored:
+                    restored.send(b'echo still-$SAMPLE-$$\r')
+                    restored.until(b'still-working-' + str(only['pid']).encode())
+            b.send(b'echo other-$MOSSLAB_LANE-$$\r')
+            b.until(b'other-0-' + b.metadata['instance'].split('-')[2].encode())
+            self.assertNotIn(b'still-working', b.output)
+
     def test_new_windows_do_not_disrupt_running_jobs(self):
         with self.pane() as primary:
             primary.send(b'sleep .3; echo completed-$MOSSLAB_LANE\r')

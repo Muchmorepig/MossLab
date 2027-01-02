@@ -435,7 +435,7 @@ def check_dual(page, project_path, tmp):
 
 
 def check_limit(page, tmp):
-    """Shell and Codex share five slots. Switching never consumes another slot."""
+    """Opening a sixth Shell works. Switching to Codex never consumes another slot."""
     shells = page.locator("#termShellTabs [data-kind=shell]")
     screens = page.locator("#termScreen .xterm")
     visible = page.locator("#termScreen .term-surface:not([hidden])")

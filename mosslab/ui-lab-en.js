@@ -1495,6 +1495,8 @@ window.mossLabEnglish = {
   "结束终端…": "End terminal…",
   "正在结束终端…": "Ending terminal…",
   "打开 Shell 时会先查找可接回的工作空间。": "Opening a Shell first checks for a workspace to reconnect to.",
+  "此终端仍有连接。请稍后重试，或在会话中心核对。": "This terminal is still connected. Retry shortly or check the session center.",
+  "请先在设置中修复微信连接，以便按工作空间窗格交接审批。": "Repair the WeChat connection in Settings before handing off workspace pane approvals.",
   "旧版 tmux": "Legacy tmux",
   "未结束终端。请核对会话状态或其他设备的连接。": "Terminal kept open. Check the session and connections from other devices.",
   "未能确认终端是否结束，可在会话中心核对。": "Could not confirm whether the terminal ended. Check the session center.",

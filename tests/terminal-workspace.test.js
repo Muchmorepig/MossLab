@@ -80,7 +80,7 @@ function harness(options={}){
   const ctx={$,document,window,workspace:{},currentProject:()=>project,
     location:{hash:'',host:'localhost'},btn:(text,fn)=>Object.assign(new El(),{onclick:fn}),
     TextEncoder,AbortController,URL,URLSearchParams,queueMicrotask,clearTimeout,createMossLayout,
-    setTimeout:(fn,ms)=>setTimeout(fn,ms).unref(),
+    setTimeout:(fn,ms)=>ms<500?setTimeout(fn,0):setTimeout(fn,ms).unref(),
     Event:class {constructor(type,opts){this.type=type;Object.assign(this,opts)}},
     fetch:options.fetch|| (async()=>({ok:false})),getComputedStyle:()=>({getPropertyValue:()=>''}),
     requestAnimationFrame:()=>0,ResizeObserver:Observer,IntersectionObserver:Observer,
@@ -199,6 +199,7 @@ function mixedHarness(options){
   h.window.mtDock={
     enabled:true,
     hasFiles:()=>false,
+    endSession:()=>true,
     workspaceTabs(ids,tree,focus){return focus?[focus]:[]},
     rekey(from,to){changes.push(['rekey',from,to])},
     select(id){changes.push(['select',id,dock.active()]);activeTabs.splice(0,1,id)},
@@ -324,6 +325,69 @@ test('MossLab restores split geometry from tmux and project leave only detaches'
   api.leave();
   assert.ok(sockets.every(ws=>ws.readyState===3));
   assert.deepEqual(calls.map(c=>c.action),['workspace']);
+});
+
+test('momentary detach overlap and interrupted SSH both retain the exact pane until actual exit',async()=>{
+  const row=remotePane(6);
+  let reads=0;
+  const {dock,sockets}=persistentHarness([row],{query:()=>++reads===2?
+    {persistent:true,lanes:[{...row,clients:1,attached:true}]}:null});
+  async function reconnect(){
+    await dock.openShell();
+    const ws=sockets.at(-1);
+    ws.onopen();
+    assert.equal(ws.sent[0].intent,'attach');
+    assert.equal(ws.sent[0].instance,row.instance);
+    ws.reply({channel:row});
+    return ws;
+  }
+  await reconnect();
+  dock.close('s7','keep');
+  const ws=await reconnect();
+  assert.equal(reads,3);
+  ws.onclose();
+  await dock.openShell();
+  sockets.at(-1).onopen();
+  assert.equal(sockets.at(-1).sent[0].instance,row.instance);
+  sockets.at(-1).reply({error:'SSH lost during attach'});
+  const recovered=await reconnect();
+  assert.equal(reads,3);
+  recovered.reply({exit:0});
+  await dock.openShell();
+  sockets.at(-1).onopen();
+  assert.equal(sockets.at(-1).sent[0].intent,'new');
+  assert.ok(!('instance' in sockets.at(-1).sent[0]));
+});
+
+test('a partial inventory, open settings or active file cannot trigger a background launch',async()=>{
+  const partial=persistentHarness([remotePane(0)],{query:()=>({persistent:true,partial:true,lanes:[remotePane(1)]})});
+  await partial.dock.restoreWorkspace();
+  assert.equal(partial.sockets.length,0);
+  const hidden=persistentHarness([remotePane(0)]);
+  const opening=hidden.dock.restoreWorkspace();
+  hidden.window.mossSettings={visible:true};
+  await opening;
+  assert.equal(hidden.sockets.length,0);
+  hidden.window.mossSettings.visible=false;
+  hidden.window.mtDock.workspaceTabs=()=>[];
+  await hidden.dock.restoreWorkspace();
+  assert.ok(hidden.dock.list()[0].dormant);
+  assert.equal(hidden.sockets.length,0);
+});
+
+test('a mismatched ready channel cannot take input, redirect retry or trigger pane release',async()=>{
+  const row=remotePane(3);
+  const {dock,calls,sockets}=persistentHarness([row]);
+  await dock.openShell();
+  sockets[0].onopen();
+  sockets[0].reply({channel:remotePane(3,{instance:'7-8-9-10'})});
+  assert.equal(sockets[0].readyState,3);
+  assert.ok(dock.list()[0].ended && !dock.list()[0].ready);
+  await dock.retry('s4');
+  sockets[1].onopen();
+  assert.equal(sockets[1].sent[0].instance,row.instance);
+  dock.close('s4');
+  assert.deepEqual(calls.map(req=>req.action),['workspace']);
 });
 
 test('direct Shell reuses pending and live slots and never resumes Codex or replays input',async()=>{
