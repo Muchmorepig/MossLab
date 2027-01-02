@@ -180,9 +180,11 @@ def idle_shell(pid, parent=None):
     fields = (proc / 'stat').read_bytes().rsplit(b') ', 1)[-1].split()
     if fields[0] != b'S' or any(int(fields[i]) != pid for i in (2, 3, 5)):
         return False
-    if parent is not None and int(fields[1]) != parent:
-        return False
-    if (proc / 'task' / str(pid) / 'children').read_bytes().strip():
+    if parent is not None:
+        # Legacy cleanup checks the whole process session separately.
+        if int(fields[1]) != parent:
+            return False
+    elif (proc / 'task' / str(pid) / 'children').read_bytes().strip():
         return False
     return (proc / 'wchan').read_text().strip() in ('wait_woken', 'do_select', 'do_poll', 'n_tty_read',
                                                       'poll_schedule_timeout.constprop.0', 'poll_schedule_timeout')

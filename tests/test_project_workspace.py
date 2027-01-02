@@ -3,6 +3,8 @@ from contextlib import contextmanager
 import hashlib
 import json
 import os
+from pathlib import Path
+import runpy
 import struct
 import subprocess
 import sys
@@ -12,6 +14,36 @@ from unittest.mock import patch
 
 from compare_shell import ROOT, fixture, production_pty
 from test_shell_integration import ShellTerminal
+
+
+@unittest.skipUnless(sys.platform.startswith('linux'), 'Linux /proc required')
+class LegacyJobs(unittest.TestCase):
+    def test_nonforeground_jobs_and_missing_children_file(self):
+        check = runpy.run_path(str(ROOT / 'mosslab/codex_sessions.py'))['legacy_has_jobs']
+        # The parent owns a new process session. Its child shares the session
+        # (as a reparented job would) or starts a separate one (PPID fallback).
+        for detached in (False, True):
+            command = ('import subprocess, sys; '
+                       'p = subprocess.Popen([sys.executable, "-c", "input()"], '
+                       f'start_new_session={detached}); print(p.pid, flush=True); p.wait()')
+            with subprocess.Popen([sys.executable, '-c', command], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, start_new_session=True) as parent:
+                try:
+                    child = int(parent.stdout.readline())
+                    self.assertEqual(os.getsid(child), child if detached else parent.pid)
+                    read = Path.read_bytes
+
+                    def children(path):
+                        if path.name == 'children':
+                            if detached:
+                                raise FileNotFoundError
+                            return b''
+                        return read(path)
+
+                    with patch.object(Path, 'read_bytes', children):
+                        self.assertTrue(check(parent.pid))
+                finally:
+                    parent.communicate(b'\n', timeout=5)
 
 
 @unittest.skipUnless(fixture.TMUX and sys.platform.startswith('linux'), 'Linux tmux required')

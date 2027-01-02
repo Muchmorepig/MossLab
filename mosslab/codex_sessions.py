@@ -38,6 +38,35 @@ _LEGACY_FORMAT = "|".join("#{%s}" % field for field in (
     "alternate_on", "MOSSLAB_SLOT", "MOSSLAB_LANE", "MOSSLAB_WECHAT", "MOSSLAB_SHELL"))
 
 
+def legacy_has_jobs(pid):
+    # A disowned descendant may still share the tty after its parent exits.
+    # Check session membership, not just the foreground process group.
+    try:
+        if (Path("/proc") / str(pid) / "task" / str(pid) / "children").read_bytes().strip():
+            return True
+        fallback = False
+    except FileNotFoundError:
+        # Some kernels omit the children file. Check owned PPIDs instead.
+        fallback = True
+    deadline = time.monotonic() + .10
+    with os.scandir("/proc") as entries:
+        for entry in entries:
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+            if not entry.name.isdigit() or int(entry.name) == pid:
+                continue
+            try:
+                if os.getsid(int(entry.name)) == pid:
+                    return True
+                if fallback and entry.stat().st_uid == os.getuid():
+                    fields = (Path(entry.path) / "stat").read_bytes().rsplit(b") ", 1)[-1].split()
+                    if len(fields) < 2 or int(fields[1]) == pid:
+                        return True
+            except (ProcessLookupError, FileNotFoundError):
+                continue
+    return False
+
+
 def legacy_guard(tmux, root, slot, lane, instance):
     """Return a reason, or a validated pane identity for a second check."""
     name = legacy_name(root, slot, lane)
@@ -60,7 +89,8 @@ def legacy_guard(tmux, root, slot, lane, instance):
     if (shell != "1" or (lane == 0 and wechat == "1") or (windows, panes, linked, dead) != ("1", "1", "0", "0")
             or "agent" not in globals() or agent["managed_lane"](root, slot, lane)):
         return "protected", None
-    if mode != "0" or alt != "0" or not idle_shell(int(pid), parent=int(server)):
+    if (mode != "0" or alt != "0" or not idle_shell(int(pid), parent=int(server))
+            or legacy_has_jobs(int(pid))):
         return "busy", None
     # A shell invoked with -c, a script, or a replaced foreground process is
     # not the old interactive Shell that MossTerm launched.

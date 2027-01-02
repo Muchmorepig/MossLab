@@ -496,7 +496,8 @@
   const legacyReasons={
     attached:'仍有客户端连接，请先断开。',
     busy:'检测到运行中或暂停的任务，已保留。',
-    protected:'主会话或托管会话受保护，请接回后处理。',
+    protected:'此会话受保护，请接回后检查。',
+    primary:'微信主会话受保护，请接回后处理。',
     unknown:'无法确认空闲状态，请接回后检查。',
     changed:'会话已变化，请刷新后核对。'
   };
@@ -504,7 +505,8 @@
     if(!pane?.legacy || !pane.shell || pane.workspace || !samePane(pane))return 'changed';
     if(pane.attached || pane.clients!==0 ||
        snapshot.items.some(s=>s.lane===pane.lane && s.instance===pane.instance && !s.ended))return 'attached';
-    if(pane.managed || (pane.lane===0 && pane.wechat))return 'protected';
+    if(pane.lane===0 && pane.wechat)return 'primary';
+    if(pane.managed)return 'protected';
     if(data.history.some(h=>h.locked && h.lane===pane.lane))return 'busy';
     return pane.canEndLegacy===true?'':pane.endLegacyReason || 'unknown';
   }
@@ -516,7 +518,11 @@
     const target=binding, snapshot=api().snapshot();
     if(panes.some(p=>legacyBlock(p,snapshot)))return;
     const tr=text=>window.mossLocale?.t(text)??text;
-    const labels=panes.map(p=>'Shell '+(p.lane+1)).join(', ');
+    const labels=panes.map(p=>{
+      const item=snapshot.items.find(s=>s.instance===p.instance);
+      const name='Shell '+(p.lane+1);
+      return item?.name && item.name!==name?name+' ('+item.name+')':name;
+    }).join(', ');
     const prompt=tr('结束以下旧版 Shell？')+'\n'+labels+'\n\n'+
       tr('将丢失这些 Shell 的终端输出和环境。仅结束经再次核实为空闲的会话。');
     if(!dialog.ownerDocument.defaultView.confirm(prompt))return;
@@ -524,17 +530,18 @@
     const current=()=>valid(target) && dialog.open && job===handoff;
     handoffNote.hidden=true;
     closeTools();render();
-    let ended=0, uncertain=false;
+    let ended=0, uncertain=false, skippedReason='';
     try{
       // Only process the exact instances listed at confirmation. A new scan
       // or a reused lane must never expand the scope of a bulk action.
       for(const pane of panes){
         if(!current())return;
-        if(legacyBlock(pane,api().snapshot()))continue;
+        const reason=legacyBlock(pane,api().snapshot());
+        if(reason){skippedReason=reason;continue}
         const result=await request(target,{action:'endLegacy',lane:pane.lane,
           instance:pane.instance,confirmed:true});
         if(!current())return;
-        if(result.released!==true)continue;
+        if(result.released!==true){skippedReason=result.reason;continue}
         ended++;
         const slot=api().snapshot().items.find(s=>s.lane===pane.lane);
         if(slot?.dormant && slot.instance===pane.instance)api().close(pane.lane);
@@ -547,8 +554,10 @@
         handoff=null;
         handoffNote.hidden=false;
         handoffNote.classList.toggle('cc-error',uncertain || ended!==panes.length);
-        handoffNote.textContent=uncertain?'操作结果未确认，已停止清理。请刷新核对。':
-          '已结束 '+ended+' 个旧版 Shell，跳过 '+(panes.length-ended)+' 个。';
+        if(uncertain)handoffNote.textContent='操作结果未确认，已停止清理。请刷新核对。';
+        else if(!ended && panes.length===1)
+          handoffNote.textContent=legacyReasons[skippedReason]||legacyReasons.unknown;
+        else handoffNote.textContent='已结束 '+ended+' 个旧版 Shell，跳过 '+(panes.length-ended)+' 个。';
         $('centerCurrent').focus({preventScroll:true});
         inspect();
       }
